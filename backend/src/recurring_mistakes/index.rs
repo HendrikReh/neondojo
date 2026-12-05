@@ -15,29 +15,30 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
-const INDEX_VERSION: &str = "3";
+pub(super) const INDEX_VERSION: &str = "3";
 /// Bound both fingerprint checks on a warm library and costly projections
 /// when a new classifier or restored backup leaves the whole index stale.
 const SCAN_SIZE: usize = 128;
 const BATCH_SIZE: usize = 16;
 /// Loads of one match per worker pass while its saved decisions keep changing.
-const MAX_PUBLISH_ATTEMPTS: usize = 3;
-const CHANGED: &str = "Saved analyses changed repeatedly during decision index preparation";
+pub(super) const MAX_PUBLISH_ATTEMPTS: usize = 3;
+pub(super) const CHANGED: &str =
+    "Saved analyses changed repeatedly during decision index preparation";
 
 #[derive(Clone, FromRow)]
-struct Candidate {
-    id: Uuid,
-    fingerprint: String,
-    played: NaiveDate,
-    white: String,
-    black: String,
-    native_revision_job: Option<Uuid>,
-    imported_revision_match: Option<Uuid>,
-    stored: Option<String>,
+pub(super) struct Candidate {
+    pub(super) id: Uuid,
+    pub(super) fingerprint: String,
+    pub(super) played: NaiveDate,
+    pub(super) white: String,
+    pub(super) black: String,
+    pub(super) native_revision_job: Option<Uuid>,
+    pub(super) imported_revision_match: Option<Uuid>,
+    pub(super) stored: Option<String>,
 }
 
 impl Candidate {
-    fn is_current(&self) -> bool {
+    pub(super) fn is_current(&self) -> bool {
         self.stored.as_deref() == Some(self.fingerprint.as_str())
     }
 }
@@ -186,7 +187,7 @@ pub(super) async fn adopt_current_fingerprints(pool: &PgPool) -> sqlx::Result<u6
 }
 
 /// What `store` found under the match lock.
-enum Published {
+pub(super) enum Published {
     /// The index holds the match's current state, or the match left its scope.
     Current,
     /// The decisions changed after they were loaded; load them again.
@@ -240,11 +241,69 @@ async fn publish(pool: &PgPool, id: Uuid) -> ApiResult<()> {
     Err(ApiError::invalid(CHANGED))
 }
 
+/// One indexed decision of a match, in the columns of `decision_index`.
+pub(super) struct IndexRow {
+    pub(super) seq: i32,
+    pub(super) game_no: i32,
+    pub(super) decision_no: i32,
+    pub(super) player_name: String,
+    pub(super) question_kind: String,
+    pub(super) game_plan: &'static str,
+    pub(super) opportunity: Option<&'static str>,
+    pub(super) mistake_kind: &'static str,
+    pub(super) equity_loss: f64,
+    pub(super) match_length: i32,
+    pub(super) away_own: Option<i32>,
+    pub(super) away_opponent: Option<i32>,
+    pub(super) cube_value: i32,
+    pub(super) cube_owner: &'static str,
+    pub(super) hit: serde_json::Value,
+}
+
+/// The index rows of a match's projected decisions: those with a cube
+/// context and a named deciding player, numbered in order.
+pub(super) fn index_rows(rows: Vec<SourceDecision>) -> ApiResult<Vec<IndexRow>> {
+    let mut indexed = Vec::new();
+    for row in rows {
+        let Some(context) = context(&row) else {
+            continue;
+        };
+        let Some(name) = usize::try_from(row.decision.player)
+            .ok()
+            .and_then(|index| row.question.players.get(index))
+            .map(|name| name.trim().to_lowercase())
+        else {
+            continue;
+        };
+        let practicable = row.decision.equity_loss > 0.0 || can_practice_correct_cube(&row);
+        indexed.push(IndexRow {
+            seq: i32::try_from(indexed.len()).map_err(anyhow::Error::from)?,
+            game_no: row.question.reference.game_no,
+            decision_no: row.question.reference.decision_no,
+            player_name: name,
+            question_kind: row.question.kind.clone(),
+            game_plan: crate::position_game_plans::label(row.plan),
+            opportunity: opportunity(&row.decision).map(super::history::kind_name),
+            mistake_kind: super::history::kind_name(kind(&row.decision)),
+            equity_loss: row.decision.equity_loss,
+            match_length: context.match_length,
+            away_own: context.away.map(|away| away[0]),
+            away_opponent: context.away.map(|away| away[1]),
+            cube_value: context.cube_value,
+            cube_owner: owner_filter(&context, row.decision.player).name(),
+            hit: serde_json::to_value(DecisionHit::new(row, &context, practicable))
+                .map_err(anyhow::Error::from)?,
+        });
+    }
+    Ok(indexed)
+}
+
 async fn store(
     pool: &PgPool,
     candidate: &Candidate,
     rows: Vec<SourceDecision>,
 ) -> ApiResult<Published> {
+    let indexed = index_rows(rows)?;
     let mut seq = Vec::new();
     let mut game_no = Vec::new();
     let mut decision_no = Vec::new();
@@ -260,36 +319,22 @@ async fn store(
     let mut cube_value = Vec::new();
     let mut cube_owner = Vec::new();
     let mut hits = Vec::new();
-    for row in rows {
-        let Some(context) = context(&row) else {
-            continue;
-        };
-        let Some(name) = usize::try_from(row.decision.player)
-            .ok()
-            .and_then(|index| row.question.players.get(index))
-            .map(|name| name.trim().to_lowercase())
-        else {
-            continue;
-        };
-        seq.push(i32::try_from(seq.len()).map_err(anyhow::Error::from)?);
-        game_no.push(row.question.reference.game_no);
-        decision_no.push(row.question.reference.decision_no);
-        player_name.push(name);
-        question_kind.push(row.question.kind.clone());
-        game_plan.push(crate::position_game_plans::label(row.plan));
-        opportunities.push(opportunity(&row.decision).map(super::history::kind_name));
-        mistake_kind.push(super::history::kind_name(kind(&row.decision)));
-        equity_loss.push(row.decision.equity_loss);
-        match_length.push(context.match_length);
-        away_own.push(context.away.map(|away| away[0]));
-        away_opponent.push(context.away.map(|away| away[1]));
-        cube_value.push(context.cube_value);
-        cube_owner.push(owner_filter(&context, row.decision.player).name());
-        let practicable = row.decision.equity_loss > 0.0 || can_practice_correct_cube(&row);
-        hits.push(
-            serde_json::to_value(DecisionHit::new(row, &context, practicable))
-                .map_err(anyhow::Error::from)?,
-        );
+    for row in indexed {
+        seq.push(row.seq);
+        game_no.push(row.game_no);
+        decision_no.push(row.decision_no);
+        player_name.push(row.player_name);
+        question_kind.push(row.question_kind);
+        game_plan.push(row.game_plan);
+        opportunities.push(row.opportunity);
+        mistake_kind.push(row.mistake_kind);
+        equity_loss.push(row.equity_loss);
+        match_length.push(row.match_length);
+        away_own.push(row.away_own);
+        away_opponent.push(row.away_opponent);
+        cube_value.push(row.cube_value);
+        cube_owner.push(row.cube_owner);
+        hits.push(row.hit);
     }
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     // Concurrent requests for the same match must not interleave their rows.
@@ -393,20 +438,20 @@ async fn store(
 }
 
 /// Decisions needed on each side of the comparison before a trend is shown.
-const MIN_TREND_DECISIONS: i64 = 10;
+pub(super) const MIN_TREND_DECISIONS: i64 = 10;
 
 #[derive(FromRow)]
-struct GroupRow {
-    game_plan: String,
-    kind: String,
-    errors: i64,
-    matches: i64,
-    loss: f64,
-    earlier_errors: i64,
-    recent_errors: i64,
-    decisions: Option<i64>,
-    earlier_decisions: Option<i64>,
-    recent_decisions: Option<i64>,
+pub(super) struct GroupRow {
+    pub(super) game_plan: String,
+    pub(super) kind: String,
+    pub(super) errors: i64,
+    pub(super) matches: i64,
+    pub(super) loss: f64,
+    pub(super) earlier_errors: i64,
+    pub(super) recent_errors: i64,
+    pub(super) decisions: Option<i64>,
+    pub(super) earlier_decisions: Option<i64>,
+    pub(super) recent_decisions: Option<i64>,
 }
 
 /// A match played without learning aids: an import, or a bot match in
@@ -450,8 +495,24 @@ pub(super) async fn groups(
     .fetch_one(&mut *connection)
     .await
     .map_err(anyhow::Error::from)?;
-    let rows: Vec<GroupRow> = sqlx::query_as(&format!(
-        "{scoped}, opportunities AS (
+    let rows: Vec<GroupRow> = sqlx::query_as(&format!("{scoped}, {GROUP_SQL}"))
+        .bind(player)
+        .bind(database)
+        .bind(plan)
+        .bind(independent_only)
+        .bind(min_loss)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let count = |value: i64| usize::try_from(value).unwrap_or(0);
+    Ok((assemble(rows)?, count(decisions), count(matches)))
+}
+
+/// The CTEs and final SELECT of the groups, appended to each store's `scoped`
+/// decisions and `halves`, which splits the player's matches by date into an
+/// earlier and a recent half, so each group can show whether its error rate
+/// is moving. `$5` is the minimum loss; [`assemble`] orders the rows.
+pub(super) const GROUP_SQL: &str = "opportunities AS (
             SELECT s.game_plan,s.opportunity AS kind,count(*) AS decisions,
                    count(*) FILTER (WHERE h.half=1) AS earlier_decisions,
                    count(*) FILTER (WHERE h.half=2) AS recent_decisions
@@ -467,18 +528,25 @@ pub(super) async fn groups(
         )
         SELECT e.game_plan,e.kind,e.errors,e.matches,e.loss,e.earlier_errors,e.recent_errors,
                o.decisions,o.earlier_decisions,o.recent_decisions
-        FROM errors e LEFT JOIN opportunities o USING (game_plan,kind)
-        ORDER BY e.loss DESC,e.game_plan,e.kind"
-    ))
-    .bind(player)
-    .bind(database)
-    .bind(plan)
-    .bind(independent_only)
-    .bind(min_loss)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(anyhow::Error::from)?;
+        FROM errors e LEFT JOIN opportunities o USING (game_plan,kind)";
+
+/// The mistake groups of the aggregated rows, largest loss first. The loss
+/// sums round to the six decimals losses are saved with, as in
+/// [`analysis_statistics`](crate::analysis_statistics): each store adds them
+/// in an order of its own, PostgreSQL without compensation, so their binary
+/// noise differs, and the order is decided on the rounded sums.
+pub(super) fn assemble(rows: Vec<GroupRow>) -> ApiResult<Vec<super::MistakeGroup>> {
     let count = |value: i64| usize::try_from(value).unwrap_or(0);
+    let mut rows = rows;
+    for row in &mut rows {
+        row.loss = crate::analysis_statistics::summed_loss(row.loss);
+    }
+    rows.sort_by(|a, b| {
+        b.loss
+            .total_cmp(&a.loss)
+            .then_with(|| a.game_plan.cmp(&b.game_plan))
+            .then_with(|| a.kind.cmp(&b.kind))
+    });
     let mut groups = Vec::with_capacity(rows.len());
     for row in rows {
         let game_plan = serde_json::from_value(serde_json::Value::String(row.game_plan))
@@ -515,7 +583,7 @@ pub(super) async fn groups(
             rates,
         });
     }
-    Ok((groups, count(decisions), count(matches)))
+    Ok(groups)
 }
 
 /// The player's matches in the scope and how many of them have no indexed

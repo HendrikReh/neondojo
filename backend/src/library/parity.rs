@@ -65,7 +65,14 @@ impl Transcript {
             }
             Value::Array(items) => items.iter_mut().for_each(|item| self.neutralize(item)),
             Value::Object(fields) => {
-                for (key, field) in fields {
+                // Ids are numbered in key order: with serde_json's
+                // `preserve_order`, which the workspace build enables, a
+                // stored object keeps the order it was written in, while
+                // PostgreSQL's jsonb reorders its keys.
+                let mut keys: Vec<String> = fields.keys().cloned().collect();
+                keys.sort();
+                for key in keys {
+                    let field = fields.get_mut(&key).expect("a key of this object");
                     if matches!(key.as_str(), "created_at" | "updated_at" | "saved_at")
                         && field.is_string()
                     {

@@ -28,7 +28,7 @@ mod browse;
 mod repo;
 mod routes;
 mod source_metadata;
-mod sqlite;
+pub(crate) mod sqlite;
 #[doc(hidden)]
 pub use actions::explain_any_active;
 use actions::*;

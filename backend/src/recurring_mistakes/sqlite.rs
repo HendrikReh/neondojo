@@ -1,0 +1,1176 @@
+//! Recurring mistakes and the decision search on the SQLite library.
+//!
+//! The decision index keeps PostgreSQL's tables, fingerprint and rows: both
+//! stores project a match's selected analysis with the same code
+//! ([`source::reconstruct`], [`imported::reconstruct`]) and build its rows
+//! with [`index::index_rows`]. PostgreSQL answers 503 while a match in the
+//! request's scope is stale and its browse-index worker rebuilds it; a
+//! library runs no such worker, so a read first rebuilds the stale matches
+//! of its scope, then answers.
+
+use super::{
+    MistakePracticeDay, MistakePracticeHistory, MistakeReference, SourceDecision,
+    imported::{self, ImportedEvent, ImportedGame, ImportedRow, LEGACY_RETRY, MAX_LEGACY_SOURCES},
+    index::{self, Candidate, GroupRow, IndexRow, Published},
+    search::{DecisionSearchSort, LossDirection, Search},
+    source::{Game, MAX_DECISIONS, MAX_GAMES, MAX_SOURCE_BYTES, Row, SavedDecisions, TOO_BROAD},
+};
+use crate::{
+    api::{ApiError, ApiResult},
+    import::MatchFormat,
+    model::MatchSummary,
+    play::ACTIVE_COMPETITION_SQLITE,
+    practice::evaluation::PracticeEvaluation,
+    sqlite_store::{
+        Store, WriteTx,
+        codec::{Flag, Id, Json, Micros},
+    },
+};
+use anyhow::Context;
+use chrono::NaiveDate;
+use rusqlite::{Connection, OptionalExtension, ToSql, params};
+use uuid::Uuid;
+
+/// Formats whose source supplies the decisions imported analyses annotate:
+/// `supplies_decisions_sql!`.
+const DECISION_FORMATS: &str = "m.format IN ('xg','bgf','sgf')";
+
+/// The library matches a request covers: `?1` database, `?2` match, `?3` the
+/// lowercase player names as JSON; each may be NULL. Matches in a live
+/// competition session are left out until it ends: `source::ELIGIBLE`.
+fn eligible() -> String {
+    format!(
+        "WITH eligible AS (
+             SELECT m.* FROM matches m
+             WHERE NOT m.collection_only
+               AND (?1 IS NULL OR m.database_id = ?1)
+               AND (?2 IS NULL OR m.id = ?2)
+               AND (?3 IS NULL OR nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?3))
+                    OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?3)))
+               AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                   WHERE live.library_match_id = m.id AND {ACTIVE_COMPETITION_SQLITE})
+         )"
+    )
+}
+
+/// `source::CHOSEN`: the job of each game of the eligible matches' selected
+/// whole-match analysis, with its catalog engine.
+fn chosen() -> String {
+    format!(
+        "{}, chosen AS (
+             SELECT * FROM (
+                 SELECT j.id AS job_id, m.id AS match_id, c.game_no, j.plies,
+                     (SELECT a.engine FROM analysis_catalog_sources a
+                      WHERE a.match_id = m.id AND a.analysis_id = s.analysis_id) AS engine
+                 FROM eligible m
+                 JOIN effective_analysis_selections s ON s.match_id = m.id
+                 JOIN jobs j ON j.id = s.job_id AND j.match_uuid = m.id
+                 JOIN match_analysis_games c ON c.job_id = j.id
+                 WHERE j.kind = 'match' AND j.status = 'completed'
+                   AND j.source_revision = m.source_revision
+                   AND (j.game_no IS NULL OR j.game_no = c.game_no)
+             ) WHERE engine IS NOT NULL
+         )",
+        eligible()
+    )
+}
+
+/// The scope parameters `?1` to `?3` of [`eligible`].
+struct Scope {
+    database: Option<Id>,
+    match_id: Option<Id>,
+    names: Option<Json<Vec<String>>>,
+}
+
+impl Scope {
+    fn new(database: Option<Uuid>, match_id: Option<Uuid>, player: Option<&[String]>) -> Self {
+        Self {
+            database: database.map(Id),
+            match_id: match_id.map(Id),
+            names: player.map(|names| Json(names.to_vec())),
+        }
+    }
+
+    fn values(&self) -> [&dyn ToSql; 3] {
+        [&self.database, &self.match_id, &self.names]
+    }
+}
+
+fn require_database(db: &Connection, id: Uuid) -> ApiResult<()> {
+    if !crate::databases::sqlite::library_database_exists(db, id)? {
+        return Err(ApiError::invalid("Choose an existing database"));
+    }
+    Ok(())
+}
+
+/// `imported::catalog_legacy`: catalog the older foreign imports of the
+/// scope whose catalogs are missing, 16 per request.
+async fn catalog_legacy(
+    library: &Store,
+    database: Option<Uuid>,
+    match_id: Option<Uuid>,
+    player: Option<&[String]>,
+) -> ApiResult<()> {
+    let scope = Scope::new(database, match_id, player);
+    let (games, bytes, ids) = library
+        .read(move |db| -> ApiResult<(i64, i64, Vec<Uuid>)> {
+            let pending = format!(
+                "FROM eligible m LEFT JOIN match_games g ON g.match_uuid = m.id
+                 WHERE {DECISION_FORMATS}
+                   AND (NOT m.imported_analysis_loaded OR NOT m.moves_cataloged)"
+            );
+            let (games, bytes) = db.query_row(
+                &format!(
+                    "{} SELECT count(*),
+                         coalesce(max(octet_length(m.original) + octet_length(m.sgf)), 0)
+                     {pending}",
+                    eligible()
+                ),
+                scope.values().as_slice(),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let ids = db
+                .prepare(&format!(
+                    "{} SELECT DISTINCT m.id {pending} ORDER BY m.id LIMIT {}",
+                    eligible(),
+                    MAX_LEGACY_SOURCES + 1
+                ))?
+                .query_map(scope.values().as_slice(), |row| row.get::<_, Id>(0))?
+                .map(|id| id.map(Uuid::from))
+                .collect::<rusqlite::Result<_>>()?;
+            Ok((games, bytes, ids))
+        })
+        .await?;
+    if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
+        return Err(ApiError::invalid(TOO_BROAD));
+    }
+    let more = ids.len() > MAX_LEGACY_SOURCES;
+    for id in ids.into_iter().take(MAX_LEGACY_SOURCES) {
+        crate::store::matches_sqlite::ensure_source_catalogs(library, id).await?;
+    }
+    if more {
+        return Err(ApiError::invalid(LEGACY_RETRY));
+    }
+    Ok(())
+}
+
+/// `source::read_saved_decisions` inside a library read.
+fn read_saved_decisions(
+    db: &Connection,
+    database: Option<Uuid>,
+    match_id: Option<Uuid>,
+    player: Option<&[String]>,
+) -> ApiResult<SavedDecisions> {
+    if let Some(id) = database {
+        require_database(db, id)?;
+    }
+    let scope = Scope::new(database, match_id, player);
+    let (games, rows) = native_rows(db, &scope)?;
+    let imported = imported_rows(db, &scope, games.len(), rows.len())?;
+    Ok(SavedDecisions {
+        games,
+        rows,
+        imported,
+    })
+}
+
+/// `source::native_rows`.
+fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>)> {
+    let (games, bytes): (i64, i64) = db.query_row(
+        &format!(
+            "{} SELECT count(*), (SELECT coalesce(sum(octet_length(m.sgf)), 0) FROM matches m
+                 WHERE m.id IN (SELECT match_id FROM chosen)) FROM chosen",
+            chosen()
+        ),
+        scope.values().as_slice(),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
+        return Err(ApiError::invalid(TOO_BROAD));
+    }
+    let games = db
+        .prepare(&format!(
+            "{} SELECT c.job_id, c.match_id, c.game_no, c.plies, c.engine,
+                 CASE WHEN row_number() OVER (PARTITION BY c.match_id ORDER BY c.game_no) = 1
+                     THEN m.sgf ELSE '' END,
+                 m.white, m.black
+             FROM chosen c JOIN matches m ON m.id = c.match_id
+             ORDER BY c.match_id, c.game_no LIMIT {}",
+            chosen(),
+            MAX_GAMES + 1
+        ))?
+        .query_map(scope.values().as_slice(), |row| {
+            Ok(Game {
+                job_id: row.get::<_, Id>(0)?.0,
+                match_id: row.get::<_, Id>(1)?.0,
+                game_no: row.get(2)?,
+                plies: row.get(3)?,
+                engine: row.get(4)?,
+                sgf: row.get(5)?,
+                white: row.get(6)?,
+                black: row.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = db
+        .prepare(&format!(
+            "{} SELECT a.job_id, a.game_no, a.decision_no, a.position_uuid, a.player, a.kind,
+                 a.equity_loss, a.data
+             FROM chosen c JOIN move_analyses a ON a.job_id = c.job_id AND a.game_no = c.game_no
+             ORDER BY c.match_id, c.game_no, a.decision_no, a.id LIMIT {}",
+            chosen(),
+            MAX_DECISIONS + 1
+        ))?
+        .query_map(scope.values().as_slice(), |row| {
+            Ok((
+                row.get::<_, Id>(0)?.0,
+                row.get(1)?,
+                row.get(2)?,
+                row.get::<_, Option<Id>>(3)?.map(Uuid::from),
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get::<_, String>(7)?,
+            ))
+        })?
+        .map(|row| -> ApiResult<Row> {
+            let (job_id, game_no, decision_no, position_uuid, player, kind, equity_loss, data) =
+                row?;
+            Ok(Row {
+                job_id,
+                game_no,
+                decision_no,
+                position_uuid,
+                player,
+                kind,
+                equity_loss,
+                data: serde_json::from_str(&data).context("Invalid saved decision")?,
+            })
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    if rows.len() > MAX_DECISIONS {
+        return Err(ApiError::invalid(TOO_BROAD));
+    }
+    Ok((games, rows))
+}
+
+/// `imported::load`.
+fn imported_rows(
+    db: &Connection,
+    scope: &Scope,
+    native_games: usize,
+    native_decisions: usize,
+) -> ApiResult<imported::Imported> {
+    let selected = "EXISTS (SELECT 1 FROM effective_analysis_selections selected
+        WHERE selected.match_id = m.id AND selected.source = 'imported')";
+    let foreign = format!(
+        "FROM eligible m JOIN match_games g ON g.match_uuid = m.id
+         WHERE {DECISION_FORMATS} AND {selected}"
+    );
+    let count: i64 = db.query_row(
+        &format!("{} SELECT count(*) {foreign}", eligible()),
+        scope.values().as_slice(),
+        |row| row.get(0),
+    )?;
+    if count + native_games as i64 > MAX_GAMES as i64 {
+        return Err(ApiError::invalid(TOO_BROAD));
+    }
+    let games = db
+        .prepare(&format!(
+            "{} SELECT m.id, g.game_no, g.cube_enabled, m.format, m.white, m.black {foreign}
+             ORDER BY m.id, g.game_no",
+            eligible()
+        ))?
+        .query_map(scope.values().as_slice(), |row| {
+            Ok((
+                row.get::<_, Id>(0)?.0,
+                row.get(1)?,
+                row.get::<_, Option<Flag>>(2)?.map(|flag| flag.0),
+                row.get::<_, String>(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .map(|row| -> ApiResult<ImportedGame> {
+            let (match_id, game_no, cube_enabled, format, white, black) = row?;
+            Ok(ImportedGame {
+                cube_enabled,
+                match_id,
+                game_no,
+                format: MatchFormat::from_extension(&format)
+                    .context("Unknown stored match format")?,
+                white,
+                black,
+            })
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    let events = db
+        .prepare(&format!(
+            "{} SELECT {}, p.ply FROM eligible m JOIN match_moves e ON e.match_uuid = m.id
+             LEFT JOIN positions p ON p.id = e.position_uuid AND p.match_uuid = e.match_uuid
+                 AND p.game_no = e.game_no
+             WHERE {DECISION_FORMATS} AND {selected}
+             ORDER BY m.id, e.game_no, e.move_no LIMIT {}",
+            eligible(),
+            crate::move_catalog::sqlite::columns("e"),
+            MAX_DECISIONS + 1
+        ))?
+        .query_map(scope.values().as_slice(), |row| {
+            Ok(ImportedEvent {
+                event: crate::move_catalog::sqlite::stored_move(row, 0)?
+                    .expect("a match_moves row"),
+                checker_ply: row.get(13)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if events.len() > MAX_DECISIONS {
+        return Err(ApiError::invalid(TOO_BROAD));
+    }
+    let rows = db
+        .prepare(&format!(
+            "{} SELECT a.id, a.match_uuid, a.position_uuid, a.game_no, a.source_move_no, a.kind,
+                 a.data
+             FROM eligible m JOIN primary_imported_analyses a ON a.match_uuid = m.id
+             WHERE {DECISION_FORMATS} AND a.kind IN ('checker', 'cube') AND {selected}
+             ORDER BY m.id, a.game_no, a.source_move_no, a.source_ordinal LIMIT {}",
+            eligible(),
+            MAX_DECISIONS + 1
+        ))?
+        .query_map(scope.values().as_slice(), |row| {
+            Ok((
+                row.get::<_, Id>(0)?.0,
+                row.get::<_, Id>(1)?.0,
+                row.get::<_, Option<Id>>(2)?.map(Uuid::from),
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?
+        .map(|row| -> ApiResult<ImportedRow> {
+            let (id, match_id, position_uuid, game_no, source_move_no, kind, data) = row?;
+            Ok(ImportedRow {
+                id,
+                match_id,
+                position_uuid,
+                game_no,
+                source_move_no,
+                kind,
+                data: serde_json::from_str(&data).context("Invalid imported analysis")?,
+            })
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    if rows.len() + native_decisions > MAX_DECISIONS {
+        return Err(ApiError::invalid(TOO_BROAD));
+    }
+    Ok(imported::Imported {
+        games,
+        rows,
+        events,
+    })
+}
+
+/// `source::load`: the projected decisions of the scope.
+pub(crate) async fn load(
+    library: &Store,
+    database: Option<Uuid>,
+    match_id: Option<Uuid>,
+    player: Option<Vec<String>>,
+) -> ApiResult<Vec<SourceDecision>> {
+    catalog_legacy(library, database, match_id, player.as_deref()).await?;
+    library
+        .read(move |db| read_saved_decisions(db, database, match_id, player.as_deref()))
+        .await?
+        .project()
+        .await
+}
+
+/// `source::load_native_match`: the projected native decisions of the
+/// match `match_id`, and whether it has a completed analysis.
+pub(crate) async fn load_native_match(
+    library: &Store,
+    match_id: Uuid,
+) -> ApiResult<(bool, Vec<SourceDecision>)> {
+    let (games, rows) = library
+        .read(move |db| native_rows(db, &Scope::new(None, Some(match_id), None)))
+        .await?;
+    let has_analysis = !games.is_empty();
+    let decisions = tokio::task::spawn_blocking(move || super::source::reconstruct(games, rows))
+        .await
+        .map_err(anyhow::Error::from)??;
+    Ok((has_analysis, decisions))
+}
+
+/// `source::players`: the player choices of the scope's matches.
+fn players(db: &Connection, database: Option<Uuid>) -> ApiResult<Vec<String>> {
+    if let Some(id) = database {
+        require_database(db, id)?;
+    }
+    let scope = Scope::new(database, None, None);
+    let names = db
+        .prepare(&format!(
+            "{} SELECT DISTINCT name FROM (
+                 SELECT trim(white) AS name FROM eligible
+                 UNION ALL SELECT trim(black) FROM eligible)
+             WHERE name <> '' ORDER BY name LIMIT 10001",
+            eligible()
+        ))?
+        .query_map(scope.values().as_slice(), |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if names.len() > 10000 {
+        return Err(ApiError::invalid(
+            "Too many available players; choose a database to narrow this request",
+        ));
+    }
+    let names = crate::player_scope::sqlite::choices(db, &names)?;
+    let mut unique = std::collections::BTreeMap::new();
+    for name in names {
+        unique.entry(name.to_lowercase()).or_insert(name);
+    }
+    Ok(unique.into_values().collect())
+}
+
+// The decision index.
+
+/// `index::CANDIDATES`: each non-collection match's current fingerprint and
+/// stored entry, and whether its catalogs are pending. Callers append their
+/// filter.
+const CANDIDATES: &str = "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
+         m.source_revision, nd_lower(trim(m.white)), nd_lower(trim(m.black)),
+         m.imported_analysis_loaded, m.moves_cataloged,
+         EXISTS (SELECT 1 FROM play_sessions live
+             WHERE live.library_match_id = m.id AND {LIVE}) AS blocked,
+         coalesce((SELECT group_concat(CASE g.cube_enabled WHEN 1 THEN '1' WHEN 0 THEN '0'
+                 ELSE '?' END, '' ORDER BY g.game_no)
+             FROM match_games g WHERE g.match_uuid = m.id), ''),
+         n.revision, i.revision,
+         coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch')),
+         m.white, m.black, n.job_id, i.match_id, x.fingerprint,
+         m.format IN ('xg','bgf','sgf')
+             AND (NOT m.imported_analysis_loaded OR NOT m.moves_cataloged)
+     FROM matches m
+     LEFT JOIN effective_analysis_selections sel ON sel.match_id = m.id
+     LEFT JOIN native_analysis_revisions n ON n.job_id = sel.job_id
+     LEFT JOIN imported_analysis_revisions i ON i.match_id = m.id AND sel.source = 'imported'
+     LEFT JOIN decision_index_matches x ON x.match_id = m.id
+     WHERE NOT m.collection_only";
+
+fn candidates_sql(filter: &str) -> String {
+    format!(
+        "{} {filter}",
+        CANDIDATES.replace("{LIVE}", ACTIVE_COMPETITION_SQLITE)
+    )
+}
+
+/// A match's candidate and whether its index entry is stale.
+fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
+    let bool_text = |flag: bool| if flag { "true" } else { "false" };
+    let blocked = row.get::<_, Flag>(9)?.0;
+    let imported_revision: Option<String> = row.get(12)?;
+    // PostgreSQL's concat_ws skips the NULL parts, so an empty imported
+    // revision, which `nullif` turns into NULL, is left out.
+    let mut parts = vec![
+        index::version(),
+        row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+        row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        row.get::<_, Option<Id>>(3)?
+            .map(|id| id.0.to_string())
+            .unwrap_or_default(),
+        row.get::<_, i64>(4)?.to_string(),
+        row.get(5)?,
+        row.get(6)?,
+        bool_text(row.get::<_, Flag>(7)?.0).to_owned(),
+        bool_text(row.get::<_, Flag>(8)?.0).to_owned(),
+        bool_text(blocked).to_owned(),
+        row.get(10)?,
+        row.get::<_, Option<String>>(11)?
+            .unwrap_or_else(|| "0:0".to_owned()),
+    ];
+    parts.extend(imported_revision.filter(|revision| !revision.is_empty()));
+    let played: String = row.get(13)?;
+    let candidate = Candidate {
+        id: row.get::<_, Id>(0)?.0,
+        fingerprint: parts.join("|"),
+        played: NaiveDate::parse_from_str(&played, "%Y-%m-%d").map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, error.into())
+        })?,
+        white: row.get(14)?,
+        black: row.get(15)?,
+        native_revision_job: row.get::<_, Option<Id>>(16)?.map(Uuid::from),
+        imported_revision_match: row.get::<_, Option<Id>>(17)?.map(Uuid::from),
+        stored: row.get(18)?,
+    };
+    let pending_catalog = !blocked && row.get::<_, Flag>(19)?.0;
+    let stale = pending_catalog || !candidate.is_current();
+    Ok((candidate, stale))
+}
+
+fn candidate_on(db: &Connection, id: Uuid) -> ApiResult<Option<Candidate>> {
+    Ok(db
+        .query_row(&candidates_sql("AND m.id = ?1"), [Id(id)], candidate)
+        .optional()?
+        .map(|(candidate, _)| candidate))
+}
+
+/// The matches of a scope whose index entry is stale: `index::require_current`.
+fn stale_in_scope(
+    db: &Connection,
+    database: Option<Uuid>,
+    names: &[String],
+    independent_only: bool,
+) -> ApiResult<Vec<Uuid>> {
+    Ok(db
+        .prepare(&candidates_sql(&format!(
+            "AND (?1 IS NULL OR m.database_id = ?1)
+             AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
+                  OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
+             AND (NOT ?3 OR {})
+             ORDER BY m.id",
+            index::INDEPENDENT_MATCH
+        )))?
+        .query_map(
+            params![database.map(Id), Json(names), independent_only],
+            candidate,
+        )?
+        .filter_map(|row| match row {
+            Ok((candidate, true)) => Some(Ok(candidate.id)),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Rebuild the stale matches of a scope. PostgreSQL refuses with 503 until
+/// its worker has rebuilt them.
+pub(super) async fn refresh_scope(
+    library: &Store,
+    database: Option<Uuid>,
+    names: Vec<String>,
+    independent_only: bool,
+) -> ApiResult<()> {
+    let stale = library
+        .read(move |db| stale_in_scope(db, database, &names, independent_only))
+        .await?;
+    for id in stale {
+        publish(library, id).await?;
+    }
+    Ok(())
+}
+
+/// `index::publish`: re-index one match until the stored entry matches its
+/// saved decisions. The decisions are projected outside the write, which
+/// stores them only if the match still has the fingerprint they were read
+/// under.
+pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
+    for _ in 0..index::MAX_PUBLISH_ATTEMPTS {
+        catalog_legacy(library, None, Some(id), None).await?;
+        let read = library
+            .read(
+                move |db| -> ApiResult<Option<(Candidate, SavedDecisions)>> {
+                    let Some(candidate) = candidate_on(db, id)?.filter(|c| !c.is_current()) else {
+                        return Ok(None);
+                    };
+                    Ok(Some((
+                        candidate,
+                        read_saved_decisions(db, None, Some(id), None)?,
+                    )))
+                },
+            )
+            .await?;
+        let Some((candidate, saved)) = read else {
+            return Ok(());
+        };
+        let rows = index::index_rows(saved.project().await?)?;
+        let published = library
+            .write(move |tx| store(tx, &candidate, &rows))
+            .await?;
+        if let Published::Current = published {
+            return Ok(());
+        }
+    }
+    Err(ApiError::invalid(index::CHANGED))
+}
+
+/// `index::store` inside the library's single write.
+fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResult<Published> {
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND NOT collection_only)",
+        [Id(candidate.id)],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(Published::Current);
+    }
+    let Some(current) = candidate_on(tx, candidate.id)? else {
+        return Ok(Published::Current);
+    };
+    if current.is_current() {
+        return Ok(Published::Current);
+    }
+    if current.fingerprint != candidate.fingerprint
+        || current.played != candidate.played
+        || current.white != candidate.white
+        || current.black != candidate.black
+    {
+        return Ok(Published::Outdated);
+    }
+    tx.execute(
+        "DELETE FROM decision_index_matches WHERE match_id = ?1",
+        [Id(candidate.id)],
+    )?;
+    tx.execute(
+        "INSERT INTO decision_index_matches (match_id, fingerprint, indexed_at)
+         VALUES (?1, ?2, ?3)",
+        params![Id(candidate.id), candidate.fingerprint, Micros(tx.now())],
+    )?;
+    let played = candidate.played.format("%Y-%m-%d").to_string();
+    let mut insert = tx.prepare(
+        "INSERT INTO decision_index (match_id, seq, game_no, decision_no, player_name,
+             question_kind, game_plan, opportunity, mistake_kind, equity_loss, match_length,
+             away_own, away_opponent, cube_value, cube_owner, played_on, hit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+    )?;
+    for row in rows {
+        insert.execute(params![
+            Id(candidate.id),
+            row.seq,
+            row.game_no,
+            row.decision_no,
+            row.player_name,
+            row.question_kind,
+            row.game_plan,
+            row.opportunity,
+            row.mistake_kind,
+            row.equity_loss,
+            row.match_length,
+            row.away_own,
+            row.away_opponent,
+            row.cube_value,
+            row.cube_owner,
+            played,
+            Json(&row.hit),
+        ])?;
+    }
+    Ok(Published::Current)
+}
+
+/// `?1` names as JSON, `?2` database, `?3` game plan, `?4` independent only.
+fn scoped_sql() -> String {
+    format!(
+        "WITH scoped AS (
+             SELECT d.match_id, d.game_plan, d.opportunity, d.mistake_kind, d.equity_loss,
+                 d.played_on
+             FROM decision_index d JOIN matches m ON m.id = d.match_id
+             WHERE d.player_name IN (SELECT value FROM json_each(?1))
+               AND (?2 IS NULL OR m.database_id = ?2)
+               AND (?3 IS NULL OR d.game_plan = ?3)
+               AND (NOT ?4 OR {})
+         ), halves AS (
+             SELECT match_id, ntile(2) OVER (ORDER BY min(played_on), match_id) AS half
+             FROM scoped GROUP BY match_id
+         )",
+        index::INDEPENDENT_MATCH
+    )
+}
+
+/// `index::groups`.
+fn groups(
+    db: &Connection,
+    database: Option<Uuid>,
+    names: &[String],
+    plan: Option<crate::game_plan::GamePlan>,
+    min_loss: f64,
+    independent_only: bool,
+) -> ApiResult<(Vec<super::MistakeGroup>, usize, usize)> {
+    let plan = plan.map(crate::position_game_plans::label);
+    let scope = params![Json(names), database.map(Id), plan, independent_only];
+    let (decisions, matches): (i64, i64) = db.query_row(
+        &format!(
+            "{} SELECT count(*), count(DISTINCT match_id) FROM scoped",
+            scoped_sql()
+        ),
+        scope,
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let rows = db
+        .prepare(&format!(
+            "{}, {}",
+            scoped_sql(),
+            index::GROUP_SQL.replace("$5", "?5")
+        ))?
+        .query_map(
+            params![
+                Json(names),
+                database.map(Id),
+                plan,
+                independent_only,
+                min_loss
+            ],
+            |row| {
+                Ok(GroupRow {
+                    game_plan: row.get(0)?,
+                    kind: row.get(1)?,
+                    errors: row.get(2)?,
+                    matches: row.get(3)?,
+                    loss: row.get(4)?,
+                    earlier_errors: row.get(5)?,
+                    recent_errors: row.get(6)?,
+                    decisions: row.get(7)?,
+                    earlier_decisions: row.get(8)?,
+                    recent_decisions: row.get(9)?,
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let count = |value: i64| usize::try_from(value).unwrap_or(0);
+    Ok((index::assemble(rows)?, count(decisions), count(matches)))
+}
+
+/// The player's matches in a scope: `?1` database, `?2` names as JSON, `?3`
+/// independent only.
+fn player_matches() -> String {
+    format!(
+        "FROM matches m
+         WHERE NOT m.collection_only AND (?1 IS NULL OR m.database_id = ?1)
+           AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
+                OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
+           AND (NOT ?3 OR {})",
+        index::INDEPENDENT_MATCH
+    )
+}
+
+/// `index::coverage`.
+fn coverage(
+    db: &Connection,
+    database: Option<Uuid>,
+    names: &[String],
+    independent_only: bool,
+) -> ApiResult<(usize, usize)> {
+    let (matches, unanalyzed): (i64, i64) = db.query_row(
+        &format!(
+            "SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (
+                 SELECT 1 FROM decision_index d WHERE d.match_id = m.id))
+             {}",
+            player_matches()
+        ),
+        params![database.map(Id), Json(names), independent_only],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let count = |value: i64| usize::try_from(value).unwrap_or(0);
+    Ok((count(matches), count(unanalyzed)))
+}
+
+/// [`list_mistakes_service`](super::list_mistakes_service) on a library,
+/// after its query checks.
+pub(super) async fn mistakes(
+    library: &Store,
+    query: super::MistakesQuery,
+    player: Option<String>,
+    loss: f64,
+) -> Result<super::Mistakes, crate::domain_error::DomainError> {
+    let database = query.database_id;
+    let resolve = query.resolve.clone();
+    let (players, resolved) = library
+        .read(move |db| -> ApiResult<(Vec<String>, Option<String>)> {
+            let players = players(db, database)?;
+            let configured = resolve.as_deref().map(super::validate_player).transpose()?;
+            let shown = crate::player_scope::sqlite::my_choice(db, configured)?;
+            let resolved = shown.and_then(|shown| {
+                players
+                    .iter()
+                    .find(|player| player.to_lowercase() == shown.to_lowercase())
+                    .cloned()
+            });
+            Ok((players, resolved))
+        })
+        .await?;
+    let mut result = super::Mistakes {
+        players,
+        groups: vec![],
+        analyzed_decisions: 0,
+        analyzed_matches: 0,
+        player_matches: 0,
+        unanalyzed_matches: 0,
+        resolved_player: resolved,
+    };
+    let Some(player) = player else {
+        return Ok(result);
+    };
+    let independent_only = query.independent_only.unwrap_or(false);
+    let names = names(library, player).await?;
+    refresh_scope(library, database, names.clone(), independent_only).await?;
+    let plan = query.game_plan;
+    let (groups, decisions, matches, coverage) = library
+        .read(move |db| -> ApiResult<_> {
+            let (groups, decisions, matches) =
+                groups(db, database, &names, plan, loss, independent_only)?;
+            let coverage = coverage(db, database, &names, independent_only)?;
+            Ok((groups, decisions, matches, coverage))
+        })
+        .await?;
+    result.groups = groups;
+    result.analyzed_decisions = decisions;
+    result.analyzed_matches = matches;
+    (result.player_matches, result.unanalyzed_matches) = coverage;
+    Ok(result)
+}
+
+/// The lowercase match names of a player choice: `player_scope::names`.
+pub(super) async fn names(library: &Store, player: String) -> ApiResult<Vec<String>> {
+    library
+        .read(move |db| -> ApiResult<_> { Ok(crate::player_scope::sqlite::names(db, &player)?) })
+        .await
+}
+
+/// [`list_unanalyzed_matches_service`](super::list_unanalyzed_matches_service)
+/// on a library, after its query checks.
+pub(super) async fn unanalyzed_matches(
+    library: &Store,
+    player: String,
+    database: Option<Uuid>,
+    independent_only: bool,
+    limit: i64,
+) -> ApiResult<Vec<MatchSummary>> {
+    if let Some(id) = database {
+        library.read(move |db| require_database(db, id)).await?;
+    }
+    let names = names(library, player).await?;
+    refresh_scope(library, database, names.clone(), independent_only).await?;
+    library
+        .read(move |db| -> ApiResult<_> {
+            Ok(db
+                .prepare(&format!(
+                    "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
+                         m.match_length, m.position_count, m.created_at
+                     {}
+                       AND NOT EXISTS (SELECT 1 FROM decision_index d WHERE d.match_id = m.id)
+                     ORDER BY m.created_at DESC, m.id DESC LIMIT ?4",
+                    player_matches()
+                ))?
+                .query_map(
+                    params![database.map(Id), Json(&names), independent_only, limit],
+                    crate::store::matches_sqlite::summary,
+                )?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
+/// [`practice_mistakes_service`](super::practice_mistakes_service) on a
+/// library: the decisions practice questions are chosen from.
+pub(super) async fn practice_rows(
+    library: &Store,
+    database: Option<Uuid>,
+    names: Vec<String>,
+    independent_only: bool,
+) -> ApiResult<Vec<SourceDecision>> {
+    let mut rows = load(library, database, None, Some(names)).await?;
+    if independent_only {
+        let matches: Vec<Uuid> = rows
+            .iter()
+            .map(|row| row.question.position.match_uuid)
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+        let independent: std::collections::HashSet<Uuid> = library
+            .read(move |db| -> ApiResult<_> {
+                Ok(db
+                    .prepare(&format!(
+                        "SELECT m.id FROM matches m
+                         WHERE m.id IN (SELECT unhex(value) FROM json_each(?1)) AND {}",
+                        index::INDEPENDENT_MATCH
+                    ))?
+                    .query_map(
+                        [Json(
+                            matches
+                                .iter()
+                                .map(|id| id.simple().to_string())
+                                .collect::<Vec<_>>(),
+                        )],
+                        |row| row.get::<_, Id>(0),
+                    )?
+                    .map(|id| id.map(Uuid::from))
+                    .collect::<rusqlite::Result<_>>()?)
+            })
+            .await?;
+        rows.retain(|row| independent.contains(&row.question.position.match_uuid));
+    }
+    Ok(rows)
+}
+
+/// The match of a practice reference: `load_question`'s lookup.
+pub(super) async fn reference_match(
+    library: &Store,
+    reference: &MistakeReference,
+) -> ApiResult<Option<Uuid>> {
+    let (job_id, imported_id) = (reference.job_id, reference.imported_analysis_id);
+    library
+        .read(move |db| -> ApiResult<Option<Uuid>> {
+            Ok(match job_id {
+                Some(job_id) => db
+                    .query_row(
+                        "SELECT match_uuid FROM jobs WHERE id = ?1 AND kind = 'match'",
+                        [Id(job_id)],
+                        |row| row.get::<_, Option<Id>>(0),
+                    )
+                    .optional()?
+                    .flatten()
+                    .map(Uuid::from),
+                None => db
+                    .query_row(
+                        "SELECT match_uuid FROM imported_analyses WHERE id = ?1",
+                        [imported_id.map(Id)],
+                        |row| row.get::<_, Id>(0),
+                    )
+                    .optional()?
+                    .map(Uuid::from),
+            })
+        })
+        .await
+}
+
+/// `history::record`: one row per checked answer.
+pub(super) async fn record_attempt(
+    library: &Store,
+    row: &SourceDecision,
+    evaluation: &PracticeEvaluation,
+) -> ApiResult<()> {
+    let (verdict, loss) = evaluation.outcome();
+    let attempt = super::history::Attempt::of(row, verdict, loss);
+    library
+        .write(move |tx| -> ApiResult<()> {
+            tx.execute(
+                "INSERT INTO mistake_practice_attempts (id, attempted_at, player, game_plan,
+                     mistake_kind, verdict, equity_loss)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    Id(Uuid::new_v4()),
+                    Micros(tx.now()),
+                    attempt.player,
+                    attempt.game_plan,
+                    attempt.mistake_kind,
+                    attempt.verdict,
+                    attempt.equity_loss
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+}
+
+/// `history::list_history_service`: days in UTC.
+pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory> {
+    let items = library
+        .read(|db| -> ApiResult<Vec<MistakePracticeDay>> {
+            db.prepare(
+                "SELECT date(attempted_at / 1000000, 'unixepoch') AS day, player, game_plan,
+                     mistake_kind, count(*), count(*) FILTER (WHERE verdict = 'best'),
+                     avg(equity_loss)
+                 FROM mistake_practice_attempts
+                 GROUP BY 1, 2, 3, 4
+                 ORDER BY 1 DESC, 2, 3, 4 LIMIT ?1",
+            )?
+            .query_map([super::history::MAX_ROWS], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })?
+            .map(|row| -> ApiResult<MistakePracticeDay> {
+                let (day, player, game_plan, mistake_kind, attempts, best, average) = row?;
+                Ok(MistakePracticeDay {
+                    day: NaiveDate::parse_from_str(&day, "%Y-%m-%d")
+                        .context("Invalid practice day")?,
+                    player,
+                    game_plan,
+                    mistake_kind,
+                    attempts,
+                    best,
+                    average_equity_loss: average,
+                })
+            })
+            .collect()
+        })
+        .await?;
+    Ok(MistakePracticeHistory { items })
+}
+
+// The decision search.
+
+/// `search::FILTER` with SQLite parameters.
+const FILTER: &str = "(?3 IS NULL OR d.question_kind = ?3)
+   AND (?4 IS NULL OR (d.equity_loss > 0 AND d.mistake_kind = ?4))
+   AND (?5 IS NULL OR d.game_plan = ?5)
+   AND d.equity_loss >= ?6
+   AND (?7 IS NULL OR d.equity_loss <= ?7)
+   AND (?8 IS NULL OR d.away_own = ?8)
+   AND (?9 IS NULL OR d.away_opponent = ?9)
+   AND (?10 IS NULL OR d.cube_value = ?10)
+   AND (?11 IS NULL OR d.cube_owner = ?11)";
+
+/// `DecisionSearchSort::keys` on the hit's JSON text.
+fn sort_keys(sort: DecisionSearchSort) -> &'static [&'static str] {
+    match sort {
+        DecisionSearchSort::Match => &[
+            "nd_lower(d.hit ->> '$.players[0]')",
+            "nd_lower(d.hit ->> '$.players[1]')",
+        ],
+        DecisionSearchSort::Move => &["d.game_no", "d.decision_no"],
+        DecisionSearchSort::Kind => &["coalesce(nullif(d.mistake_kind, ''), d.question_kind)"],
+        DecisionSearchSort::Score => &[
+            "d.away_own",
+            "d.away_opponent",
+            "CASE d.hit ->> '$.crawford' WHEN 1 THEN 'true' WHEN 0 THEN 'false' END",
+        ],
+        DecisionSearchSort::Cube => &["d.cube_value"],
+        DecisionSearchSort::Played => &["nd_lower(d.hit ->> '$.played')"],
+        DecisionSearchSort::Best => &["nd_lower(d.hit ->> '$.best')"],
+        DecisionSearchSort::Loss => &["d.equity_loss"],
+        DecisionSearchSort::Source => &[
+            "nd_lower(d.hit ->> '$.engine')",
+            "CAST(d.hit ->> '$.plies' AS INTEGER)",
+            "d.hit ->> '$.depth'",
+        ],
+    }
+}
+
+/// The count and the page statement of `search`. Bind [`search_values`],
+/// and for the page also `?12` limit and `?13` offset.
+///
+/// A single name is compared with `=`, so the loss order is read from
+/// `decision_index_player_loss` without sorting. For several names the
+/// index is still read for each, and the page is chosen from its keys
+/// before any hit is read.
+fn search_sql(search: &Search) -> (String, String) {
+    let (join, scope) = if search.database.is_some() {
+        ("JOIN matches m ON m.id = d.match_id", "m.database_id = ?2")
+    } else {
+        ("", "?2 IS NULL")
+    };
+    let names = if search.player.len() == 1 {
+        "d.player_name = (?1 ->> '$[0]')"
+    } else {
+        "d.player_name IN (SELECT value FROM json_each(?1))"
+    };
+    let filtered = format!("FROM decision_index d {join} WHERE {names} AND {scope} AND {FILTER}");
+    let count = format!("SELECT count(*) {filtered}");
+    if search.sort == DecisionSearchSort::Loss {
+        let order = search.direction.order_by();
+        return (
+            count,
+            format!(
+                "SELECT hit.hit FROM (
+                     SELECT d.match_id, d.seq, d.equity_loss, d.game_no, d.decision_no
+                     {filtered} ORDER BY {order} LIMIT ?12 OFFSET ?13
+                 ) d JOIN decision_index hit ON hit.match_id = d.match_id AND hit.seq = d.seq
+                 ORDER BY {order}"
+            ),
+        );
+    }
+    let direction = match search.direction {
+        LossDirection::Asc => "ASC",
+        LossDirection::Desc => "DESC",
+    };
+    let keys = sort_keys(search.sort)
+        .iter()
+        .map(|key| format!("{key} {direction} NULLS LAST"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (
+        count,
+        format!(
+            "SELECT d.hit {filtered}
+             ORDER BY {keys}, d.match_id, d.seq LIMIT ?12 OFFSET ?13"
+        ),
+    )
+}
+
+/// The values of `search`'s filters, `?1` to `?11`.
+fn search_values(search: &Search) -> [Box<dyn ToSql + '_>; 11] {
+    [
+        Box::new(Json(&search.player)),
+        Box::new(search.database.map(Id)),
+        Box::new(search.kind),
+        Box::new(search.mistake),
+        Box::new(search.plan),
+        Box::new(search.min_loss),
+        Box::new(search.max_loss),
+        Box::new(search.away),
+        Box::new(search.opponent_away),
+        Box::new(search.cube_value),
+        Box::new(search.owner),
+    ]
+}
+
+/// `Search::read` inside a library read: the page and the total.
+fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::Value>, usize)> {
+    let (count, page) = search_sql(search);
+    let filters = search_values(search);
+    let mut values: Vec<&dyn ToSql> = filters.iter().map(|value| &**value as &dyn ToSql).collect();
+    let total: i64 = db.query_row(&count, values.as_slice(), |row| row.get(0))?;
+    let total = usize::try_from(total).unwrap_or(0);
+    if search.offset() >= total {
+        return Ok((Vec::new(), total));
+    }
+    let (limit, offset) = (search.limit as i64, search.offset() as i64);
+    values.extend([&limit as &dyn ToSql, &offset]);
+    let items = db
+        .prepare(&page)?
+        .query_map(values.as_slice(), |row| row.get::<_, String>(0))?
+        .map(|hit| -> ApiResult<serde_json::Value> {
+            Ok(serde_json::from_str(&hit?).context("Invalid indexed decision")?)
+        })
+        .collect::<ApiResult<_>>()?;
+    Ok((items, total))
+}
+
+/// The query plans of the count and the page of a search of `names`, for
+/// the parity test.
+#[cfg(test)]
+pub(crate) fn search_plans(
+    db: &Connection,
+    query: super::DecisionSearchQuery,
+    sort: DecisionSearchSort,
+    names: Vec<String>,
+) -> ApiResult<[Vec<String>; 2]> {
+    let mut search = Search::validated(query)?;
+    search.sort = sort;
+    search.player = names;
+    let (count, page) = search_sql(&search);
+    let filters = search_values(&search);
+    let mut values: Vec<&dyn ToSql> = filters.iter().map(|value| &**value as &dyn ToSql).collect();
+    let plan = |sql: &str, values: &[&dyn ToSql]| -> rusqlite::Result<Vec<String>> {
+        db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+            .query_map(values, |row| row.get::<_, String>(3))?
+            .collect()
+    };
+    let counted = plan(&count, &values)?;
+    let (limit, offset) = (50_i64, 0_i64);
+    values.extend([&limit as &dyn ToSql, &offset]);
+    Ok([counted, plan(&page, &values)?])
+}
+
+/// [`search_decisions_sorted_service`](super::search_decisions_sorted_service)
+/// on a library, for a validated search whose player is not yet resolved.
+pub(super) async fn search(
+    library: &Store,
+    mut search: Search,
+) -> ApiResult<(Vec<serde_json::Value>, usize, Search)> {
+    let player = search.player[0].clone();
+    search.player = names(library, player).await?;
+    if let Some(id) = search.database {
+        library.read(move |db| require_database(db, id)).await?;
+    }
+    refresh_scope(library, search.database, search.player.clone(), false).await?;
+    library
+        .read(move |db| -> ApiResult<_> {
+            let (items, total) = search_read(db, &search)?;
+            Ok((items, total, search))
+        })
+        .await
+}

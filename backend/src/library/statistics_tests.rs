@@ -48,7 +48,7 @@ const UNCATALOGED: &str = "rollout-54.sgf";
 /// A match without analyses of any kind.
 const UNANALYSED: &str = "analysis-game1.sgf";
 /// The collection-only copy of the tutorial match.
-const REMOVED: u128 = 0xf0de;
+pub(super) const REMOVED: u128 = 0xf0de;
 
 /// A checker decision of `position`, the `index`th of its game: forced when
 /// it cannot move, otherwise evaluated with one of a spread of losses, one

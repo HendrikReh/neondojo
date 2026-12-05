@@ -12,6 +12,14 @@ pub(super) async fn require_deck(executor: impl sqlx::PgExecutor<'_>, id: Uuid) 
     Ok(())
 }
 
+/// [`require_deck`] on the store `state` runs on.
+pub(super) async fn require_deck_in(state: &AppState, id: Uuid) -> ApiResult<()> {
+    match state.library() {
+        Some(library) => super::sqlite::require_deck(library, id).await,
+        None => require_deck(&state.pool, id).await,
+    }
+}
+
 pub(super) fn deck_name(name: &str) -> ApiResult<&str> {
     let name = name.trim();
     if name.is_empty() || name.len() > 120 || name.chars().any(char::is_control) {
