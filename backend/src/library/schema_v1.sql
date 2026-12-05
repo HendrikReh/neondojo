@@ -1114,7 +1114,9 @@ CREATE TABLE study_report_snapshots (
     CONSTRAINT study_report_snapshots_game_no_check CHECK (game_no >= 0),
     CONSTRAINT study_report_snapshots_state_check CHECK (json_type((state -> 'review')) = 'object')
 ) STRICT;
-CREATE INDEX study_report_snapshots_recent ON study_report_snapshots (updated_at DESC, id DESC);
+-- Covers a report page's keys: `updated_at` follows the report's state and
+-- SGF, which a scan of the table would read through.
+CREATE INDEX study_report_snapshots_recent ON study_report_snapshots (updated_at DESC, id DESC, session_id, game_no);
 CREATE INDEX study_report_snapshots_library_match ON study_report_snapshots (library_match_id) WHERE library_match_id IS NOT NULL;
 
 CREATE TABLE transfer_practice_seen (
