@@ -158,8 +158,8 @@ mod tests {
         assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
         assert_eq!(engine_default_threads("tachiai", "play"), 2);
         assert_eq!(engine_depths("puretd", "analysis"), vec![1, 2, 3]);
-        assert!(engine_depths("puretd", "play").is_empty());
-        assert!(engine_depths("puretd", "duel").is_empty());
+        assert_eq!(engine_depths("puretd", "play"), vec![1, 2, 3]);
+        assert_eq!(engine_depths("puretd", "duel"), vec![1, 2, 3]);
         assert_eq!(engine_min_threads("puretd"), 1);
         assert_eq!(engine_default_threads("puretd", "analysis"), 4);
         assert_eq!(engine_default_threads("puretd", "play"), 2);
