@@ -9,7 +9,7 @@
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
-NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare your checker plays and cube decisions against engine analysis, turn mistakes into FSRS flashcards, and play point matches or money games against the built-in **NeonGammon (native)** Rust engine, **GNU Backgammon (GNUbg)**, or the optional Python **[NeonGammon](https://github.com/HendrikReh/neongammon)** wheel.
+NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare your checker plays and cube decisions against engine analysis, turn mistakes into FSRS flashcards, and play point matches or money games against the built-in **NeonGammon (native)** Rust engine, **GNU Backgammon (GNUbg)**, the optional Python **[NeonGammon](https://github.com/HendrikReh/neongammon)** wheel, or optional **TachiAI** (NeonDojo’s native port of BGBlitz’s evaluator).
 
 > **Name & architecture.** “Neon” is a nod to Arm’s Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in-process and is NeonDojo’s only user interface; the former React browser client has been removed ([maintenance decision](docs/reviews/gpui-client-retirement.md)).
 >
@@ -28,7 +28,7 @@ Run the following commands from the repository root on an Apple Silicon Mac.
 - **NeonGammon (native) — built in:** Bundles the networks and bearoff database of NeonGammon 4.1.0 and runs its in-process Rust port (`crates/neongammon-engine`) with no Python setup. Supports 1–4 ply analysis, 1–3 ply play, **2-ply + Top-2**, opponent presets, rollouts, benchmarks, and duels. [Settings and engines](docs/reference/settings.md#settings-and-engines)
 - **GNUbg:** Required for GNUbg analysis (1–5 ply), MAT conversion, and play rules (playing against GNUbg also requires its embedded Python module). Tested with GNUbg 1.08.003.
 - **NeonGammon (Python wheel) — optional:** Install the locked ARM64 Python 3.12 environment, then enter its `bin/python` path in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
-- **TachiAI — optional:** NeonDojo's port of BGBlitz's evaluator for analysis, play, benchmarks, duels and rollouts at 1–4 ply. Install BGBlitz in `/Applications/BGBlitz`; TachiAI reads its weights from there. [TachiAI](docs/reference/settings.md#tachiai)
+- **TachiAI — optional:** NeonDojo’s native Rust port of BGBlitz’s evaluator (`crates/neondojo-tachiai`) for analysis, play, benchmarks, duels, and rollouts at 1–4 ply. NeonDojo does not ship BGBlitz’s weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) so TachiAI can read its `v6_192_nf` networks and Bebop bearoff database. [TachiAI](docs/reference/settings.md#tachiai)
 
 ### Database and engine
 
@@ -116,6 +116,7 @@ The command-line backend reads the process environment and `.env` in its working
 | `DATABASE_URL` | `postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo` | PostgreSQL library connection for the main app |
 | `NEONDOJO_DB_MAX_CONNECTIONS` | `32` | Connection pool limit per backend (`1`–`1000`); leave room within the server’s `max_connections` |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until saved in Settings (the native app also checks standard macOS binary directories) |
+| `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory from which optional TachiAI reads its `v6_192_nf` networks and Bebop bearoff database |
 | `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS, else `python3` | Interpreter for third-party Anki `.apkg` deck imports |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | API key for a local AnkiConnect add-on when required |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` | unset, `gpt-6.2-sol`, `high` | Environment fallback for optional AI assessments (`low`, `medium`, `high`, `xhigh`, or `max`) |
