@@ -1336,6 +1336,7 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
         MatchAnalysisEngine::Gnubg => "GNUbg",
         MatchAnalysisEngine::Bgsage => "NeonGammon",
         MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
+        MatchAnalysisEngine::Tachiai => "TachiAI",
     };
 
     let header = div()

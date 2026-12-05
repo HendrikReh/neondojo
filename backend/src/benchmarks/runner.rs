@@ -12,15 +12,34 @@ use uuid::Uuid;
 
 use crate::worker_lease::{self, LEASE, Owner};
 
-/// A timing run is indivisible: a crashed process must never resume partial times.
+const INTERRUPTED: &str = "Benchmark interrupted by backend restart; start a new measurement";
+
+/// A timing run is indivisible: a crashed process must never resume partial
+/// times. Several backends can share one database, so fail only runs whose
+/// lease has already expired; a live lease belongs to another process. A run
+/// this process left behind with a live lease fails once that lease expires.
 pub async fn recover_interrupted(pool: &PgPool) -> Result<()> {
-    sqlx::query("UPDATE benchmark_runs SET status='failed',finished_at=now(),error='Benchmark interrupted by backend restart; start a new measurement',worker_token=NULL,lease_until=NULL WHERE status='running'")
+    sqlx::query("UPDATE benchmark_runs SET status='failed',finished_at=now(),error=$1,worker_token=NULL,lease_until=NULL WHERE status='running' AND (lease_until IS NULL OR lease_until<=now())")
+        .bind(INTERRUPTED)
         .execute(pool).await?;
     Ok(())
 }
 
+/// Fail the run a stopping worker claimed with `token`, so a restart need not
+/// wait out its lease. Runs that finished or moved to another worker stay.
+pub(crate) async fn release(pool: &PgPool, token: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("UPDATE benchmark_runs SET status='failed',finished_at=now(),error=$2,worker_token=NULL,lease_until=NULL WHERE worker_token=$1 AND status='running' RETURNING id")
+        .bind(token)
+        .bind(INTERRUPTED)
+        .fetch_optional(pool).await?)
+}
+
 pub async fn run_one(state: &AppState) -> Result<bool> {
-    let token = Uuid::new_v4();
+    run_with_token(state, Uuid::new_v4()).await
+}
+
+/// [`run_one`] with a claim token the caller keeps for [`release`].
+pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool> {
     let mut tx = state.pool.begin().await?;
     // The transaction lock also makes concurrent workers observe the unique
     // running row before claiming another run. It is never held during analysis.
@@ -378,6 +397,52 @@ mod tests {
         )
         .bind(id).fetch_one(pool).await.unwrap();
         assert!(untouched, "a stale worker finalized its benchmark");
+    }
+
+    async fn status_and_error(pool: &PgPool, id: Uuid) -> (String, Option<String>) {
+        sqlx::query_as("SELECT status,error FROM benchmark_runs WHERE id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn startup_recovery_leaves_another_backends_live_run_alone(pool: PgPool) {
+        // Only one run can be running at a time; age the same row step by step.
+        let (id, _) = running(&pool, LEASE).await;
+        recover_interrupted(&pool).await.unwrap();
+        assert_still_running(&pool, id).await;
+
+        for lease in ["now()", "NULL"] {
+            sqlx::query(&format!(
+                "UPDATE benchmark_runs SET status='running',finished_at=NULL,error=NULL,lease_until={lease} WHERE id=$1"
+            ))
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            recover_interrupted(&pool).await.unwrap();
+            assert_eq!(
+                status_and_error(&pool, id).await,
+                ("failed".into(), Some(INTERRUPTED.into())),
+                "lease_until={lease}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn release_fails_only_the_stopping_workers_run(pool: PgPool) {
+        let (id, token) = running(&pool, LEASE).await;
+        assert_eq!(release(&pool, Uuid::new_v4()).await.unwrap(), None);
+        assert_still_running(&pool, id).await;
+
+        assert_eq!(release(&pool, token).await.unwrap(), Some(id));
+        assert_eq!(
+            status_and_error(&pool, id).await,
+            ("failed".into(), Some(INTERRUPTED.into()))
+        );
+        assert_eq!(release(&pool, token).await.unwrap(), None);
     }
 
     #[sqlx::test(migrations = "./migrations")]

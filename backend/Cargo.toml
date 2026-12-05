@@ -17,6 +17,7 @@ futures-util = "0.3"
 libc = "0.2"
 fsrs = { version = "=6.6.2", default-features = false }
 neondojo-rules = { path = "../crates/neondojo-rules" }
+neondojo-tachiai = { path = "../crates/neondojo-tachiai" }
 neongammon-engine = { path = "../crates/neongammon-engine" }
 rusqlite = { version = "0.32", features = ["bundled", "backup", "functions"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

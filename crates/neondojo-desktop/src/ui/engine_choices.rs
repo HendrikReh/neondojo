@@ -48,6 +48,7 @@ pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngi
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
         ConfigurationEngine::OpenSage => MatchAnalysisEngine::Bgsage,
         ConfigurationEngine::NeonGammonNative => MatchAnalysisEngine::NeonGammonNative,
+        ConfigurationEngine::TachiAi => MatchAnalysisEngine::Tachiai,
     }
 }
 
@@ -56,6 +57,7 @@ pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
         MatchAnalysisEngine::Gnubg => "gnubg",
         MatchAnalysisEngine::Bgsage => "bgsage",
         MatchAnalysisEngine::NeonGammonNative => "neongammon",
+        MatchAnalysisEngine::Tachiai => "tachiai",
     }
 }
 
@@ -71,6 +73,7 @@ pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> Configuration
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
         MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
         MatchAnalysisEngine::NeonGammonNative => ConfigurationEngine::NeonGammonNative,
+        MatchAnalysisEngine::Tachiai => ConfigurationEngine::TachiAi,
     }
 }
 
@@ -81,6 +84,17 @@ pub(crate) enum EnginePurpose {
 }
 
 impl EnginePurpose {
+    /// The engines offered for this purpose, with their default names.
+    /// Every engine analyses and plays.
+    pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
+        &[
+            (MatchAnalysisEngine::Gnubg, "GNUbg"),
+            (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+            (MatchAnalysisEngine::Tachiai, "TachiAI"),
+        ]
+    }
+
     pub(crate) fn supported_depths(
         self,
         engines: &[EngineInfo],
@@ -122,29 +136,95 @@ pub(crate) fn engine_radios(
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
-    let options = [
-        (MatchAnalysisEngine::Gnubg, "GNUbg"),
-        (MatchAnalysisEngine::Bgsage, "NeonGammon"),
-        (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
-    ];
-    let choices = options.map(|(engine, default_name)| {
-        let info = engine_info(engines, engine);
-        let name = info.map_or(default_name, |info| info.name.as_str());
-        let available = purpose.engine_available(engines, engine);
-        let label = if available {
-            name.to_owned()
-        } else {
-            format!(
-                "{name} ({})",
-                I18n::t(locale, "app", "versions.unavailable")
-            )
-        };
-        (label, available)
-    });
+    radios_of(
+        id,
+        purpose.engines(),
+        |engine| purpose.engine_available(engines, engine),
+        engines,
+        Some(selected),
+        locale,
+        on_change,
+    )
+}
+
+/// The engines that roll out positions.
+pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
+    (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+    (MatchAnalysisEngine::Tachiai, "TachiAI"),
+];
+
+/// The engine a rollout on `engine` runs on. A NeonGammon rollout runs on
+/// NeonGammon (native) when that is the analysis engine (`native`), else on
+/// the Python NeonGammon.
+pub(crate) fn rollout_runtime(engine: MatchAnalysisEngine, native: bool) -> MatchAnalysisEngine {
+    match engine {
+        MatchAnalysisEngine::Bgsage if native => MatchAnalysisEngine::NeonGammonNative,
+        engine => engine,
+    }
+}
+
+/// Whether the engine a rollout on `engine` runs on is installed, as far as
+/// `engines` knows.
+pub(crate) fn rollout_engine_available(
+    engines: &[EngineInfo],
+    engine: MatchAnalysisEngine,
+    native: bool,
+) -> bool {
+    engine_info(engines, rollout_runtime(engine, native)).is_none_or(|info| info.available)
+}
+
+/// `selected` is `None` while no engine has been chosen yet.
+pub(crate) fn rollout_engine_radios(
+    id: &'static str,
+    engines: &[EngineInfo],
+    native: bool,
+    selected: Option<MatchAnalysisEngine>,
+    locale: Locale,
+    on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    radios_of(
+        id,
+        ROLLOUT_ENGINES,
+        |engine| rollout_engine_available(engines, engine, native),
+        engines,
+        selected,
+        locale,
+        on_change,
+    )
+}
+
+fn radios_of(
+    id: &'static str,
+    options: &'static [(MatchAnalysisEngine, &'static str)],
+    available: impl Fn(MatchAnalysisEngine) -> bool,
+    engines: &[EngineInfo],
+    selected: Option<MatchAnalysisEngine>,
+    locale: Locale,
+    on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    let choices: Vec<(String, bool)> = options
+        .iter()
+        .map(|&(engine, default_name)| {
+            let info = engine_info(engines, engine);
+            let name = info.map_or(default_name, |info| info.name.as_str());
+            let available = available(engine);
+            let label = if available {
+                name.to_owned()
+            } else {
+                format!(
+                    "{name} ({})",
+                    I18n::t(locale, "app", "versions.unavailable")
+                )
+            };
+            (label, available)
+        })
+        .collect();
     engine_choice_group(
         id,
-        choices.into(),
-        options.iter().position(|(engine, _)| *engine == selected),
+        choices,
+        options
+            .iter()
+            .position(|(engine, _)| Some(*engine) == selected),
         move |index, window, cx| on_change(&options[index].0, window, cx),
     )
 }

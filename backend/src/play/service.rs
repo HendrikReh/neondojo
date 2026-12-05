@@ -350,6 +350,7 @@ pub(super) async fn start_session(
         }),
         gnubg_move_filter: None,
         open_sage: None,
+        tachiai: None,
     };
     let play_snapshot = async |id: &str,
                                gnubg_threads: Option<i32>,
@@ -378,13 +379,16 @@ pub(super) async fn start_session(
             },
         )
     } else {
-        let bot = play_snapshot(
-            &settings.play_engine,
-            settings.gnubg_play_threads,
-            settings.sage_play_threads(),
-            settings.play_plies,
+        let bot = crate::settings::for_play(
+            play_snapshot(
+                &settings.play_engine,
+                settings.gnubg_play_threads,
+                settings.sage_play_threads(),
+                settings.play_plies,
+            )
+            .await?,
         )
-        .await?;
+        .await;
         if request.play_difficulty.is_some()
             && !bot
                 .open_sage

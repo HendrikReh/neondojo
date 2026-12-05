@@ -153,6 +153,12 @@ mod tests {
         assert_eq!(engine_default_threads("gnubg", "analysis"), 1);
         assert_eq!(engine_default_threads("bgsage", "analysis"), 4);
         assert_eq!(engine_default_threads("bgsage", "play"), 2);
+        assert_eq!(engine_depths("tachiai", "analysis"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "play"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "duel"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_min_threads("tachiai"), 1);
+        assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
+        assert_eq!(engine_default_threads("tachiai", "play"), 2);
         for purpose in ["analysis", "play", "duel"] {
             assert_eq!(
                 engine_depths("neongammon", purpose),

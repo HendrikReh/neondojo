@@ -274,7 +274,9 @@ impl PlaySetupChoices {
     fn preferred_strength(&self) -> MatchStrength {
         MatchStrength::Depth(PlyStrength::Ply(match self.bot_engine {
             MatchAnalysisEngine::Gnubg => 1,
-            MatchAnalysisEngine::Bgsage | MatchAnalysisEngine::NeonGammonNative => 2,
+            MatchAnalysisEngine::Bgsage
+            | MatchAnalysisEngine::NeonGammonNative
+            | MatchAnalysisEngine::Tachiai => 2,
         }))
     }
 
@@ -481,10 +483,7 @@ pub fn render_play_setup_form(
         move |mode, window, cx| (cb.on_mode)(mode, window, cx),
     );
 
-    let analysis_engine_name = match choices.analysis_engine.as_str() {
-        id @ ("bgsage" | "neongammon") => crate::review::engine_display_name(id),
-        _ => "GNUbg",
-    };
+    let analysis_engine_name = crate::review::engine_display_name(&choices.analysis_engine);
     let engine_footer_line = format!(
         "{} · {} · {} / {} · GNUbg",
         I18n::t(locale, "settings", "analysisEngine"),

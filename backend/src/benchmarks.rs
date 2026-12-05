@@ -25,6 +25,7 @@ mod runner;
 pub(crate) mod sqlite;
 use play_latency::PlayBenchmarkReference;
 pub use runner::{recover_interrupted, run_one};
+pub(crate) use runner::{release, run_with_token};
 pub const REFERENCE_SGF: &str = include_str!("benchmarks/reference.sgf");
 // Workload for the immutable wc2014-v1 protocol, verified against the bundled SGF.
 const REFERENCE_CHECKER_COUNTS: [i32; 10] = [8, 11, 30, 9, 46, 76, 57, 83, 75, 65];
@@ -93,6 +94,13 @@ fn reference_for(
                 value.id = format!("gnubg-match-v4-{native}ply-top14");
                 value.move_filter = format!("gnubg-{native}ply-top14");
             }
+        }
+        Some(EngineId::TachiAi) => {
+            value.id = format!("tachiai-match-v1-{plies}ply-4threads");
+            value.process_strategy = "in-process-evaluator-weights-loaded-before-timing".into();
+            value.timing_scope = "sum-of-game-analyses".into();
+            value.move_filter =
+                "bgblitz-search-filter-plays-kept-at-final-depth-played-board-included".into();
         }
         // Unsupported engine IDs keep the base protocol, which no run of theirs records.
         None => {}
@@ -407,6 +415,14 @@ async fn enqueue(
         .await
         .map_err(|e| ApiError::invalid(format!("Engine unavailable: {e:#}")))?;
         snapshot.gnubg_move_filter = move_filter;
+        // The protocols name TachiAI's thread counts, whatever the host budget.
+        if let Some(tachiai) = snapshot.tachiai.as_mut() {
+            tachiai.threads = crate::settings::tachiai_default_threads(if play.is_some() {
+                "play"
+            } else {
+                "analysis"
+            });
+        }
         let engine = snapshot.engine()?;
         let path = engine
             .resolved_binary()
@@ -648,7 +664,12 @@ mod tests {
     }
     #[test]
     fn every_supported_analysis_depth_has_a_runnable_protocol() {
-        for engine in [EngineId::Gnubg.id(), EngineId::NeonGammon.id()] {
+        for engine in [
+            EngineId::Gnubg.id(),
+            EngineId::NeonGammon.id(),
+            EngineId::NeonGammonNative.id(),
+            EngineId::TachiAi.id(),
+        ] {
             let depths = crate::configuration::engine_depths(engine, "analysis");
             assert!(!depths.is_empty(), "{engine} has analysis depths");
             for plies in depths {
@@ -684,6 +705,24 @@ mod tests {
                 .unwrap()
                 .protocol_id,
             "bgsage-checker-turn-v4-2ply-2threads-gnubg-rules"
+        );
+        assert!(known_protocol_id(
+            "tachiai",
+            3,
+            None,
+            "tachiai-match-v1-3ply-4threads"
+        ));
+        assert!(!known_protocol_id(
+            "tachiai",
+            3,
+            None,
+            "tachiai-match-v1-2ply-4threads"
+        ));
+        assert_eq!(
+            play_latency::reference_for("tachiai", 4)
+                .unwrap()
+                .protocol_id,
+            "tachiai-checker-turn-v1-4ply-2threads-gnubg-rules"
         );
         // v1 play timings include the slower pinned-version check.
         assert_eq!(
