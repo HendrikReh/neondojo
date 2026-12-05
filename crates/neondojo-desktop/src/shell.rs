@@ -500,9 +500,9 @@ pub struct AppShell {
     has_open_match: bool,
     last_dropped_files: Vec<PathBuf>,
     state_persist_path: Option<PathBuf>,
-    /// An unsaved-notes prompt is open; further quit or close requests wait for it.
-    exit_prompt_open: bool,
-    /// The user chose to discard unsaved notes; the pending exit may proceed.
+    /// An exit confirmation or unsaved-notes prompt is open for this intent.
+    exit_prompt_intent: Option<ExitIntent>,
+    /// The user confirmed the pending exit; it may proceed without re-prompting.
     exit_confirmed: bool,
     _config_load_task: Option<Task<()>>,
     _restore_watch_task: Option<Task<()>>,
@@ -591,7 +591,7 @@ impl AppShell {
             has_open_match: false,
             last_dropped_files: Vec::new(),
             state_persist_path,
-            exit_prompt_open: false,
+            exit_prompt_intent: None,
             exit_confirmed: false,
             _config_load_task: None,
             _restore_watch_task: None,
@@ -614,21 +614,34 @@ impl AppShell {
 
     /// Returns `true` if the window may close or the app may quit immediately.
     /// Blocks while a modal operation is busy, triggers the unsaved-changes
-    /// confirmation if the Settings dialog has dirty drafts, and asks whether to
-    /// save Analysis notes with unsaved changes.
+    /// confirmation if the Settings dialog has dirty drafts, asks whether to
+    /// save Analysis notes with unsaved changes, and otherwise asks the user to
+    /// confirm closing or quitting NeonDojo.
     fn can_close_or_quit(
         &mut self,
         intent: ExitIntent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.exit_prompt_open || self.settings_modal_busy.is_busy_cx(cx) {
+        if let Some(open_intent) = self.exit_prompt_intent {
+            if intent == ExitIntent::Quit && open_intent != ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
+            return false;
+        }
+        if self.settings_modal_busy.is_busy_cx(cx) {
+            if intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
             return false;
         }
         if window.has_active_dialog(cx)
             && let Some(settings) = self.active_settings_view.clone()
             && settings.read(cx).has_unsaved_changes()
         {
+            if intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
             settings.update(cx, |view, cx| view.request_close(window, cx));
             return false;
         }
@@ -636,11 +649,32 @@ impl AppShell {
             return true;
         }
         let unsaved = self.unsaved_note_count(cx);
-        if unsaved == 0 {
-            return true;
+        if unsaved > 0 {
+            self.confirm_unsaved_notes(intent, unsaved, window, cx);
+        } else {
+            self.confirm_exit(intent, window, cx);
         }
-        self.confirm_unsaved_notes(intent, unsaved, window, cx);
         false
+    }
+
+    /// Asks the user to confirm quitting NeonDojo or closing the window.
+    fn confirm_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
+        self.exit_prompt_intent = Some(intent);
+        let confirmed = exit_guard::prompt_confirm(intent, self.active_jobs, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let confirmed = confirmed.await;
+            let updated = this.update_in(cx, |shell, window, cx| {
+                if confirmed {
+                    shell.finish_exit(intent, window, cx);
+                } else {
+                    shell.cancel_exit(intent);
+                }
+            });
+            if updated.is_err() && intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
+        })
+        .detach();
     }
 
     fn unsaved_note_count(&self, cx: &App) -> usize {
@@ -659,7 +693,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.exit_prompt_open = true;
+        self.exit_prompt_intent = Some(intent);
         let locale = current_locale(cx);
         let text = |key| I18n::t(locale, "annotation", key);
         let title = text(match intent {
@@ -685,34 +719,46 @@ impl AppShell {
         );
         cx.spawn_in(window, async move |this, cx| {
             let choice = choice.await;
-            let save = this
-                .update_in(cx, |shell, window, cx| match choice {
-                    Ok(0) => {
-                        let analysis = shell.workspaces.analysis.clone()?;
+            let save = match this.update_in(cx, |shell, window, cx| match choice {
+                Ok(0) => {
+                    if let Some(analysis) = shell.workspaces.analysis.clone() {
                         Some(analysis.update(cx, |ws, cx| ws.save_unsaved_notes(window, cx)))
-                    }
-                    Ok(1) => {
+                    } else {
                         shell.finish_exit(intent, window, cx);
                         None
                     }
-                    _ => {
-                        shell.exit_prompt_open = false;
-                        None
+                }
+                Ok(1) => {
+                    shell.finish_exit(intent, window, cx);
+                    None
+                }
+                _ => {
+                    shell.cancel_exit(intent);
+                    None
+                }
+            }) {
+                Ok(save) => save,
+                Err(_) => {
+                    if intent == ExitIntent::Quit {
+                        exit_guard::cancel_quit();
                     }
-                })
-                .ok()
-                .flatten();
+                    return;
+                }
+            };
             let Some(save) = save else {
                 return;
             };
             let unsaved = save.await;
-            let _ = this.update_in(cx, |shell, window, cx| {
+            let updated = this.update_in(cx, |shell, window, cx| {
                 if unsaved == 0 {
                     shell.finish_exit(intent, window, cx);
                 } else {
                     shell.report_unsaved_notes(intent, unsaved, window, cx);
                 }
             });
+            if updated.is_err() && intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
         })
         .detach();
     }
@@ -749,20 +795,30 @@ impl AppShell {
         );
         cx.spawn_in(window, async move |this, cx| {
             let choice = choice.await;
-            let _ = this.update_in(cx, |shell, window, cx| {
+            let updated = this.update_in(cx, |shell, window, cx| {
                 if choice == Ok(1) {
                     shell.finish_exit(intent, window, cx);
                 } else {
-                    shell.exit_prompt_open = false;
+                    shell.cancel_exit(intent);
                     shell.select_workspace(WorkspaceId::Analysis, window, cx);
                 }
             });
+            if updated.is_err() && intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
         })
         .detach();
     }
 
+    fn cancel_exit(&mut self, intent: ExitIntent) {
+        self.exit_prompt_intent = None;
+        if intent == ExitIntent::Quit {
+            exit_guard::cancel_quit();
+        }
+    }
+
     fn finish_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
-        self.exit_prompt_open = false;
+        self.exit_prompt_intent = None;
         self.exit_confirmed = true;
         exit_guard::finish(intent, window, cx);
     }
@@ -2288,8 +2344,7 @@ impl AppShell {
             | PaletteCommand::ToggleDiceEquity
             | PaletteCommand::RolloutChecker
             | PaletteCommand::RolloutCube
-            | PaletteCommand::CopyPositionId
-            | PaletteCommand::ResetPaneWidths => {
+            | PaletteCommand::CopyPositionId => {
                 if self.view != AppView::Workspace(WorkspaceId::Analysis) {
                     self.select_workspace(WorkspaceId::Analysis, window, cx);
                 }
@@ -2317,11 +2372,24 @@ impl AppShell {
                         PaletteCommand::CopyPositionId => {
                             ws.on_copy_position_id(&CopyPositionId, window, cx)
                         }
-                        PaletteCommand::ResetPaneWidths => {
-                            ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
-                        }
                         _ => {}
                     });
+                }
+            }
+            PaletteCommand::ResetPaneWidths => {
+                if self.view == AppView::Workspace(WorkspaceId::Study)
+                    && let Some(study) = self.workspaces.study.clone()
+                {
+                    study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                } else {
+                    if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+                        self.select_workspace(WorkspaceId::Analysis, window, cx);
+                    }
+                    if let Some(analysis) = self.workspaces.analysis.clone() {
+                        analysis.update(cx, |ws, cx| {
+                            ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
+                        });
+                    }
                 }
             }
         }
@@ -3563,6 +3631,13 @@ impl Render for AppShell {
                 });
             }))
             .on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
+                if this.view == AppView::Workspace(WorkspaceId::Study)
+                    && !window.has_active_dialog(cx)
+                    && let Some(study) = this.workspaces.study.clone()
+                {
+                    study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                    return;
+                }
                 this.forward_analysis_action(window, cx, |ws, window, cx| {
                     ws.on_reset_pane_widths(action, window, cx);
                 });
@@ -3669,6 +3744,85 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn quit_and_close_confirm_before_exiting(cx: &mut gpui_kit::TestAppContext) {
+        use crate::keybindings::{CloseWindow, Quit};
+        use gpui_kit::WindowOptions;
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let may_quit = |cx: &mut gpui_kit::TestAppContext| cx.update(exit_guard::may_quit);
+
+        // ⌘Q asks to confirm; Cancel keeps the window open.
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        let (title, detail) = cx.pending_prompt().expect("quit asks for confirmation");
+        assert_eq!(title, "Quit NeonDojo?");
+        assert_eq!(detail, "Are you sure you want to quit NeonDojo?");
+        assert!(!may_quit(cx), "a second request waits for the open prompt");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+        // Active analyses are mentioned in the Quit confirmation detail.
+        cx.update(|cx| {
+            shell.update(cx, |s, _| s.active_jobs = 2);
+        });
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        let (title, detail) = cx
+            .pending_prompt()
+            .expect("quit with active jobs asks for confirmation");
+        assert_eq!(title, "Quit NeonDojo?");
+        assert!(
+            detail.starts_with("2 analyses are still running."),
+            "{detail}"
+        );
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+
+        // ⌘W asks with the close wording; Cancel keeps the window open,
+        // Close Window closes it.
+        cx.dispatch_action(window, CloseWindow);
+        cx.run_until_parked();
+        let (title, detail) = cx.pending_prompt().expect("close asks for confirmation");
+        assert_eq!(title, "Close NeonDojo window?");
+        assert_eq!(detail, "Are you sure you want to close this window?");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+        cx.dispatch_action(window, CloseWindow);
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Close Window");
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()), "window closed");
+
+        // Confirming Quit proceeds and marks exit_confirmed.
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        let (title, _) = cx.pending_prompt().expect("quit asks for confirmation");
+        assert_eq!(title, "Quit NeonDojo?");
+        cx.simulate_prompt_answer("Quit NeonDojo");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert!(cx.read(|cx| shell.read(cx).exit_confirmed));
+    }
+
     /// Without a backend, saving fails, so the follow-up prompt is covered too.
     #[gpui_kit::test]
     fn quit_and_close_ask_before_dropping_unsaved_notes(cx: &mut gpui_kit::TestAppContext) {
@@ -3694,7 +3848,6 @@ mod tests {
             })
             .unwrap();
         let may_quit = |cx: &mut gpui_kit::TestAppContext| cx.update(exit_guard::may_quit);
-        assert!(may_quit(cx), "no notes edited");
 
         cx.update(|cx| {
             let drafts = analysis.read(cx).notes_drafts.clone();

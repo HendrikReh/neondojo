@@ -190,6 +190,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn final_bear_off_that_skips_a_hit_is_not_a_legal_answer() {
+        // Last checker on the 3-point, 5-2, opposing blot on the 1-point.
+        // GNUbg 1.08.003 lists only 3/1*/off; 3/off would leave the grader
+        // without a matching engine candidate.
+        for player in [0, 1] {
+            let mut position = position(player, [5, 2]);
+            let mut local = [0; 26];
+            local[3] = 1;
+            local[1] = -1;
+            local[19] = -14;
+            let board: [i32; 26] = if player == 0 {
+                local
+            } else {
+                std::array::from_fn(|i| -local[25 - i])
+            };
+            position.board = board.to_vec();
+            let point = |p: i32| if player == 0 { p } else { 25 - p };
+            let off = if player == 0 { -1 } else { 26 };
+            let one_die = [PlayStep {
+                from: point(3),
+                to: off,
+            }];
+            assert!(
+                checker_turn(&position, &one_die).is_none(),
+                "player {player}"
+            );
+            let both_dice = [
+                PlayStep {
+                    from: point(3),
+                    to: point(1),
+                },
+                PlayStep {
+                    from: point(1),
+                    to: off,
+                },
+            ];
+            let after = checker_turn(&position, &both_dice).unwrap();
+            let opponent_bar = if player == 0 { 0 } else { 25 };
+            assert_eq!(after[opponent_bar], if player == 0 { -1 } else { 1 });
+        }
+    }
+
+    #[test]
     fn response_engine_context_restores_the_doubler_without_changing_score_or_cube() {
         let p = position(1, [0, 0]);
         let context = cube_context(&p, true).unwrap();

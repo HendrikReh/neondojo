@@ -97,7 +97,15 @@ pub fn checker_paths(board: &[i32; 26], player: i32, dice: [i32; 2]) -> Result<V
     if required > 0 {
         collect_checker_paths(&before, &available, &mut Vec::new(), required, &mut paths);
     }
+    let full_boards = paths
+        .iter()
+        .filter(|path| path.steps.len() == required)
+        .map(|path| path.board)
+        .collect::<Vec<_>>();
     paths.retain_mut(|path| {
+        if path.steps.len() < required && !full_boards.contains(&path.board) {
+            return false;
+        }
         if let ([(from, to, die)], Some(high)) = (path.steps.as_slice(), higher_die)
             && *die != high
             && !(is_finished(&path.board) && step(&before, *from, *to, high).is_some())
@@ -161,6 +169,28 @@ fn max_plays(board: &[i32; 26], dice: &[i32]) -> usize {
     best
 }
 
+/// Bearing off the last checker ends the game, so a play can stop before every
+/// die is used. The rules still require the most dice that any order can use,
+/// so such a short play stands only for a full play with the same result:
+/// `3/off` with 5-2 is `3/1/off`, unless the 1-point holds a blot the full play
+/// hits. Returns true when a play of `required` dice ends on `target`.
+fn full_play_reaches(board: &[i32; 26], dice: &[i32], required: usize, target: &[i32; 26]) -> bool {
+    if required == 0 {
+        return board == target;
+    }
+    dice.iter().enumerate().any(|(i, die)| {
+        if i > 0 && dice[i - 1] == *die {
+            return false;
+        }
+        let mut rest = dice.to_vec();
+        rest.remove(i);
+        (1usize..=25).any(|from| {
+            step(board, from, from.saturating_sub(*die as usize), *die)
+                .is_some_and(|after| full_play_reaches(&after, &rest, required - 1, target))
+        })
+    })
+}
+
 fn apply_pairs(board: &[i32; 26], moves: &[(usize, usize)], dice: &[i32]) -> Option<[i32; 26]> {
     let Some(&(from, to)) = moves.first() else {
         // Refuse missing checker moves when a remaining die is still playable.
@@ -188,11 +218,13 @@ fn expand_runs(
     runs: &[(usize, usize)],
     dice: &[i32],
     remaining: usize,
+    allow_short_finish: bool,
 ) -> Option<ExpandedPlay> {
     if runs.is_empty() {
-        // Bearing off the final checker ends the game immediately, even when
-        // playing a smaller die first could have consumed another die.
-        return (remaining == 0 || is_finished(board)).then(|| (*board, Vec::new()));
+        // Bearing off the final checker ends the game. The caller checks that
+        // a short finish matches a play that uses every required die.
+        return (remaining == 0 || (allow_short_finish && is_finished(board)))
+            .then(|| (*board, Vec::new()));
     }
     if remaining == 0 || runs.len() > remaining || remaining > dice.len() {
         return None;
@@ -222,9 +254,13 @@ fn expand_runs(
             }
             let mut next_dice = dice.to_vec();
             next_dice.remove(die_index);
-            if let Some((after, mut steps)) =
-                expand_runs(&next, &next_runs, &next_dice, remaining - 1)
-            {
+            if let Some((after, mut steps)) = expand_runs(
+                &next,
+                &next_runs,
+                &next_dice,
+                remaining - 1,
+                allow_short_finish,
+            ) {
                 steps.insert(0, (from, to));
                 return Some((after, steps));
             }
@@ -254,7 +290,13 @@ pub fn expand_joined_play(
     let available = turn_dice(dice);
     let before = local_board(board, player);
     let required = max_plays(&before, &available);
-    let (after, steps) = expand_runs(&before, runs, &available, required)
+    // Prefer the short notation of a final bear-off, such as `3/off`, while it
+    // matches a full play; otherwise expand the runs with every required die.
+    let (after, steps) = expand_runs(&before, runs, &available, required, true)
+        .filter(|(after, steps)| {
+            steps.len() == required || full_play_reaches(&before, &available, required, after)
+        })
+        .or_else(|| expand_runs(&before, runs, &available, required, false))
         .context("checker runs cannot be expanded to a legal, complete play")?;
     if steps.len() == 1 && dice[0] != dice[1] {
         let high = dice[0].max(dice[1]);
@@ -284,8 +326,10 @@ pub fn apply_checker_turn(
     let before = local_board(board, player);
     let after =
         apply_pairs(&before, pairs, &available).context("Illegal or incomplete checker move")?;
+    let required = max_plays(&before, &available);
     ensure!(
-        pairs.len() == max_plays(&before, &available) || is_finished(&after),
+        pairs.len() == required
+            || (is_finished(&after) && full_play_reaches(&before, &available, required, &after)),
         "checker play does not use the maximum possible dice"
     );
     if pairs.len() == 1 && dice[0] != dice[1] {
@@ -355,6 +399,83 @@ mod tests {
             assert_eq!(after[7], 1);
             assert_eq!(after[0], -1);
         }
+    }
+
+    /// Last checker on the 3-point, roll 5-2. GNUbg 1.08.003 lists only
+    /// `3/1*/off` when an opposing blot sits on the 1-point and `3/off`
+    /// without the blot.
+    fn last_checker_on_three(blot_on_one: bool) -> [i32; 26] {
+        let mut board = [0; 26];
+        board[3] = 1;
+        if blot_on_one {
+            board[1] = -1;
+            board[19] = -14;
+        } else {
+            board[19] = -15;
+        }
+        board
+    }
+
+    fn mirrored(board: [i32; 26]) -> [i32; 26] {
+        std::array::from_fn(|i| -board[25 - i])
+    }
+
+    #[test]
+    fn final_bear_off_must_use_both_dice_when_that_hits() {
+        for player in [0, 1] {
+            let local = last_checker_on_three(true);
+            let board = if player == 0 { local } else { mirrored(local) };
+            let paths = checker_paths(&board, player, [5, 2]).unwrap();
+            let steps = paths
+                .iter()
+                .map(|path| path.steps.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(steps, vec![vec![(3, 1, 2), (1, 0, 5)]], "player {player}");
+            let after = if player == 0 {
+                paths[0].board
+            } else {
+                mirrored(paths[0].board)
+            };
+            assert_eq!(after[0], -1, "the hit blot is on the bar");
+
+            assert!(apply_checker_turn(&board, player, [5, 2], &[(3, 0)]).is_err());
+            assert_eq!(
+                apply_checker_turn(&board, player, [5, 2], &[(3, 1), (1, 0)]).unwrap(),
+                paths[0].board
+            );
+
+            let mut joined = board;
+            assert!(expand_joined_play(&mut joined, player, [5, 2], &[(3, 0)]).is_err());
+            assert_eq!(joined, board);
+            let mut joined = board;
+            assert_eq!(
+                expand_joined_play(&mut joined, player, [5, 2], &[(3, 1), (1, 0)]).unwrap(),
+                vec![(3, 1), (1, 0)]
+            );
+            assert_eq!(joined, paths[0].board);
+        }
+    }
+
+    #[test]
+    fn final_bear_off_may_skip_a_die_when_the_board_is_the_same() {
+        let board = last_checker_on_three(false);
+        let paths = checker_paths(&board, 0, [5, 2]).unwrap();
+        assert!(paths.iter().any(|path| path.steps == [(3, 0, 5)]));
+        assert!(paths.iter().all(|path| is_finished(&path.board)));
+        let after = apply_checker_turn(&board, 0, [5, 2], &[(3, 0)]).unwrap();
+        assert!(is_finished(&after));
+        let mut joined = board;
+        assert_eq!(
+            expand_joined_play(&mut joined, 0, [5, 2], &[(3, 0)]).unwrap(),
+            vec![(3, 0)]
+        );
+
+        // Doubles: 2-2 bears off from the 3-point in two steps or fewer.
+        let mut board = last_checker_on_three(true);
+        board[3] = 0;
+        board[4] = 1;
+        board[2] = 1;
+        assert!(apply_checker_turn(&board, 0, [2, 2], &[(4, 2), (2, 0), (2, 0)]).is_ok());
     }
 
     #[test]

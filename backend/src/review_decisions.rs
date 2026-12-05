@@ -19,6 +19,7 @@ use uuid::Uuid;
 mod hits;
 mod projection;
 mod routes;
+pub(crate) mod sqlite;
 pub use hits::refresh_hits;
 use hits::*;
 pub(crate) use hits::{HitRefreshQueue, drain_hit_queue};
@@ -281,6 +282,93 @@ struct ReviewScope {
     scope: String,
 }
 
+/// The analysis a review names: `analysis_id`, or the legacy `job_id`,
+/// which must agree when both are given.
+fn requested_analysis(query: &ReviewQuery) -> ApiResult<Option<String>> {
+    let legacy = query.job_id.map(|id| format!("job:{id}"));
+    if query.analysis_id.is_some()
+        && legacy
+            .as_ref()
+            .is_some_and(|id| Some(id) != query.analysis_id.as_ref())
+    {
+        return Err(ApiError::invalid(
+            "analysis_id and job_id must identify the same result",
+        ));
+    }
+    Ok(query.analysis_id.clone().or(legacy))
+}
+
+/// The analysis a review reads and the game it covers.
+struct SelectedScope {
+    analysis_id: Option<String>,
+    imported: bool,
+    job: Option<Box<Job>>,
+    game: Option<i32>,
+}
+
+impl SelectedScope {
+    /// The scope of `query` over the `selected` analysis. A legacy `job_id`
+    /// refuses a game outside its job's game.
+    fn of(
+        query: &ReviewQuery,
+        selected: Option<crate::analysis_catalog::SelectedAnalysis>,
+    ) -> ApiResult<Self> {
+        let analysis_id = selected.as_ref().map(|s| s.id());
+        let imported = matches!(
+            selected,
+            Some(crate::analysis_catalog::SelectedAnalysis::Imported { .. })
+        );
+        let job = match selected {
+            Some(crate::analysis_catalog::SelectedAnalysis::Job(j)) => Some(j),
+            _ => None,
+        };
+        if query.job_id.is_some()
+            && query
+                .game_no
+                .zip(job.as_ref().and_then(|j| j.game_no))
+                .is_some_and(|(a, b)| a != b)
+        {
+            return Err(ApiError::invalid("game_no does not match this job's scope"));
+        }
+        let game = query
+            .game_no
+            .or_else(|| job.as_ref().and_then(|j| j.game_no));
+        Ok(Self {
+            analysis_id,
+            imported,
+            job,
+            game,
+        })
+    }
+}
+
+/// The key a review cursor carries: what the review read and how it graded,
+/// so a cursor of another review or of changed checkpoints is refused.
+fn scope_key(
+    id: Uuid,
+    revision: i64,
+    analysis_id: &Option<String>,
+    game: Option<i32>,
+    query: &ReviewQuery,
+    thresholds: ErrorThresholds,
+    checkpoints: i64,
+) -> ApiResult<String> {
+    Ok(serde_json::to_string(&(
+        id,
+        revision,
+        analysis_id,
+        game,
+        query.player,
+        &query.kind,
+        query.severity,
+        query.errors_only,
+        thresholds,
+        checkpoints,
+        "cube-before-checker",
+    ))
+    .map_err(anyhow::Error::from)?)
+}
+
 async fn resolve_review_scope(
     tx: &mut PgConnection,
     id: Uuid,
@@ -293,43 +381,16 @@ async fn resolve_review_scope(
     .fetch_one(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let legacy = query.job_id.map(|id| format!("job:{id}"));
-    if query.analysis_id.is_some()
-        && legacy
-            .as_ref()
-            .is_some_and(|id| Some(id) != query.analysis_id.as_ref())
-    {
-        return Err(ApiError::invalid(
-            "analysis_id and job_id must identify the same result",
-        ));
-    }
-    let selected = crate::analysis_catalog::resolve_selection_on(
-        &mut *tx,
-        id,
-        query.analysis_id.as_deref().or(legacy.as_deref()),
-    )
-    .await?;
-    let analysis_id = selected.as_ref().map(|s| s.id());
-    let imported = matches!(
-        selected,
-        Some(crate::analysis_catalog::SelectedAnalysis::Imported { .. })
-    );
-    let job = match selected {
-        Some(crate::analysis_catalog::SelectedAnalysis::Job(j)) => Some(j),
-        _ => None,
-    };
-    if query.job_id.is_some()
-        && query
-            .game_no
-            .zip(job.as_ref().and_then(|j| j.game_no))
-            .is_some_and(|(a, b)| a != b)
-    {
-        return Err(ApiError::invalid("game_no does not match this job's scope"));
-    }
+    let requested = requested_analysis(query)?;
+    let selected =
+        crate::analysis_catalog::resolve_selection_on(&mut *tx, id, requested.as_deref()).await?;
+    let SelectedScope {
+        analysis_id,
+        imported,
+        job,
+        game,
+    } = SelectedScope::of(query, selected)?;
     let job_id = job.as_ref().map(|j| j.id);
-    let game = query
-        .game_no
-        .or_else(|| job.as_ref().and_then(|j| j.game_no));
     if let Some(game) = game {
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM match_games WHERE match_uuid=$1 AND game_no=$2)",
@@ -350,20 +411,15 @@ async fn resolve_review_scope(
             .await
             .map_err(anyhow::Error::from)?;
     let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    let scope = serde_json::to_string(&(
+    let scope = scope_key(
         id,
         revision,
         &analysis_id,
         game,
-        query.player,
-        &query.kind,
-        query.severity,
-        query.errors_only,
+        query,
         thresholds,
         checkpoints,
-        "cube-before-checker",
-    ))
-    .map_err(anyhow::Error::from)?;
+    )?;
     Ok(ReviewScope {
         format,
         has_original,
@@ -406,6 +462,21 @@ async fn load_single_position_review(
     .fetch_optional(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
+    Ok(single_position_review(
+        position, query, job, game, thresholds, offset,
+    ))
+}
+
+/// The review of a position analysis `job` of `position`, the job's position
+/// when it belongs to the reviewed match.
+fn single_position_review(
+    position: Option<crate::model::Position>,
+    query: &ReviewQuery,
+    job: &Job,
+    game: Option<i32>,
+    thresholds: ErrorThresholds,
+    offset: Option<i64>,
+) -> ReviewDecisionPage {
     let mut items = Vec::new();
     if let Some(position) = position.filter(|p| game.is_none_or(|g| g == p.game_no))
         && job.status == "completed"
@@ -448,11 +519,11 @@ async fn load_single_position_review(
     if offset.is_some_and(|offset| offset > 0) || query.after.is_some() {
         items.clear();
     }
-    Ok(ReviewDecisionPage {
+    ReviewDecisionPage {
         items,
         next_cursor: None,
         total: query.page.map(|_| total),
-    })
+    }
 }
 
 enum HitPageLookup {
@@ -538,68 +609,120 @@ async fn scan_review_pages(
             .fetch_all(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-        let job = resolved.job.clone();
-        let scope = resolved.scope.clone();
-        let context = projection::MatchContext {
-            id,
-            format: resolved.format,
-            has_original: resolved.has_original,
-        };
-        let thresholds = resolved.thresholds;
-        let severity = query.severity;
-        let errors_only = query.errors_only;
-        let (batch, continuation, count) = tokio::task::spawn_blocking(move || {
-            let mut batch = Vec::new();
-            let count = rows.len();
-            let mut last = None;
-            let mut inspected = 0;
-            let mut matched_in_batch = 0;
-            for row in rows.into_iter().take(SCAN_LIMIT as usize) {
-                if offset.is_none() && batch.len() == limit as usize {
-                    break;
-                }
-                inspected += 1;
-                last = Some(Cursor {
-                    scope: scope.clone(),
-                    game: row.game_no,
-                    decision: row.decision_no,
-                    kind: row.kind.clone(),
-                    id: row.id.clone(),
-                });
-                let Some(result) = filtered_decision(
-                    row,
-                    context,
-                    job.as_deref(),
-                    errors_only,
-                    severity,
-                    thresholds,
-                ) else {
-                    continue;
-                };
-                let index = matched + matched_in_batch;
-                if offset.is_none_or(|offset| index >= offset && index - offset < limit) {
-                    batch.push(result);
-                }
-                matched_in_batch += 1;
-            }
-            (batch, last.filter(|_| inspected < count), matched_in_batch)
-        })
-        .await
-        .map_err(anyhow::Error::from)?;
+        let scan = ScanSpec::of(id, query, resolved, limit, offset);
+        let (batch, continuation, count) =
+            tokio::task::spawn_blocking(move || scan_batch(rows, &scan, matched))
+                .await
+                .map_err(anyhow::Error::from)?;
         items.extend(batch);
         matched += count;
         if offset.is_none() || continuation.is_none() {
-            let next_cursor = continuation
-                .map(|c| crate::cursor::encode(&c))
-                .transpose()?;
-            return Ok(ReviewDecisionPage {
-                items,
-                next_cursor,
-                total: offset.map(|_| matched),
-            });
+            return finish_scan(items, continuation, offset, matched);
         }
         cursor = continuation;
     }
+}
+
+/// How a scan projects, grades, filters and pages its rows.
+#[derive(Clone)]
+struct ScanSpec {
+    scope: String,
+    context: projection::MatchContext,
+    job: Option<Box<Job>>,
+    thresholds: ErrorThresholds,
+    severity: Option<MoveSeverity>,
+    errors_only: bool,
+    limit: i64,
+    offset: Option<i64>,
+}
+
+impl ScanSpec {
+    fn of(
+        id: Uuid,
+        query: &ReviewQuery,
+        resolved: &ReviewScope,
+        limit: i64,
+        offset: Option<i64>,
+    ) -> Self {
+        Self {
+            scope: resolved.scope.clone(),
+            context: projection::MatchContext {
+                id,
+                format: resolved.format,
+                has_original: resolved.has_original,
+            },
+            job: resolved.job.clone(),
+            thresholds: resolved.thresholds,
+            severity: query.severity,
+            errors_only: query.errors_only,
+            limit,
+            offset,
+        }
+    }
+}
+
+/// One batch of at most [`SCAN_LIMIT`] + 1 rows after `matched` earlier
+/// matches: the decisions on the requested page, the cursor after the last
+/// row inspected while rows remain, and how many rows matched.
+fn scan_batch(
+    rows: Vec<Row>,
+    scan: &ScanSpec,
+    matched: i64,
+) -> (Vec<ReviewDecision>, Option<Cursor>, i64) {
+    let mut batch = Vec::new();
+    let count = rows.len();
+    let mut last = None;
+    let mut inspected = 0;
+    let mut matched_in_batch = 0;
+    for row in rows.into_iter().take(SCAN_LIMIT as usize) {
+        if scan.offset.is_none() && batch.len() == scan.limit as usize {
+            break;
+        }
+        inspected += 1;
+        last = Some(Cursor {
+            scope: scan.scope.clone(),
+            game: row.game_no,
+            decision: row.decision_no,
+            kind: row.kind.clone(),
+            id: row.id.clone(),
+        });
+        let Some(result) = filtered_decision(
+            row,
+            scan.context,
+            scan.job.as_deref(),
+            scan.errors_only,
+            scan.severity,
+            scan.thresholds,
+        ) else {
+            continue;
+        };
+        let index = matched + matched_in_batch;
+        if scan
+            .offset
+            .is_none_or(|offset| index >= offset && index - offset < scan.limit)
+        {
+            batch.push(result);
+        }
+        matched_in_batch += 1;
+    }
+    (batch, last.filter(|_| inspected < count), matched_in_batch)
+}
+
+/// The page a scan ends with.
+fn finish_scan(
+    items: Vec<ReviewDecision>,
+    continuation: Option<Cursor>,
+    offset: Option<i64>,
+    matched: i64,
+) -> ApiResult<ReviewDecisionPage> {
+    let next_cursor = continuation
+        .map(|c| crate::cursor::encode(&c))
+        .transpose()?;
+    Ok(ReviewDecisionPage {
+        items,
+        next_cursor,
+        total: offset.map(|_| matched),
+    })
 }
 
 async fn read_review(
