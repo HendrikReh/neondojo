@@ -144,6 +144,16 @@ pub const MIN_STUDY_BOARD_WIDTH: u32 = 360;
 pub const MAX_STUDY_BOARD_WIDTH: u32 = 1680;
 /// Horizontal width of the vertical splitter between the Study board and controls pane.
 pub const STUDY_BOARD_SPLITTER_WIDTH: f32 = 12.0;
+/// Fixed width of the right-hand controls column in the Practice recurring mistakes modal.
+pub const MISTAKE_PRACTICE_CONTROLS_WIDTH: f32 = 340.0;
+/// Horizontal modal chrome outside the board pane in Practice recurring mistakes:
+/// modal padding (`40px`) + border (`2px`) + controls (`340px`) + splitter (`12px`) + gaps (`24px`).
+pub const MISTAKE_PRACTICE_MODAL_CHROME_W: f32 =
+    42.0 + MISTAKE_PRACTICE_CONTROLS_WIDTH + STUDY_BOARD_SPLITTER_WIDTH + 24.0;
+/// Horizontal margin kept around the Practice recurring mistakes modal inside the window.
+const MISTAKE_PRACTICE_VIEWPORT_MARGIN_X: f32 = 48.0;
+/// Vertical space reserved for modal margins, header, padding, and footer chrome.
+const MISTAKE_PRACTICE_VERTICAL_CHROME: f32 = 248.0;
 /// Deck count threshold above which the deck filter input is displayed.
 pub const DECK_FILTER_THRESHOLD: usize = 12;
 
@@ -262,6 +272,39 @@ pub fn study_board_height_px(inner_width_px: f32) -> f32 {
     (inner_width_px.max(200.0) / neondojo_board::BoardGeometry::BuiltIn.aspect_ratio())
         .round()
         .max(200.0)
+}
+
+/// Clamps the Practice recurring mistakes modal board width so the centered modal
+/// fits within both the available viewport width and height without clipping.
+pub fn clamp_mistake_practice_board_width_for_viewport(
+    width: u32,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> u32 {
+    let clamped = clamp_study_board_width(width);
+    let mut max_fit = MAX_STUDY_BOARD_WIDTH;
+    if viewport_width > 0.0 {
+        let max_by_w = ((viewport_width
+            - MISTAKE_PRACTICE_VIEWPORT_MARGIN_X
+            - MISTAKE_PRACTICE_MODAL_CHROME_W)
+            .floor()
+            .max(0.0) as u32)
+            .clamp(MIN_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH);
+        max_fit = max_fit.min(max_by_w);
+    }
+    if viewport_height > 0.0 {
+        let avail_h = (viewport_height - MISTAKE_PRACTICE_VERTICAL_CHROME).max(200.0);
+        let aspect = neondojo_board::BoardGeometry::BuiltIn.aspect_ratio();
+        let max_by_h = ((avail_h * aspect).floor().max(0.0) as u32)
+            .clamp(MIN_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH);
+        max_fit = max_fit.min(max_by_h);
+    }
+    clamped.min(max_fit)
+}
+
+/// Total dialog width for the Practice recurring mistakes modal given its effective board width.
+pub fn mistake_practice_modal_width_px(board_width: u32) -> f32 {
+    board_width as f32 + MISTAKE_PRACTICE_MODAL_CHROME_W
 }
 
 /// Metadata retained per selected card across paginated browser pages so batch

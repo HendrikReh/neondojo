@@ -34,6 +34,9 @@ pub type ModalCloseCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 's
 /// Returns `true` to close the dialog or `false` to keep it open.
 pub type ModalConfirmCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
 
+/// Callback computing a modal dialog's width in logical pixels on each render frame.
+pub type ModalWidthFn = Rc<dyn Fn(&Window, &App) -> f32 + 'static>;
+
 /// Shared handle locking modal dismissal while an async mutation (import,
 /// backup restore, delete, analysis start) is in flight.
 ///
@@ -96,6 +99,7 @@ pub struct ModalConfig {
     pub title: UiText,
     pub subtitle: Option<UiText>,
     pub size: ModalSize,
+    dynamic_width: Option<ModalWidthFn>,
     pub centered: bool,
     pub show_close_button: bool,
     pub overlay_closable: bool,
@@ -112,6 +116,7 @@ impl ModalConfig {
             title: title.into(),
             subtitle: None,
             size: ModalSize::Standard,
+            dynamic_width: None,
             centered: true,
             show_close_button: true,
             overlay_closable: true,
@@ -130,6 +135,13 @@ impl ModalConfig {
 
     pub fn size(mut self, size: ModalSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Computes the modal width dynamically on each frame (e.g., for dialogs
+    /// containing a user-resizable pane). Overrides [`Self::size`] when set.
+    pub fn dynamic_width(mut self, width_fn: impl Fn(&Window, &App) -> f32 + 'static) -> Self {
+        self.dynamic_width = Some(Rc::new(width_fn));
         self
     }
 
@@ -285,9 +297,13 @@ pub fn open_modal_dialog<B, F>(
 
         let body_el = body(window, cx);
         let footer_el = footer.as_ref().map(|f| f(window, cx));
+        let dialog_width = config
+            .dynamic_width
+            .as_ref()
+            .map_or_else(|| config.size.width_px(), |f| f(window, cx));
 
         dialog = dialog
-            .w(px(config.size.width_px()))
+            .w(px(dialog_width))
             .p(px(20.0))
             .bg(palette.surface)
             .border_1()
