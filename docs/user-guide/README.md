@@ -356,6 +356,7 @@ flowchart TD
 - Positions that the chosen analysis does not cover stay **unavailable**. NeonDojo never fills the gaps with values from another analysis.
 - **Load more analyses** shows older results in the same list.
 - **Delete analysis** permanently removes the selected result after confirmation. Deleting imported values never changes the original match file.
+- If choosing or deleting an analysis fails, NeonDojo shows the error. If the list changed in the meantime, for example because the analysis was already deleted or a new result arrived, the list reloads so you can choose again.
 
 Details: [Imported analysis and opening books](../reference/analysis.md#imported-analysis-and-opening-books)
 

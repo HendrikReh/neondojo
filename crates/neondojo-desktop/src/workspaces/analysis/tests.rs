@@ -4354,3 +4354,89 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
     });
     cx.update(|cx| assert!(cx.global::<LocalUiState>().workspace_selection.is_none()));
 }
+
+/// A failed catalog write reports its error. A conflict or a missing entry also
+/// reloads the stale catalog; a result for a match no longer open is ignored.
+#[gpui_kit::test]
+fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestAppContext) {
+    use crate::events::WorkspaceEvent;
+    use neondojo::domain_error::ErrorKind;
+    use std::sync::{Arc, Mutex};
+
+    init_headless_test_env(cx);
+    let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&notices);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let ws = cx.new(|cx| AnalysisWorkspace::new(window, cx));
+            cx.subscribe(&ws, move |_, event: &WorkspaceEvent, _| {
+                // The workspace's own start-up reads can post other notices.
+                if let WorkspaceEvent::ShowNotice(notice) = event
+                    && notice.id == "delete-analysis-err"
+                {
+                    seen.lock().unwrap().push(notice.id.to_string());
+                }
+            })
+            .detach();
+            ws
+        })
+        .unwrap()
+    });
+    let failed_task = || {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let task = tokio::spawn(std::future::pending::<()>());
+                task.abort();
+                task.await.unwrap_err()
+            })
+    };
+    let open = Uuid::new_v4();
+    let cases = [
+        (
+            open,
+            Ok(DomainError::conflict("revision changed")),
+            true,
+            true,
+        ),
+        (
+            open,
+            Ok(DomainError::new(ErrorKind::NotFound, "gone")),
+            true,
+            true,
+        ),
+        (
+            open,
+            Ok(DomainError::new(ErrorKind::Internal, "db down")),
+            true,
+            false,
+        ),
+        (open, Err(failed_task()), true, false),
+        (
+            Uuid::new_v4(),
+            Ok(DomainError::conflict("other match")),
+            false,
+            false,
+        ),
+    ];
+    for (match_id, failure, reported, reloaded) in cases {
+        notices.lock().unwrap().clear();
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.match_id = Some(open);
+                let epoch = ws.catalog_epoch;
+                ws.catalog_write_failed(match_id, "delete-analysis-err", failure, window, cx);
+                assert_eq!(ws.catalog_epoch != epoch, reloaded, "catalog reload");
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let ids = notices.lock().unwrap().clone();
+        assert_eq!(
+            ids == ["delete-analysis-err"],
+            reported,
+            "error notice: {ids:?}"
+        );
+    }
+}
