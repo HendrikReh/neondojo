@@ -70,24 +70,12 @@ async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires the NeonGammon assets"]
 async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube_response(
     pool: PgPool,
 ) {
     let (state, match_id, position, response) = fixture(&pool, 5).await;
     let app = api::router(state.clone());
-    let (code, install) = send(
-        &app,
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
-    )
-    .await;
-    assert_eq!(code, 200, "{install}");
-    assert_eq!(
-        install["snapshot"]["rollouts"],
-        json!({"checker":true,"cube":true})
-    );
     let (_, view) = send(
         &app,
         "GET",
@@ -108,6 +96,11 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(code, 202, "{first}");
     assert_eq!(other, 202, "{second}");
     assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["engine_snapshot"]["engine_id"], "neongammon");
+    assert_eq!(
+        first["engine_snapshot"]["open_sage"]["rollouts"],
+        json!({"checker":true,"cube":true})
+    );
     let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
     // Recreate a pre-upgrade job, then advance the match as live play would.
     // Submitting through the HTTP API must retain the queued job and its provenance.
@@ -208,6 +201,110 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
 }
 
 #[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires PostgreSQL and a BGBlitz install"]
+async fn tachiai_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPool) {
+    let (state, _, position, response) = fixture(&pool, 5).await;
+    let app = api::router(state.clone());
+    let (_, view) = send(
+        &app,
+        "GET",
+        &format!("/api/rollouts?position_id={position}"),
+        Value::Null,
+    )
+    .await;
+    let a = &view["choices"][0]["board"];
+    let b = &view["choices"][1]["board"];
+    let mut request = json!({"position_id":position,"subject":"checker","boards":[a,b],"decision_plies":1,
+        "trials":36,"truncation_plies":2,"seed":42,"engine":"tachiai"});
+    let ((code, first), (other, second)) = tokio::join!(
+        send(&app, "POST", "/api/rollouts", request.clone()),
+        send(&app, "POST", "/api/rollouts", request.clone())
+    );
+    assert_eq!((code, other), (202, 202), "{first} {second}");
+    assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["engine_snapshot"]["engine_id"], "tachiai");
+    assert!(first["engine_snapshot"]["tachiai"]["weights_fingerprint"].is_string());
+    assert_eq!(first["engine_snapshot"]["open_sage"], Value::Null);
+    let run = |id: Value| {
+        let (state, pool) = (state.clone(), pool.clone());
+        async move {
+            let id: Uuid = serde_json::from_value(id).unwrap();
+            Box::pin(jobs::run_one(&state)).await.unwrap();
+            let job = store::get_job(&pool, id).await.unwrap().unwrap();
+            assert_eq!(job.status, "completed", "{:?}", job.error);
+            job.result.unwrap()
+        }
+    };
+    // BGBlitz's standard: cubeless at the score, the luck taken out.
+    let cubeless = run(first["id"].clone()).await;
+    assert_eq!(cubeless["cube_enabled"], false);
+    assert_eq!(cubeless["variance_reduction"], true);
+    assert_eq!(cubeless["equity_unit"], "cubeless_equity");
+    assert_eq!(cubeless["beaver"], false);
+    assert_eq!(cubeless["stream_seeds"][0], cubeless["stream_seeds"][1]);
+    let lines = cubeless["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    for (line, board) in lines.iter().zip([a, b]) {
+        assert_eq!(line["trials"], 36);
+        assert_eq!(&line["board"], board);
+        assert!(line["standard_error"].as_f64().unwrap() > 0.);
+        assert_eq!(line["probabilities"].as_array().unwrap().len(), 6);
+    }
+    // The interval of the gap comes from the plays' difference trial by trial.
+    let gap = cubeless["gap"].as_f64().unwrap();
+    let interval = cubeless["gap_interval"].as_array().unwrap();
+    let (low, high) = (interval[0].as_f64().unwrap(), interval[1].as_f64().unwrap());
+    assert!(low < gap && gap < high);
+    assert!(
+        (gap - (lines[0]["equity"].as_f64().unwrap() - lines[1]["equity"].as_f64().unwrap())).abs()
+            < 1e-12
+    );
+    // With the cube: another rollout, without variance reduction.
+    request["cubeful"] = json!(true);
+    let (code, job) = send(&app, "POST", "/api/rollouts", request.clone()).await;
+    assert_eq!(code, 202, "{job}");
+    assert_ne!(job["id"], first["id"]);
+    let cubeful = run(job["id"].clone()).await;
+    assert_eq!(cubeful["cube_enabled"], true);
+    assert_eq!(cubeful["variance_reduction"], Value::Null);
+    assert_eq!(cubeful["equity_unit"], "cubeful_equity");
+    assert_eq!(cubeful["lines"].as_array().unwrap().len(), 2);
+    assert!(cubeful["gap_interval"].is_array());
+    // The same request on the same dice gives the same lines.
+    let (_, job) = send(&app, "POST", "/api/rollouts", request.clone()).await;
+    assert_eq!(run(job["id"].clone()).await["lines"], cubeful["lines"]);
+    // White's take of Black's double, from White's side.
+    let cube_request = json!({"move_id":response,"subject":"cube","boards":[],"trials":36,"truncation_plies":2,"seed":2,"engine":"tachiai"});
+    let (code, job) = send(&app, "POST", "/api/rollouts", cube_request.clone()).await;
+    assert_eq!(code, 202, "{job}");
+    let cube = run(job["id"].clone()).await;
+    assert_eq!(cube["responder"], true);
+    assert_eq!(cube["player"], 0);
+    assert_eq!(cube["cube_enabled"], true);
+    let lines = cube["lines"].as_array().unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| l["label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["no_double", "double_take", "double_pass"]
+    );
+    assert_eq!(lines[1]["trials"], 36);
+    assert_eq!(lines[2]["trials"], 0);
+    assert_eq!(lines[2]["equity"], -1.);
+    assert_eq!(lines[2]["standard_error"], Value::Null);
+    assert_eq!(cube["gap_interval"], Value::Null);
+    assert_eq!(cube["pre_roll_probabilities"].as_array().unwrap().len(), 6);
+    // Requests TachiAI's rollouts do not take.
+    for (field, value) in [("cubeful", json!(true)), ("engine", json!("gnubg"))] {
+        let mut refused = cube_request.clone();
+        refused[field] = value;
+        let (code, detail) = send(&app, "POST", "/api/rollouts", refused).await;
+        assert_eq!(code, 422, "{detail}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn competition_restricts_target_submission_history_progress_and_cancellation(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued',$2) RETURNING id")
@@ -288,11 +385,11 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
     }
 }
 
-/// End-to-end reference for neongammon#54. New jobs use 4.0.0 and NeonDojo's
-/// independent dice streams, so compare equity gaps with the published 3.2.2
+/// End-to-end reference for neongammon#54. New jobs use NeonGammon (native)
+/// 4.1.0 and NeonDojo's independent dice streams, so compare equity gaps with the published 3.2.2
 /// reference intervals rather than requiring identical Monte Carlo estimates.
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON and full 20,736-trial rollouts"]
+#[ignore = "requires the NeonGammon assets and full 20,736-trial rollouts"]
 async fn checker_comparison_issue_54(pool: PgPool) {
     let sgf = include_str!("fixtures/rollout-54.sgf");
     let imported = store::import_match(
@@ -313,14 +410,6 @@ async fn checker_comparison_issue_54(pool: PgPool) {
         .bind(match_id).fetch_one(&pool).await.unwrap();
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
     let app = api::router(state.clone());
-    let (code, install) = send(
-        &app,
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
-    )
-    .await;
-    assert_eq!(code, 200, "{install}");
     let path = format!("/api/rollouts?position_id={id}");
     let (code, target) = send(&app, "GET", &path, Value::Null).await;
     assert_eq!(code, 200, "{target}");

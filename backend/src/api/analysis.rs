@@ -12,10 +12,11 @@ use uuid::Uuid;
 #[serde(rename_all = "lowercase")]
 pub enum MatchAnalysisEngine {
     Gnubg,
-    Bgsage,
     /// NeonGammon (native): the in-process Rust port of the NeonGammon wheel.
     #[serde(rename = "neongammon")]
     NeonGammonNative,
+    Tachiai,
+    Puretd,
 }
 
 impl MatchAnalysisEngine {
@@ -28,8 +29,9 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
     fn from(engine: &MatchAnalysisEngine) -> Self {
         match engine {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
-            MatchAnalysisEngine::Bgsage => Self::NeonGammon,
             MatchAnalysisEngine::NeonGammonNative => Self::NeonGammonNative,
+            MatchAnalysisEngine::Tachiai => Self::TachiAi,
+            MatchAnalysisEngine::Puretd => Self::PureTd,
         }
     }
 }

@@ -42,12 +42,15 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
     let mut value = reference()?;
     match crate::engines::EngineId::require(engine)? {
         crate::engines::EngineId::Gnubg => {}
-        crate::engines::EngineId::NeonGammon => {
-            value.protocol_id = format!("bgsage-checker-turn-v4-{plies}ply-2threads-gnubg-rules");
+        crate::engines::EngineId::TachiAi => {
+            value.protocol_id = format!("tachiai-checker-turn-v1-{plies}ply-2threads-gnubg-rules");
         }
         crate::engines::EngineId::NeonGammonNative => {
             value.protocol_id =
                 format!("neongammon-checker-turn-v1-{plies}ply-2threads-gnubg-rules");
+        }
+        crate::engines::EngineId::PureTd => {
+            anyhow::bail!("PureTD does not support play latency benchmarks yet");
         }
     }
     Ok(value)
@@ -91,9 +94,10 @@ pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -
                 )
                 .await
             }
-            crate::engines::AnalysisEngine::OpenSage(engine) => {
-                crate::play::benchmark_sage_checker_turn(
-                    engine,
+            external => {
+                crate::play::benchmark_external_checker_turn(
+                    external,
+                    run.plies,
                     &rules,
                     (&turn.sgf, &turn.native_id),
                     turn.bot_player,

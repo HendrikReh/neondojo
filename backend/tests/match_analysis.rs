@@ -40,7 +40,7 @@ async fn explicit_match_analysis_engine_leaves_the_saved_provider_intact(pool: P
         Engine::new("/no/such/neondojo-gnubg".into()),
     ));
     call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    sqlx::query("UPDATE app_settings SET analysis_engine='bgsage',analysis_plies=2")
+    sqlx::query("UPDATE app_settings SET analysis_engine='neongammon',analysis_plies=2")
         .execute(&pool)
         .await
         .unwrap();
@@ -57,14 +57,21 @@ async fn explicit_match_analysis_engine_leaves_the_saved_provider_intact(pool: P
     assert_eq!(job["engine_snapshot"]["engine_id"], "gnubg");
     assert_eq!(job["plies"], 3);
     let (_, settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    assert_eq!(settings["analysis_engine"], "bgsage");
+    assert_eq!(settings["analysis_engine"], "neongammon");
     assert_eq!(settings["analysis_plies"], 2);
-    assert_eq!(
-        call(app, "POST", &uri, json!({"engine_id":"unknown","plies":3}))
+    for retired in ["unknown", "bgsage"] {
+        assert_eq!(
+            call(
+                app.clone(),
+                "POST",
+                &uri,
+                json!({"engine_id":retired,"plies":3})
+            )
             .await
             .0,
-        422
-    );
+            422
+        );
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -104,7 +111,7 @@ async fn match_analysis_history_includes_both_providers_for_the_current_full_mat
     sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_snapshot) VALUES($1,$2,'match',3,'completed',1,1,$3)")
         .bind(sage)
         .bind(match_id)
-        .bind(json!({"engine_id":"bgsage","gnubg_path":"gnubg"}))
+        .bind(json!({"engine_id":"neongammon","gnubg_path":"gnubg"}))
         .execute(&pool)
         .await
         .unwrap();
@@ -138,34 +145,36 @@ async fn match_analysis_history_includes_both_providers_for_the_current_full_mat
     );
 
     call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    sqlx::query("UPDATE app_settings SET analysis_engine='bgsage', analysis_plies=2")
+    sqlx::query("UPDATE app_settings SET analysis_engine='neongammon', analysis_plies=2")
         .execute(&pool)
         .await
         .unwrap();
     let latest = format!("/api/matches/{match_id}/analysis");
     for (query, expected) in [
         ("", json!(sage)),
-        ("?engine_id=bgsage", json!(sage)),
+        ("?engine_id=neongammon", json!(sage)),
         ("?engine_id=gnubg", json!(gnu.id)),
         ("?engine_id=gnubg&game_no=1", json!(game.id)),
-        ("?engine_id=bgsage&game_no=1", Value::Null),
+        ("?engine_id=neongammon&game_no=1", Value::Null),
     ] {
         let (status, job) =
             call(app.clone(), "GET", &format!("{latest}{query}"), Value::Null).await;
         assert_eq!(status, 200, "{query}: {job}");
         assert_eq!(job["id"], expected, "{query}");
     }
-    assert_eq!(
-        call(
-            app,
-            "GET",
-            &format!("{latest}?engine_id=unknown"),
-            Value::Null
-        )
-        .await
-        .0,
-        422,
-    );
+    for retired in ["unknown", "bgsage"] {
+        assert_eq!(
+            call(
+                app.clone(),
+                "GET",
+                &format!("{latest}?engine_id={retired}"),
+                Value::Null
+            )
+            .await
+            .0,
+            422,
+        );
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -425,6 +434,7 @@ async fn engine_failure_is_visible_and_empty_job_results_remain_readable(pool: P
         .unwrap();
     let state = api::AppState::new(pool.clone(), Engine::new("/no/such/neondojo-gnubg".into()));
     let app = api::router(state.clone());
+    crate::support::use_gnubg(&app, &pool).await;
     let endpoint = format!("/api/matches/{}/analysis", imported.r#match.id);
     let (_, value) = call(app.clone(), "POST", &endpoint, json!({})).await;
     let job: Job = serde_json::from_value(value).unwrap();

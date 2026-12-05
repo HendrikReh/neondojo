@@ -1726,8 +1726,7 @@ mod tests {
                 unavailable_count: 0,
                 engines: vec![
                     engine_info("gnubg", "GNUbg", vec![1, 2, 3, 4, 5]),
-                    engine_info("bgsage", "NeonGammon", vec![2, 4]),
-                    engine_info("neongammon", "NeonGammon (native)", vec![1, 2, 3, 4]),
+                    engine_info("neongammon", "NeonGammon (native)", vec![2, 4]),
                 ],
                 selected_engine: MatchAnalysisEngine::Gnubg,
                 selected_plies: 3,
@@ -1753,7 +1752,7 @@ mod tests {
                     }
                 };
             let gnubg_depths = ["1-ply", "2-ply", "3-ply", "4-ply", "5-ply"];
-            let engine_names = ["GNUbg", "NeonGammon", "NeonGammon (native)"];
+            let engine_names = ["GNUbg", "NeonGammon (native)", "TachiAI", "PureTD"];
             assert_radios(window, engines, &engine_names, 0);
             assert_radios(window, depths, &gnubg_depths, 2);
             window.within(depths).click(4usize, cx);
@@ -1791,7 +1790,8 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 3);
+            // The four engines; GNUbg reports no depths.
+            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 4);
             window.click("library-bulk-start", cx);
             assert!(!modal.read(cx).busy.is_busy_cx(cx));
         })

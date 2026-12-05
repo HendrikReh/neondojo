@@ -1,5 +1,7 @@
 use super::*;
-use crate::engines::{AnalysisEngine, context};
+use crate::engines::{
+    AnalysisEngine, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
+};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 
@@ -9,11 +11,18 @@ impl LocalRolloutResult {
             (RolloutSubject::Checker, [a, b]) => {
                 let gap = a.equity - b.equity;
                 self.gap = Some(gap);
-                // Marginal errors suffice only for these independently seeded runs.
-                self.gap_interval = a.standard_error.zip(b.standard_error).map(|(x, y)| {
-                    let width = 1.96 * x.hypot(y);
-                    [gap - width, gap + width]
-                });
+                // Marginal errors suffice only for independently seeded runs:
+                // plays rolled out on the same dice (TachiAI) get the interval
+                // of their paired difference from the engine.
+                let independent = self.stream_seeds.first() != self.stream_seeds.get(1);
+                self.gap_interval = a
+                    .standard_error
+                    .zip(b.standard_error)
+                    .filter(|_| independent)
+                    .map(|(x, y)| {
+                        let width = 1.96 * x.hypot(y);
+                        [gap - width, gap + width]
+                    });
             }
             (RolloutSubject::Cube, [nd, dt, dp, extra @ ..]) => {
                 self.gap = Some(if self.responder {
@@ -60,11 +69,17 @@ pub(crate) async fn execute(
     token: Uuid,
     engine: AnalysisEngine,
 ) -> Result<Value> {
-    let AnalysisEngine::OpenSage(engine) = engine else {
-        anyhow::bail!("Rollouts require NeonGammon");
-    };
     let mut saved: LocalRolloutResult =
         serde_json::from_value(job.result.clone().context("Missing rollout snapshot")?)?;
+    let engine = match engine {
+        AnalysisEngine::OpenSage(engine) => engine,
+        AnalysisEngine::TachiAi(engine) => {
+            return execute_tachiai(state, job, token, &engine, saved).await;
+        }
+        AnalysisEngine::Gnubg(_) | AnalysisEngine::PureTd(_) => {
+            anyhow::bail!("Rollouts require NeonGammon or TachiAI")
+        }
+    };
     let context = context::Context::decode(&saved.evaluation_match_id)?;
     let checker = saved.subject == RolloutSubject::Checker;
     let operations = if checker { 2 } else { 1 };
@@ -169,9 +184,350 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(saved)?)
 }
 
+/// A TachiAI rollout: BGBlitz's, in one engine call. The plays share their
+/// dice, so the interval of their gap comes from their difference trial by
+/// trial; nothing is saved before the call ends.
+async fn execute_tachiai(
+    state: &AppState,
+    job: &Job,
+    token: Uuid,
+    engine: &TachiEngine,
+    mut saved: LocalRolloutResult,
+) -> Result<Value> {
+    let request = tachiai_request(&saved)?;
+    let lines = u32::try_from(request.after.len().max(1))?;
+    let trials = saved.trials;
+    let mut last_percent = None;
+    let output = engine
+        .rollout(request, |done| {
+            let next = next_rollout_progress_percent(&mut last_percent, 0, 1, trials, done / lines);
+            async move {
+                if let Some(percent) = next {
+                    crate::jobs::progress(state, job.id, token, percent).await
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await?;
+    add_tachiai_lines(&mut saved, output)?;
+    Ok(serde_json::to_value(saved)?)
+}
+
+/// The engine call of a saved TachiAI rollout.
+fn tachiai_request(saved: &LocalRolloutResult) -> Result<TachiRollout> {
+    let checker = saved.subject == RolloutSubject::Checker;
+    let seed = *saved.stream_seeds.first().context("Missing rollout seed")?;
+    ensure!(
+        saved.stream_seeds.iter().all(|&other| other == seed)
+            && saved.stream_seeds.len() == if checker { 2 } else { 1 }
+            && saved.choices.len() == if checker { 2 } else { 0 }
+            && saved.checker_plies == saved.cube_plies
+            && !saved.beaver
+            && saved.bearoff_db
+            && !(saved.variance_reduction && saved.cube_enabled)
+            && (checker || saved.cube_enabled),
+        "Invalid saved TachiAI rollout settings"
+    );
+    Ok(TachiRollout {
+        match_id: saved.evaluation_match_id.clone(),
+        before: *crate::backgammon::board::validate_slice(&saved.before_board)?,
+        after: saved
+            .choices
+            .iter()
+            .map(|choice| crate::backgammon::board::validate_slice(&choice.board).copied())
+            .collect::<Result<_>>()?,
+        plies: saved.checker_plies,
+        trials: u32::try_from(saved.trials)?,
+        truncation: saved.truncation_plies.map(u32::try_from).transpose()?,
+        seed: i32::try_from(seed)?,
+        cubeful: saved.cube_enabled,
+        variance_reduction: saved.variance_reduction,
+    })
+}
+
+/// TachiAI's result as the lines of the saved rollout.
+fn add_tachiai_lines(saved: &mut LocalRolloutResult, output: TachiRolloutLines) -> Result<()> {
+    let trials = i32::try_from(output.trials)?;
+    saved.lines.clear();
+    if saved.subject == RolloutSubject::Checker {
+        ensure!(
+            output.lines.len() == saved.choices.len(),
+            "TachiAI rolled out other plays"
+        );
+        for (choice, line) in saved.choices.iter().zip(output.lines) {
+            saved.lines.push(RolloutLine {
+                label: choice.notation.clone(),
+                board: Some(choice.board.clone()),
+                trials,
+                equity: line.equity,
+                standard_error: Some(line.standard_error),
+                probabilities: Some(line.probabilities),
+            });
+        }
+        saved.set_gap();
+        saved.gap_interval = saved.gap.zip(output.gap_error).map(|(gap, error)| {
+            let width = 1.96 * error;
+            [gap - width, gap + width]
+        });
+    } else {
+        let [no_double, double_take] = <[TachiRolloutLine; 2]>::try_from(output.lines)
+            .ok()
+            .context("TachiAI rolled out no cube decision")?;
+        let sign = if saved.responder { -1. } else { 1. };
+        let mut probabilities = no_double.probabilities.clone();
+        if saved.responder {
+            probabilities.rotate_left(3);
+        }
+        saved.pre_roll_probabilities = Some(probabilities);
+        for (label, line) in [("no_double", no_double), ("double_take", double_take)] {
+            saved.lines.push(RolloutLine {
+                label: label.into(),
+                board: None,
+                trials,
+                equity: sign * line.equity,
+                standard_error: Some(line.standard_error),
+                probabilities: None,
+            });
+        }
+        // A pass wins the current stake for the doubler.
+        saved.lines.push(RolloutLine {
+            label: "double_pass".into(),
+            board: None,
+            trials: 0,
+            equity: sign,
+            standard_error: None,
+            probabilities: None,
+        });
+        saved.set_gap();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::next_rollout_progress_percent;
+    use super::*;
+
+    fn saved(subject: RolloutSubject) -> LocalRolloutResult {
+        let checker = subject == RolloutSubject::Checker;
+        LocalRolloutResult {
+            subject,
+            occurrence_id: Uuid::nil(),
+            match_uuid: Uuid::nil(),
+            source_revision: 1,
+            game_no: 1,
+            source_action: String::new(),
+            gnubg_match_id: "cIgAAAAAAAAA".into(),
+            evaluation_match_id: "cIgAAAAAAAAA".into(),
+            before_board: crate::backgammon::initial_board().to_vec(),
+            choices: if checker {
+                vec![choice(24, 23), choice(13, 11)]
+            } else {
+                Vec::new()
+            },
+            player: 0,
+            responder: false,
+            trials: 1296,
+            truncation_plies: Some(7),
+            seed: 42,
+            stream_seeds: if checker { vec![9, 9] } else { vec![9] },
+            checker_plies: 2,
+            cube_plies: 2,
+            bearoff_db: true,
+            cube_enabled: true,
+            beaver: false,
+            max_cube_value: 64,
+            variance_reduction: false,
+            equity_unit: "cubeful_equity".into(),
+            lines: Vec::new(),
+            pre_roll_probabilities: None,
+            gap: None,
+            gap_interval: None,
+        }
+    }
+
+    fn choice(from: usize, to: usize) -> RolloutChoice {
+        let mut board = crate::backgammon::initial_board();
+        board[from] -= 1;
+        board[to] += 1;
+        RolloutChoice {
+            notation: format!("{from}/{to}"),
+            board: board.to_vec(),
+            played: false,
+        }
+    }
+
+    fn line(equity: f64, standard_error: f64, win: f64) -> TachiRolloutLine {
+        TachiRolloutLine {
+            equity,
+            standard_error,
+            probabilities: vec![win, 0.2, 0.01, 1. - win, 0.1, 0.0],
+        }
+    }
+
+    #[test]
+    fn a_tachiai_request_carries_the_saved_settings() {
+        let checker = saved(RolloutSubject::Checker);
+        let request = tachiai_request(&checker).unwrap();
+        assert_eq!(request.match_id, checker.evaluation_match_id);
+        assert_eq!(request.before, crate::backgammon::initial_board());
+        assert_eq!(
+            request.after.iter().map(|b| b.to_vec()).collect::<Vec<_>>(),
+            [
+                checker.choices[0].board.clone(),
+                checker.choices[1].board.clone()
+            ]
+        );
+        assert_eq!(
+            (
+                request.plies,
+                request.trials,
+                request.truncation,
+                request.seed
+            ),
+            (2, 1296, Some(7), 9)
+        );
+        assert!(request.cubeful && !request.variance_reduction);
+        let mut cubeless = checker.clone();
+        cubeless.cube_enabled = false;
+        cubeless.variance_reduction = true;
+        cubeless.truncation_plies = None;
+        let request = tachiai_request(&cubeless).unwrap();
+        assert!(!request.cubeful && request.variance_reduction);
+        assert_eq!(request.truncation, None);
+        let cube = tachiai_request(&saved(RolloutSubject::Cube)).unwrap();
+        assert!(cube.after.is_empty() && cube.cubeful);
+        // Settings BGBlitz's rollouts do not have, and plays on other dice.
+        for broken in [
+            LocalRolloutResult {
+                beaver: true,
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                bearoff_db: false,
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                variance_reduction: true,
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                stream_seeds: vec![9, 10],
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                choices: Vec::new(),
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                cube_enabled: false,
+                ..saved(RolloutSubject::Cube)
+            },
+        ] {
+            assert!(tachiai_request(&broken).is_err());
+        }
+    }
+
+    #[test]
+    fn tachiai_plays_get_the_interval_of_their_paired_difference() {
+        let mut checker = saved(RolloutSubject::Checker);
+        let output = TachiRolloutLines {
+            trials: 1296,
+            lines: vec![line(0.25, 0.07, 0.6), line(0.1, 0.08, 0.55)],
+            gap_error: Some(0.01),
+        };
+        add_tachiai_lines(&mut checker, output.clone()).unwrap();
+        assert_eq!(
+            checker
+                .lines
+                .iter()
+                .map(|l| (l.label.as_str(), l.board.clone(), l.trials, l.equity))
+                .collect::<Vec<_>>(),
+            [
+                ("24/23", Some(checker.choices[0].board.clone()), 1296, 0.25),
+                ("13/11", Some(checker.choices[1].board.clone()), 1296, 0.1),
+            ]
+        );
+        assert_eq!(checker.lines[0].standard_error, Some(0.07));
+        assert_eq!(
+            checker.lines[1].probabilities,
+            Some(output.lines[1].probabilities.clone())
+        );
+        let gap = checker.gap.unwrap();
+        let [low, high] = checker.gap_interval.unwrap();
+        assert!((gap - 0.15).abs() < 1e-12);
+        // Far narrower than the lines' own errors would give.
+        assert!((low - (gap - 0.0196)).abs() < 1e-12 && (high - (gap + 0.0196)).abs() < 1e-12);
+        // A second run replaces the lines.
+        add_tachiai_lines(&mut checker, output.clone()).unwrap();
+        assert_eq!(checker.lines.len(), 2);
+        let mut one = output;
+        one.lines.pop();
+        assert!(add_tachiai_lines(&mut checker, one).is_err());
+    }
+
+    #[test]
+    fn a_tachiai_cube_decision_gains_the_pass_line() {
+        let output = TachiRolloutLines {
+            trials: 360,
+            lines: vec![line(0.5, 0.02, 0.6), line(0.7, 0.05, 0.62)],
+            gap_error: None,
+        };
+        let mut cube = saved(RolloutSubject::Cube);
+        add_tachiai_lines(&mut cube, output.clone()).unwrap();
+        let lines: Vec<_> = cube
+            .lines
+            .iter()
+            .map(|l| (l.label.as_str(), l.trials, l.equity, l.standard_error))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("no_double", 360, 0.5, Some(0.02)),
+                ("double_take", 360, 0.7, Some(0.05)),
+                ("double_pass", 0, 1., None),
+            ]
+        );
+        assert_eq!(
+            cube.pre_roll_probabilities,
+            Some(output.lines[0].probabilities.clone())
+        );
+        assert!((cube.gap.unwrap() - 0.2).abs() < 1e-12);
+        assert_eq!(cube.gap_interval, None);
+        // The responder sees the doubler's lines from the other side.
+        let mut response = saved(RolloutSubject::Cube);
+        response.responder = true;
+        add_tachiai_lines(&mut response, output).unwrap();
+        assert_eq!(
+            response.lines.iter().map(|l| l.equity).collect::<Vec<_>>(),
+            [-0.5, -0.7, -1.]
+        );
+        assert_eq!(
+            response.pre_roll_probabilities,
+            Some(vec![0.4, 0.1, 0.0, 0.6, 0.2, 0.01])
+        );
+        assert!((response.gap.unwrap() - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn plays_on_the_same_dice_get_no_interval_from_their_own_errors() {
+        let line = |equity| RolloutLine {
+            label: String::new(),
+            board: None,
+            trials: 36,
+            equity,
+            standard_error: Some(0.01),
+            probabilities: None,
+        };
+        let mut result = saved(RolloutSubject::Checker);
+        result.lines = vec![line(0.25), line(0.1)];
+        result.set_gap();
+        assert!((result.gap.unwrap() - 0.15).abs() < 1e-12);
+        assert_eq!(result.gap_interval, None);
+        result.stream_seeds = vec![9, 10];
+        result.set_gap();
+        assert!(result.gap_interval.is_some());
+    }
 
     #[test]
     fn rollout_progress_deduplicates_unchanged_percentages_across_1296_trials() {

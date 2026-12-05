@@ -12,7 +12,7 @@ use crate::{
         DeleteConfigurationProfile, RenameConfigurationProfile, SaveConfigurationProfile,
         ValidateConfigurationProfile,
     },
-    settings::{self, AppSettings, EngineCheckResponse, EngineInfo, OpenSageInstallation},
+    settings::{self, AppSettings, EngineCheckResponse, EngineInfo},
 };
 use uuid::Uuid;
 
@@ -112,24 +112,6 @@ impl BackendFacade {
         threads: Option<i32>,
     ) -> FacadeFuture<'_, EngineCheckResponse> {
         Box::pin(async move { settings::check_gnubg_installation(path, threads).await })
-    }
-
-    pub fn get_open_sage(&self) -> FacadeFuture<'_, OpenSageInstallation> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            Ok(settings::open_sage::load(&self.state).await?)
-        })
-    }
-
-    pub fn verify_open_sage(
-        &self,
-        version: i64,
-        path: String,
-    ) -> FacadeFuture<'_, OpenSageInstallation> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            settings::open_sage::verify_installation(&self.state, version, path).await
-        })
     }
 
     pub fn list_profiles(&self) -> FacadeFuture<'_, Vec<ConfigurationProfile>> {

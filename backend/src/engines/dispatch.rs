@@ -1,4 +1,4 @@
-use super::{EngineId, SageEngine, context, process};
+use super::{EngineId, PureTdEngine, SageEngine, TachiEngine, context, process};
 use crate::{
     engine::{Analysis, Engine},
     match_analysis::AnalyzedGame,
@@ -64,6 +64,8 @@ pub(crate) fn forced_pass(position_id: &str, match_id: &str, dice: [i32; 2]) -> 
 pub enum AnalysisEngine {
     Gnubg(Engine),
     OpenSage(SageEngine),
+    TachiAi(TachiEngine),
+    PureTd(PureTdEngine),
 }
 
 impl AnalysisEngine {
@@ -79,6 +81,8 @@ impl AnalysisEngine {
                     context.away1 == 0 && !context.jacoby,
                 )?))
             }
+            Self::TachiAi(engine) => Ok(Self::TachiAi(engine.for_cubeless_checker())),
+            Self::PureTd(engine) => Ok(Self::PureTd(engine.for_cubeless_checker())),
         }
     }
 
@@ -86,6 +90,8 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(_) => EngineId::Gnubg,
             Self::OpenSage(engine) => engine.snapshot().engine_id(),
+            Self::TachiAi(_) => EngineId::TachiAi,
+            Self::PureTd(_) => EngineId::PureTd,
         }
     }
 
@@ -93,7 +99,9 @@ impl AnalysisEngine {
     pub(crate) fn into_rules_engine(self) -> Result<Engine> {
         match self {
             Self::Gnubg(engine) => Ok(engine),
-            Self::OpenSage(_) => anyhow::bail!("Saved play rules engine must be GNUbg"),
+            Self::OpenSage(_) | Self::TachiAi(_) | Self::PureTd(_) => {
+                anyhow::bail!("Saved play rules engine must be GNUbg")
+            }
         }
     }
 
@@ -107,24 +115,32 @@ impl AnalysisEngine {
                 engine.slot = process::Slot::Interactive;
                 Self::OpenSage(engine)
             }
+            Self::TachiAi(engine) => Self::TachiAi(engine),
+            Self::PureTd(engine) => Self::PureTd(engine),
         }
     }
 
     /// The executable identity benchmarks are keyed by: GNUbg's resolved
-    /// binary, or NeonGammon's absolute Python path as saved in its profile.
+    /// binary, NeonGammon's native label, or the BGBlitz/PureTD install
+    /// directory.
     pub(crate) async fn resolved_binary(&self) -> Result<String> {
         match self {
             Self::Gnubg(engine) => crate::engine::resolve_binary_async(engine.binary()).await,
             Self::OpenSage(engine) => Ok(engine.binary().to_owned()),
+            Self::TachiAi(engine) => Ok(engine.home().to_owned()),
+            Self::PureTd(engine) => Ok(engine.home().to_owned()),
         }
     }
 
     /// Full installation check: a real position evaluation for GNUbg, the
-    /// verified worker identity for NeonGammon.
+    /// verified worker identity for NeonGammon, the saved weights loading
+    /// and evaluating a position for TachiAI and PureTD.
     pub(crate) async fn check_installation(&self) -> Result<String> {
         match self {
             Self::Gnubg(engine) => engine.check_installation().await,
             Self::OpenSage(engine) => engine.verify().await,
+            Self::TachiAi(engine) => engine.verify().await,
+            Self::PureTd(engine) => engine.verify().await,
         }
     }
 
@@ -132,7 +148,7 @@ impl AnalysisEngine {
     pub(crate) fn move_filter(&self) -> Option<crate::engine::GnubgMoveFilter> {
         match self {
             Self::Gnubg(engine) => engine.move_filter(),
-            Self::OpenSage(_) => None,
+            Self::OpenSage(_) | Self::TachiAi(_) | Self::PureTd(_) => None,
         }
     }
 
@@ -140,7 +156,7 @@ impl AnalysisEngine {
     pub(crate) fn gnubg_threads(&self) -> Option<i32> {
         match self {
             Self::Gnubg(engine) => Some(engine.calculation_threads()),
-            Self::OpenSage(_) => None,
+            Self::OpenSage(_) | Self::TachiAi(_) | Self::PureTd(_) => None,
         }
     }
 
@@ -148,7 +164,7 @@ impl AnalysisEngine {
     /// Returns false for engines that start a fresh process per request.
     pub(crate) async fn restart_persistent_worker(&self) -> Result<bool> {
         match self {
-            Self::Gnubg(_) => Ok(false),
+            Self::Gnubg(_) | Self::TachiAi(_) | Self::PureTd(_) => Ok(false),
             Self::OpenSage(engine) => engine.restart().await.map(|()| true),
         }
     }
@@ -184,6 +200,8 @@ impl AnalysisEngine {
                     },
                 ))
             }
+            Self::TachiAi(engine) => engine.cube_equities(position_id, match_id, plies).await,
+            Self::PureTd(engine) => engine.cube_equities(position_id, match_id, plies).await,
         }
     }
 
@@ -191,6 +209,8 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(engine) => engine.version().await,
             Self::OpenSage(engine) => engine.version().await,
+            Self::TachiAi(engine) => engine.verify().await,
+            Self::PureTd(engine) => engine.verify().await,
         }
     }
 
@@ -198,6 +218,7 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(engine) => engine.saved_version(),
             Self::OpenSage(engine) => engine.saved_version(),
+            Self::TachiAi(_) | Self::PureTd(_) => None,
         }
     }
 
@@ -205,6 +226,8 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(engine) => engine.binary(),
             Self::OpenSage(engine) => engine.binary(),
+            Self::TachiAi(engine) => engine.home(),
+            Self::PureTd(engine) => engine.home(),
         }
     }
 
@@ -218,6 +241,8 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(engine) => engine.analyze(position_id, match_id, plies, dice).await,
             Self::OpenSage(engine) => engine.analyze(position_id, match_id, plies, dice).await,
+            Self::TachiAi(engine) => engine.analyze(position_id, match_id, plies, dice).await,
+            Self::PureTd(engine) => engine.analyze(position_id, match_id, plies, dice).await,
         }
     }
 
@@ -245,6 +270,16 @@ impl AnalysisEngine {
                     .analyze_rolls(position_id, match_id, plies, rolls, evaluated)
                     .await
             }
+            Self::TachiAi(engine) => {
+                engine
+                    .analyze_rolls(position_id, match_id, plies, rolls, evaluated)
+                    .await
+            }
+            Self::PureTd(engine) => {
+                engine
+                    .analyze_rolls(position_id, match_id, plies, rolls, evaluated)
+                    .await
+            }
         }
     }
 
@@ -266,6 +301,16 @@ impl AnalysisEngine {
                     .analyze_checker_choices(position_id, match_id, plies, forced_pass)
                     .await
             }
+            Self::TachiAi(engine) => {
+                engine
+                    .analyze_checker_choices(position_id, match_id, plies, forced_pass)
+                    .await
+            }
+            Self::PureTd(engine) => {
+                engine
+                    .analyze_checker_choices(position_id, match_id, plies, forced_pass)
+                    .await
+            }
         }
     }
 
@@ -273,6 +318,8 @@ impl AnalysisEngine {
         match self {
             Self::Gnubg(engine) => engine.analyze_game(sgf, game_no, plies).await,
             Self::OpenSage(engine) => engine.analyze_game(sgf, game_no, plies).await,
+            Self::TachiAi(engine) => engine.analyze_game(sgf, game_no, plies).await,
+            Self::PureTd(engine) => engine.analyze_game(sgf, game_no, plies).await,
         }
     }
 
@@ -290,6 +337,16 @@ impl AnalysisEngine {
                     .await
             }
             Self::OpenSage(engine) => {
+                engine
+                    .analyze_game_with_limit(sgf, game_no, plies, timeout)
+                    .await
+            }
+            Self::TachiAi(engine) => {
+                engine
+                    .analyze_game_with_limit(sgf, game_no, plies, timeout)
+                    .await
+            }
+            Self::PureTd(engine) => {
                 engine
                     .analyze_game_with_limit(sgf, game_no, plies, timeout)
                     .await
@@ -323,16 +380,8 @@ mod tests {
     async fn cube_equities_rejects_mismatched_neongammon_depth_before_invoking_worker() {
         let engine = AnalysisEngine::OpenSage(
             SageEngine::new(SageSnapshot {
-                python: "/missing/python".into(),
-                package_version: "3.2.2".into(),
                 artifact_fingerprint: "a".repeat(64),
-                threads: 2,
-                plies: 2,
-                adapter_version: 1,
-                one_ply_verified: true,
-                rollouts: None,
-                cubeless: false,
-                native: false,
+                ..SageSnapshot::native(2, 2)
             })
             .unwrap(),
         );

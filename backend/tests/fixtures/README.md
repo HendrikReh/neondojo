@@ -306,3 +306,23 @@ engine version. Run it with:
 ```sh
 XG_ROLLOUT_SESSION1=/path/to/1.xg cargo test -p neondojo --lib published_session_rollout -- --ignored
 ```
+
+## NeonGammon 4.1.0 answers
+
+`neongammon-4.1.0/` holds the answers of the NeonGammon 4.1.0 wheel, recorded
+through NeonDojo's Python sidecar before NeonDojo retired it. The native
+runtime (`neongammon`) is compared with them.
+
+- `worker-requests.json.gz`: every request of the differential comparison
+  (checker play, all legal and forced plays, top two, cube actions and
+  decisions, resignations, opponent presets, checker and cube rollouts and
+  verified batches at 1–4 ply cubeful and 1–3 ply cubeless) with the
+  sidecar's response.
+- `wc2014-analysis.json.gz`: the WC2014 reference match
+  (`backend/src/benchmarks/reference.sgf`) analysed at 1–4 ply as a match
+  job analyses it, game by game.
+
+`record_wheel_answers` in `backend/src/engines/native_tests.rs` wrote them at
+the commit that added them, with the locked 4.1.0 interpreter. The sidecar is
+gone, so they cannot be regenerated from a later commit; the engine crate's
+own fixtures still can (`tools/neongammon-rs/`).

@@ -11,6 +11,8 @@
 
 use std::cmp::Ordering;
 
+use rayon::prelude::*;
+
 use crate::EngineError;
 use crate::analysis::{
     CubeAction, CubeContext, Engine, PostMove, ScoredMove, compare_by_cubeful,
@@ -64,15 +66,52 @@ impl Engine {
     /// at `root`.
     fn checker_tree(&self, root: &Board) -> Tree<'_> {
         Tree::new(&self.model, self.bearoff.as_deref(), false, Some(root))
+            .threaded(self.pool.as_deref())
     }
 
     /// Cubeless N-ply probabilities of a post-move board
     /// (`MultiPlyStrategy::evaluate_probs` with the database attached).
     pub fn cubeless_probs(&self, board: &Board, pre_move: &Board, plies: u8) -> Probs {
-        let mut probs =
-            cubeless_post_probs(&self.model, self.bearoff.as_deref(), board, pre_move, plies);
+        let mut probs = cubeless_post_probs(
+            &self.model,
+            self.bearoff.as_deref(),
+            self.pool.as_deref(),
+            board,
+            pre_move,
+            plies,
+        );
         clamp_probs_to_board(&mut probs, board);
         probs
+    }
+
+    /// `f` of each item, in order: on the search threads when the engine
+    /// has them, serially otherwise. Searches give the same values however
+    /// the work is spread, so callers can score independent positions or
+    /// plays this way (the wheel's `batch_checker_play` threads its rows).
+    pub fn map_on_search_threads<T: Sync, R: Send>(
+        &self,
+        items: &[T],
+        f: impl Fn(&T) -> R + Sync + Send,
+    ) -> Vec<R> {
+        match self.pool.as_deref() {
+            Some(pool) => pool.install(|| items.par_iter().map(f).collect()),
+            None => items.iter().map(f).collect(),
+        }
+    }
+
+    /// Score each play in the opponent's cube tree.
+    fn score_plays(
+        &self,
+        tree: &Tree<'_>,
+        moves: &mut [ScoredMove],
+        opponent: &CubeInfo,
+        plies: u8,
+    ) {
+        let score = |m: &mut ScoredMove| Self::score_with_tree(tree, m, opponent, plies);
+        match self.pool.as_deref() {
+            Some(pool) => pool.install(|| moves.par_iter_mut().for_each(score)),
+            None => moves.iter_mut().for_each(score),
+        }
     }
 
     /// Score a play by the opponent's cube tree at `opponent` (the
@@ -109,19 +148,16 @@ impl Engine {
         if !CUBEFUL_FILTERED_PLIES.contains(&plies) {
             let mut moves: Vec<ScoredMove> = possible_boards(board, die1, die2)?
                 .into_iter()
-                .map(|b| {
-                    let mut m = ScoredMove {
-                        board: b,
-                        probs: [0.0; 5],
-                        cubeless_equity: 0.0,
-                        cubeful_equity: 0.0,
-                        equity_diff: 0.0,
-                        plies,
-                    };
-                    Self::score_with_tree(&tree, &mut m, &opponent, plies);
-                    m
+                .map(|b| ScoredMove {
+                    board: b,
+                    probs: [0.0; 5],
+                    cubeless_equity: 0.0,
+                    cubeful_equity: 0.0,
+                    equity_diff: 0.0,
+                    plies,
                 })
                 .collect();
+            self.score_plays(&tree, &mut moves, &opponent, plies);
             moves.sort_by(compare_by_cubeful);
             set_equity_diffs(&mut moves);
             return Ok(moves);
@@ -153,23 +189,21 @@ impl Engine {
         }
         let nply_equity =
             |j: usize| compute_equity(&self.cubeless_probs(&out[j].board, board, plies));
+        let first: Vec<usize> = (0..out.len())
+            .filter(|&j| j < keep || force_boards.contains(&out[j].board))
+            .collect();
+        let first_equities = self.map_on_search_threads(&first, |&j| nply_equity(j));
         let mut cubeless: Vec<Cubeless> = (0..out.len())
-            .map(|j| {
-                if j < keep || force_boards.contains(&out[j].board) {
-                    Cubeless {
-                        idx: j,
-                        equity: nply_equity(j),
-                        searched: true,
-                    }
-                } else {
-                    Cubeless {
-                        idx: j,
-                        equity: out[j].cubeless_equity,
-                        searched: false,
-                    }
-                }
+            .map(|j| Cubeless {
+                idx: j,
+                equity: out[j].cubeless_equity,
+                searched: false,
             })
             .collect();
+        for (&j, equity) in first.iter().zip(first_equities) {
+            cubeless[j].equity = equity;
+            cubeless[j].searched = true;
+        }
         let rank = |c: &mut Vec<Cubeless>| {
             c.sort_by(|a, b| {
                 by_equity_then_board((a.equity, &out[a.idx].board), (b.equity, &out[b.idx].board))
@@ -187,8 +221,13 @@ impl Engine {
             .filter(|c| c.searched)
             .map(|c| c.idx)
             .collect();
-        for j in searched {
-            Self::score_with_tree(&tree, &mut out[j], &opponent, plies);
+        let scored = self.map_on_search_threads(&searched, |&j| {
+            let mut m = out[j].clone();
+            Self::score_with_tree(&tree, &mut m, &opponent, plies);
+            m
+        });
+        for (j, m) in searched.into_iter().zip(scored) {
+            out[j] = m;
         }
         out.sort_by(compare_by_cubeful);
         while let Some(k) = (0..out.len().min(2)).find(|&k| out[k].plies == 1) {
@@ -214,19 +253,16 @@ impl Engine {
         let tree = self.checker_tree(board);
         let mut moves: Vec<ScoredMove> = endpoints
             .iter()
-            .map(|b| {
-                let mut m = ScoredMove {
-                    board: *b,
-                    probs: [0.0; 5],
-                    cubeless_equity: 0.0,
-                    cubeful_equity: 0.0,
-                    equity_diff: 0.0,
-                    plies,
-                };
-                Self::score_with_tree(&tree, &mut m, &opponent, plies);
-                m
+            .map(|b| ScoredMove {
+                board: *b,
+                probs: [0.0; 5],
+                cubeless_equity: 0.0,
+                cubeful_equity: 0.0,
+                equity_diff: 0.0,
+                plies,
             })
             .collect();
+        self.score_plays(&tree, &mut moves, &opponent, plies);
         moves.sort_by(compare_by_cubeful);
         set_equity_diffs(&mut moves);
         Ok(moves)
@@ -299,10 +335,8 @@ impl Engine {
                 plies,
             }
         };
-        let mut results: Vec<ScoredMove> = survivors
-            .iter()
-            .map(|&i| evaluate(&scored[i].1, plies))
-            .collect();
+        let mut results: Vec<ScoredMove> =
+            self.map_on_search_threads(&survivors, |&i| evaluate(&scored[i].1, plies));
         for (i, (equity, b, probs)) in scored.iter().enumerate() {
             if !survivors.contains(&i) {
                 results.push(ScoredMove {
@@ -340,7 +374,8 @@ impl Engine {
         }
         cube.validate()?;
         let ci = cube.cube_info(plies);
-        let tree = Tree::new(&self.model, self.bearoff.as_deref(), true, Some(board));
+        let tree = Tree::new(&self.model, self.bearoff.as_deref(), true, Some(board))
+            .threaded(self.pool.as_deref());
         let (decision, probs) = cube_decision(&tree, board, &ci, plies);
         Ok(CubeAction {
             probs,

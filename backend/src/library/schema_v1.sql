@@ -165,9 +165,9 @@ CREATE TABLE app_settings (
     singleton INTEGER NOT NULL DEFAULT 1 CHECK (singleton IN (0, 1)),
     version INTEGER NOT NULL DEFAULT 0,
     player_name TEXT NOT NULL DEFAULT '',
-    analysis_engine TEXT NOT NULL DEFAULT 'gnubg',
+    analysis_engine TEXT NOT NULL DEFAULT 'neongammon',
     analysis_plies INTEGER NOT NULL DEFAULT 3,
-    play_engine TEXT NOT NULL DEFAULT 'gnubg',
+    play_engine TEXT NOT NULL DEFAULT 'neongammon',
     play_plies INTEGER NOT NULL DEFAULT 1,
     gnubg_path TEXT NOT NULL,
     gnubg_version TEXT,
@@ -182,7 +182,7 @@ CREATE TABLE app_settings (
     parallel_analysis_jobs INTEGER,
     play_top_two INTEGER NOT NULL DEFAULT 0 CHECK (play_top_two IN (0, 1)),
     PRIMARY KEY (singleton),
-    CONSTRAINT app_settings_analysis_engine_check CHECK (analysis_engine IN ('gnubg', 'bgsage', 'neongammon')),
+    CONSTRAINT app_settings_analysis_engine_check CHECK (analysis_engine IN ('gnubg', 'neongammon', 'tachiai', 'puretd')),
     CONSTRAINT app_settings_analysis_plies_check CHECK ((analysis_plies >= 1) AND (analysis_plies <= 5)),
     CONSTRAINT app_settings_bearoff_direction_check CHECK (bearoff_direction IN ('right', 'left')),
     CONSTRAINT app_settings_default_play_mode_check CHECK (default_play_mode IN ('competition', 'training', 'coach', 'tutor')),
@@ -191,13 +191,14 @@ CREATE TABLE app_settings (
     CONSTRAINT app_settings_open_sage_play_threads_check CHECK (open_sage_play_threads >= 2),
     CONSTRAINT app_settings_open_sage_threads_check CHECK (open_sage_threads >= 2),
     CONSTRAINT app_settings_parallel_analysis_jobs_check CHECK (parallel_analysis_jobs >= 1),
-    CONSTRAINT app_settings_play_engine_check CHECK (play_engine IN ('gnubg', 'bgsage', 'neongammon')),
-    CONSTRAINT app_settings_play_plies_check CHECK ((play_plies >= 1) AND (play_plies <= 3)),
-    CONSTRAINT app_settings_play_top_two_profile CHECK ((NOT play_top_two) OR ((play_engine IN ('bgsage', 'neongammon')) AND (play_plies = 2))),
-    CONSTRAINT app_settings_sage_analysis_depth_check CHECK ((analysis_engine <> 'bgsage') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
-    CONSTRAINT app_settings_sage_play_depth_check CHECK ((play_engine <> 'bgsage') OR (play_plies IN (1, 2))),
+    CONSTRAINT app_settings_play_engine_check CHECK (play_engine IN ('gnubg', 'neongammon', 'tachiai')),
+    CONSTRAINT app_settings_play_plies_check CHECK ((play_plies >= 1) AND ((play_plies <= 3) OR ((play_engine = 'tachiai') AND (play_plies <= 4)))),
+    CONSTRAINT app_settings_play_top_two_profile CHECK ((NOT play_top_two) OR ((play_engine = 'neongammon') AND (play_plies = 2))),
     CONSTRAINT app_settings_neongammon_analysis_depth_check CHECK ((analysis_engine <> 'neongammon') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
     CONSTRAINT app_settings_neongammon_play_depth_check CHECK ((play_engine <> 'neongammon') OR (play_plies IN (1, 2))),
+    CONSTRAINT app_settings_tachiai_analysis_depth_check CHECK ((analysis_engine <> 'tachiai') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
+    CONSTRAINT app_settings_tachiai_play_depth_check CHECK ((play_engine <> 'tachiai') OR ((play_plies >= 1) AND (play_plies <= 4))),
+    CONSTRAINT app_settings_puretd_analysis_depth_check CHECK ((analysis_engine <> 'puretd') OR ((analysis_plies >= 1) AND (analysis_plies <= 3))),
     CONSTRAINT app_settings_singleton_check CHECK (singleton),
     CONSTRAINT app_settings_tutor_threshold_check CHECK ((tutor_threshold > 0) AND (tutor_threshold <= 1)),
     CONSTRAINT app_settings_version_check CHECK (version >= 0)
@@ -247,7 +248,7 @@ CREATE TABLE benchmark_runs (
     CONSTRAINT benchmark_runs_plies_check CHECK ((plies >= 1) AND (plies <= 5)),
     CONSTRAINT benchmark_runs_startup_elapsed_ms_check CHECK (startup_elapsed_ms >= 0),
     CONSTRAINT benchmark_runs_status_check CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-    CONSTRAINT benchmark_workload CHECK (((play_reference IS NULL) AND (reference IS NOT NULL) AND (protocol IS NOT NULL) AND (reference_sgf IS NOT NULL) AND (completed_turns = 0) AND (average_turn_ms IS NULL)) OR ((play_reference IS NOT NULL) AND (reference IS NULL) AND (protocol IS NULL) AND (reference_sgf IS NULL) AND ((plies >= 1) AND (plies <= 3)) AND (completed_games = 0) AND (analyzed_moves = 0) AND (average_move_ms IS NULL) AND (((play_reference ->> 'total_turns')) IS NOT NULL) AND ((completed_turns >= 0) AND (completed_turns <= ((play_reference ->> 'total_turns'))))))
+    CONSTRAINT benchmark_workload CHECK (((play_reference IS NULL) AND (reference IS NOT NULL) AND (protocol IS NOT NULL) AND (reference_sgf IS NOT NULL) AND (completed_turns = 0) AND (average_turn_ms IS NULL)) OR ((play_reference IS NOT NULL) AND (reference IS NULL) AND (protocol IS NULL) AND (reference_sgf IS NULL) AND ((plies >= 1) AND (plies <= 4)) AND (completed_games = 0) AND (analyzed_moves = 0) AND (average_move_ms IS NULL) AND (((play_reference ->> 'total_turns')) IS NOT NULL) AND ((completed_turns >= 0) AND (completed_turns <= ((play_reference ->> 'total_turns'))))))
 ) STRICT;
 CREATE UNIQUE INDEX benchmark_one_running ON benchmark_runs (status) WHERE status = 'running';
 CREATE INDEX benchmark_runs_history ON benchmark_runs (created_at DESC, queue_no DESC);
@@ -419,16 +420,6 @@ CREATE TABLE decks (
     PRIMARY KEY (id),
     CONSTRAINT decks_name_check CHECK ((length(name) >= 1) AND (length(name) <= 120)),
     CONSTRAINT decks_version_check CHECK (version >= 0)
-) STRICT;
-
-CREATE TABLE engine_installations (
-    engine_id TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 0,
-    python_path TEXT NOT NULL DEFAULT '',
-    snapshot TEXT CHECK (json_valid(snapshot)),
-    PRIMARY KEY (engine_id),
-    CONSTRAINT engine_installations_engine_id_check CHECK (engine_id = 'bgsage'),
-    CONSTRAINT engine_installations_version_check CHECK (version >= 0)
 ) STRICT;
 
 CREATE TABLE engine_match_game_checkpoints (
@@ -1186,7 +1177,7 @@ SELECT m.id AS match_id,
      JOIN match_analysis_games c ON c.job_id = a.job_id AND c.game_no = a.game_no
      WHERE a.job_id = j.id AND (j.game_no IS NULL OR a.game_no = j.game_no) AND a.kind = 'cube') AS cube_count,
     coalesce(nullif(CAST(j.result ->> 'engine' AS TEXT), ''),
-        CASE j.engine_snapshot ->> 'engine_id' WHEN 'bgsage' THEN 'NeonGammon' WHEN 'neongammon' THEN 'NeonGammon (native)' ELSE 'GNU Backgammon' END) AS engine,
+        CASE j.engine_snapshot ->> 'engine_id' WHEN 'neongammon' THEN 'NeonGammon (native)' WHEN 'tachiai' THEN 'TachiAI' WHEN 'puretd' THEN 'PureTD' ELSE 'GNU Backgammon' END) AS engine,
     j.plies || '-ply cubeful' AS depth,
     j.game_no AS game_no,
     NULL AS position_id
@@ -1222,7 +1213,7 @@ SELECT m.id AS match_id,
     1 AS checker_count,
     0 AS cube_count,
     coalesce(nullif(CAST(j.result ->> 'engine' AS TEXT), ''),
-        CASE j.engine_snapshot ->> 'engine_id' WHEN 'bgsage' THEN 'NeonGammon' WHEN 'neongammon' THEN 'NeonGammon (native)' ELSE 'GNU Backgammon' END) AS engine,
+        CASE j.engine_snapshot ->> 'engine_id' WHEN 'neongammon' THEN 'NeonGammon (native)' WHEN 'tachiai' THEN 'TachiAI' WHEN 'puretd' THEN 'PureTD' ELSE 'GNU Backgammon' END) AS engine,
     j.plies || '-ply' AS depth,
     p.game_no AS game_no,
     p.id AS position_id

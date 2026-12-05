@@ -28,14 +28,15 @@ macro_rules! string_enum {
     };
 }
 string_enum!(ConfigurationLocale { De=>"de", En=>"en" });
-string_enum!(ConfigurationEngine { Gnubg=>"gnubg", OpenSage=>"bgsage", NeonGammonNative=>"neongammon" });
+string_enum!(ConfigurationEngine { Gnubg=>"gnubg", NeonGammonNative=>"neongammon", TachiAi=>"tachiai", PureTd=>"puretd" });
 
 impl From<&ConfigurationEngine> for crate::engines::EngineId {
     fn from(engine: &ConfigurationEngine) -> Self {
         match engine {
             ConfigurationEngine::Gnubg => Self::Gnubg,
-            ConfigurationEngine::OpenSage => Self::NeonGammon,
             ConfigurationEngine::NeonGammonNative => Self::NeonGammonNative,
+            ConfigurationEngine::TachiAi => Self::TachiAi,
+            ConfigurationEngine::PureTd => Self::PureTd,
         }
     }
 }
@@ -43,8 +44,9 @@ impl From<crate::engines::EngineId> for ConfigurationEngine {
     fn from(engine: crate::engines::EngineId) -> Self {
         match engine {
             crate::engines::EngineId::Gnubg => Self::Gnubg,
-            crate::engines::EngineId::NeonGammon => Self::OpenSage,
             crate::engines::EngineId::NeonGammonNative => Self::NeonGammonNative,
+            crate::engines::EngineId::TachiAi => Self::TachiAi,
+            crate::engines::EngineId::PureTd => Self::PureTd,
         }
     }
 }
@@ -841,7 +843,10 @@ mod tests {
         .unwrap();
         for area in ["analysis", "play"] {
             let mut value = fixture["base"].clone();
+            // The retired Python NeonGammon is no longer an engine.
             value[area]["engine"] = serde_json::json!("bgsage");
+            assert!(serde_json::from_value::<ProfileConfiguration>(value.clone()).is_err());
+            value[area]["engine"] = serde_json::json!("neongammon");
             value[area]["plies"] = serde_json::json!(2);
             let decoded = serde_json::from_value::<ProfileConfiguration>(value.clone());
             assert!(

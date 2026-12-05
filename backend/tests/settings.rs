@@ -106,7 +106,7 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     assert_eq!(status, 200, "{settings}");
     assert_eq!(
         settings,
-        json!({"version":0,"player_name":"","analysis_engine":"gnubg","analysis_plies":3,"play_engine":"gnubg","play_plies":1,"play_top_two":false,"gnubg_path":"/missing/injected-gnubg","gnubg_threads":null,"gnubg_play_threads":null,"open_sage_threads":null,"open_sage_play_threads":null,"parallel_analysis_jobs":null,"bearoff_direction":"right","default_play_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true})
+        json!({"version":0,"player_name":"","analysis_engine":"neongammon","analysis_plies":3,"play_engine":"neongammon","play_plies":1,"play_top_two":false,"gnubg_path":"/missing/injected-gnubg","gnubg_threads":null,"gnubg_play_threads":null,"open_sage_threads":null,"open_sage_play_threads":null,"parallel_analysis_jobs":null,"bearoff_direction":"right","default_play_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true})
     );
     let second = api::router(AppState::new(pool.clone(), Engine::new("different".into())));
     assert_eq!(
@@ -118,12 +118,18 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     assert_eq!(engines[0]["available"], false);
     assert_eq!(engines[0]["version"], Value::Null);
     assert_eq!(engines[0]["plies"], json!([1, 2, 3, 4, 5]));
-    assert_eq!(engines[1]["id"], "bgsage");
-    assert_eq!(engines[1]["name"], "NeonGammon");
-    assert_eq!(engines[1]["available"], false);
-    assert_eq!(engines[1]["version"], Value::Null);
-    // 1-ply needs an installation verified for it; the others are offered.
-    assert_eq!(engines[1]["plies"], json!([2, 3, 4]));
+    assert_eq!(engines.as_array().unwrap().len(), 4, "{engines}");
+    assert_eq!(engines[1]["id"], "neongammon");
+    assert_eq!(engines[1]["name"], "NeonGammon (native)");
+    assert_eq!(engines[2]["id"], "tachiai");
+    assert_eq!(engines[3]["id"], "puretd");
+    // The bundled assets need no installation; a checkout may lack them.
+    assert_eq!(
+        engines[1]["available"],
+        engines[1]["version"].is_string(),
+        "{engines}"
+    );
+    assert_eq!(engines[1]["plies"], json!([1, 2, 3, 4]));
     assert!(engines[0]["max_parallel_threads"].is_null());
     let cpu_threads = neondojo::engine::host_parallel_threads().await;
     assert_eq!(engines[1]["max_parallel_threads"], json!(cpu_threads));
@@ -155,7 +161,7 @@ async fn explicit_position_engine_does_not_depend_on_the_saved_default(pool: PgP
     let app = api::router(AppState::new(pool.clone(), Engine::new(binary())));
     let (status, settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
     assert_eq!(status, 200, "{settings}");
-    sqlx::query("UPDATE app_settings SET analysis_engine = 'bgsage' WHERE singleton")
+    sqlx::query("UPDATE app_settings SET analysis_engine = 'neongammon' WHERE singleton")
         .execute(&pool)
         .await
         .unwrap();
@@ -304,7 +310,11 @@ async fn analysis_depth_applies_to_position_dice_game_and_match_jobs(pool: PgPoo
         .unwrap()
         .items
         .remove(0);
-    let app = api::router(AppState::new(pool, Engine::new("/missing/gnubg".into())));
+    let app = api::router(AppState::new(
+        pool.clone(),
+        Engine::new("/missing/gnubg".into()),
+    ));
+    crate::support::use_gnubg(&app, &pool).await;
     let endpoint = format!("/api/matches/{}/analysis", imported.r#match.id);
     for (uri, body) in [
         (
@@ -977,7 +987,8 @@ async fn jobs_detect_an_engine_version_change_at_the_same_path(pool: PgPool) {
         .unwrap()
         .items
         .remove(0);
-    let app = api::router(AppState::new(pool, engine));
+    let app = api::router(AppState::new(pool.clone(), engine));
+    crate::support::use_gnubg(&app, &pool).await;
     let (_, first) = call(
         app.clone(),
         "POST",
@@ -1030,6 +1041,7 @@ async fn queued_and_recovered_jobs_refuse_a_replaced_engine_version(pool: PgPool
         .remove(0);
     let state = AppState::new(pool.clone(), engine);
     let app = api::router(state.clone());
+    crate::support::use_gnubg(&app, &pool).await;
     let mut submitted = Vec::new();
     for kind in ["analysis", "dice"] {
         let (status, job) = call(
@@ -1083,6 +1095,8 @@ async fn snapshot_rejects_output_if_the_version_changes_during_evaluation() {
         gnubg_threads: None,
         gnubg_move_filter: None,
         open_sage: None,
+        tachiai: None,
+        puretd: None,
         engine_id: "gnubg".into(),
         gnubg_path: engine.binary().into(),
         engine_version: Some(engine.version().await.unwrap()),
@@ -1219,6 +1233,7 @@ async fn run_dice_job(
         .remove(0);
     let state = AppState::new(pool.clone(), engine);
     let app = api::router(state.clone());
+    crate::support::use_gnubg(&app, pool).await;
     let (status, job) = call(
         app.clone(),
         "POST",

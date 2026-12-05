@@ -959,9 +959,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.11.1"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ff2a8126fff0f8c839080d619675a585e61720bb12d2baceae45769fd66f155"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -1991,9 +1991,9 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.15"
+version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "fixedbitset"
@@ -4861,7 +4861,11 @@ dependencies = [
  "http-body-util",
  "libc",
  "neondojo-rules",
+ "neondojo-tachiai",
  "neongammon-engine",
+ "puretd-nn",
+ "puretd-search",
+ "puretd-sys",
  "regex",
  "rusqlite",
  "serde",
@@ -4953,9 +4957,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neondojo-tachiai"
+version = "0.2.0"
+dependencies = [
+ "neondojo-rules",
+ "serde_json",
+]
+
+[[package]]
 name = "neongammon-engine"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "rayon",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6266,6 +6280,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "puretd-nn"
+version = "0.1.0"
+
+[[package]]
+name = "puretd-search"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "puretd-nn",
+ "puretd-sys",
+ "rayon",
+]
+
+[[package]]
+name = "puretd-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
 ]
 
 [[package]]

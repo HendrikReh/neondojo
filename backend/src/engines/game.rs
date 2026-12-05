@@ -275,14 +275,11 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires locked native NeonGammon; no database"]
     async fn native_opening_analysis_retains_all_ranked_checker_candidates() {
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
         // Cubeful 2-ply searches only the move filter's survivors (plus the
         // played move) at full depth and drops the 1-ply rest; deeper levels
         // search every legal move. Counts are for the pinned NeonGammon 3.0.0.
         for (plies, expected) in [(2, 5), (4, 14)] {
-            let profile = SageEngine::probe_profile(python.clone(), plies, 4)
-                .await
-                .unwrap();
+            let profile = SageEngine::probe(plies, 4).await.unwrap();
             let engine = SageEngine::new(profile).unwrap();
             let game = engine
                 .analyze_game("(;GM[6]MI[length:21];B[63lolr])", 1, plies)
@@ -310,8 +307,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires locked native NeonGammon; compares all WC2014 decisions; no database"]
     async fn native_atomic_games_match_individual_requests() {
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let engine = SageEngine::new(SageEngine::probe(python, 4).await.unwrap()).unwrap();
+        let engine = SageEngine::new(SageEngine::probe(2, 4).await.unwrap()).unwrap();
         let source = crate::benchmarks::REFERENCE_SGF;
         let replay = PreparedMatch::parse(source).unwrap();
         let mut checkers = 0;

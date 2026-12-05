@@ -1,18 +1,12 @@
 //! Sage chooses actions; GNUbg alone executes rules, rolls dice and scores games.
-use super::{
-    NativeRequest, NativeSnapshot, PlayAlternative, PlayPhase, PlaySession,
-    rules_process::RulesProcess,
-};
+use super::{NativeSnapshot, PlayAlternative, PlayPhase, PlaySession};
 use crate::{
     api::AppState,
-    engine::Engine,
     engines::{EngineCost, SageCheckerCandidate, SageDifficulty, SageEngine, VerifiedBatch},
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, time::Duration};
-
-const TURN_TIMEOUT: Duration = Duration::from_secs(180);
+use std::collections::HashMap;
 
 pub(super) fn schedule_warmup(session: &PlaySession, state: &AppState) {
     if session.paused
@@ -98,7 +92,7 @@ fn match_sage_board<'a, T>(
         })
 }
 
-async fn chosen_move(
+pub(super) async fn chosen_move(
     bot: &SageEngine,
     snapshot: &NativeSnapshot,
     top_two: bool,
@@ -249,7 +243,7 @@ fn all_borne_off(board: &[i32; 26], player: i32) -> bool {
     board.iter().all(|point| point.signum() != checker_sign)
 }
 
-async fn choose_difficulty(
+pub(super) async fn choose_difficulty(
     bot: &SageEngine,
     snapshot: &NativeSnapshot,
     difficulty: SageDifficulty,
@@ -294,7 +288,7 @@ async fn choose_difficulty(
     Ok((action, None))
 }
 
-fn decision_seed(session: &PlaySession, snapshot: &NativeSnapshot) -> u64 {
+pub(super) fn decision_seed(session: &PlaySession, snapshot: &NativeSnapshot) -> u64 {
     // The game checkpoint survives an engine restart or administrative revision.
     let mut hash = Sha256::new();
     hash.update(session.id.as_bytes());
@@ -304,157 +298,6 @@ fn decision_seed(session: &PlaySession, snapshot: &NativeSnapshot) -> u64 {
     let mut seed = [0; 8];
     seed.copy_from_slice(&hash.finalize()[..8]);
     u64::from_le_bytes(seed)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn advance(
-    session: &PlaySession,
-    bot: &SageEngine,
-    rules: &Engine,
-    previous: Option<(&str, &str)>,
-    action: &str,
-    notation: Option<&str>,
-    resign_level: Option<i32>,
-    manual_dice: Option<[i32; 2]>,
-) -> Result<(NativeSnapshot, String)> {
-    crate::engine::with_shared_access_timeout(TURN_TIMEOUT, async {
-        let accept_resignation = if action == "resign" {
-            Some(
-                bot.accepts_resignation(
-                    &session.position.position_id,
-                    &session.position.gnubg_match_id,
-                    resign_level.context("Resignation level is missing")?,
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
-        let request = NativeRequest {
-            new: previous.is_none(),
-            external_bot: true,
-            human_vs_human: false,
-            manual_dice_mode: session.manual_dice,
-            manual_dice,
-            accept_resignation,
-            human_player: session.human_player,
-            match_length: session.match_length,
-            plies: 1,
-            native_id: previous.map_or("", |(_, id)| id),
-            action,
-            notation,
-            resign_level,
-            match_bots: None,
-            cubeless: false,
-        };
-        let process = RulesProcess::start(rules, previous.map(|(sgf, _)| sgf)).await?;
-        let (mut process, mut snapshot, mut sgf) = process.execute(&request).await?;
-        if action == "opening_roll" || snapshot.resignation_declined {
-            process.finish().await?;
-            return Ok((snapshot, sgf));
-        }
-        // A pass can leave the bot on roll again after a blocked human turn, but
-        // every completed checker turn ordinarily yields; bound the full chain.
-        for _ in 0..32 {
-            if snapshot.player == session.human_player
-                || matches!(snapshot.phase, PlayPhase::GameOver | PlayPhase::MatchOver)
-            {
-                process.finish().await?;
-                return Ok((snapshot, sgf));
-            }
-            let (action, notation) = if let Some(difficulty) = session.engine.difficulty {
-                choose_difficulty(
-                    bot,
-                    &snapshot,
-                    difficulty,
-                    decision_seed(session, &snapshot),
-                )
-                .await?
-            } else {
-                let choice = choose(bot, &snapshot, session.engine.top_two, None).await?;
-                (choice.action, choice.notation)
-            };
-            // In manual-dice mode, never let GNUbg draw random dice for the bot:
-            // once the bot declines to double (or cannot double), yield at Roll
-            // so the user enters the bot's dice.
-            if session.manual_dice && action == "roll" {
-                snapshot.can_double = false;
-                process.finish().await?;
-                return Ok((snapshot, sgf));
-            }
-            let request = NativeRequest {
-                new: false,
-                external_bot: true,
-                human_vs_human: false,
-                manual_dice_mode: session.manual_dice,
-                manual_dice: None,
-                accept_resignation: None,
-                human_player: session.human_player,
-                match_length: session.match_length,
-                plies: 1,
-                native_id: &snapshot.native_id,
-                action,
-                notation: notation.as_deref(),
-                resign_level: None,
-                match_bots: None,
-                cubeless: false,
-            };
-            (process, snapshot, sgf) = process.execute(&request).await?;
-        }
-        anyhow::bail!("NeonGammon did not yield within the bounded action chain")
-    })
-    .await
-    .context("NeonGammon play action timed out, including the wait for engine access")?
-}
-
-pub(super) async fn benchmark_checker_turn(
-    bot: &SageEngine,
-    rules: &Engine,
-    previous: (&str, &str),
-    bot_player: i32,
-    dice: [i32; 2],
-) -> Result<()> {
-    crate::engine::with_shared_access(async {
-        let mut request = NativeRequest {
-            new: false,
-            external_bot: true,
-            human_vs_human: false,
-            manual_dice_mode: false,
-            manual_dice: None,
-            accept_resignation: None,
-            human_player: 1 - bot_player,
-            match_length: 11,
-            plies: 1,
-            native_id: previous.1,
-            action: "inspect",
-            notation: None,
-            resign_level: None,
-            match_bots: None,
-            cubeless: false,
-        };
-        let process = RulesProcess::start(rules, Some(previous.0)).await?;
-        let (process, before, _) = process.execute(&request).await?;
-        ensure!(
-            before.player == bot_player && before.dice == dice,
-            "Benchmark checkpoint differs from reference"
-        );
-        let (notation, _, _) = chosen_move(bot, &before, false, None).await?;
-        request.action = if notation.is_some() { "move" } else { "pass" };
-        request.notation = notation.as_deref();
-        request.native_id = &before.native_id;
-        let (process, after, _) = process.execute(&request).await?;
-        ensure!(
-            after.history.len() == before.history.len() + 1
-                && after
-                    .history
-                    .last()
-                    .is_some_and(|turn| turn.player == bot_player && turn.dice == dice),
-            "NeonGammon did not complete exactly one checker turn"
-        );
-        process.finish().await?;
-        Ok(())
-    })
-    .await
 }
 
 fn checker_alternatives(
@@ -540,7 +383,9 @@ pub(super) async fn alternatives(
 
 #[cfg(test)]
 mod tests {
+    use super::super::external::{ExternalBot, benchmark_checker_turn};
     use super::*;
+    use crate::engine::Engine;
 
     #[test]
     fn terminal_bearoff_hint_matches_early_stop_sage_candidate() {
@@ -565,7 +410,7 @@ mod tests {
             "human_name": "Human",
             "match_length": 0,
             "bearoff_direction": "right",
-            "engine": {"id": "bgsage", "version": "test", "plies": 2},
+            "engine": {"id": "neongammon", "version": "test", "plies": 2},
             "position": {
                 "id": Uuid::new_v4(),
                 "match_uuid": Uuid::new_v4(),
@@ -625,8 +470,7 @@ mod tests {
     async fn full_strength_uses_pinned_checker_depth_and_two_ply_cube() {
         use crate::backgammon::ids::{match_id, position_id};
 
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let mut profile = SageEngine::probe_profile(python, 2, 2).await.unwrap();
+        let mut profile = SageEngine::probe(2, 2).await.unwrap();
         let opening = [
             0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0,
         ];
@@ -675,8 +519,7 @@ mod tests {
     async fn bot_cube_decision_equals_the_full_cube_evaluation() {
         use crate::backgammon::ids::{match_id, position_id};
 
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let mut profile = SageEngine::probe_profile(python, 2, 2).await.unwrap();
+        let mut profile = SageEngine::probe(2, 2).await.unwrap();
         // The 5-away/4-away contact position of the Full Strength test.
         let cube_board = [
             0, -1, 0, 2, -1, 0, 4, 2, 2, 0, 0, 0, -4, 3, 0, 0, 0, -3, 2, -4, -2, 0, 0, 0, 0, 0,
@@ -716,14 +559,13 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires locked NeonGammon and GNUbg with embedded Python; no database"]
     async fn sage_executes_reference_checker_turns_using_gnubg_rules() {
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let bot = SageEngine::new(SageEngine::probe(python, 2).await.unwrap()).unwrap();
+        let bot = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
         let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
         for turn in turns {
             benchmark_checker_turn(
-                &bot,
+                &ExternalBot::Sage(&bot),
                 &rules,
                 (
                     turn["sgf"].as_str().unwrap(),
@@ -740,14 +582,15 @@ mod tests {
 
 #[cfg(test)]
 mod reuse_tests {
+    use super::super::external::{ExternalBot, benchmark_checker_turn};
     use super::*;
+    use crate::engine::Engine;
     use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
-    #[ignore = "requires GNUbg Python and locked NEONDOJO_SAGE_PYTHON"]
+    #[ignore = "requires GNUbg Python and the NeonGammon assets"]
     async fn sage_reference_uses_one_rules_process_per_turn() {
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let bot = SageEngine::new(SageEngine::probe(python, 2).await.unwrap()).unwrap();
+        let bot = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let binary =
             crate::engine::resolve_binary(&std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()))
@@ -766,7 +609,7 @@ mod reuse_tests {
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
         for turn in &turns {
             benchmark_checker_turn(
-                &bot,
+                &ExternalBot::Sage(&bot),
                 &rules,
                 (
                     turn["sgf"].as_str().unwrap(),

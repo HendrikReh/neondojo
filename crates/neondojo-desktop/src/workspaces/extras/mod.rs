@@ -68,7 +68,7 @@ impl ExtrasTool {
     }
 }
 
-/// Short human-readable engine label (`"bgsage"` → `"NeonGammon"`, `"gnubg"` → `"GNUbg"`).
+/// Short human-readable engine label (`"neongammon"` → `"NeonGammon (native)"`, `"gnubg"` → `"GNUbg"`).
 pub(crate) fn engine_display_name(id: &str) -> &str {
     crate::review::engine_display_name(id)
 }

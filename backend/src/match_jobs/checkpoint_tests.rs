@@ -64,7 +64,7 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
     };
     for provider in [
         crate::engines::EngineId::Gnubg,
-        crate::engines::EngineId::NeonGammon,
+        crate::engines::EngineId::NeonGammonNative,
     ] {
         job.engine_snapshot = Some(crate::settings::EngineSnapshot {
             engine_id: provider.id().into(),
@@ -73,6 +73,8 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
             gnubg_threads: None,
             gnubg_move_filter: None,
             open_sage: None,
+            tachiai: None,
+            puretd: None,
         });
         let error = checkpoint(&pool, &job, token, &game, &mut summary(&game), None)
             .await
@@ -341,22 +343,22 @@ async fn benchmark_game_checkpoint(pool: PgPool) -> Result<()> {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked native NeonGammon and PostgreSQL"]
+#[ignore = "requires the NeonGammon assets and PostgreSQL"]
 async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Result<()> {
     use crate::{engines::SageEngine, settings::EngineSnapshot};
 
     let source = "(;GM[6]MI[length:7][ws:0][bs:0];W[31hefe])\n(;GM[6]MI[length:7][ws:1][bs:0];W[31hefe];B[42qusu])";
     let id = import_source(&pool, source).await?;
-    let sage = SageEngine::new(
-        SageEngine::probe_profile(std::env::var("NEONDOJO_SAGE_PYTHON")?, 1, 2).await?,
-    )?;
+    let sage = SageEngine::new(SageEngine::probe(1, 2).await?)?;
     let saved = EngineSnapshot {
-        engine_id: "bgsage".into(),
+        engine_id: "neongammon".into(),
         gnubg_path: "/unused/gnubg".into(),
         engine_version: sage.saved_version().map(str::to_owned),
         gnubg_threads: None,
         gnubg_move_filter: None,
         open_sage: Some(sage.snapshot().clone()),
+        tachiai: None,
+        puretd: None,
     };
     let job =
         store::create_match_job_scoped_with_snapshot(&pool, id, 1, 2, None, Some(&saved)).await?;
