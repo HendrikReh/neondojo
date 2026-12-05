@@ -149,7 +149,7 @@ pub(crate) struct MatchLoadFailure {
 /// Top-level native GPUI Analysis workspace entity.
 pub struct AnalysisWorkspace {
     visible: bool,
-    welcome_mode: bool,
+    pub(crate) welcome_mode: bool,
     focus_handle: FocusHandle,
     splitter_focus: FocusHandle,
     move_scroll: UniformListScrollHandle,
@@ -533,6 +533,12 @@ impl AnalysisWorkspace {
         self.match_summary
             .as_ref()
             .filter(|m| !self.welcome_mode && m.source_available)
+    }
+
+    /// Whether a match is on screen rather than the welcome drop screen. The
+    /// Analysis menu and its keyboard actions act only then.
+    pub(crate) fn shows_match(&self) -> bool {
+        !self.welcome_mode && self.match_id.is_some()
     }
 
     /// Opens a match (and optional game, position, or cube decision) in Analysis.
@@ -3456,8 +3462,9 @@ impl Render for AnalysisWorkspace {
         let viewport_w = f32::from(window.viewport_size().width);
         self.last_viewport_width = viewport_w;
 
-        // Welcome drop screen when no match is open or user requested quick import
-        if self.welcome_mode || self.match_id.is_none() {
+        // Welcome drop screen when no match is open or user requested quick import.
+        // Its absence of action handlers keeps the Analysis menu disabled there.
+        if !self.shows_match() {
             let entity = cx.entity().clone();
             let entity_browse = entity.clone();
             return div()
