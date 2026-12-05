@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     engine::Engine,
-    engines::{SageEngine, TachiEngine},
+    engines::{PureTdEngine, SageEngine, TachiEngine},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::time::Duration;
@@ -19,6 +19,8 @@ pub(crate) enum ExternalBot<'a> {
     Sage(&'a SageEngine),
     /// TachiAI and the depth it plays at.
     TachiAi(&'a TachiEngine, i32),
+    /// PureTD and the depth it plays at (NeonDojo 1-3 ply).
+    PureTd(&'a PureTdEngine, i32),
 }
 
 impl ExternalBot<'_> {
@@ -26,6 +28,7 @@ impl ExternalBot<'_> {
         match self {
             Self::Sage(_) => "NeonGammon",
             Self::TachiAi(..) => "TachiAI",
+            Self::PureTd(..) => "PureTD",
         }
     }
 
@@ -39,6 +42,10 @@ impl ExternalBot<'_> {
         match self {
             Self::Sage(bot) => bot.accepts_resignation(position_id, match_id, level).await,
             Self::TachiAi(bot, plies) => {
+                bot.accepts_resignation(position_id, match_id, *plies, resigner, level)
+                    .await
+            }
+            Self::PureTd(bot, plies) => {
                 bot.accepts_resignation(position_id, match_id, *plies, resigner, level)
                     .await
             }
@@ -100,6 +107,69 @@ pub(super) async fn choose_tachiai(
             (if cube.take { "take" } else { "drop" }, None)
         }
         _ => bail!("Unexpected TachiAI turn phase"),
+    };
+    Ok(ChosenAction {
+        action,
+        notation,
+        checker: None,
+        cost: None,
+    })
+}
+
+/// PureTD's action at `snapshot`: PureTD's checker play, matched to one of
+/// GNUbg's legal moves, or its cube action. PureTD reports no engine cost and
+/// no retained candidates.
+pub(super) async fn choose_puretd(
+    bot: &PureTdEngine,
+    plies: i32,
+    snapshot: &NativeSnapshot,
+) -> Result<ChosenAction> {
+    let (position, context) = snapshot
+        .native_id
+        .split_once(':')
+        .context("Invalid native ID")?;
+    let (action, notation) = match snapshot.phase {
+        PlayPhase::Move => match bot.choose_checker(position, context, plies).await? {
+            None => {
+                ensure!(
+                    snapshot.legal_moves.is_empty(),
+                    "PureTD found no checker play where GNUbg has legal moves"
+                );
+                ("pass", None)
+            }
+            Some(after) => {
+                let index = snapshot
+                    .legal_moves
+                    .iter()
+                    .position(|choice| {
+                        super::native_move_board(
+                            &snapshot.board,
+                            snapshot.player,
+                            &snapshot.dice,
+                            choice,
+                        )
+                        .is_ok_and(|board| board == after)
+                    })
+                    .with_context(|| {
+                        format!(
+                            "PureTD's checker play is absent from GNUbg's legal moves for {} \
+                             (player {}, dice {:?})",
+                            snapshot.native_id, snapshot.player, snapshot.dice
+                        )
+                    })?;
+                ("move", Some(snapshot.legal_moves[index].notation.clone()))
+            }
+        },
+        PlayPhase::Roll if !snapshot.can_double => ("roll", None),
+        PlayPhase::Roll => {
+            let cube = bot.choose_cube(position, context, plies).await?;
+            (if cube.double { "double" } else { "roll" }, None)
+        }
+        PlayPhase::DoubleResponse => {
+            let cube = bot.choose_cube(position, context, plies).await?;
+            (if cube.take { "take" } else { "drop" }, None)
+        }
+        _ => bail!("Unexpected PureTD turn phase"),
     };
     Ok(ChosenAction {
         action,
@@ -188,6 +258,10 @@ pub(super) async fn advance(
                     let choice = choose_tachiai(tachiai, *plies, &snapshot).await?;
                     (choice.action, choice.notation)
                 }
+                (ExternalBot::PureTd(puretd, plies), _) => {
+                    let choice = choose_puretd(puretd, *plies, &snapshot).await?;
+                    (choice.action, choice.notation)
+                }
             };
             // In manual-dice mode, never let GNUbg draw random dice for the bot:
             // once the bot declines to double (or cannot double), yield at Roll
@@ -261,6 +335,9 @@ pub(super) async fn benchmark_checker_turn(
             ExternalBot::Sage(sage) => open_sage::chosen_move(sage, &before, false, None).await?.0,
             ExternalBot::TachiAi(tachiai, plies) => {
                 choose_tachiai(tachiai, *plies, &before).await?.notation
+            }
+            ExternalBot::PureTd(puretd, plies) => {
+                choose_puretd(puretd, *plies, &before).await?.notation
             }
         };
         request.action = if notation.is_some() { "move" } else { "pass" };

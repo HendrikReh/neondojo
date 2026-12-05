@@ -334,6 +334,9 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                     Some((AnalysisEngine::TachiAi(bot), plies)) => {
                         external::choose_tachiai(bot, *plies, &snapshot).await?
                     }
+                    Some((AnalysisEngine::PureTd(bot), plies)) => {
+                        external::choose_puretd(bot, *plies, &snapshot).await?
+                    }
                     _ => anyhow::bail!("GNUbg did not yield to an external engine"),
                 };
                 meter.add(side, chosen.cost);
