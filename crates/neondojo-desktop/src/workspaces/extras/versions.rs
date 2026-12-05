@@ -43,6 +43,36 @@ pub fn tachiai_source(version: &str) -> String {
         .to_owned()
 }
 
+/// What a diagnostics report says about engine `id` of the engine list: its
+/// version without the engine's name, and "Checking" while the list is still
+/// loading (`engines` is `None`).
+pub fn listed_engine_diagnostics(engines: Option<&[EngineInfo]>, id: &str) -> EngineDiagnostics {
+    let listed = engines.map(|list| list.iter().find(|e| e.id == id && e.available));
+    let version = listed
+        .flatten()
+        .and_then(|e| e.version.as_deref())
+        .map(|version| match id {
+            "tachiai" => tachiai_source(version),
+            "puretd" => version
+                .strip_prefix("PureTD (")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or(version)
+                .to_owned(),
+            _ => version.to_owned(),
+        });
+    EngineDiagnostics {
+        available: listed.flatten().is_some(),
+        status: match listed {
+            None => "Checking",
+            Some(Some(_)) => "Ready",
+            Some(None) => "Unavailable",
+        }
+        .into(),
+        version,
+        fork_url: None,
+    }
+}
+
 /// Extracts a concise numeric version token (e.g. `"1.08.003"` or `"3.2.2"`)
 /// from a full engine version details string.
 pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<String> {
@@ -196,8 +226,10 @@ impl VersionInfoView {
             return;
         };
         self._engines_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(catalog)) = read_task.await else {
-                return;
+            // A failed read lists no engine, so no row stays on "Loading …".
+            let catalog = match read_task.await {
+                Ok(Ok(catalog)) => catalog,
+                _ => Vec::new(),
             };
             let _ = this.update(cx, |v, cx| {
                 v.engines = Some(catalog);
@@ -374,6 +406,8 @@ impl VersionInfoView {
                 version: native_details,
                 fork_url,
             },
+            tachiai: listed_engine_diagnostics(self.engines.as_deref(), "tachiai"),
+            puretd: listed_engine_diagnostics(self.engines.as_deref(), "puretd"),
             active_analysis_jobs: 0,
             tracked_bulk_job_ids,
             active_play_session_id,
@@ -405,7 +439,8 @@ impl Render for VersionInfoView {
         let (tachiai_avail, tachiai_source) = self.tachiai_info();
         let (puretd_avail, puretd_version) = self.puretd_info();
         let native_short = short_engine_version("neongammon", native_details.as_deref());
-        let native_checking = self.engines.is_none();
+        // Both rows come from the engine list.
+        let engines_checking = self.engines.is_none();
         let fork_url = fork
             .as_ref()
             .map(|(repo, rev)| format!("https://github.com/{repo}/commit/{rev}"));
@@ -591,7 +626,10 @@ impl Render for VersionInfoView {
                                                             .child(ver),
                                                     )
                                                 })
-                                                .child(status_badge(native_avail, native_checking)),
+                                                .child(status_badge(
+                                                    native_avail,
+                                                    engines_checking,
+                                                )),
                                         ),
                                 )
                                 // TachiAI row: the evaluator and the BGBlitz install it reads.
@@ -613,16 +651,22 @@ impl Render for VersionInfoView {
                                                 .h_flex()
                                                 .items_center()
                                                 .gap(px(8.0))
-                                                .when_some(tachiai_source, |this, source| {
-                                                    this.child(
-                                                        div()
-                                                            .mono_font()
-                                                            .text_body()
-                                                            .text_color(p.text)
-                                                            .child(source),
-                                                    )
-                                                })
-                                                .child(status_badge(tachiai_avail, false)),
+                                                .when_some(
+                                                    tachiai_source.clone(),
+                                                    |this, source| {
+                                                        this.child(
+                                                            div()
+                                                                .mono_font()
+                                                                .text_body()
+                                                                .text_color(p.text)
+                                                                .child(source),
+                                                        )
+                                                    },
+                                                )
+                                                .child(status_badge(
+                                                    tachiai_avail,
+                                                    engines_checking,
+                                                )),
                                         ),
                                 )
                                 // PureTD
@@ -654,7 +698,10 @@ impl Render for VersionInfoView {
                                                             .child(version),
                                                     )
                                                 })
-                                                .child(status_badge(puretd_avail, false)),
+                                                .child(status_badge(
+                                                    puretd_avail,
+                                                    engines_checking,
+                                                )),
                                         ),
                                 ),
                         )
@@ -732,6 +779,13 @@ impl Render for VersionInfoView {
                                             })
                                             .when_some(native_details.clone(), |d, s| {
                                                 d.child(div().mono_font().child(s))
+                                            })
+                                            .when_some(tachiai_source.clone(), |d, s| {
+                                                d.child(
+                                                    div()
+                                                        .mono_font()
+                                                        .child(format!("TachiAI: {s}")),
+                                                )
                                             })
                                             .when_some(fork_url.clone(), |d, url| {
                                                 let label = fork
@@ -840,6 +894,47 @@ mod tests {
             "BGBlitz 3.4.2, v6_192_nf"
         );
         assert_eq!(tachiai_source("other"), "other");
+    }
+
+    #[test]
+    fn listed_engine_diagnostics_reports_loading_version_and_absence() {
+        let engine = |id: &str, version: Option<&str>| EngineInfo {
+            id: id.into(),
+            name: id.into(),
+            available: version.is_some(),
+            version: version.map(str::to_owned),
+            fork: None,
+            plies: Vec::new(),
+            difficulty_presets: None,
+            max_parallel_threads: None,
+        };
+        let loading = listed_engine_diagnostics(None, "tachiai");
+        assert_eq!(
+            (loading.available, loading.status.as_str()),
+            (false, "Checking")
+        );
+
+        let list = [
+            engine("neongammon", Some("NeonGammon (native) 4.1.0; model abcd")),
+            engine("tachiai", Some("TachiAI (BGBlitz 3.4.2, v6_192_nf)")),
+            engine("puretd", Some("PureTD (0.1.0)")),
+        ];
+        let tachiai = listed_engine_diagnostics(Some(&list), "tachiai");
+        assert_eq!(
+            (tachiai.available, tachiai.status.as_str()),
+            (true, "Ready")
+        );
+        assert_eq!(tachiai.version.as_deref(), Some("BGBlitz 3.4.2, v6_192_nf"));
+        let puretd = listed_engine_diagnostics(Some(&list), "puretd");
+        assert_eq!(puretd.version.as_deref(), Some("0.1.0"));
+
+        let missing = [engine("tachiai", None)];
+        let absent = listed_engine_diagnostics(Some(&missing), "tachiai");
+        assert_eq!(
+            (absent.available, absent.status.as_str()),
+            (false, "Unavailable")
+        );
+        assert_eq!(absent.version, None);
     }
 
     #[test]

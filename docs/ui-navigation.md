@@ -133,6 +133,12 @@ History**, the hits in **Similar positions**, the opponents of a player in
 reaches each row, **Enter** or **Space** opens or selects it, and the focused
 row shows an accent border.
 
+**Edit → Find…** (⌘F) focuses the search field in **Study**, **Positions**,
+**Match database** and **Player database**. In Home, **Playing**, **Analysis**
+and **Extras** the menu item is disabled and the command palette does not offer
+it. **View → Reset Pane Widths** restores the default pane widths in
+**Analysis** and **Study** and is disabled elsewhere.
+
 Left and Right have separate handlers. In Analysis, outside controls and tab
 lists, they step to the previous or next position of the game. While a
 candidate or dice-grid preview is selected in Analysis, or a move from the
@@ -509,7 +515,7 @@ minus sign, and zero uses the regular text color.
 After **Replace database**, the backend checks the archive again and validates
 the rows during the restore transaction. Reload NeonDojo after success.
 
-**NeonDojo → About NeonDojo** shows the build, copyright and license, and both engines. **Technical details** gives access
+**NeonDojo → About NeonDojo** shows the build, copyright and license, and the four engines: GNU Backgammon, NeonGammon (native), TachiAI and PureTD. **Technical details** gives access
 to the full commit, the engine version output, and the source commit of the
 bundled NeonGammon release. **Copy version information** copies the report.
 

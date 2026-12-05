@@ -115,7 +115,7 @@ fn build_palette_sections(
         },
     ];
 
-    let action_entries = vec![
+    let mut action_entries = vec![
         PaletteEntry {
             label: I18n::t(locale, "settings", "title").to_owned(),
             keywords: vec!["settings", "einstellungen", "preferences", "engines"],
@@ -146,13 +146,15 @@ fn build_palette_sections(
             command: PaletteCommand::OpenDatabaseBackup,
             checked: false,
         },
-        PaletteEntry {
+    ];
+    if active_workspace.is_some_and(WorkspaceId::has_search) {
+        action_entries.push(PaletteEntry {
             label: I18n::t(locale, "app", "menu.find").to_owned(),
             keywords: vec!["find", "search", "suchen", "filter"],
             command: PaletteCommand::FocusSearch,
             checked: false,
-        },
-    ];
+        });
+    }
 
     let appearance_entries = vec![
         PaletteEntry {
@@ -417,4 +419,32 @@ pub(crate) fn open_command_palette_dialog(
         })),
     );
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_is_offered_only_in_workspaces_with_a_search() {
+        let views = std::iter::once(None).chain(WorkspaceId::ALL.iter().copied().map(Some));
+        for workspace in views {
+            let sections = build_palette_sections(
+                Locale::En,
+                workspace,
+                NeonPaletteId::Graphite,
+                ThemeMode::System,
+                true,
+            );
+            let offered = sections
+                .iter()
+                .flat_map(|section| &section.entries)
+                .any(|entry| matches!(entry.command, PaletteCommand::FocusSearch));
+            assert_eq!(
+                offered,
+                workspace.is_some_and(WorkspaceId::has_search),
+                "{workspace:?}"
+            );
+        }
+    }
 }
