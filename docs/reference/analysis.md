@@ -90,7 +90,7 @@ NeonGammon evaluates point-match decisions when both players are at most 25-away
 
 NeonGammon replays the stored match once when a job starts or resumes. It indexes checker occurrences by game and ply, then verifies and checkpoints each remaining game independently.
 
-When you quit NeonDojo with ⌘Q or **Quit NeonDojo**, the app disappears at once but waits up to 5 seconds for running analyses to return to the queue. At the next start a match analysis continues after its last completed game, and the interrupted run does not count toward the three attempts after which a job fails. Quitting from the Dock or by logging out does not wait: an analysis interrupted that way resumes once its two-minute lease expires.
+When you quit NeonDojo (with ⌘Q, **Quit NeonDojo**, the Dock menu, or macOS logout/restart) and confirm the prompt, the app disappears at once and waits up to 5 seconds for running analyses to return to the queue. At the next start a match analysis continues after its last completed game, and the interrupted run does not count toward the three attempts after which a job fails. If NeonDojo is force-quit, an analysis interrupted that way resumes once its two-minute lease expires.
 
 ### Candidate comparison and decision review
 
@@ -269,7 +269,7 @@ NeonDojo reads the breakdown from stored decisions for fully checkpointed games,
 
 Open **Analysis → Notes** and select **Match**, **Game** or **Position** to edit its tags and comment. **Cube and move notes** also opens game notes and recorded actions such as doubles, takes, drops and accepted resignations, with the board immediately before each action. A pending double displays the offered cube value in the center. Games without checker moves can have notes too. Checker move notes use the same annotation as the corresponding position. When a match has saved import warnings (such as a MAT game ended before an illegal move or a header score mismatch), they appear read-only as **Import notes** above the match or game comment; see [Import formats](library.md#import-formats).
 
-Press Enter or **Add tag** to add each tag. **Save notes** writes to PostgreSQL. Drafts survive navigation and dialog changes during the current session. Quitting or closing the window with unsaved drafts asks whether to **Save**, **Don’t Save** or **Cancel**; a draft that cannot be saved keeps the window open unless you discard it. Quitting from the Dock or by logging out does not ask. If another edit has been saved, NeonDojo shows a version conflict and keeps the draft. Tags are normalized and limited to 30 per note and 64 characters each. Comments are displayed as text and can contain up to 20,000 characters.
+Press Enter or **Add tag** to add each tag. **Save notes** writes to PostgreSQL. Drafts survive navigation and dialog changes during the current session. Quitting (including from the Dock or during macOS logout/restart) or closing the window with unsaved drafts asks whether to **Save**, **Don’t Save** or **Cancel**; a draft that cannot be saved keeps the window open unless you discard it. If another edit has been saved, NeonDojo shows a version conflict and keeps the draft. Tags are normalized and limited to 30 per note and 64 characters each. Comments are displayed as text and can contain up to 20,000 characters.
 
 Use **Search tags & comments** to combine free text (3–200 characters), an exact tag, a note type and a database filter. Results link to the relevant match, game, position or move. The regular match search also indexes annotations across those scopes.
 

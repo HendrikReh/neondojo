@@ -145,7 +145,7 @@ come from 4,000 bootstrap resamples of whole matches.
 
 ## Parity with the 4.1.0 wheel
 
-The port reproduces the wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts and difficulty presets. The method and results are in the [Rust port plan](superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
+The port reproduces the wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts and difficulty presets. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
 
 Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answers through its sidecar in [`backend/tests/fixtures/neongammon-4.1.0`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures/neongammon-4.1.0) ([fixture notes](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md#neongammon-410-answers)):
 

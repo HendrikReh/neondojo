@@ -396,6 +396,9 @@ impl LibraryAction {
 pub enum LibraryActionErrorCode {
     TooManyTags,
     PausedMatch,
+    /// A database error stopped the batch at this match. Matches before it
+    /// keep their results; the rest are `skipped` and unchanged.
+    ActionFailed,
 }
 
 #[derive(Serialize, ToSchema)]

@@ -1400,3 +1400,293 @@ async fn board_settings_updates_move_preview_arrow_color_and_opacity(cx: &mut Te
     })
     .unwrap();
 }
+
+fn open_settings_in_root(
+    cx: &mut TestAppContext,
+    category: SettingsCategory,
+    state: LocalUiState,
+    persist_path: Option<PathBuf>,
+) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        let themes_dir = state.bootstrap.custom_themes_dir.clone();
+        crate::configure_app(state, false, cx);
+        if let Some(directory) = themes_dir {
+            cx.update_global::<DesktopAppContext, _>(|app, _| {
+                app.bootstrap.custom_themes_dir = Some(directory.clone());
+                app.board_atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(directory), 4)));
+            });
+        }
+        let mut settings_entity = None;
+        let window = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let view = cx.new(|cx| {
+                SettingsDialogView::new(
+                    category,
+                    None,
+                    persist_path,
+                    ModalBusyLock::new_entity(false, cx),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            settings_entity = Some(view.clone());
+            cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
+        })
+        .unwrap()
+        .0;
+        (window, settings_entity.unwrap())
+    })
+}
+
+#[gpui_kit::test]
+async fn saved_board_theme_captures_all_four_slots_validates_name_and_restores_on_click(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let persist_path = dir.path().join("ui-state.json");
+    let (window, settings) = open_settings_in_root(
+        cx,
+        SettingsCategory::Board,
+        LocalUiState::default(),
+        Some(persist_path.clone()),
+    );
+
+    // Customize board, checkers, cube, and dice independently.
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |v, cx| {
+            let a = &mut v.draft.draft_config.appearance;
+            a.board_theme = "walnut".into();
+            a.checker_theme = Some("ion".into());
+            a.cube_theme = Some("slate".into());
+            a.dice_theme = Some("terra-rossa".into());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Walnut")
+        );
+        window.click("settings-save-board-theme", cx);
+        window.render_frame(cx);
+        assert!(window.find("board-theme-name-input").visible());
+
+        // Blank name is rejected and keeps the modal open.
+        window.click("board-theme-name-confirm", cx);
+        window.render_frame(cx);
+        assert!(window.find("board-theme-name-error").visible());
+        assert!(window.find("board-theme-name-input").visible());
+
+        // Enter a valid name and confirm.
+        window.click("board-theme-name-input", cx);
+        window.input("Club Night", cx);
+        window.render_frame(cx);
+        window.click("board-theme-name-confirm", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let saved_id = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let view = settings.read(cx);
+            assert_eq!(view.saved_board_themes.len(), 1);
+            let saved = &view.saved_board_themes[0];
+            assert_eq!(saved.name, "Club Night");
+            assert_eq!(saved.board_theme, "walnut");
+            assert_eq!(saved.checker_theme.as_deref(), Some("ion"));
+            assert_eq!(saved.cube_theme.as_deref(), Some("slate"));
+            assert_eq!(saved.dice_theme.as_deref(), Some("terra-rossa"));
+            assert_eq!(
+                window.find("settings-board-preview-pane").label(),
+                Some("Preview: Club Night")
+            );
+            let tile_id = format!("settings-saved-board-tile-wrap-{}", saved.id);
+            assert!(window.find(SharedString::from(tile_id)).visible());
+            saved.id
+        })
+        .unwrap();
+
+    // Verify atomic persistence to ui-state.json.
+    LocalUiState::flush_pending_saves();
+    let loaded = LocalUiState::load_or_default(&persist_path);
+    assert_eq!(loaded.saved_board_themes.len(), 1);
+    assert_eq!(loaded.saved_board_themes[0].id, saved_id);
+    assert_eq!(loaded.saved_board_themes[0].name, "Club Night");
+
+    // Duplicate case-insensitive name is rejected.
+    cx.update_window(window, |_, window, cx| {
+        window.click("settings-save-board-theme", cx);
+        window.render_frame(cx);
+        window.click("board-theme-name-input", cx);
+        window.input("club night", cx);
+        window.render_frame(cx);
+        window.click("board-theme-name-confirm", cx);
+        window.render_frame(cx);
+        assert!(window.find("board-theme-name-error").visible());
+        window.click("board-theme-name-cancel", cx);
+        window.render_frame(cx);
+
+        // Switch away to a completely different combination.
+        settings.update(cx, |v, cx| {
+            let a = &mut v.draft.draft_config.appearance;
+            a.board_theme = "forest".into();
+            a.checker_theme = Some("carbon".into());
+            a.cube_theme = None;
+            a.dice_theme = Some("match-board".into());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Forest")
+        );
+
+        // Clicking the saved theme tile restores all four slots and updates the preview.
+        let tile_id = format!("settings-saved-board-tile-wrap-{saved_id}");
+        window.click(SharedString::from(tile_id), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Club Night")
+        );
+        let a = &settings.read(cx).draft.draft_config.appearance;
+        assert_eq!(a.board_theme, "walnut");
+        assert_eq!(a.checker_theme.as_deref(), Some("ion"));
+        assert_eq!(a.cube_theme.as_deref(), Some("slate"));
+        assert_eq!(a.dice_theme.as_deref(), Some("terra-rossa"));
+
+        // Apply commits the restored combination into saved_config.
+        window.click("settings-modal-apply", cx);
+        let committed = &settings.read(cx).draft.saved_config.appearance;
+        assert_eq!(committed.board_theme, "walnut");
+        assert_eq!(committed.checker_theme.as_deref(), Some("ion"));
+        assert_eq!(committed.cube_theme.as_deref(), Some("slate"));
+        assert_eq!(committed.dice_theme.as_deref(), Some("terra-rossa"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn saved_board_theme_supports_update_rename_and_delete_without_changing_active_draft(
+    cx: &mut TestAppContext,
+) {
+    let club_id = Uuid::new_v4();
+    let match_id = Uuid::new_v4();
+    let state = LocalUiState {
+        saved_board_themes: vec![
+            SavedBoardTheme {
+                id: club_id,
+                name: "Club Night".into(),
+                board_theme: "walnut".into(),
+                checker_theme: Some("ion".into()),
+                cube_theme: None,
+                dice_theme: Some("match-board".into()),
+            },
+            SavedBoardTheme {
+                id: match_id,
+                name: "Match Day".into(),
+                board_theme: "slate".into(),
+                checker_theme: None,
+                cube_theme: None,
+                dice_theme: Some("match-board".into()),
+            },
+        ],
+        ..LocalUiState::default()
+    };
+    let (window, settings) = open_settings_in_root(cx, SettingsCategory::Board, state, None);
+
+    // Update "Club Night" with a new customized combination.
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |v, cx| {
+            let a = &mut v.draft.draft_config.appearance;
+            a.board_theme = "viridian".into();
+            a.checker_theme = Some("pelagic".into());
+            a.cube_theme = Some("carbon".into());
+            a.dice_theme = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click(
+            SharedString::from(format!("settings-saved-board-update-{club_id}")),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("board-theme-confirm-action", cx);
+        window.render_frame(cx);
+
+        let updated = settings
+            .read(cx)
+            .saved_board_themes
+            .iter()
+            .find(|t| t.id == club_id)
+            .unwrap();
+        assert_eq!(updated.board_theme, "viridian");
+        assert_eq!(updated.checker_theme.as_deref(), Some("pelagic"));
+        assert_eq!(updated.cube_theme.as_deref(), Some("carbon"));
+        assert_eq!(updated.dice_theme, None);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Club Night")
+        );
+
+        // Rename "Club Night": rejecting duplicate name "match day", then accepting "Tournament Set".
+        window.click(
+            SharedString::from(format!("settings-saved-board-rename-{club_id}")),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("board-theme-name-input", cx);
+        window.press("cmd-a", cx);
+        window.input("match day", cx);
+        window.render_frame(cx);
+        window.click("board-theme-name-confirm", cx);
+        window.render_frame(cx);
+        assert!(window.find("board-theme-name-error").visible());
+
+        window.click("board-theme-name-input", cx);
+        window.press("cmd-a", cx);
+        window.input("Tournament Set", cx);
+        window.render_frame(cx);
+        window.click("board-theme-name-confirm", cx);
+        window.render_frame(cx);
+
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Tournament Set")
+        );
+        assert_eq!(
+            settings
+                .read(cx)
+                .saved_board_themes
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Match Day", "Tournament Set"]
+        );
+
+        // Delete "Tournament Set" and verify current draft settings remain intact.
+        window.click(
+            SharedString::from(format!("settings-saved-board-delete-{club_id}")),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("board-theme-confirm-action", cx);
+        window.render_frame(cx);
+
+        let view = settings.read(cx);
+        assert_eq!(view.saved_board_themes.len(), 1);
+        assert_eq!(view.saved_board_themes[0].id, match_id);
+        let a = &view.draft.draft_config.appearance;
+        assert_eq!(a.board_theme, "viridian");
+        assert_eq!(a.checker_theme.as_deref(), Some("pelagic"));
+        assert_eq!(a.cube_theme.as_deref(), Some("carbon"));
+        assert_eq!(a.dice_theme, None);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Viridian")
+        );
+    })
+    .unwrap();
+}

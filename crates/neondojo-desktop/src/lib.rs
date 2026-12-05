@@ -87,8 +87,10 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
             let _ = win.update(cx, |_, window, _| window.zoom_window());
         }
     });
-    // ⌘Q and Quit shut the backend down before quitting (`exit_guard::quit`).
-    // This hook covers a Dock quit or logout, where GPUI allows only 200 ms.
+    // ⌘Q, Quit, Dock Quit and macOS logout/restart shut the backend down before
+    // quitting (`exit_guard::quit`). This hook remains as a fallback if GPUI
+    // ever terminates directly without going through `exit_guard`.
+    exit_guard::install_macos_termination_hook(cx);
     cx.on_app_quit(|cx| {
         LocalUiState::flush_pending_saves();
         let runtime = cx
