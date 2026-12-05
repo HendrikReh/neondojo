@@ -76,7 +76,7 @@ pub struct CreateRolloutRequest {
     #[schema(minimum = 1, maximum = 24)]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
-    /// The engine that rolls out: `neongammon` (NeonGammon (native), the default) or `tachiai`.
+    /// The engine that rolls out: `neongammon` (NeonGammon (native), the default), `tachiai` or `puretd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     /// TachiAI checker rollouts only. True plays the trials with the cube,
@@ -90,8 +90,10 @@ impl CreateRolloutRequest {
     fn engine(&self) -> anyhow::Result<EngineId> {
         match self.engine.as_deref().map(EngineId::parse) {
             None => Ok(EngineId::NeonGammonNative),
-            Some(Some(engine @ (EngineId::NeonGammonNative | EngineId::TachiAi))) => Ok(engine),
-            Some(_) => anyhow::bail!("Rollouts run on NeonGammon or TachiAI"),
+            Some(Some(
+                engine @ (EngineId::NeonGammonNative | EngineId::TachiAi | EngineId::PureTd),
+            )) => Ok(engine),
+            Some(_) => anyhow::bail!("Rollouts run on NeonGammon, TachiAI or PureTD"),
         }
     }
 }
@@ -139,7 +141,7 @@ pub struct LocalRolloutResult {
     pub truncation_plies: Option<i32>,
     pub seed: u32,
     /// The dice seed of each line. NeonGammon rolls out the two checker
-    /// plays on independent dice; TachiAI, as BGBlitz, on the same.
+    /// plays on independent dice; TachiAI (BGBlitz) and PureTD on the same.
     pub stream_seeds: Vec<u32>,
     pub checker_plies: i32,
     pub cube_plies: i32,
@@ -148,7 +150,7 @@ pub struct LocalRolloutResult {
     pub cube_enabled: bool,
     pub beaver: bool,
     pub max_cube_value: i32,
-    /// Each roll's luck is taken out of the result (TachiAI's cubeless rollouts).
+    /// Each roll's luck is taken out of the result (TachiAI's cubeless rollouts and PureTD).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub variance_reduction: bool,
     pub equity_unit: String,
@@ -227,8 +229,8 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    // The probe of TachiAI's snapshot loads the weights and evaluates a
-    // position; its rollouts need nothing else.
+    // The probe of TachiAI's and PureTD's snapshots loads their weights and
+    // evaluates a position; PureTD rollouts use all physical cores.
     let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
         state,
         Some(result.checker_plies),
@@ -238,6 +240,8 @@ pub(crate) async fn submit(
     .map_err(invalid)?;
     if engine.is_neongammon() {
         verify_sage_rollouts(&mut snapshot, result.subject).await?;
+    } else if let Some(puretd) = snapshot.puretd.as_mut() {
+        puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Engine verification runs outside the parent lock. Retake FOR SHARE on the
