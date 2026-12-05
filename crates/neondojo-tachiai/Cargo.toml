@@ -1,6 +1,6 @@
 [package]
 name = "neondojo-tachiai"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Native port of BGBlitz's TachiAI evaluator, reading the weights of a local BGBlitz install"
 publish = false

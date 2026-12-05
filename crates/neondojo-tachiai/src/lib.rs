@@ -64,6 +64,8 @@ pub use rollout::{
 pub use search::{FilterLevel, Play, SearchEquity, SearchFilter};
 
 /// This port's version, saved with analyses so that results stay traceable.
+/// Raise it when a change alters results: a job saved by another version is
+/// refused instead of being continued with different values.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where BGBlitz installs itself on macOS.
