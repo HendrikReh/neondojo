@@ -5,7 +5,7 @@ mod worker;
 use crate::{
     api::{ApiResult, AppState, ErrorBody},
     domain_error::DomainError,
-    engines::SageEngine,
+    engines::{EngineId, SageEngine},
     json_errors::{Json, Query},
     model::Job,
 };
@@ -76,6 +76,26 @@ pub struct CreateRolloutRequest {
     #[schema(minimum = 1, maximum = 24)]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
+    /// The engine that rolls out: `bgsage` (NeonGammon, the default) or `tachiai`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// TachiAI checker rollouts only. True plays the trials with the cube,
+    /// which BGBlitz does without variance reduction. Otherwise the trials
+    /// are cubeless (at the match score) with variance reduction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cubeful: Option<bool>,
+}
+
+impl CreateRolloutRequest {
+    fn engine(&self) -> anyhow::Result<EngineId> {
+        match self.engine.as_deref().map(EngineId::parse) {
+            None => Ok(EngineId::NeonGammon),
+            Some(Some(
+                engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative | EngineId::TachiAi),
+            )) => Ok(engine),
+            Some(_) => anyhow::bail!("Rollouts run on NeonGammon or TachiAI"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -120,19 +140,27 @@ pub struct LocalRolloutResult {
     pub trials: i32,
     pub truncation_plies: Option<i32>,
     pub seed: u32,
+    /// The dice seed of each line. NeonGammon rolls out the two checker
+    /// plays on independent dice; TachiAI, as BGBlitz, on the same.
     pub stream_seeds: Vec<u32>,
     pub checker_plies: i32,
     pub cube_plies: i32,
     pub bearoff_db: bool,
+    /// The trials are played with the cube.
     pub cube_enabled: bool,
     pub beaver: bool,
     pub max_cube_value: i32,
+    /// Each roll's luck is taken out of the result (TachiAI's cubeless rollouts).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub variance_reduction: bool,
     pub equity_unit: String,
     pub lines: Vec<RolloutLine>,
     /// Cubeless pre-roll probabilities supplied by the cube simulation.
     pub pre_roll_probabilities: Option<Vec<f64>>,
     pub gap: Option<f64>,
-    /// Approximate 95% normal interval for independent checker streams.
+    /// Approximate 95% normal interval of the checker gap: from the lines'
+    /// own errors for independently seeded plays, from the plays' difference
+    /// trial by trial for plays rolled out on the same dice.
     pub gap_interval: Option<[f64; 2]>,
 }
 
@@ -186,6 +214,7 @@ pub(crate) async fn submit(
             "Choose 36–{max_trials} trials per line and 1–24 half-moves, or a full game"
         )));
     }
+    let engine = request.engine().map_err(invalid)?;
     let query = RolloutTargetQuery {
         position_id: request.position_id,
         move_id: request.move_id,
@@ -200,50 +229,29 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    // Rollouts run on the NeonGammon runtime the analysis engine names,
-    // the wheel unless the native engine is selected.
-    let rollout_engine = match crate::settings::load(state).await?.analysis_engine.as_str() {
-        native @ "neongammon" => native.to_owned(),
-        _ => "bgsage".to_owned(),
+    // A NeonGammon rollout runs on the runtime the analysis engine names,
+    // the wheel unless the native engine is selected. The probe of TachiAI's
+    // snapshot loads the weights and evaluates a position; its rollouts need
+    // nothing else.
+    let engine = match engine {
+        EngineId::NeonGammon
+            if crate::settings::load(state).await?.analysis_engine
+                == EngineId::NeonGammonNative.id() =>
+        {
+            EngineId::NeonGammonNative
+        }
+        engine => engine,
     };
     let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
         state,
         Some(result.checker_plies),
-        Some(&rollout_engine),
+        Some(engine.id()),
     )
     .await
     .map_err(invalid)?;
-    let sage = snapshot
-        .open_sage
-        .as_mut()
-        .ok_or_else(|| DomainError::invalid("Verify the NeonGammon installation in Settings"))?;
-    let min_threads =
-        u32::try_from(crate::engines::EngineId::NeonGammon.min_threads()).unwrap_or(2);
-    sage.threads = crate::engine::cpu::HostCpuBudget::host()
-        .await
-        .clamp_background_threads(sage.threads, min_threads);
-    let verified = if sage.native {
-        // The native profile carries its capabilities.
-        sage.rollouts
-    } else {
-        let installed = crate::settings::open_sage::load(state).await?.snapshot;
-        cached_rollout_capabilities(installed.as_ref(), sage)
-    };
-    let capabilities = match verified {
-        Some(known) => known,
-        None => SageEngine::rollout_capabilities(sage)
-            .await
-            .map_err(invalid)?,
-    };
-    if !match result.subject {
-        RolloutSubject::Checker => capabilities.checker,
-        RolloutSubject::Cube => capabilities.cube,
-    } {
-        return Err(DomainError::invalid(
-            "This rollout failed the installation probe. Verify the locked NeonGammon installation in Settings",
-        ));
+    if engine.is_neongammon() {
+        verify_sage_rollouts(state, &mut snapshot, result.subject).await?;
     }
-    sage.rollouts = Some(capabilities);
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Engine verification runs outside the parent lock. Retake FOR SHARE on the
     // match and verify the target occurrence still exists so append-only live
@@ -268,6 +276,46 @@ pub(crate) async fn submit(
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
+}
+
+/// Clamps the NeonGammon profile to the background budget and records that
+/// its installation rolls out `subject`.
+async fn verify_sage_rollouts(
+    state: &AppState,
+    snapshot: &mut crate::settings::EngineSnapshot,
+    subject: RolloutSubject,
+) -> Result<(), DomainError> {
+    let sage = snapshot
+        .open_sage
+        .as_mut()
+        .ok_or_else(|| DomainError::invalid("Verify the NeonGammon installation in Settings"))?;
+    let min_threads = u32::try_from(EngineId::NeonGammon.min_threads()).unwrap_or(2);
+    sage.threads = crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(sage.threads, min_threads);
+    let verified = if sage.native {
+        // The native profile carries its capabilities.
+        sage.rollouts
+    } else {
+        let installed = crate::settings::open_sage::load(state).await?.snapshot;
+        cached_rollout_capabilities(installed.as_ref(), sage)
+    };
+    let capabilities = match verified {
+        Some(known) => known,
+        None => SageEngine::rollout_capabilities(sage)
+            .await
+            .map_err(invalid)?,
+    };
+    if !match subject {
+        RolloutSubject::Checker => capabilities.checker,
+        RolloutSubject::Cube => capabilities.cube,
+    } {
+        return Err(DomainError::invalid(
+            "This rollout failed the installation probe. Verify the locked NeonGammon installation in Settings",
+        ));
+    }
+    sage.rollouts = Some(capabilities);
+    Ok(())
 }
 
 async fn enqueue_rollout(
@@ -459,6 +507,7 @@ mod tests {
             gnubg_threads: None,
             gnubg_move_filter: None,
             open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+            tachiai: None,
         };
         let result = LocalRolloutResult {
             subject: RolloutSubject::Cube,
@@ -483,6 +532,7 @@ mod tests {
             cube_enabled: true,
             beaver: false,
             max_cube_value: 64,
+            variance_reduction: false,
             equity_unit: "emg".into(),
             lines: Vec::new(),
             pre_roll_probabilities: None,

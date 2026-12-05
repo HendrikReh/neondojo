@@ -7,6 +7,7 @@ mod process;
 mod provider;
 pub(crate) mod replay;
 mod sage;
+mod tachiai;
 
 pub(crate) use context::{ensure_supported_away, validate_match_id_away};
 pub use dispatch::{AnalysisEngine, EngineCost};
@@ -29,3 +30,5 @@ pub use sage::{
 pub(crate) use sage::{
     RolloutEvaluation, SageOpponentCube, sage_version_has_cubeful_depth, valid_sage_depth,
 };
+pub use tachiai::{TachiEngine, TachiSnapshot};
+pub(crate) use tachiai::{TachiRollout, TachiRolloutLine, TachiRolloutLines};

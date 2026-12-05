@@ -4861,6 +4861,7 @@ dependencies = [
  "http-body-util",
  "libc",
  "neondojo-rules",
+ "neondojo-tachiai",
  "neongammon-engine",
  "regex",
  "rusqlite",
@@ -4949,6 +4950,14 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64",
+ "serde_json",
+]
+
+[[package]]
+name = "neondojo-tachiai"
+version = "0.2.0"
+dependencies = [
+ "neondojo-rules",
  "serde_json",
 ]
 

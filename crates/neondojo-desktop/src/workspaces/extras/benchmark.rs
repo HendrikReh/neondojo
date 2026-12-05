@@ -49,6 +49,22 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The engines, each with analysis and play benchmark protocols, offered
+/// before the installed engines are known.
+const BENCHMARK_ENGINES: [&str; 4] = ["gnubg", "bgsage", "neongammon", "tachiai"];
+
+/// Every depth some engine has for `purpose` (`analysis` or `play`), for
+/// a depth bar that keeps its layout from engine to engine.
+fn benchmark_depths(purpose: &str) -> Vec<i32> {
+    let mut depths: Vec<i32> = BENCHMARK_ENGINES
+        .into_iter()
+        .flat_map(|engine| engine_depths(engine, purpose))
+        .collect();
+    depths.sort_unstable();
+    depths.dedup();
+    depths
+}
+
 /// Events emitted by [`BenchmarkWorkspace`] to [`super::ExtrasWorkspace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BenchmarkEvent {
@@ -322,6 +338,11 @@ pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRo
 /// Extracts recorded thread count from a benchmark run snapshot (or legacy version string).
 pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     let engine = run.engine_snapshot.as_ref().map(|s| &s.engine);
+    if run.engine_id == "tachiai" {
+        return engine
+            .and_then(|e| e.tachiai.as_ref())
+            .and_then(|s| i32::try_from(s.threads).ok());
+    }
     if !matches!(run.engine_id.as_str(), "bgsage" | "neongammon") {
         return engine.and_then(|e| e.gnubg_threads);
     }
@@ -887,7 +908,7 @@ impl BenchmarkWorkspace {
         let entity = cx.entity().clone();
 
         let engines: Vec<_> = if self.engines.is_empty() {
-            ["gnubg", "bgsage", "neongammon"]
+            BENCHMARK_ENGINES
                 .into_iter()
                 .map(|id| (id.to_owned(), engine_display_name(id).to_owned(), true))
                 .collect()
@@ -945,7 +966,7 @@ impl BenchmarkWorkspace {
 
         let controls =
             if play {
-                let all_play = engine_depths("gnubg", "play");
+                let all_play = benchmark_depths("play");
                 let ply_bar = RadioGroup::horizontal("benchmark-play-depth-group")
                     .flex_none()
                     .selected_index(all_play.iter().position(|&ply| selected_play == Some(ply)))
@@ -1028,7 +1049,7 @@ impl BenchmarkWorkspace {
                         )))
                     })
             } else {
-                let all_analysis = engine_depths("gnubg", "analysis");
+                let all_analysis = benchmark_depths("analysis");
                 let available = active_engine.map(|e| e.plies.as_slice()).unwrap_or(&[]);
                 let mut ply_bar = div().h_flex().items_center().gap(px(6.0)).flex_wrap();
                 for ply in all_analysis {
@@ -2156,6 +2177,99 @@ mod tests {
             assert_eq!(window.find(three).checked(), Some(true));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn tachiai_is_benchmarked_at_its_own_depths(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext, WindowOptions, test::TestWindowExt};
+        // The depth bars hold every engine's depths.
+        assert_eq!(benchmark_depths("analysis"), [1, 2, 3, 4, 5]);
+        assert_eq!(benchmark_depths("play"), [1, 2, 3, 4]);
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| BenchmarkWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let engines = "benchmark-engine-group";
+            let play = "benchmark-play-depth-group";
+            window.render_frame(cx);
+            // Offered before the installed engines are known.
+            assert!(
+                window
+                    .within(engines)
+                    .try_find_by_label("TachiAI")
+                    .is_some()
+            );
+            workspace.update(cx, |ws, cx| {
+                ws.engines = BENCHMARK_ENGINES
+                    .into_iter()
+                    .map(|id| EngineInfo {
+                        id: id.into(),
+                        name: engine_display_name(id).into(),
+                        available: true,
+                        plies: engine_depths(id, "analysis"),
+                        version: None,
+                        fork: None,
+                        difficulty_presets: None,
+                        max_parallel_threads: None,
+                    })
+                    .collect();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.within(engines).click(3usize, cx);
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).engine_id, "tachiai");
+            assert_ne!(window.find("bench-analysis-ply-4").disabled(), Some(true));
+            assert_eq!(window.find("bench-analysis-ply-5").disabled(), Some(true));
+            window.click("text-nav-play", cx);
+            window.render_frame(cx);
+            // TachiAI plays a ply deeper than GNUbg.
+            assert_ne!(
+                window.within(play).find_by_label("4-ply").disabled(),
+                Some(true)
+            );
+            window.within(play).click(3usize, cx);
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).selected_play_depth().0, Some(4));
+            window.within(engines).click(0usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(play).find_by_label("4-ply").disabled(),
+                Some(true)
+            );
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_tachiai_run_shows_the_threads_of_its_snapshot() {
+        let mut run = sample_run(1, "completed", 3, Some(10.0), 10);
+        run.engine_id = "tachiai".into();
+        assert_eq!(benchmark_thread_count(&run), None);
+        let snapshot = serde_json::json!({
+            "engine": {
+                "engine_id": "tachiai",
+                "gnubg_path": "gnubg",
+                "engine_version": "TachiAI (BGBlitz 3.4.2, TachiAI6_nf)",
+                "gnubg_threads": 8,
+                "tachiai": {
+                    "bgblitz_home": "/Applications/BGBlitz",
+                    "weight_set": "TachiAI6_nf",
+                    "weights_fingerprint": "ab",
+                    "port_version": "0.1.0",
+                    "threads": 4
+                }
+            }
+        });
+        let mut whole = serde_json::to_value(&run).unwrap();
+        whole["engine_snapshot"] = snapshot;
+        let run: BenchmarkRun = serde_json::from_value(whole).unwrap();
+        assert_eq!(benchmark_thread_count(&run), Some(4));
     }
 
     #[gpui_kit::test]

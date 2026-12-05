@@ -72,6 +72,7 @@ pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot 
             cubeless: false,
             native: false,
         }),
+        tachiai: None,
     }
 }
 
