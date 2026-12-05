@@ -565,7 +565,7 @@ It compares every answer, with due times near now as passed or ahead, and the ca
 
 **Parity.** [`library/rounds_tests.rs`](../../../backend/src/library/rounds_tests.rs) runs two scenarios on PostgreSQL and on a library transferred from it.
 
-The first reuses the study seed. It adds an expired score profile, and makes two cube cards' played actions mistakes of 0.1 and 0.02, so the saved analysis grades them as an error and as playable without an engine. The scenario covers:
+The first reuses the study seed. It adds an expired score profile, and makes two cube cards' played actions mistakes of 0.1 and 0.01, so the saved analysis grades them as an error and, below the default error threshold of 0.02, as playable without an engine. The scenario covers:
 - refusals of starts, reads, advances and retries;
 - a graded card answered, repeated, answered again under the same and another request, with stale rounds and cards, marked, unmarked, advanced with refused and trimmed notes, retried, and answered and advanced on the second pass, with every refusal at the end of each pass;
 - an error retried without a mark, a playable answer with nothing to retry, an Anki card revealed and retried, a blocked card, and a card deleted during its round;

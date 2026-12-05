@@ -1315,7 +1315,8 @@ async fn practice_rounds_and_exercises_match_postgres(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    // Another cube card's player lost 0.02: a playable answer.
+    // Another cube card's player lost 0.01, below the default error
+    // threshold of 0.02: a playable answer.
     let playable: Uuid = sqlx::query_scalar(
         "UPDATE learning_cards SET payload = jsonb_set(jsonb_set(jsonb_set(payload,
              '{solution,decision,played}',
@@ -1323,8 +1324,8 @@ async fn practice_rounds_and_exercises_match_postgres(pool: PgPool) {
                  WHEN 'no double' THEN 'double' WHEN 'double' THEN 'no double'
                  WHEN 'take' THEN 'drop' ELSE 'take' END)),
              '{solution,decision,played_equity}',
-             to_jsonb((payload #>> '{solution,decision,best_equity}')::float8 - 0.02)),
-             '{solution,decision,equity_loss}', '0.02')
+             to_jsonb((payload #>> '{solution,decision,best_equity}')::float8 - 0.01)),
+             '{solution,decision,equity_loss}', '0.01')
          WHERE id = (SELECT c.id FROM learning_cards c
              JOIN deck_cards dc ON dc.card_id = c.id JOIN decks d ON d.id = dc.deck_id
              WHERE d.name = 'Rollouts' AND c.payload->>'kind' LIKE 'cube%' AND c.id <> $1
