@@ -33,10 +33,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 /// A rendered Anki card, reviewed in Anki before today.
-const ANKI: Uuid = Uuid::from_u128(0xa1);
+pub(super) const ANKI: Uuid = Uuid::from_u128(0xa1);
 /// A copy of a card whose match is in a running competition, in no deck.
-const BLOCKED: Uuid = Uuid::from_u128(0xb1);
-const MISSING: Uuid = Uuid::from_u128(0xdead);
+pub(super) const BLOCKED: Uuid = Uuid::from_u128(0xb1);
+pub(super) const MISSING: Uuid = Uuid::from_u128(0xdead);
 /// The earlier review session of the cubeless card, expired.
 const EXPIRED: Uuid = Uuid::from_u128(0x5e);
 /// A deck created after the others with the largest id, holding the Anki
@@ -60,7 +60,7 @@ const NOTES: [Uuid; 5] = [
 ];
 /// A copy of a card of a whole-match job without its position, and its
 /// first attempt, whose session's day has passed.
-const POSITIONLESS: Uuid = Uuid::from_u128(0xb2);
+pub(super) const POSITIONLESS: Uuid = Uuid::from_u128(0xb2);
 const OLD_ATTEMPT: Uuid = Uuid::from_u128(0x5f);
 /// The move `mv` of the card `c`'s decision, as the note scope finds it.
 const DECISION_MOVE: &str = "mv.match_uuid = (c.payload #>> '{source,match_id}')::uuid
@@ -78,16 +78,16 @@ const COMPETITION: &str = "WC2014.xg";
 const RESULTS: &str = "game-results-match.sgf";
 
 /// Request ids: fixed, so the transcripts compare them.
-fn request(n: u128) -> Uuid {
+pub(super) fn request(n: u128) -> Uuid {
     Uuid::from_u128(0x5e55_0000 + n)
 }
 
 /// Rows the scenario reads, found on PostgreSQL before the transfer, which
 /// keeps their ids.
-struct Targets {
+pub(super) struct Targets {
     /// A cube card of the rollout decks, and the answer that doubles or
     /// takes.
-    cube: (Uuid, Value),
+    pub(super) cube: (Uuid, Value),
     /// The position id and the name of the player on roll of a card of
     /// the GNU Backgammon match with notes.
     position_id: String,
@@ -104,8 +104,8 @@ struct Targets {
     collection_copy: Uuid,
     /// A card of a position whose saved analysis has one best candidate,
     /// and the name of its deck.
-    position_card: Uuid,
-    position_deck: String,
+    pub(super) position_card: Uuid,
+    pub(super) position_deck: String,
 }
 
 /// Change the payload of the Rollouts checker card at `offset` in signature
@@ -123,7 +123,7 @@ fn rollout_card(offset: usize, payload: &str, due: Option<&str>) -> String {
     )
 }
 
-async fn seed_study(pool: &PgPool) -> Targets {
+pub(super) async fn seed_study(pool: &PgPool) -> Targets {
     let cards = seed_cards(pool).await;
     let statements = [
         format!(
@@ -409,7 +409,7 @@ fn legal_play(position: &Position) -> String {
 
 /// Replace times, which each store sets when it writes, with whether they
 /// have passed. Times more than 300 days away are the seed's, and stay.
-fn blank_times(value: &mut Value) {
+pub(super) fn blank_times(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(blank_times),
         Value::Object(fields) => {
@@ -432,7 +432,7 @@ fn blank_times(value: &mut Value) {
 }
 
 /// [`Transcript::step`] with times blanked.
-fn record<T: Serialize>(
+pub(super) fn record<T: Serialize>(
     t: &mut Transcript,
     name: &str,
     outcome: Result<T, DomainError>,
@@ -448,7 +448,7 @@ fn record<T: Serialize>(
     }
 }
 
-fn query() -> CardQuery {
+pub(super) fn query() -> CardQuery {
     CardQuery {
         limit: Some(100),
         ..CardQuery::default()
@@ -1012,15 +1012,15 @@ async fn search(
 
 /// A checker card with answers its saved analysis or its rules grade: the
 /// best play, which the analysis grades, and another legal play.
-struct Graded {
-    id: Uuid,
-    best: Value,
-    other: Value,
+pub(super) struct Graded {
+    pub(super) id: Uuid,
+    pub(super) best: Value,
+    pub(super) other: Value,
 }
 
 /// The card `id`, whose saved analysis has one best candidate, with its
 /// answers.
-async fn graded(facade: &BackendFacade, id: Uuid) -> Graded {
+pub(super) async fn graded(facade: &BackendFacade, id: Uuid) -> Graded {
     let position = facade.get_card(id).await.unwrap().card.position.unwrap();
     let answer = facade.preview_card(id).await.unwrap();
     let best = &answer.solution.unwrap().candidates[0].notation;

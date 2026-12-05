@@ -43,7 +43,7 @@ use uuid::Uuid;
 /// - Douglas Mayfield also plays white in the rollout, against an opponent
 ///   whose name sorts against the match order;
 /// - the collection-only copy has a player of its own.
-async fn seed_mistakes(pool: &PgPool) {
+pub(super) async fn seed_mistakes(pool: &PgPool) {
     for sql in [
         format!(
             "UPDATE analysis_selections SET analysis_id = 'job:{}', source_revision = 0
@@ -144,7 +144,7 @@ async fn record<T: Serialize>(
 
 /// Build PostgreSQL's decision index as its browse-index worker does. A
 /// library has no worker: it rebuilds what a read needs.
-async fn index(facade: &BackendFacade) {
+pub(super) async fn index(facade: &BackendFacade) {
     let state = facade.state();
     if state.library().is_some() {
         return;

@@ -477,7 +477,7 @@ Step 4's position rollouts and benchmarks wait for the open TachiAI pull request
 
 - [x] **Decks and card writes.** Deck lists and changes; cards added from a position, a match, a job, saved positions and analysed decisions; memberships added, moved and removed; cards deleted; duplicates listed and merged; card tags, tag suggestions and saved topics.
 - [x] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
-- [ ] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
+- [x] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
 - [ ] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
 - [ ] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
 
@@ -550,6 +550,58 @@ It compares every answer, with due times near now as passed or ahead, and the ca
   - A whole-match job's cube card that was not doubled, and a "no double" analysis before a noted decision move: the fixture has neither.
   - The game plan batches' limit of 4,096 cards, twice.
   - The match players' history in suggestions: the players of the analysed match play no other analysed match, so both histories are empty.
+
+#### Rounds and exercises as built
+
+**Rounds.** [`learning::rounds::sqlite`](../../../backend/src/learning/rounds/sqlite.rs) starts, reads, answers, advances, marks and retries practice rounds. Each change runs in one write, whose lock from `BEGIN IMMEDIATE` replaces PostgreSQL's round row lock. Reading a round is a write too, since a transfer round's first pass completes when it is read at its end. A start picks its cards with the card search's filters (`search::sqlite::filters`), classifying unplanned cards first for a game-plan filter, in random order. An answer is checked in one write, evaluated outside the store, and saved in a second write that checks the round again, as PostgreSQL's two transactions do. The shared handler validates requests, and the round's snapshot, a question's card and answer, and an advance's diagnosis and lesson are built by helpers both stores use (`practice_round`, `question_card`, `question_answer`, `advance_notes`).
+
+**Transfer practice.** [`learning::transfer::sqlite`](../../../backend/src/learning/transfer/sqlite.rs) reads a player's decisions with the recurring mistakes' loader and the matches that already have cards. The questions (`questions`) and the unseen selection by group (`choose`) are shared. One write reads the seen signatures, records the chosen ones and starts the round, so its lock replaces PostgreSQL's selection lock. The history counts first-pass items with SQLite's aggregate `FILTER`; a confidence of JSON `false` is found with `json_type`, since `->>` turns it into 0.
+
+**Exercises.** Pip counts read the card from the library. Score variants keep their profile in [`learning::exercises::sqlite`](../../../backend/src/learning/exercises/sqlite.rs): saving one removes expired profiles and checks the card's version in the same write, and it expires a day after the write's start time. The competition gate reads the library (`play::require_review_available_in`).
+
+**Known differences.** None in answers or rows. Rounds draw their cards in random order on both stores, so the same request picks different cards when more match than its limit.
+
+**Behaviour kept from PostgreSQL.** A transfer round of cube offers cannot start from native analyses. It takes questions from two groups keyed `double` and `no double`, but a native analysis records a double's best action as `Double, take`, so the `double` group stays empty and the request is refused for too few questions.
+
+**Parity.** [`library/rounds_tests.rs`](../../../backend/src/library/rounds_tests.rs) runs two scenarios on PostgreSQL and on a library transferred from it.
+
+The first reuses the study seed. It adds an expired score profile, and makes two cube cards' played actions mistakes of 0.1 and 0.02, so the saved analysis grades them as an error and as playable without an engine. The scenario covers:
+- refusals of starts, reads, advances and retries;
+- a graded card answered, repeated, answered again under the same and another request, with stale rounds and cards, marked, unmarked, advanced with refused and trimmed notes, retried, and answered and advanced on the second pass, with every refusal at the end of each pass;
+- an error retried without a mark, a playable answer with nothing to retry, an Anki card revealed and retried, a blocked card, and a card deleted during its round;
+- a deck of eleven cards walked, marked and retried;
+- starts of twenty cards, by game plan and of due cube offers;
+- pip counts;
+- score variants with an expired profile, refusals, and a card changed by a review.
+
+The second reuses the recurring mistakes seed with PostgreSQL's decision index, and gives the rollout match to Zoe Black on both stores (the seed picks its player by random match ids). It adds a card with the signature of one of her opening questions. The scenario covers:
+- refusals of transfer starts;
+- one question answered with a stale card and unsure, then advanced, read and refused a retry;
+- the history before, during and after it, and a repeat refused as seen;
+- her opening questions walked and marked with lessons from their positions (some empty), then retried;
+- a card of her match added later, which leaves her attacking questions out as trained;
+- ten of Douglas Mayfield's racing questions, left open.
+
+It compares every answer (a round of several cards by the parts its order leaves the same) and the rounds, items, score profiles and seen positions row by row. Items are listed by round, pass and card. Rounds that picked some of more matching cards, the racing round and its seen positions are listed as `random`. Each store also checks that its history lists a round's lessons in the order its walk gave them.
+
+**Mutations.** 81 mutations of the library code. The first scenario caught 59. Then 13 more were caught by these additions:
+- a playable answer;
+- a history read while a round is open;
+- the same request with another answer, unmarking, and marking before an answer and on the second pass;
+- a card that has seen a question, and a trained match;
+- lessons from positions, some empty, checked in walk order;
+- an expired score profile.
+
+Of the 9 left:
+- **Six are equivalent.**
+  - A round's first-pass items are all advanced before its second pass exists.
+  - An answer's write checks the card's version again, and a score profile's write checks the card again, after a read that just checked them. They differ only when the card changes in between.
+  - A transfer question's answer built as a card's: a question's card is never stored, so it has no notes or tags.
+  - The player filter of the transfer candidates: the questions keep only the player's decisions anyway.
+  - Card rounds in the transfer history: only transfer rounds complete.
+- **Three are not reached.**
+  - A forced pass counted as correct: the fixture has no card without a legal play.
+  - Playable and error verdicts in the transfer history: a transfer question grades a play other than the best only from a native NeonGammon analysis, and the fixture's analyses come from GNU Backgammon.
 
 ### 6. Play and engine duels
 
