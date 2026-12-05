@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// Default local PostgreSQL connection string used only when no `DATABASE_URL`,
-/// `bootstrap.json`, `LocalUiState`, or `.env` entry is configured.
+/// `bootstrap.json`, or `.env` entry is configured.
 pub const DEFAULT_LOCAL_DATABASE_URL: &str =
     "postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo";
 
@@ -304,25 +304,18 @@ fn default_gnubg_probe_dirs() -> Vec<PathBuf> {
 }
 
 /// Resolves Finder-safe desktop bootstrap settings from env vars, `bootstrap.json`,
-/// `LocalUiState`, `.env` fallbacks, and standard macOS binary directories.
-pub fn resolve_bootstrap_config(local_state: &LocalUiState) -> ResolvedBootstrap {
+/// `.env` fallbacks, and standard macOS binary directories.
+pub fn resolve_bootstrap_config() -> ResolvedBootstrap {
     let bootstrap_file = BootstrapConfig::default_path();
-    resolve_bootstrap_from_path(local_state, &bootstrap_file, &default_gnubg_probe_dirs())
+    resolve_bootstrap_from_path(&bootstrap_file, &default_gnubg_probe_dirs())
 }
 
 pub fn resolve_bootstrap_from_path(
-    local_state: &LocalUiState,
     bootstrap_file: &Path,
     probe_dirs: &[PathBuf],
 ) -> ResolvedBootstrap {
     let env_var = |key: &str| std::env::var(key).ok().filter(|s| !s.trim().is_empty());
-    resolve_bootstrap_with_lookups(
-        local_state,
-        bootstrap_file,
-        probe_dirs,
-        env_var,
-        find_dotenv_value,
-    )
+    resolve_bootstrap_with_lookups(bootstrap_file, probe_dirs, env_var, find_dotenv_value)
 }
 
 fn parse_max_connections(raw: &str) -> Option<u32> {
@@ -339,7 +332,6 @@ fn parse_max_connections(raw: &str) -> Option<u32> {
 }
 
 fn resolve_bootstrap_with_lookups(
-    local_state: &LocalUiState,
     bootstrap_file: &Path,
     probe_dirs: &[PathBuf],
     env_lookup: impl Fn(&str) -> Option<String>,
@@ -354,18 +346,10 @@ fn resolve_bootstrap_with_lookups(
                 .clone()
                 .filter(|s| !s.trim().is_empty())
         })
-        .or_else(|| {
-            local_state
-                .bootstrap
-                .database_url
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-        })
         .or_else(|| dotenv_lookup("DATABASE_URL"))
         .unwrap_or_else(|| DEFAULT_LOCAL_DATABASE_URL.to_string());
 
     let gnubg_binary = env_lookup("GNUBG_BIN")
-        .or_else(|| env_lookup("GNUBG_BINARY"))
         .or_else(|| {
             file_cfg
                 .gnubg_binary
@@ -373,7 +357,6 @@ fn resolve_bootstrap_with_lookups(
                 .filter(|s| !s.trim().is_empty())
         })
         .or_else(|| dotenv_lookup("GNUBG_BIN"))
-        .or_else(|| dotenv_lookup("GNUBG_BINARY"))
         .or_else(|| probe_gnubg_in_dirs(probe_dirs))
         .unwrap_or_else(|| "gnubg".to_string());
 
@@ -393,7 +376,6 @@ fn resolve_bootstrap_with_lookups(
 
     let custom_themes_dir = file_cfg
         .custom_themes_dir
-        .or_else(|| local_state.bootstrap.custom_themes_dir.clone())
         .or_else(|| bootstrap_file.parent().map(|dir| dir.join("themes")));
 
     ResolvedBootstrap {
@@ -843,7 +825,7 @@ mod tests {
         let env = r#"
             # Comment line
             export DATABASE_URL="postgres://u:p@localhost:5432/db"
-            GNUBG_BINARY='/opt/homebrew/bin/gnubg'
+            GNUBG_BIN='/opt/homebrew/bin/gnubg'
             PLAIN=hello # trailing comment
         "#;
         assert_eq!(
@@ -851,7 +833,7 @@ mod tests {
             Some("postgres://u:p@localhost:5432/db")
         );
         assert_eq!(
-            parse_dotenv_value(env, "GNUBG_BINARY").as_deref(),
+            parse_dotenv_value(env, "GNUBG_BIN").as_deref(),
             Some("/opt/homebrew/bin/gnubg")
         );
         assert_eq!(parse_dotenv_value(env, "PLAIN").as_deref(), Some("hello"));
@@ -896,29 +878,22 @@ mod tests {
     #[test]
     fn default_theme_directory_is_user_owned_even_before_first_import() {
         let dir = tempdir().unwrap();
-        let config = resolve_bootstrap_from_path(
-            &LocalUiState::default(),
-            &dir.path().join("bootstrap.json"),
-            &[],
-        );
+        let config = resolve_bootstrap_from_path(&dir.path().join("bootstrap.json"), &[]);
         assert_eq!(config.custom_themes_dir, Some(dir.path().join("themes")));
     }
 
     #[test]
-    fn bootstrap_resolves_gnubg_bin_preferred_max_connections_and_anki_env() {
+    fn bootstrap_resolves_gnubg_bin_max_connections_and_anki_env() {
         let dir = tempdir().unwrap();
         let cfg_path = dir.path().join("bootstrap.json");
-        let local = LocalUiState::default();
 
-        // GNUBG_BIN takes priority over GNUBG_BINARY, and dotenv provides
+        // GNUBG_BIN from env takes priority, and dotenv provides
         // max_connections and Anki settings when env vars are unset.
         let resolved = resolve_bootstrap_with_lookups(
-            &local,
             &cfg_path,
             &[],
             |key| match key {
                 "GNUBG_BIN" => Some("/opt/homebrew/bin/gnubg-preferred".into()),
-                "GNUBG_BINARY" => Some("/usr/local/bin/gnubg-legacy".into()),
                 _ => None,
             },
             |key| match key {
@@ -944,17 +919,16 @@ mod tests {
             Some(Path::new("/opt/anki/venv/bin/python"))
         );
 
-        // Fallback to GNUBG_BINARY in dotenv when GNUBG_BIN is absent.
-        let legacy = resolve_bootstrap_with_lookups(
-            &local,
+        // Fallback to GNUBG_BIN in dotenv when env is unset.
+        let from_dotenv = resolve_bootstrap_with_lookups(
             &cfg_path,
             &[],
             |_| None,
             |key| match key {
-                "GNUBG_BINARY" => Some("/usr/local/bin/gnubg-legacy".into()),
+                "GNUBG_BIN" => Some("/usr/local/bin/gnubg-dotenv".into()),
                 _ => None,
             },
         );
-        assert_eq!(legacy.gnubg_binary, "/usr/local/bin/gnubg-legacy");
+        assert_eq!(from_dotenv.gnubg_binary, "/usr/local/bin/gnubg-dotenv");
     }
 }

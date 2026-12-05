@@ -520,7 +520,7 @@ impl LibraryWorkspace {
     }
 }
 
-/// Renders a list of [`ImportWarning`] entries (`ImportWarningList.tsx` parity).
+/// Renders a list of [`ImportWarning`] entries.
 pub(super) fn render_import_warning_list(
     warnings: &[ImportWarning],
     p: NeonPalette,

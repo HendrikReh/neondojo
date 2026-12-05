@@ -14,9 +14,17 @@ fn open_settings_with_state(
     category: SettingsCategory,
     state: LocalUiState,
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
+    open_settings_with_state_and_themes(cx, category, state, None)
+}
+
+fn open_settings_with_state_and_themes(
+    cx: &mut TestAppContext,
+    category: SettingsCategory,
+    state: LocalUiState,
+    themes_dir: Option<PathBuf>,
+) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let themes_dir = state.bootstrap.custom_themes_dir.clone();
         crate::configure_app(state, false, cx);
         if let Some(directory) = themes_dir {
             cx.update_global::<DesktopAppContext, _>(|app, _| {
@@ -651,12 +659,16 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let invalid = tmp.path().join("broken.zip");
     std::fs::write(&invalid, b"not a theme").unwrap();
-    let mut state = LocalUiState {
+    let state = LocalUiState {
         board_theme: "bgblitz:synthetic-board".into(),
         ..LocalUiState::default()
     };
-    state.bootstrap.custom_themes_dir = Some(installed.clone());
-    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+    let (window, settings) = open_settings_with_state_and_themes(
+        cx,
+        SettingsCategory::Board,
+        state,
+        Some(installed.clone()),
+    );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
@@ -723,9 +735,12 @@ async fn board_settings_keeps_valid_bgblitz_theme_and_shows_warning_on_corrupt_z
     std::fs::copy(&fixture, themes_dir.join("synthetic-board.zip")).unwrap();
     std::fs::write(themes_dir.join("aaa_corrupt.zip"), b"not a zip").unwrap();
 
-    let mut state = LocalUiState::default();
-    state.bootstrap.custom_themes_dir = Some(themes_dir);
-    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+    let (window, settings) = open_settings_with_state_and_themes(
+        cx,
+        SettingsCategory::Board,
+        LocalUiState::default(),
+        Some(themes_dir),
+    );
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -752,9 +767,12 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let entry = neondojo_board::import_bgblitz_theme(&source, &installed).unwrap();
     let id = entry.id.clone();
-    let mut state = LocalUiState::default();
-    state.bootstrap.custom_themes_dir = Some(installed.clone());
-    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+    let (window, settings) = open_settings_with_state_and_themes(
+        cx,
+        SettingsCategory::Board,
+        LocalUiState::default(),
+        Some(installed.clone()),
+    );
     cx.update(|cx| {
         settings.update(cx, |v, cx| {
             v.draft.saved_config.appearance.dice_theme = Some(id.clone());
@@ -1409,14 +1427,7 @@ fn open_settings_in_root(
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let themes_dir = state.bootstrap.custom_themes_dir.clone();
         crate::configure_app(state, false, cx);
-        if let Some(directory) = themes_dir {
-            cx.update_global::<DesktopAppContext, _>(|app, _| {
-                app.bootstrap.custom_themes_dir = Some(directory.clone());
-                app.board_atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(directory), 4)));
-            });
-        }
         let mut settings_entity = None;
         let window = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             let view = cx.new(|cx| {

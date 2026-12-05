@@ -176,7 +176,7 @@ impl PlayAnimationEntity {
     }
 
     /// Synchronizes workspace visibility: hiding immediately cancels active
-    /// animations and silences all queued audio (`PlayWorkspace.tsx:76-79`).
+    /// animations and silences all queued audio.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.audio.set_window_active(visible);

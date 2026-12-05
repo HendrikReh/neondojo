@@ -1,8 +1,8 @@
 //! Extras workspace: Engine Benchmark, Engine Duels, and Database Backup.
 //!
 //! Keeps all 3 sub-tools mounted so live push subscriptions, active forms, and
-//! table state survive tab switches, normalizes `"duels"` / `"matches"` → `"duels"`,
-//! persists the active tool in [`LocalUiState::extras_tool`], and forwards child
+//! table state survive tab switches, persists the active tool in
+//! [`LocalUiState::extras_tool`], and forwards child
 //! events (`SetBenchmarkBusy`, `OpenMatchInAnalysis`, `TriggerAppReset`) to `AppShell`.
 //! Version and engine information now lives in the `About NeonDojo` dialog (`versions`).
 
@@ -39,11 +39,11 @@ pub enum ExtrasTool {
 impl ExtrasTool {
     pub const ALL: &'static [Self] = &[Self::Benchmark, Self::Duels, Self::Backup];
 
-    /// Normalizes `"benchmark"`, `"duels"` / `"matches"`, and `"backup"`.
+    /// Normalizes `"benchmark"`, `"duels"`, and `"backup"`.
     /// Unknown or retired values (such as `"versions"`) fall back to [`Self::Benchmark`].
     pub fn parse_lossy(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "duels" | "matches" => Self::Duels,
+            "duels" => Self::Duels,
             "backup" => Self::Backup,
             _ => Self::Benchmark,
         }
@@ -58,7 +58,7 @@ impl ExtrasTool {
         }
     }
 
-    /// Tab element ID matching Playwright/desktop test selectors.
+    /// Tab element ID for desktop test selectors.
     pub const fn tab_element_id(self) -> &'static str {
         match self {
             Self::Benchmark => "extras-tab-benchmark",
@@ -152,9 +152,8 @@ impl ExtrasWorkspace {
         cx.notify();
     }
 
-    /// Selects an Extras sub-tool (`"benchmark"`, `"duels"` / `"matches"`,
-    /// `"backup"`) and persists the canonical ID into
-    /// [`LocalUiState::extras_tool`].
+    /// Selects an Extras sub-tool (`"benchmark"`, `"duels"`, `"backup"`) and
+    /// persists the canonical ID into [`LocalUiState::extras_tool`].
     pub fn select_tool(&mut self, tool: &str, cx: &mut Context<Self>) {
         let next = ExtrasTool::parse_lossy(tool);
         let changed = self.tool != next;
@@ -274,11 +273,9 @@ mod tests {
     };
 
     #[test]
-    fn select_tool_normalizes_duels_matches_and_unknown_values() {
+    fn select_tool_normalizes_known_and_unknown_values() {
         assert_eq!(ExtrasTool::parse_lossy("benchmark"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::parse_lossy("duels"), ExtrasTool::Duels);
-        assert_eq!(ExtrasTool::parse_lossy("matches"), ExtrasTool::Duels);
-        assert_eq!(ExtrasTool::parse_lossy("MATCHES"), ExtrasTool::Duels);
         assert_eq!(ExtrasTool::parse_lossy("backup"), ExtrasTool::Backup);
         assert_eq!(ExtrasTool::parse_lossy("versions"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::parse_lossy("unknown"), ExtrasTool::Benchmark);
@@ -329,13 +326,12 @@ mod tests {
             window.render_frame(cx);
             assert!(window.find("extras-workspace").visible());
 
-            // Switch across all 3 tabs, including `"matches"` -> `"duels"` normalization.
+            // Switch across all 3 tabs.
             assert!(window.try_find("extras-tab-versions").is_none());
             for (input, expected, expected_panel_id) in [
-                ("matches", ExtrasTool::Duels, "engine-match-workspace"),
+                ("duels", ExtrasTool::Duels, "engine-match-workspace"),
                 ("backup", ExtrasTool::Backup, "database-backup-workspace"),
                 ("benchmark", ExtrasTool::Benchmark, "benchmark-workspace"),
-                ("duels", ExtrasTool::Duels, "engine-match-workspace"),
             ] {
                 workspace.update(cx, |ws, cx| ws.select_tool(input, cx));
                 assert_eq!(workspace.read(cx).active_tool(), expected);

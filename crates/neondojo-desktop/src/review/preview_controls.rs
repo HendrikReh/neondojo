@@ -1,5 +1,5 @@
 //! Shared board preview controls (`Initial` / `Arrows` / `Final`) and
-//! `BoardReview` keyboard action helper (`useBoardReviewShortcuts.ts`).
+//! `BoardReview` keyboard action helper.
 
 use crate::i18n::current_locale;
 use crate::keybindings::CTX_BOARD_REVIEW;
@@ -85,8 +85,7 @@ pub(crate) fn board_view_radios(
         })
 }
 
-/// Maps `BoardReview` keyboard arrows (`Left` → `Before`, `Right` → `After`)
-/// matching `useBoardReviewShortcuts.ts`.
+/// Maps `BoardReview` keyboard arrows (`Left` → `Before`, `Right` → `After`).
 pub const fn step_preview_mode(go_final: bool) -> BoardViewMode {
     if go_final {
         BoardViewMode::After

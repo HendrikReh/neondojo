@@ -1247,9 +1247,3 @@ fn render_match_analysis_comparison(
 
     card.into_any_element()
 }
-
-/// Helper summing total errors in an `ErrorSeverityCounts`.
-#[allow(dead_code)]
-pub fn total_severity_errors(counts: &ErrorSeverityCounts) -> i32 {
-    counts.doubtful + counts.bad + counts.blunder + counts.very_bad
-}
