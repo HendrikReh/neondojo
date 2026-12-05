@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate 1-ply cubeful golden fixtures for the Rust NeonGammon port.
 
-Run with the NeonGammon 4.1.0 interpreter after `generate_fixtures.py`, for
+Run with the NeonGammon 4.1.1 interpreter after `generate_fixtures.py`, for
 example:
 
-    local-data/neongammon-4.1.0/venv/bin/python -I \
+    local-data/neongammon-4.1.1/venv/bin/python -I \
         tools/neongammon-rs/generate_cube_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
-        crates/neongammon-engine/tests/fixtures/cube-1ply-4.1.0.json
+        crates/neongammon-engine/tests/fixtures/core-4.1.1.json \
+        crates/neongammon-engine/tests/fixtures/cube-1ply-4.1.1.json
 
 The positions come from the core fixture: its pre-roll boards with their
 dice for checker play and cube action, its post-move boards for post-move
@@ -84,8 +84,8 @@ def main() -> int:
     args = parser.parse_args()
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.0":
-        print(f"expected NeonGammon 4.1.0, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "4.1.1":
+        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
         return 1
     import bgbot_cpp
     from neongammon.facade import BgBotAnalyzer
@@ -203,7 +203,7 @@ def main() -> int:
            for a1 in range(1, 26) for a2 in range(1, 26) for post_crawford in (False, True)]
 
     json.dump({
-        "neongammon": "4.1.0",
+        "neongammon": "4.1.1",
         "contexts": [dict(zip(("cube_value", "owner", "away1", "away2", "is_crawford",
                                "jacoby", "beaver", "max_cube_value"), c)) for c in CONTEXTS],
         "met": f32(met),

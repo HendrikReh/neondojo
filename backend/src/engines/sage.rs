@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 /// The repository and revision of the NeonGammon release the engine
 /// reproduces.
 const REPOSITORY: &str = "HendrikReh/neongammon";
-const REVISION: &str = "913890d1f8f7acc5cc45aafba1acae7997780be9";
+const REVISION: &str = "6f9fbcf37631128f79c73a587e33da0fcbceced4";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SageSnapshot {
@@ -96,7 +96,7 @@ impl SageSnapshot {
         )
     }
 
-    /// The engine reproduces NeonGammon 4.1.0, which has the opponent
+    /// The engine reproduces NeonGammon 4.1.1, which has the opponent
     /// presets.
     pub(crate) fn supports_difficulty_presets(&self) -> bool {
         true
@@ -340,7 +340,7 @@ impl SageEngine {
     }
 
     /// The verified profile at `plies`: the bundled assets checked and the
-    /// opening played. The engine reproduces 4.1.0, so it has 1-ply, the
+    /// opening played. The engine reproduces 4.1.1, so it has 1-ply, the
     /// presets and both rollouts.
     pub async fn probe(plies: i32, threads: u32) -> Result<SageSnapshot> {
         ensure!(valid_sage_depth(plies), "Unsupported NeonGammon depth");
@@ -825,7 +825,7 @@ mod tests {
             .known_fork()
             .expect("the pinned release is recognized");
         assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "913890d1f8f7acc5cc45aafba1acae7997780be9");
+        assert_eq!(fork.revision, "6f9fbcf37631128f79c73a587e33da0fcbceced4");
         // Other assets, or the pinned assets under another version, are not.
         let changed = snapshot(&"a".repeat(64));
         assert!(!changed.has_verified_release_fingerprint());
