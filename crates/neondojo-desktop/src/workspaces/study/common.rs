@@ -137,6 +137,13 @@ pub const DEFAULT_CARD_PREVIEW_WIDTH: u32 = 440;
 /// Allowed bounds for the resizable card preview pane.
 pub const MIN_CARD_PREVIEW_WIDTH: u32 = 240;
 pub const MAX_CARD_PREVIEW_WIDTH: u32 = 1680;
+/// Default board pane width in logical pixels for FSRS review and practice rounds.
+pub const DEFAULT_STUDY_BOARD_WIDTH: u32 = 680;
+/// Allowed bounds for the resizable Study review board pane.
+pub const MIN_STUDY_BOARD_WIDTH: u32 = 360;
+pub const MAX_STUDY_BOARD_WIDTH: u32 = 1680;
+/// Horizontal width of the vertical splitter between the Study board and controls pane.
+pub const STUDY_BOARD_SPLITTER_WIDTH: f32 = 12.0;
 /// Deck count threshold above which the deck filter input is displayed.
 pub const DECK_FILTER_THRESHOLD: usize = 12;
 
@@ -217,6 +224,44 @@ pub fn parse_and_clamp_new_cards_per_day(raw: &str) -> Option<i32> {
 /// Clamps the resizable card preview pane width into `240..=1680` px.
 pub fn clamp_preview_width(width: u32) -> u32 {
     width.clamp(MIN_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH)
+}
+
+/// Clamps the card preview pane width to fit within the available viewport width
+/// while preserving room for the deck sidebar (`230px`), card browser (`240px`),
+/// splitter (`28px`), gaps (`36px`), and workspace padding (`40px`).
+pub fn clamp_preview_width_for_viewport(width: u32, viewport_width: f32) -> u32 {
+    let clamped = clamp_preview_width(width);
+    if viewport_width <= 0.0 {
+        return clamped;
+    }
+    let max_fit = ((viewport_width - 574.0).floor().max(0.0) as u32)
+        .clamp(MIN_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH);
+    clamped.min(max_fit)
+}
+
+/// Clamps the resizable FSRS / Practice Round board pane width into `360..=1680` px.
+pub fn clamp_study_board_width(width: u32) -> u32 {
+    width.clamp(MIN_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH)
+}
+
+/// Clamps the FSRS / Practice Round board width to fit alongside the right control
+/// panel (`>= 320px`), splitter (`12px`), gaps (`24px`), and workspace padding (`40px`).
+pub fn clamp_study_board_width_for_viewport(width: u32, viewport_width: f32) -> u32 {
+    let clamped = clamp_study_board_width(width);
+    if viewport_width <= 0.0 {
+        return clamped;
+    }
+    let max_fit = ((viewport_width - 396.0).floor().max(0.0) as u32)
+        .clamp(MIN_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH);
+    clamped.min(max_fit)
+}
+
+/// Computes proportional board canvas height from its inner width using the
+/// built-in board aspect ratio, with a floor for very narrow panes.
+pub fn study_board_height_px(inner_width_px: f32) -> f32 {
+    (inner_width_px.max(200.0) / neondojo_board::BoardGeometry::BuiltIn.aspect_ratio())
+        .round()
+        .max(200.0)
 }
 
 /// Metadata retained per selected card across paginated browser pages so batch

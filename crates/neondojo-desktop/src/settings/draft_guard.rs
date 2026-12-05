@@ -495,11 +495,15 @@ impl SettingsDraft {
         s.analysis_engine = match self.draft_config.analysis.engine {
             ConfigurationEngine::Gnubg => "gnubg".into(),
             ConfigurationEngine::OpenSage => "bgsage".into(),
+            ConfigurationEngine::NeonGammonNative => "neongammon".into(),
+            ConfigurationEngine::TachiAi => "tachiai".into(),
         };
         s.analysis_plies = self.draft_config.analysis.plies;
         s.play_engine = match self.draft_config.play.engine {
             ConfigurationEngine::Gnubg => "gnubg".into(),
             ConfigurationEngine::OpenSage => "bgsage".into(),
+            ConfigurationEngine::NeonGammonNative => "neongammon".into(),
+            ConfigurationEngine::TachiAi => "tachiai".into(),
         };
         s.play_plies = self.draft_config.play.plies;
         s.play_top_two = self.draft_config.play.top_two;

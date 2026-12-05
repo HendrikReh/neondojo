@@ -199,6 +199,8 @@ mod tests {
                     trials: 36,
                     truncation_plies: None,
                     seed: 1,
+                    engine: None,
+                    cubeful: None,
                 })
                 .await
                 .err(),
@@ -380,6 +382,8 @@ mod tests {
             trials: 36,
             truncation_plies: None,
             seed: 1,
+            engine: None,
+            cubeful: None,
         }));
         assert_send(&facade.list_play_sessions());
         assert_send(&facade.list_players(PlayerQuery::default()));

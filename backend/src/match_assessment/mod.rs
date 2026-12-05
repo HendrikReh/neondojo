@@ -372,37 +372,130 @@ async fn run_one(state: &AppState) -> anyhow::Result<bool> {
     .await?;
     let Some(job) = job else { return Ok(false) };
     state.notify_assessment_update(job.report_id);
-    let (status, result, error) = match execute(state, &job).await {
-        Ok(output) => ("completed", Some(DbJson(output)), None),
-        Err(code) => ("failed", None, Some(code)),
+    let provider = state.assessment_provider();
+    let source = if !provider.configured() || provider.base_url() != job.provider_base_url {
+        Source::Failed("not_configured")
+    } else {
+        load_source(&state.pool, &job).await
     };
-    sqlx::query(
-        "UPDATE match_assessments SET status=$3,result=$4,error_code=$5,
-             lease_token=NULL,lease_until=NULL
-         WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()",
-    )
-    .bind(job.id)
-    .bind(token)
-    .bind(status)
-    .bind(result)
-    .bind(error)
-    .execute(&state.pool)
-    .await?;
+    let outcome = match source {
+        Source::Ready(session, sgf) => execute(&provider, &job, *session, sgf).await,
+        Source::Failed(code) => Err(code),
+        Source::Retry(error) => {
+            // Nothing was sent to the provider yet, so the job can wait in the
+            // queue. Returning `false` lets the worker pause before its next claim.
+            tracing::warn!(job = %job.id, %error, "Requeuing AI assessment after a database error");
+            requeue(&state.pool, job.id, token).await?;
+            state.notify_assessment_update(job.report_id);
+            return Ok(false);
+        }
+    };
+    let saved = match outcome {
+        Ok(output) => {
+            let saved = save(&state.pool, job.id, token, "completed", Some(&output), None).await;
+            if !matches!(saved, Ok(true)) {
+                // Logs never carry response text, so only the job is named.
+                tracing::error!(job = %job.id, "Could not save the AI assessment result");
+            }
+            saved
+        }
+        Err(code) => save(&state.pool, job.id, token, "failed", None, Some(code)).await,
+    };
     state.notify_assessment_update(job.report_id);
+    saved?;
     Ok(true)
 }
 
-async fn execute(state: &AppState, job: &Claimed) -> Result<Assessment, &'static str> {
-    let provider = state.assessment_provider();
-    if !provider.configured() || provider.base_url() != job.provider_base_url {
-        return Err("not_configured");
+enum Source {
+    Ready(Box<PlaySession>, String),
+    Failed(&'static str),
+    Retry(sqlx::Error),
+}
+
+/// Loads the report a claimed job assesses. A busy pool or a dropped
+/// connection is [`Source::Retry`]; other database errors and a missing or
+/// changed report fail the job.
+async fn load_source(pool: &sqlx::PgPool, job: &Claimed) -> Source {
+    match crate::study::load_report_checkpoint(pool, job.report_id).await {
+        Ok(Some((session, _))) if session.version != job.report_version => {
+            Source::Failed("source_unavailable")
+        }
+        Ok(Some((session, sgf))) => Source::Ready(Box::new(session), sgf),
+        Ok(None) => Source::Failed("source_unavailable"),
+        Err(error) if crate::jobs::transient(&error) => Source::Retry(error),
+        Err(error) => {
+            tracing::error!(job = %job.id, %error, "Could not load the report for an AI assessment");
+            Source::Failed("source_unavailable")
+        }
     }
-    let (session, sgf) = crate::study::report_checkpoint(&state.pool, job.report_id)
-        .await
-        .map_err(|_| "source_unavailable")?;
-    if session.version != job.report_version {
-        return Err("source_unavailable");
+}
+
+/// Returns a claimed job to the queue. The token fences out a stale worker.
+async fn requeue(pool: &sqlx::PgPool, id: Uuid, token: Uuid) -> sqlx::Result<bool> {
+    let updated = sqlx::query(
+        "UPDATE match_assessments SET status='queued',lease_token=NULL,lease_until=NULL
+         WHERE id=$1 AND lease_token=$2 AND status='running'",
+    )
+    .bind(id)
+    .bind(token)
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// How long the final write keeps retrying a busy pool or dropped connection.
+const SAVE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Records the outcome of a claimed job, retrying transient database errors
+/// for up to [`SAVE_RETRY_LIMIT`]. Returns `false` if the claim was lost.
+///
+/// The write is fenced by the claim's token, not by `lease_until`: expiry
+/// handling and a new claim both replace the token, so a result that arrives
+/// after the lease ran out is still saved until another worker acts on the job.
+async fn save(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    token: Uuid,
+    status: &str,
+    result: Option<&Assessment>,
+    error: Option<&str>,
+) -> sqlx::Result<bool> {
+    let started = std::time::Instant::now();
+    let mut delay = std::time::Duration::from_millis(250);
+    loop {
+        let written = sqlx::query(
+            "UPDATE match_assessments SET status=$3,result=$4,error_code=$5,
+                 lease_token=NULL,lease_until=NULL
+             WHERE id=$1 AND lease_token=$2 AND status='running'",
+        )
+        .bind(id)
+        .bind(token)
+        .bind(status)
+        .bind(result.map(DbJson))
+        .bind(error)
+        .execute(pool)
+        .await;
+        match written {
+            Ok(done) => return Ok(done.rows_affected() == 1),
+            Err(error)
+                if crate::jobs::transient(&error)
+                    && started.elapsed() + delay < SAVE_RETRY_LIMIT =>
+            {
+                tracing::warn!(job = %id, %error, "Retrying the AI assessment write");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(std::time::Duration::from_secs(10));
+            }
+            Err(error) => return Err(error),
+        }
     }
+}
+
+async fn execute(
+    provider: &AssessmentProvider,
+    job: &Claimed,
+    session: PlaySession,
+    sgf: String,
+) -> Result<Assessment, &'static str> {
     let language = job.language.clone();
     let input = tokio::task::spawn_blocking(move || evidence::build(&session, &sgf, &language))
         .await
@@ -435,3 +528,6 @@ async fn execute(state: &AppState, job: &Claimed) -> Result<Assessment, &'static
     ))
 )]
 pub(crate) struct AssessmentDoc;
+
+#[cfg(test)]
+mod tests;

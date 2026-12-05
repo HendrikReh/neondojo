@@ -12,14 +12,15 @@
 //! - Scoped [`AnkiCardFaceView`] is rendered ONLY when `card.kind == "anki"`.
 
 use super::common::{
-    ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2, UiCallback3,
-    card_kind_label, cube_eval_to_view_data, cube_offer_radios, cube_response_radios,
-    format_interval, game_plan_label, position_to_board_position, preview_for_notation,
-    rating_label, verdict_label,
+    ALL_GAME_PLANS, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction, UiCallback,
+    UiCallback2, UiCallback3, card_kind_label, clamp_study_board_width_for_viewport,
+    cube_eval_to_view_data, cube_offer_radios, cube_response_radios, format_interval,
+    game_plan_label, position_to_board_position, preview_for_notation, rating_label,
+    study_board_height_px, verdict_label,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
-use crate::keybindings::CTX_STUDY_EXERCISE;
+use crate::keybindings::{CTX_SPLITTER, CTX_STUDY_EXERCISE};
 use crate::review::cube_details::CubeDecisionDetailsView;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
 pub use crate::review::preview_controls::ArrowComparisonTarget;
@@ -30,8 +31,8 @@ use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use gpui_kit::{
-    App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, Window,
+    App, AppContext, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputState},
     component::radio::RadioGroup,
@@ -376,6 +377,68 @@ impl FsrsReviewState {
     }
 }
 
+/// Layout and drag callbacks for the resizable Study board pane (shared by FSRS Review and Practice Rounds).
+pub struct StudyBoardResizeProps {
+    pub board_width: u32,
+    pub viewport_width: f32,
+    pub dragging: bool,
+    pub splitter_focus: FocusHandle,
+    pub on_start_drag: UiCallback2<f32, u32>,
+    pub on_reset_width: UiAction,
+}
+
+fn render_study_board_splitter(
+    id: &'static str,
+    effective_width: u32,
+    resize: &StudyBoardResizeProps,
+    locale: neondojo_i18n::Locale,
+    palette: NeonPalette,
+) -> impl IntoElement {
+    let splitter_focus = resize.splitter_focus.clone();
+    let on_drag = resize.on_start_drag.clone();
+    let on_reset = resize.on_reset_width.clone();
+    div()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Splitter)
+        .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
+        .aria_label(I18n::t(locale, "card-search", "resizePreview"))
+        .key_context(CTX_SPLITTER)
+        .track_focus(&resize.splitter_focus.clone().tab_stop(true))
+        .tab_index(0)
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+        .focus_visible(move |s| s.border_2().border_color(palette.accent))
+        .w(px(STUDY_BOARD_SPLITTER_WIDTH))
+        .min_h(px(240.0))
+        .flex_shrink_0()
+        .h_flex()
+        .items_center()
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(gpui_kit::MouseButton::Left, move |ev, window, cx| {
+            splitter_focus.focus(window, cx);
+            if ev.click_count >= 2 {
+                on_reset(window, cx);
+            } else {
+                on_drag(f32::from(ev.position.x), effective_width, window, cx);
+            }
+        })
+        .child(
+            div()
+                .flex_none()
+                .w(px(if resize.dragging { 3.0 } else { 2.0 }))
+                .h_full()
+                .rounded(px(1.5))
+                .bg(if resize.dragging {
+                    palette.accent
+                } else {
+                    palette.control_border
+                }),
+        )
+}
+
 /// Callbacks wired from `StudyWorkspace` into `render_fsrs_review`.
 pub struct FsrsReviewCallbacks {
     pub on_back: UiAction,
@@ -393,6 +456,7 @@ pub struct FsrsReviewCallbacks {
 /// Renders the full FSRS review interface (`FsrsReviewView`).
 pub fn render_fsrs_review(
     state: &FsrsReviewState,
+    resize: StudyBoardResizeProps,
     palette: NeonPalette,
     cb: FsrsReviewCallbacks,
     cx: &App,
@@ -556,12 +620,33 @@ pub fn render_fsrs_review(
         _ => card.prompt.as_str(),
     };
 
-    // Left column: BoardView (native cards) OR AnkiCardFaceView (ONLY when kind == "anki")
-    let mut left_col = div().v_flex().gap(px(10.0)).flex_1().min_w(px(360.0));
+    // Left column: resizable BoardView (native cards) OR AnkiCardFaceView (ONLY when kind == "anki")
+    let board_width =
+        clamp_study_board_width_for_viewport(resize.board_width, resize.viewport_width);
+    let board_h = study_board_height_px(board_width as f32);
+    let mut left_col = div()
+        .id("fsrs-board-pane")
+        .test_support()
+        .v_flex()
+        .gap(px(10.0))
+        .w(px(board_width as f32))
+        .flex_shrink_0();
     if card.kind == "anki" {
         left_col = left_col.child(state.anki_face_view.clone());
     } else {
-        left_col = left_col.child(div().h(px(420.0)).w_full().child(state.board_view.clone()));
+        left_col = left_col.child(
+            div()
+                .id("fsrs-board-canvas-frame")
+                .test_support()
+                .h(px(board_h))
+                .w_full()
+                .rounded(px(8.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.surface)
+                .child(state.board_view.clone()),
+        );
         if revealed.is_some() && card.kind == "checker" {
             let on_target = cb.on_arrow_target;
             let on_mode = cb.on_preview_mode.clone();
@@ -593,7 +678,8 @@ pub fn render_fsrs_review(
     let mut right_col = div()
         .v_flex()
         .gap(px(12.0))
-        .w(px(400.0))
+        .flex_1()
+        .min_w(px(320.0))
         .p(px(14.0))
         .rounded(px(10.0))
         .border_1()
@@ -903,13 +989,17 @@ pub fn render_fsrs_review(
         right_col = right_col.child(rating_bar);
     }
 
+    let splitter =
+        render_study_board_splitter("fsrs-board-splitter", board_width, &resize, locale, palette);
+
     root.child(
         div()
             .h_flex()
-            .items_start()
-            .gap(px(16.0))
+            .items_stretch()
+            .gap(px(12.0))
             .w_full()
             .child(left_col)
+            .child(splitter)
             .child(right_col),
     )
 }
@@ -1165,6 +1255,7 @@ pub struct PracticeRoundCallbacks {
 /// Renders an active non-FSRS `CardPracticeRound` (10/20 cards or Transfer Practice).
 pub fn render_practice_round(
     state: &PracticeRoundState,
+    resize: StudyBoardResizeProps,
     palette: NeonPalette,
     cb: PracticeRoundCallbacks,
     cx: &App,
@@ -1331,16 +1422,28 @@ pub fn render_practice_round(
         );
     };
 
+    let board_width =
+        clamp_study_board_width_for_viewport(resize.board_width, resize.viewport_width);
+    let board_h = study_board_height_px(board_width as f32);
     let left_col = div()
+        .id("round-board-pane")
+        .test_support()
         .v_flex()
-        .flex_1()
-        .min_w(px(360.0))
+        .w(px(board_width as f32))
+        .flex_shrink_0()
         .child(if card.kind == "anki" {
             state.anki_face_view.clone().into_any_element()
         } else {
             div()
-                .h(px(400.0))
+                .id("round-board-canvas-frame")
+                .test_support()
+                .h(px(board_h))
                 .w_full()
+                .rounded(px(8.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.surface)
                 .child(state.board_view.clone())
                 .into_any_element()
         });
@@ -1348,7 +1451,8 @@ pub fn render_practice_round(
     let mut right_col = div()
         .v_flex()
         .gap(px(12.0))
-        .w(px(400.0))
+        .flex_1()
+        .min_w(px(320.0))
         .p(px(14.0))
         .rounded(px(10.0))
         .border_1()
@@ -1521,13 +1625,22 @@ pub fn render_practice_round(
         );
     }
 
+    let splitter = render_study_board_splitter(
+        "round-board-splitter",
+        board_width,
+        &resize,
+        locale,
+        palette,
+    );
+
     root.child(
         div()
             .h_flex()
-            .items_start()
-            .gap(px(16.0))
+            .items_stretch()
+            .gap(px(12.0))
             .w_full()
             .child(left_col)
+            .child(splitter)
             .child(right_col),
     )
 }

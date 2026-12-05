@@ -48,6 +48,10 @@ pub struct SageSnapshot {
     /// Cubeless evaluation for cubeless money duels; absent means cubeful.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cubeless: bool,
+    /// The Rust port in process (`neongammon`) instead of the Python wheel;
+    /// absent means the wheel. A native profile has no Python path.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -71,7 +75,40 @@ pub struct EngineFork {
 }
 
 impl SageSnapshot {
+    /// The native engine's profile at `plies` with the pinned assets, before
+    /// any check: what a verified probe of intact assets records.
+    pub(crate) fn native(plies: i32, threads: u32) -> Self {
+        Self {
+            python: String::new(),
+            package_version: super::native::PACKAGE_VERSION.into(),
+            artifact_fingerprint: super::native::pinned_fingerprint().into(),
+            threads,
+            plies,
+            adapter_version: 1,
+            one_ply_verified: true,
+            rollouts: Some(RolloutCapabilities {
+                checker: true,
+                cube: true,
+            }),
+            cubeless: false,
+            native: true,
+        }
+    }
+
+    /// The profile's engine: the wheel (`bgsage`) or the port (`neongammon`).
+    pub(crate) fn engine_id(&self) -> EngineId {
+        if self.native {
+            EngineId::NeonGammonNative
+        } else {
+            EngineId::NeonGammon
+        }
+    }
+
     pub fn has_verified_release_fingerprint(&self) -> bool {
+        if self.native {
+            return self.package_version == super::native::PACKAGE_VERSION
+                && self.artifact_fingerprint == super::native::pinned_fingerprint();
+        }
         RELEASES
             .get(self.package_version.as_str())
             .is_some_and(|release| release.matches_fingerprint(&self.artifact_fingerprint))
@@ -84,7 +121,8 @@ impl SageSnapshot {
             "; unverified fingerprint"
         };
         format!(
-            "NeonGammon {}; model {}; {}ply {}; threads {}; adapter {}{}",
+            "{} {}; model {}; {}ply {}; threads {}; adapter {}{}",
+            self.engine_id().display_name(),
             self.package_version,
             self.artifact_fingerprint,
             self.plies,
@@ -96,15 +134,18 @@ impl SageSnapshot {
     }
 
     pub(crate) fn supports_difficulty_presets(&self) -> bool {
-        RELEASES
-            .get(self.package_version.as_str())
-            .is_some_and(|release| release.presets)
+        // The port reproduces 4.1.0, which has the presets and rollouts.
+        self.native
+            || RELEASES
+                .get(self.package_version.as_str())
+                .is_some_and(|release| release.presets)
     }
 
     pub(crate) fn release_supports_rollouts(&self) -> bool {
-        RELEASES
-            .get(self.package_version.as_str())
-            .is_some_and(|release| release.rollouts)
+        self.native
+            || RELEASES
+                .get(self.package_version.as_str())
+                .is_some_and(|release| release.rollouts)
     }
 
     pub(crate) fn supports_rollouts(&self) -> bool {
@@ -114,10 +155,14 @@ impl SageSnapshot {
     pub fn known_fork(&self) -> Option<EngineFork> {
         // Identify documented releases only when both package version and full
         // runtime fingerprint match `shared/neongammon-releases.json`.
-        let revision = RELEASES
-            .get(self.package_version.as_str())
-            .filter(|release| release.matches_fingerprint(&self.artifact_fingerprint))?
-            .revision?;
+        // The port names the release it reproduces.
+        let release = RELEASES.get(self.package_version.as_str())?;
+        let verified = if self.native {
+            self.has_verified_release_fingerprint()
+        } else {
+            release.matches_fingerprint(&self.artifact_fingerprint)
+        };
+        let revision = release.revision.filter(|_| verified)?;
         Some(EngineFork {
             repository: "HendrikReh/neongammon",
             revision,
@@ -250,6 +295,9 @@ fn valid_sage_threads(threads: u32) -> bool {
     i32::try_from(threads).is_ok_and(|threads| threads >= EngineId::NeonGammon.min_threads())
 }
 
+/// What benchmarks and engine lists name as the native engine's executable.
+pub(crate) const NATIVE_BINARY: &str = "NeonGammon (native)";
+
 impl SageEngine {
     pub fn new(snapshot: SageSnapshot) -> Result<Self> {
         ensure!(
@@ -273,10 +321,18 @@ impl SageEngine {
                     .all(|b| b.is_ascii_hexdigit()),
             "Invalid NeonGammon artifact fingerprint"
         );
-        ensure!(
-            Path::new(&snapshot.python).is_absolute(),
-            "NeonGammon Python path must be absolute"
-        );
+        if snapshot.native {
+            ensure!(
+                snapshot.python.is_empty()
+                    && snapshot.package_version == super::native::PACKAGE_VERSION,
+                "Invalid NeonGammon (native) profile"
+            );
+        } else {
+            ensure!(
+                Path::new(&snapshot.python).is_absolute(),
+                "NeonGammon Python path must be absolute"
+            );
+        }
         if !snapshot.has_verified_release_fingerprint() {
             tracing::warn!(
                 package_version = %snapshot.package_version,
@@ -396,6 +452,7 @@ impl SageEngine {
             one_ply_verified: plies == 1,
             rollouts: None,
             cubeless: false,
+            native: false,
         };
         let identity = process::probe(&snapshot).await?;
         snapshot.package_version = identity["package_version"]
@@ -414,8 +471,34 @@ impl SageEngine {
         &self.snapshot
     }
 
+    /// The verified profile of the native engine: the bundled assets checked
+    /// and the opening played at `plies`. The engine reproduces 4.1.0, so it
+    /// has 1-ply, the presets and both rollouts.
+    pub async fn probe_native(plies: i32, threads: u32) -> Result<SageSnapshot> {
+        ensure!(valid_sage_depth(plies), "Unsupported NeonGammon depth");
+        ensure!(
+            valid_sage_threads(threads),
+            "Unsupported NeonGammon thread count"
+        );
+        let mut snapshot = SageSnapshot {
+            artifact_fingerprint: String::new(),
+            ..SageSnapshot::native(plies, threads)
+        };
+        let identity = process::probe(&snapshot).await?;
+        snapshot.artifact_fingerprint = identity["artifact_fingerprint"]
+            .as_str()
+            .context("Missing NeonGammon asset identity")?
+            .into();
+        Self::new(snapshot.clone())?;
+        Ok(snapshot)
+    }
+
     pub fn binary(&self) -> &str {
-        &self.snapshot.python
+        if self.snapshot.native {
+            NATIVE_BINARY
+        } else {
+            &self.snapshot.python
+        }
     }
 
     pub fn saved_version(&self) -> Option<&str> {
@@ -868,6 +951,7 @@ mod tests {
             one_ply_verified: true,
             rollouts: None,
             cubeless: false,
+            native: false,
         }
     }
 

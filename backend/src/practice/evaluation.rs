@@ -1,6 +1,7 @@
 //! Grade a submitted answer against a saved decision or one fresh engine run.
 use crate::{
     api::{ApiError, ApiResult, AppState},
+    configuration::ErrorThresholds,
     engine::{Candidate, CubeEquities},
     engines::AnalysisEngine,
     imported_analysis::{ImportedAnalysisData, ImportedCandidate},
@@ -164,12 +165,15 @@ impl PracticeEvaluation {
         (self.provenance.engine.as_deref(), self.provenance.plies)
     }
 
+    /// Grades a loss with the configured error threshold: no loss is best, a
+    /// loss below the error threshold is playable, any larger loss an error.
     fn scored(
         chosen: &str,
         best: &str,
         chosen_equity: f64,
         best_equity: f64,
         provenance: PracticeProvenance,
+        thresholds: ErrorThresholds,
     ) -> Option<Self> {
         if !chosen_equity.is_finite()
             || !best_equity.is_finite()
@@ -183,7 +187,7 @@ impl PracticeEvaluation {
         }
         let verdict = if equity_loss == 0.0 {
             PracticeVerdict::Best
-        } else if equity_loss < 0.04 {
+        } else if equity_loss < thresholds.error {
             PracticeVerdict::Playable
         } else {
             PracticeVerdict::Error
@@ -307,6 +311,7 @@ fn stored_evaluation(
     position: &Position,
     solution: &SavedEvaluation<'_>,
     answer: &CheckedAnswer,
+    thresholds: ErrorThresholds,
 ) -> Option<PracticeEvaluation> {
     let mut provenance = PracticeProvenance::stored(solution)?;
     match answer {
@@ -329,7 +334,14 @@ fn stored_evaluation(
                 } else {
                     return None;
                 };
-                PracticeEvaluation::scored(notation, &decision.best, equity, best, provenance)
+                PracticeEvaluation::scored(
+                    notation,
+                    &decision.best,
+                    equity,
+                    best,
+                    provenance,
+                    thresholds,
+                )
             } else {
                 // Older position hints do not record per-candidate depths. Only
                 // compare distinct candidates if the provider proves their depth.
@@ -354,6 +366,7 @@ fn stored_evaluation(
                     chosen.equity,
                     best.equity,
                     provenance,
+                    thresholds,
                 )
             }
         }
@@ -373,8 +386,14 @@ fn stored_evaluation(
             } else {
                 return None;
             };
-            let mut result =
-                PracticeEvaluation::scored(chosen, &decision.best, equity, best, provenance)?;
+            let mut result = PracticeEvaluation::scored(
+                chosen,
+                &decision.best,
+                equity,
+                best,
+                provenance,
+                thresholds,
+            )?;
             result.cube_evaluation = decision.cube_evaluation.clone();
             Some(result)
         }
@@ -388,18 +407,21 @@ pub(crate) fn evaluate_xg_stored(
     saved: SavedEvaluation<'_>,
     record: &ImportedAnalysisData,
     answer: &PracticeAnswer,
+    thresholds: ErrorThresholds,
 ) -> ApiResult<Option<PracticeEvaluation>> {
     let checked = validate(kind, position, answer)?;
     if matches!(checked, CheckedAnswer::ForcedPass) {
         return Ok(Some(PracticeEvaluation::forced_pass()));
     }
-    if let Some(result) = stored_evaluation(position, &saved, &checked) {
+    if let Some(result) = stored_evaluation(position, &saved, &checked, thresholds) {
         return Ok(Some(result));
     }
     let CheckedAnswer::Checker { board } = checked else {
         return Ok(None);
     };
-    Ok(comparable_xg_checker(position, &board, record, &saved))
+    Ok(comparable_xg_checker(
+        position, &board, record, &saved, thresholds,
+    ))
 }
 
 fn comparable_xg_checker(
@@ -407,6 +429,7 @@ fn comparable_xg_checker(
     board: &[i32; 26],
     record: &ImportedAnalysisData,
     saved: &SavedEvaluation<'_>,
+    thresholds: ErrorThresholds,
 ) -> Option<PracticeEvaluation> {
     fn equity(candidate: &ImportedCandidate) -> Option<f64> {
         candidate.equity.filter(|e| e.is_finite() && *e != -99.0)
@@ -439,6 +462,7 @@ fn comparable_xg_checker(
         chosen_equity,
         equity(best)?,
         PracticeProvenance::stored(saved)?,
+        thresholds,
     )
 }
 
@@ -447,6 +471,7 @@ async fn fresh_checker(
     plies: i32,
     position: &Position,
     board: &[i32; 26],
+    thresholds: ErrorThresholds,
 ) -> Result<PracticeEvaluation> {
     let (name, depth, chosen, best, chosen_eq, best_eq) = match engine {
         AnalysisEngine::Gnubg(engine) => {
@@ -509,6 +534,26 @@ async fn fresh_checker(
                 best.equity,
             )
         }
+        AnalysisEngine::TachiAi(engine) => {
+            let (analysis, played) = engine
+                .analyze_played(
+                    &position.position_id,
+                    &position.gnubg_match_id,
+                    plies,
+                    *board,
+                )
+                .await?;
+            let best = &analysis.candidates[0];
+            let chosen = &analysis.candidates[played];
+            (
+                analysis.engine.clone(),
+                analysis.plies,
+                chosen.notation.clone(),
+                best.notation.clone(),
+                chosen.equity,
+                best.equity,
+            )
+        }
     };
     PracticeEvaluation::scored(
         &chosen,
@@ -516,6 +561,7 @@ async fn fresh_checker(
         chosen_eq,
         best_eq,
         PracticeProvenance::recomputed(name, depth),
+        thresholds,
     )
     .context("Invalid checker evaluation")
 }
@@ -537,6 +583,7 @@ async fn fresh_cube(
     plies: i32,
     context: CubeContext,
     answer: CubeAnswer,
+    thresholds: ErrorThresholds,
 ) -> Result<PracticeEvaluation> {
     let (name, depth, equities) = cube_equities(engine, plies, &context).await?;
     // Engines report the doubler's view; a response is graded from the taker's.
@@ -562,6 +609,7 @@ async fn fresh_cube(
         chosen_eq,
         best_eq,
         PracticeProvenance::recomputed(name, depth),
+        thresholds,
     )
     .context("Invalid cube evaluation")?;
     result.cube_evaluation = Some(cube_evaluation);
@@ -582,10 +630,11 @@ pub(crate) async fn evaluate(
     if matches!(checked, CheckedAnswer::ForcedPass) {
         return Ok(PracticeEvaluation::forced_pass());
     }
-    if let Some(result) = stored_evaluation(position, &solution, &checked) {
+    let thresholds = practice_thresholds(state).await?;
+    if let Some(result) = stored_evaluation(position, &solution, &checked, thresholds) {
         return Ok(result);
     }
-    evaluate_fresh(state, position, checked, None).await
+    evaluate_fresh(state, position, checked, None, thresholds).await
 }
 
 /// Grade an answer with a fresh evaluation by the practice engine, for
@@ -600,7 +649,8 @@ pub(crate) async fn evaluate_now(
     if matches!(checked, CheckedAnswer::ForcedPass) {
         return Ok(PracticeEvaluation::forced_pass());
     }
-    evaluate_fresh(state, position, checked, None).await
+    let thresholds = practice_thresholds(state).await?;
+    evaluate_fresh(state, position, checked, None, thresholds).await
 }
 
 pub(crate) async fn evaluate_with_snapshot(
@@ -610,13 +660,20 @@ pub(crate) async fn evaluate_with_snapshot(
     answer: &PracticeAnswer,
     snapshot: (i32, crate::settings::EngineSnapshot),
 ) -> ApiResult<PracticeEvaluation> {
-    evaluate_fresh(
-        state,
-        position,
-        validate(kind, position, answer)?,
-        Some(snapshot),
-    )
-    .await
+    let checked = validate(kind, position, answer)?;
+    let thresholds = practice_thresholds(state).await?;
+    evaluate_fresh(state, position, checked, Some(snapshot), thresholds).await
+}
+
+/// The error thresholds of **Settings → Analysis**, which also decide when a
+/// practice answer counts as an error.
+pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresholds> {
+    if let Some(library) = state.library() {
+        return library
+            .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
+            .await;
+    }
+    crate::configuration::store::error_thresholds(&state.pool).await
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
@@ -635,6 +692,7 @@ async fn evaluate_fresh(
     position: &Position,
     checked: CheckedAnswer,
     snapshot: Option<(i32, crate::settings::EngineSnapshot)>,
+    thresholds: ErrorThresholds,
 ) -> ApiResult<PracticeEvaluation> {
     let cube_enabled = practice_cube_enabled(state, position).await?;
     if matches!(checked, CheckedAnswer::Cube { .. }) && !cube_enabled {
@@ -646,10 +704,10 @@ async fn evaluate_fresh(
         let engine = engine.for_checker_rules(cube_enabled, &position.gnubg_match_id)?;
         match checked {
             CheckedAnswer::Checker { board } => {
-                fresh_checker(engine, plies, position, &board).await
+                fresh_checker(engine, plies, position, &board, thresholds).await
             }
             CheckedAnswer::Cube { context, answer } => {
-                fresh_cube(engine, plies, context, answer).await
+                fresh_cube(engine, plies, context, answer, thresholds).await
             }
             CheckedAnswer::ForcedPass => Ok(PracticeEvaluation::forced_pass()),
         }
@@ -756,30 +814,41 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn evaluation_uses_existing_threshold_and_rejects_incompatible_values() {
-        let score = |chosen, best| {
+    fn evaluation_uses_the_configured_error_threshold_and_rejects_incompatible_values() {
+        let score = |chosen, best, thresholds| {
             PracticeEvaluation::scored(
                 "choice",
                 "best",
                 chosen,
                 best,
                 PracticeProvenance::recomputed("Reference".into(), 2),
+                thresholds,
             )
         };
-        assert_eq!(
-            score(0.300, 0.339999).unwrap().verdict,
-            PracticeVerdict::Playable
-        );
-        assert_eq!(
-            score(0.300, 0.340000).unwrap().verdict,
-            PracticeVerdict::Error
-        );
-        assert_eq!(
-            score(0.340, 0.340000).unwrap().verdict,
-            PracticeVerdict::Best
-        );
-        assert!(score(0.400, 0.340000).is_none());
-        assert!(score(f64::NAN, 0.340000).is_none());
+        let verdict = |loss: f64, thresholds| score(0.3, 0.3 + loss, thresholds).unwrap().verdict;
+
+        // Defaults: an error starts at 0.020, inclusive.
+        let defaults = ErrorThresholds::default();
+        assert_eq!(defaults.error, 0.02);
+        assert_eq!(verdict(0.0, defaults), PracticeVerdict::Best);
+        assert_eq!(verdict(0.006, defaults), PracticeVerdict::Playable);
+        assert_eq!(verdict(0.019999, defaults), PracticeVerdict::Playable);
+        assert_eq!(verdict(0.020, defaults), PracticeVerdict::Error);
+        assert_eq!(verdict(0.039, defaults), PracticeVerdict::Error);
+
+        // A stricter or looser saved setting moves the boundary with it.
+        let custom = ErrorThresholds {
+            questionable: 0.01,
+            error: 0.05,
+            blunder: 0.1,
+            large_blunder: 0.2,
+        };
+        assert!(custom.valid());
+        assert_eq!(verdict(0.049999, custom), PracticeVerdict::Playable);
+        assert_eq!(verdict(0.050, custom), PracticeVerdict::Error);
+
+        assert!(score(0.400, 0.340000, defaults).is_none());
+        assert!(score(f64::NAN, 0.340000, defaults).is_none());
     }
 
     #[cfg(unix)]
@@ -794,7 +863,7 @@ mod tests {
             with_practice_engine(&state, Some((2, snapshot)), |engine, plies| async move {
                 let checker = position(0, [3, 1]);
                 let board = after_play(&checker, "8/5 6/5").unwrap();
-                fresh_checker(engine, plies, &checker, &board).await
+                fresh_checker(engine, plies, &checker, &board, ErrorThresholds::default()).await
             })
             .await;
         drop(analysis);
@@ -818,9 +887,11 @@ mod tests {
                 .all(|c| after_play(&checker, &c.notation) != Some(low_ranked))
         );
         let start = Instant::now();
-        let result = fresh_checker(engine.clone(), 2, &checker, &low_ranked)
+        let defaults = ErrorThresholds::default();
+        let result = fresh_checker(engine.clone(), 2, &checker, &low_ranked, defaults)
             .await
             .unwrap();
+        assert_eq!(result.verdict, PracticeVerdict::Error);
         println!(
             "{} 2-ply checker: {:?}",
             result.provenance.engine.as_deref().unwrap(),
@@ -841,6 +912,7 @@ mod tests {
             2,
             practice::cube_context(&response, true).unwrap(),
             CubeAnswer::Response(CubeResponseAction::Drop),
+            defaults,
         )
         .await
         .unwrap();
@@ -859,6 +931,7 @@ mod tests {
             2,
             practice::cube_context(&offer, false).unwrap(),
             CubeAnswer::Offer(CubeOfferAction::Double),
+            defaults,
         )
         .await
         .unwrap();

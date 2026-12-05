@@ -18,11 +18,11 @@ use crate::workspaces::play::dialogs::{GameResultSummaryView, PlayArgCallback, P
 use crate::workspaces::play::interruption::parse_play_severity;
 use gpui_kit::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    base::StyledExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::play::{
-    PlayDecision, PlayHistorySnapshot, PlayHistorySnapshots, PlayPhase, PlaySession,
+    PlayDecision, PlayHistory, PlayHistorySnapshot, PlayHistorySnapshots, PlayPhase, PlaySession,
 };
 use neondojo_board::BoardViewMode;
 use neondojo_i18n::{I18n, format_decimal, format_int, format_ply, localize_decision};
@@ -55,6 +55,45 @@ pub fn visible_history_start(session: &PlaySession) -> usize {
         return session.history.len();
     }
     0
+}
+
+fn history_entry_eq(a: &PlayHistory, b: &PlayHistory) -> bool {
+    a.player == b.player && a.dice == b.dice && a.notation == b.notation
+}
+
+/// Returns true when the live Move History list should auto-scroll to its newest
+/// entry (session/game switch, a human or bot move added/replaced/taken back, or
+/// a newly recorded game result summary).
+pub fn should_autofocus_history(
+    previous: Option<&PlaySession>,
+    next: &PlaySession,
+    same_session: bool,
+    same_game: bool,
+) -> bool {
+    let Some(prev) = previous else {
+        return true;
+    };
+    if !same_session || !same_game {
+        return true;
+    }
+    let prev_start = visible_history_start(prev);
+    let next_start = visible_history_start(next);
+    if prev_start != next_start {
+        return true;
+    }
+    let prev_visible = prev.history.get(prev_start..).unwrap_or(&[]);
+    let next_visible = next.history.get(next_start..).unwrap_or(&[]);
+    if prev_visible.len() != next_visible.len() {
+        return true;
+    }
+    match (prev_visible.last(), next_visible.last()) {
+        (Some(a), Some(b)) if !history_entry_eq(a, b) => return true,
+        (Some(_), None) | (None, Some(_)) => return true,
+        _ => {}
+    }
+    let prev_results = prev.game_results.as_deref().unwrap_or(&[]).len();
+    let next_results = next.game_results.as_deref().unwrap_or(&[]).len();
+    prev_results != next_results
 }
 
 /// Version-pinned historical turn inspection state (`usePlayReview.ts`).
@@ -219,8 +258,12 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         return "GNUbg".to_string();
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
+    if lower.contains("neongammon (native)") {
+        "NeonGammon (native)".to_string()
+    } else if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
         "NeonGammon".to_string()
+    } else if lower.contains("tachiai") {
+        "TachiAI".to_string()
     } else if lower.contains("gnubg") || lower.contains("gnu") {
         "GNUbg".to_string()
     } else {
@@ -244,6 +287,7 @@ pub fn render_play_history_panel(
     white_name: &str,
     black_name: &str,
     selected_index: Option<usize>,
+    scroll_handle: &ScrollHandle,
     disabled: bool,
     show_decisions: bool,
     show_review_actions: bool,
@@ -376,6 +420,7 @@ pub fn render_play_history_panel(
         .flex_1()
         .min_h(px(0.0))
         .overflow_y_scroll()
+        .track_scroll(scroll_handle)
         .pr(px(4.0))
         .children(prepared.into_iter().map(|entry| {
             let select_cb = on_select.clone();
@@ -643,4 +688,23 @@ pub fn render_play_history_review_toolbar(
             .when_some(mode_strip, |this, strip| this.child(strip))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_engine_label;
+
+    #[test]
+    fn engine_labels_tell_the_neongammon_runtimes_apart() {
+        assert_eq!(short_engine_label(None), "GNUbg");
+        assert_eq!(
+            short_engine_label(Some("NeonGammon 4.1.0; model abcd")),
+            "NeonGammon"
+        );
+        assert_eq!(
+            short_engine_label(Some("NeonGammon (native) 4.1.0; model abcd")),
+            "NeonGammon (native)"
+        );
+        assert_eq!(short_engine_label(Some("gnubg 1.08.003")), "GNUbg");
+    }
 }
