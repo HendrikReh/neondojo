@@ -33,7 +33,7 @@ Run verification on the Apple Silicon Mac used to build and run NeonDojo. Use a 
 
 ```sh
 tools/verify_local.sh
-tools/verify_local.sh --standalone --docs --neongammon
+tools/verify_local.sh --standalone --docs --neongammon --tachiai
 tools/verify_local.sh --in-place
 ```
 
@@ -45,6 +45,8 @@ The default checks cover formatting, workspace Clippy with warnings denied, work
 
 `--neongammon` probes the pinned 1-ply and 2-ply wheel and runs live checker, cube, and match analysis. Python 3.12 creates a reusable environment under `target/` and installs the wheels from the [requirements lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) with every SHA-256 hash checked. Pip cannot download the release wheel itself, because the NeonGammon repository is private. The script takes the wheels of the [local installation](../open-sage-local.md#download-the-two-wheels) in `local-data/neongammon-<version>/wheels` of the main checkout. If they are missing, it downloads the release wheel with the authenticated GitHub CLI. Set `NEONDOJO_SAGE_PYTHON` to use an installed interpreter with the pinned build instead.
 
+`--tachiai` runs the [TachiAI checks against BGBlitz](#tachiai-checks-against-bgblitz) in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from `local-data/tachiai-oracle` of the main checkout; set `TACHIAI_ORACLE_DIR` to use another directory. It needs BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install).
+
 ### Pull requests and merges
 
 Push the PR branch after bringing it up to date with `main`. After reviewing the diff, run the local merge command from a checkout containing the PR head.
@@ -53,7 +55,7 @@ Push the PR branch after bringing it up to date with `main`. After reviewing the
 tools/merge_local_pr.sh <number>
 ```
 
-The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
+The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, TachiAI, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
 
 ### Release packaging and publication
 
@@ -221,6 +223,8 @@ Every layer of the TachiAI port is compared with the installed BGBlitz, bit for 
 | `tests/rollout.rs` | `RolloutOracle` | Rollouts ([details](#tachiai-rollout-checks)) |
 
 The header of each test file gives the commands that make its reference files. Run all of them in a release build; a debug build skips the rows above 2-ply, and a test without its reference files or without BGBlitz reports that it was skipped.
+
+Keep the reference files in `local-data/tachiai-oracle/` of the main checkout, where they outlive worktrees. `tools/verify_local.sh --tachiai` reads them there and fails on a check that cannot run, and `tools/merge_local_pr.sh` includes it. In a worktree, set `TACHIAI_ORACLE_DIR` for the tests and `TACHIAI_ORACLE_BUILD` for `run.sh` to that directory; setting `TACHIAI_ORACLE_REQUIRED` turns a skipped check into a failure.
 
 ```sh
 cargo test --release -p neondojo-tachiai -- --nocapture

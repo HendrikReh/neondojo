@@ -32,6 +32,8 @@
 //!
 //! (and `bebop-tiebreak on` for `bebop-tiebreak.jsonl`).
 
+mod common;
+
 use std::path::PathBuf;
 
 use neondojo_tachiai::{
@@ -50,7 +52,7 @@ fn weights() -> Option<Weights> {
     match Weights::load(&bgblitz_home(), DEFAULT_WEIGHT_SET) {
         Ok(weights) => Some(weights),
         Err(error) => {
-            eprintln!("skipped: no BGBlitz weights ({error})");
+            common::skipped(format_args!("no BGBlitz weights ({error})"));
             None
         }
     }
@@ -74,7 +76,7 @@ fn oracle_rows() -> Option<Vec<Value>> {
         .collect();
     files.sort();
     if files.is_empty() {
-        eprintln!("skipped: no oracle files in {}", dir.display());
+        common::skipped(format_args!("no oracle files in {}", dir.display()));
         return None;
     }
     let mut rows = Vec::new();
@@ -263,7 +265,7 @@ fn postprocessing_and_equity_match_bgblitz() {
 fn cdf_table_matches_bgblitz() {
     let path = oracle_dir().join("cdf_table_bits.json");
     let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("skipped: no {}", path.display());
+        common::skipped(format_args!("no {}", path.display()));
         return;
     };
     let dump: Value = serde_json::from_str(&text).expect("CDF dump is JSON");
@@ -322,7 +324,7 @@ fn one_ply_evaluation_matches_bgblitz_end_to_end() {
     let mut with_bebop = match Bebop::load(&bgblitz_home()) {
         Ok(bebop) => Some(Evaluator::new(bebop_weights).with_bebop(bebop)),
         Err(error) => {
-            eprintln!("Bebop rows skipped: {error}");
+            common::skipped(format_args!("Bebop rows: {error}"));
             None
         }
     };

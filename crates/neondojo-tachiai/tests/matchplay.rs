@@ -21,6 +21,8 @@
 //! Every Equity field, the match equity included, must match bit for bit.
 //! In debug builds rows above 2-ply are skipped.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,7 +51,7 @@ fn bgblitz_home() -> PathBuf {
 fn rows(name: &str) -> Option<Vec<Value>> {
     let path = oracle_dir().join(name);
     let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("skipped: no {}", path.display());
+        common::skipped(format_args!("no {}", path.display()));
         return None;
     };
     let rows: Vec<Value> = text
@@ -172,7 +174,7 @@ fn evaluator() -> Option<Evaluator> {
     match Evaluator::load(&bgblitz_home(), DEFAULT_WEIGHT_SET) {
         Ok(evaluator) => Some(evaluator),
         Err(error) => {
-            eprintln!("skipped: {error}");
+            common::skipped(format_args!("{error}"));
             None
         }
     }
@@ -423,7 +425,7 @@ fn other_tables_match_bgblitz() {
 fn met_files_parse() {
     let dir = bgblitz_home().join("system/met");
     if !dir.is_dir() {
-        eprintln!("skipped: no {}", dir.display());
+        common::skipped(format_args!("no {}", dir.display()));
         return;
     }
     for file in ["eXtremeGammon.met", "PR2.met", "Tudose.met"] {

@@ -12,6 +12,8 @@
 //! comparison is between the sets of resulting positions. Without oracle
 //! files the test passes with a note on stderr.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -52,7 +54,7 @@ fn legal_plays_match_bgblitz() {
         .collect();
     files.sort();
     if files.is_empty() {
-        eprintln!("skipped: no move lists in {}", dir.display());
+        common::skipped(format_args!("no move lists in {}", dir.display()));
         return;
     }
     let (mut rolls, mut plays, mut listed, mut no_play) = (0, 0, 0, 0);

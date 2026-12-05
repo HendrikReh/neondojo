@@ -16,6 +16,8 @@
 //! skipped (they take minutes there); run `cargo test --release` for them.
 //! Without the files or a BGBlitz install the tests pass with a note.
 
+mod common;
+
 use std::path::PathBuf;
 
 use neondojo_tachiai::{
@@ -40,7 +42,7 @@ fn evaluator() -> Option<Evaluator> {
     match Evaluator::load(&home, DEFAULT_WEIGHT_SET) {
         Ok(evaluator) => Some(evaluator),
         Err(error) => {
-            eprintln!("skipped: {error}");
+            common::skipped(format_args!("{error}"));
             None
         }
     }
@@ -49,7 +51,7 @@ fn evaluator() -> Option<Evaluator> {
 fn rows(name: &str) -> Option<Vec<Value>> {
     let path = search_dir().join(name);
     let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("skipped: no {}", path.display());
+        common::skipped(format_args!("no {}", path.display()));
         return None;
     };
     Some(

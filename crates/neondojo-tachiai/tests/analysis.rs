@@ -24,6 +24,8 @@
 //! `ref_order.jsonl` (from `cmds_order.txt`) does: made-up values, sorted by
 //! the comparator BGBlitz sorts its list with ([`list_order`]).
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -52,7 +54,7 @@ fn evaluator() -> Option<Evaluator> {
     match Evaluator::load(&home, DEFAULT_WEIGHT_SET) {
         Ok(evaluator) => Some(evaluator),
         Err(error) => {
-            eprintln!("skipped: {error}");
+            common::skipped(format_args!("{error}"));
             None
         }
     }
@@ -63,7 +65,7 @@ fn read(name: &str) -> Option<String> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
         Err(_) => {
-            eprintln!("skipped: no {}", path.display());
+            common::skipped(format_args!("no {}", path.display()));
             None
         }
     }

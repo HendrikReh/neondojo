@@ -15,6 +15,8 @@
 //! match bit for bit. Debug builds check a sample: every eighth row, if it is
 //! 1-ply with at most 12 trials.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -34,7 +36,7 @@ fn rows(name: &str) -> Option<Vec<Value>> {
         .join("rollout")
         .join(name);
     let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("skipped: no {}", path.display());
+        common::skipped(format_args!("no {}", path.display()));
         return None;
     };
     let rows: Vec<Value> = text
@@ -55,7 +57,7 @@ fn evaluator() -> Option<Evaluator> {
     match Evaluator::load(&home, DEFAULT_WEIGHT_SET) {
         Ok(evaluator) => Some(evaluator),
         Err(error) => {
-            eprintln!("skipped: {error}");
+            common::skipped(format_args!("{error}"));
             None
         }
     }
