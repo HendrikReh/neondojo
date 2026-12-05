@@ -172,6 +172,8 @@ pub(crate) async fn create_series(
                         // TachiAI's checker plays are cubeless already; the
                         // flag keeps its cube out of the series.
                         tachiai.cubeless = true;
+                    } else if let Some(puretd) = snapshot.puretd.as_mut() {
+                        puretd.cubeless = true;
                     } else {
                         snapshot = settings::cubeless_sage(snapshot).await.map_err(|error| {
                             DomainError::invalid(format!(

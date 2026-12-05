@@ -191,7 +191,7 @@ CREATE TABLE app_settings (
     CONSTRAINT app_settings_open_sage_play_threads_check CHECK (open_sage_play_threads >= 2),
     CONSTRAINT app_settings_open_sage_threads_check CHECK (open_sage_threads >= 2),
     CONSTRAINT app_settings_parallel_analysis_jobs_check CHECK (parallel_analysis_jobs >= 1),
-    CONSTRAINT app_settings_play_engine_check CHECK (play_engine IN ('gnubg', 'neongammon', 'tachiai')),
+    CONSTRAINT app_settings_play_engine_check CHECK (play_engine IN ('gnubg', 'neongammon', 'tachiai', 'puretd')),
     CONSTRAINT app_settings_play_plies_check CHECK ((play_plies >= 1) AND ((play_plies <= 3) OR ((play_engine = 'tachiai') AND (play_plies <= 4)))),
     CONSTRAINT app_settings_play_top_two_profile CHECK ((NOT play_top_two) OR ((play_engine = 'neongammon') AND (play_plies = 2))),
     CONSTRAINT app_settings_neongammon_analysis_depth_check CHECK ((analysis_engine <> 'neongammon') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
@@ -199,6 +199,7 @@ CREATE TABLE app_settings (
     CONSTRAINT app_settings_tachiai_analysis_depth_check CHECK ((analysis_engine <> 'tachiai') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
     CONSTRAINT app_settings_tachiai_play_depth_check CHECK ((play_engine <> 'tachiai') OR ((play_plies >= 1) AND (play_plies <= 4))),
     CONSTRAINT app_settings_puretd_analysis_depth_check CHECK ((analysis_engine <> 'puretd') OR ((analysis_plies >= 1) AND (analysis_plies <= 3))),
+    CONSTRAINT app_settings_puretd_play_depth_check CHECK ((play_engine <> 'puretd') OR ((play_plies >= 1) AND (play_plies <= 3))),
     CONSTRAINT app_settings_singleton_check CHECK (singleton),
     CONSTRAINT app_settings_tutor_threshold_check CHECK ((tutor_threshold > 0) AND (tutor_threshold <= 1)),
     CONSTRAINT app_settings_version_check CHECK (version >= 0)
