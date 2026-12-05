@@ -661,6 +661,14 @@ fn evaluate_successor(
     Ok((equity, probs))
 }
 
+/// The bot's cube actions in a position: whether the player on roll doubles
+/// (not "too good") and whether the opponent takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PureTdCubeChoice {
+    pub double: bool,
+    pub take: bool,
+}
+
 /// Evaluate all legal checker plays for `dice` at `neondojo_plies` (`1..=3`),
 /// returning candidates sorted best-first (or a single `"Cannot move"` entry on
 /// a forced pass).
@@ -670,6 +678,7 @@ fn checker_plays(
     dice: (i32, i32),
     neondojo_plies: i32,
     cubeful: bool,
+    preset_2ply: AnalysisPreset,
 ) -> Result<Vec<Scored>> {
     let depth = puretd_plies(neondojo_plies)?;
     let mut sc_p5 = loaded.prob5_match.new_scratch();
@@ -688,7 +697,7 @@ fn checker_plays(
                     &turn.board,
                     dice,
                     cube_arg,
-                    AnalysisPreset::Analysis2Ply,
+                    preset_2ply,
                     &cancel,
                     |_| {},
                 )
@@ -734,7 +743,7 @@ fn checker_plays(
                     &turn.board,
                     dice,
                     ctx,
-                    AnalysisPreset::Analysis2Ply,
+                    preset_2ply,
                     &cancel,
                     |_| {},
                 )
@@ -860,6 +869,95 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
     })
 }
 
+/// Cube decision for bot play (uses PureTD's exact money/match cube rules).
+fn cube_choice(
+    loaded: &LoadedPureTd,
+    turn: &Turn,
+    neondojo_plies: i32,
+) -> Result<PureTdCubeChoice> {
+    ensure!(turn.can_double, "The player on roll cannot double");
+    let depth = puretd_plies(neondojo_plies)?;
+    let cancel = puretd_search::CancelToken::new();
+    match turn.scoring {
+        Scoring::Money { cube } => {
+            let ev = if depth == 2 {
+                loaded
+                    .cubeful_money
+                    .analyze_cube_streaming(
+                        &turn.board,
+                        cube,
+                        AnalysisPreset::Play2Ply,
+                        &cancel,
+                        |_| {},
+                    )
+                    .map_err(search_err)?
+            } else {
+                let mut sc = loaded.cubeful_money.new_scratch();
+                loaded
+                    .cubeful_money
+                    .analyze_cube(&turn.board, cube, depth, &mut sc)
+                    .map_err(search_err)?
+            };
+            Ok(PureTdCubeChoice {
+                double: ev.should_double,
+                take: ev.should_take,
+            })
+        }
+        Scoring::Match { ctx } => {
+            ensure!(
+                ctx.can_offer(),
+                "The player on roll cannot double at this match score"
+            );
+            let dec = if depth == 2 {
+                loaded
+                    .prob5_match
+                    .analyze_match_cube_streaming(
+                        &turn.board,
+                        ctx,
+                        AnalysisPreset::Play2Ply,
+                        &cancel,
+                        |_| {},
+                    )
+                    .map_err(search_err)?
+            } else {
+                loaded
+                    .prob5_match
+                    .analyze_match_cube_at_depth(&turn.board, ctx, depth)
+                    .map_err(search_err)?
+            };
+            Ok(PureTdCubeChoice {
+                double: dec.offer_double,
+                take: dec.take,
+            })
+        }
+    }
+}
+
+/// Resignation value of `level` (1 single, 2 gammon, 3 backgammon) from
+/// `turn.player`'s perspective in NeonDojo's equity units (per cube value in
+/// money play, EMG at the current cube in match play).
+fn resignation_value(turn: &Turn, resigner: i32, level: i32, met: &MatchEquityTable) -> f64 {
+    match turn.scoring {
+        Scoring::Money { cube } => {
+            let sign = if turn.player == resigner { -1.0 } else { 1.0 };
+            let points = if cube.jacoby && cube.owner == CubeOwner::Centered {
+                1
+            } else {
+                level
+            };
+            sign * f64::from(points)
+        }
+        Scoring::Match { ctx } => {
+            let mwc = if turn.player == resigner {
+                ctx.terminal_loss_mwc(level, met)
+            } else {
+                ctx.terminal_win_mwc(level, met)
+            };
+            match_mwc_to_emg(mwc, &ctx, met)
+        }
+    }
+}
+
 fn path_notation(turn: &Turn, after: [i32; 26]) -> Option<String> {
     let (d1, d2) = turn.dice?;
     let path = crate::backgammon::checker_paths(&turn.absolute, turn.player, [d1, d2])
@@ -900,7 +998,14 @@ fn with_played(
     after: [i32; 26],
 ) -> Result<(Vec<Candidate>, usize)> {
     let dice = turn.dice.context("Missing dice")?;
-    let mut scored = checker_plays(loaded, turn, dice, neondojo_plies, cubeful)?;
+    let mut scored = checker_plays(
+        loaded,
+        turn,
+        dice,
+        neondojo_plies,
+        cubeful,
+        AnalysisPreset::Analysis2Ply,
+    )?;
     if !scored.iter().any(|s| s.after == after) {
         let depth = puretd_plies(neondojo_plies)?;
         let after_board = board_from_absolute(&after, 1 - turn.player)?;
@@ -982,6 +1087,15 @@ impl PureTdEngine {
         Ok(plies)
     }
 
+    pub(crate) fn check_play_depth(plies: i32) -> Result<i32> {
+        ensure!(
+            super::EngineId::PureTd.depths("play").contains(&plies),
+            "PureTD does not play at {plies}-ply"
+        );
+        let _ = puretd_plies(plies)?;
+        Ok(plies)
+    }
+
     async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&LoadedPureTd) -> Result<T> + Send + 'static,
@@ -1021,7 +1135,16 @@ impl PureTdEngine {
         );
         let cubeful = !self.snapshot.cubeless;
         let scored = self
-            .run(move |loaded| checker_plays(loaded, &turn, dice, plies, cubeful))
+            .run(move |loaded| {
+                checker_plays(
+                    loaded,
+                    &turn,
+                    dice,
+                    plies,
+                    cubeful,
+                    AnalysisPreset::Analysis2Ply,
+                )
+            })
             .await?;
         Ok(Analysis {
             engine: self.version(),
@@ -1087,7 +1210,16 @@ impl PureTdEngine {
         );
         let cubeful = !self.snapshot.cubeless;
         let scored = self
-            .run(move |loaded| checker_plays(loaded, &turn, dice, plies, cubeful))
+            .run(move |loaded| {
+                checker_plays(
+                    loaded,
+                    &turn,
+                    dice,
+                    plies,
+                    cubeful,
+                    AnalysisPreset::Analysis2Ply,
+                )
+            })
             .await?;
         Ok(scored
             .into_iter()
@@ -1097,6 +1229,131 @@ impl PureTdEngine {
                 probabilities: s.candidate.probabilities,
             })
             .collect())
+    }
+
+    /// Best legal checker play for bot play, returning its resulting absolute
+    /// board (or `None` on a forced pass).
+    pub(crate) async fn choose_checker(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        plies: i32,
+    ) -> Result<Option<[i32; 26]>> {
+        Self::check_play_depth(plies)?;
+        let turn = Turn::decode(position_id, match_id)?;
+        let dice = turn.dice.context("PureTD needs the dice to play")?;
+        ensure!(
+            (1..=6).contains(&dice.0) && (1..=6).contains(&dice.1),
+            "Invalid dice"
+        );
+        let cubeful = !self.snapshot.cubeless;
+        self.run(move |loaded| {
+            let scored = checker_plays(
+                loaded,
+                &turn,
+                dice,
+                plies,
+                cubeful,
+                AnalysisPreset::Play2Ply,
+            )?;
+            Ok(scored
+                .first()
+                .filter(|best| best.candidate.path.is_some())
+                .map(|best| best.after))
+        })
+        .await
+    }
+
+    /// Bot cube decision before the roll (and while a double awaits response).
+    pub(crate) async fn choose_cube(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        plies: i32,
+    ) -> Result<PureTdCubeChoice> {
+        Self::check_play_depth(plies)?;
+        ensure!(
+            !self.snapshot.cubeless,
+            "A cubeless PureTD profile has no cube decisions"
+        );
+        let turn = Turn::decode(position_id, match_id)?;
+        ensure!(turn.can_double, "The player on roll cannot double");
+        self.run(move |loaded| cube_choice(loaded, &turn, plies))
+            .await
+    }
+
+    /// Whether the bot (`resigner`'s opponent) accepts a resignation of `level`
+    /// (1 single, 2 gammon, 3 backgammon) at `plies`.
+    pub(crate) async fn accepts_resignation(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        plies: i32,
+        resigner: i32,
+        level: i32,
+    ) -> Result<bool> {
+        Self::check_play_depth(plies)?;
+        ensure!((1..=3).contains(&level), "Invalid resignation level");
+        ensure!(matches!(resigner, 0 | 1), "Invalid resigning player");
+        let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
+        ensure!(
+            id.get(Field::DOUBLED) == 0,
+            "Cannot resign with cube response pending"
+        );
+        let turn = Turn::decode(position_id, match_id)?;
+        let depth = puretd_plies(plies)?;
+        let cubeful = !self.snapshot.cubeless;
+        self.run(move |loaded| {
+            let playing_on = match turn.dice {
+                Some(dice) => {
+                    checker_plays(
+                        loaded,
+                        &turn,
+                        dice,
+                        plies,
+                        cubeful,
+                        AnalysisPreset::Play2Ply,
+                    )?[0]
+                        .candidate
+                        .equity
+                }
+                None => match turn.scoring {
+                    Scoring::Money { cube } => {
+                        if cubeful {
+                            let mut sc = loaded.cubeful_money.new_scratch();
+                            loaded
+                                .cubeful_money
+                                .eval_pre_cube(&turn.board, Some(cube), depth, &mut sc)
+                                .map_err(search_err)?
+                        } else {
+                            let mut sc = loaded.prob5_cubeless.new_scratch();
+                            loaded
+                                .prob5_cubeless
+                                .eval_pre_cube(&turn.board, None, depth, &mut sc)
+                                .map_err(search_err)?
+                        }
+                    }
+                    Scoring::Match { ctx } => {
+                        let eng = if cubeful {
+                            &loaded.prob5_match
+                        } else {
+                            &loaded.prob5_cubeless
+                        };
+                        let mwc = eng
+                            .eval_match_pre_cube(&turn.board, ctx, depth)
+                            .map_err(search_err)?;
+                        match_mwc_to_emg(mwc, &ctx, eng.met())
+                    }
+                },
+            };
+            let resigned = resignation_value(&turn, resigner, level, loaded.prob5_match.met());
+            Ok(if turn.player == resigner {
+                resigned <= playing_on
+            } else {
+                resigned >= playing_on
+            })
+        })
+        .await
     }
 
     pub(crate) async fn cube_equities(
@@ -1470,5 +1727,48 @@ mod tests {
             .unwrap();
         assert_eq!(played_idx, 0);
         assert_eq!(played_a.candidates[0].notation, "8/5 6/5");
+
+        // Bot play: choose_checker (money + forced pass), choose_cube, accepts_resignation.
+        for plies in [1, 2, 3] {
+            let chosen = engine
+                .choose_checker(&pid, &money_mid, plies)
+                .await
+                .unwrap();
+            assert_eq!(chosen, Some(after));
+        }
+        let pass_choice = engine
+            .choose_checker("Y54pATDg28EBYA", "cAlnAQAAAAAE", 1)
+            .await
+            .unwrap();
+        assert_eq!(pass_choice, None);
+
+        let money_cube = engine.choose_cube(&pid, &cube_money_mid, 2).await.unwrap();
+        assert!(!money_cube.double);
+        assert!(money_cube.take);
+
+        let match_cube = engine.choose_cube(&pid, &cube_match_mid, 2).await.unwrap();
+        assert!(!match_cube.double);
+        assert!(match_cube.take);
+
+        // At the opening position (near-even equity), the bot accepts a single-game
+        // resignation from player 0 (both pre-roll and post-roll, money and match).
+        assert!(
+            engine
+                .accepts_resignation(&pid, &cube_money_mid, 1, 0, 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            engine
+                .accepts_resignation(&pid, &money_mid, 1, 0, 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            engine
+                .accepts_resignation(&pid, &cube_match_mid, 1, 0, 1)
+                .await
+                .unwrap()
+        );
     }
 }

@@ -427,7 +427,11 @@ async fn enqueue(
             });
         }
         if let Some(puretd) = snapshot.puretd.as_mut() {
-            puretd.threads = crate::settings::puretd_default_threads("analysis");
+            puretd.threads = crate::settings::puretd_default_threads(if play.is_some() {
+                "play"
+            } else {
+                "analysis"
+            });
         }
         let engine = snapshot.engine()?;
         let path = engine
@@ -730,6 +734,12 @@ mod tests {
                 .unwrap()
                 .protocol_id,
             "tachiai-checker-turn-v1-4ply-2threads-gnubg-rules"
+        );
+        assert_eq!(
+            play_latency::reference_for("puretd", 3)
+                .unwrap()
+                .protocol_id,
+            "puretd-checker-turn-v1-3ply-2threads-gnubg-rules"
         );
         // v1 play timings include the slower pinned-version check.
         assert_eq!(
