@@ -53,6 +53,11 @@ pub fn listed_engine_diagnostics(engines: Option<&[EngineInfo]>, id: &str) -> En
         .and_then(|e| e.version.as_deref())
         .map(|version| match id {
             "tachiai" => tachiai_source(version),
+            "puretd" => version
+                .strip_prefix("PureTD (")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or(version)
+                .to_owned(),
             _ => version.to_owned(),
         });
     EngineDiagnostics {
@@ -402,6 +407,7 @@ impl VersionInfoView {
                 fork_url,
             },
             tachiai: listed_engine_diagnostics(self.engines.as_deref(), "tachiai"),
+            puretd: listed_engine_diagnostics(self.engines.as_deref(), "puretd"),
             active_analysis_jobs: 0,
             tracked_bulk_job_ids,
             active_play_session_id,
@@ -692,7 +698,10 @@ impl Render for VersionInfoView {
                                                             .child(version),
                                                     )
                                                 })
-                                                .child(status_badge(puretd_avail, false)),
+                                                .child(status_badge(
+                                                    puretd_avail,
+                                                    engines_checking,
+                                                )),
                                         ),
                                 ),
                         )
@@ -908,6 +917,7 @@ mod tests {
         let list = [
             engine("neongammon", Some("NeonGammon (native) 4.1.0; model abcd")),
             engine("tachiai", Some("TachiAI (BGBlitz 3.4.2, v6_192_nf)")),
+            engine("puretd", Some("PureTD (0.1.0)")),
         ];
         let tachiai = listed_engine_diagnostics(Some(&list), "tachiai");
         assert_eq!(
@@ -915,6 +925,8 @@ mod tests {
             (true, "Ready")
         );
         assert_eq!(tachiai.version.as_deref(), Some("BGBlitz 3.4.2, v6_192_nf"));
+        let puretd = listed_engine_diagnostics(Some(&list), "puretd");
+        assert_eq!(puretd.version.as_deref(), Some("0.1.0"));
 
         let missing = [engine("tachiai", None)];
         let absent = listed_engine_diagnostics(Some(&missing), "tachiai");

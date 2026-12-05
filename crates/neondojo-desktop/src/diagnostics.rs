@@ -209,6 +209,7 @@ pub struct DiagnosticsSnapshot {
     pub gnubg: EngineDiagnostics,
     pub neongammon: EngineDiagnostics,
     pub tachiai: EngineDiagnostics,
+    pub puretd: EngineDiagnostics,
     pub active_analysis_jobs: usize,
     pub tracked_bulk_job_ids: Vec<Uuid>,
     pub active_play_session_id: Option<Uuid>,
@@ -289,6 +290,7 @@ impl DiagnosticsSnapshot {
         lines.push(format!("GNU Backgammon: {}", engine_text(&self.gnubg)));
         lines.push(format!("NeonGammon: {}", engine_text(&self.neongammon)));
         lines.push(format!("TachiAI: {}", engine_text(&self.tachiai)));
+        lines.push(format!("PureTD: {}", engine_text(&self.puretd)));
 
         if let Some(url) = self.neongammon.fork_url.as_deref() {
             lines.push(format!(
@@ -704,6 +706,12 @@ mod tests {
                 version: None,
                 fork_url: None,
             },
+            puretd: EngineDiagnostics {
+                available: true,
+                status: "Ready".into(),
+                version: Some("0.1.0".into()),
+                fork_url: None,
+            },
             active_analysis_jobs: 2,
             tracked_bulk_job_ids: vec![job_id],
             active_play_session_id: Some(session_id),
@@ -717,6 +725,7 @@ mod tests {
         assert!(report.contains("GNU Backgammon 1.08.003"));
         assert!(report.contains("NeonGammon: NeonGammon (native) 4.1.0; model abcd"));
         assert!(report.contains("TachiAI: Unavailable"));
+        assert!(report.contains("PureTD: 0.1.0"));
         assert!(report.contains(&job_id.to_string()));
         assert!(report.contains(&session_id.to_string()));
         assert!(report.contains("Conflict (database_busy)"));

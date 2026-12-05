@@ -469,6 +469,9 @@ enum HeaderPopover {
     Profile,
 }
 
+/// The engines [`AppShell::listed_engines`] holds, in its order.
+const LISTED_ENGINE_IDS: [&str; 2] = ["tachiai", "puretd"];
+
 /// Top-level NeonDojo desktop application shell.
 pub struct AppShell {
     #[cfg(test)]
@@ -489,9 +492,9 @@ pub struct AppShell {
     play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
     engine_versions: (Option<String>, Option<String>),
-    /// TachiAI in the last health check's engine list, for the diagnostics
-    /// report.
-    tachiai_diagnostics: EngineDiagnostics,
+    /// TachiAI and PureTD in the last health check's engine list, for the
+    /// diagnostics report, in [`LISTED_ENGINE_IDS`] order.
+    listed_engines: [EngineDiagnostics; 2],
     active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
@@ -583,7 +586,7 @@ impl AppShell {
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
             engine_versions: (None, None),
-            tachiai_diagnostics: listed_engine_diagnostics(None, "tachiai"),
+            listed_engines: LISTED_ENGINE_IDS.map(|id| listed_engine_diagnostics(None, id)),
             active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
@@ -1038,7 +1041,8 @@ impl AppShell {
                     Ok(Ok(list)) => list.as_slice(),
                     _ => &[],
                 };
-                shell.tachiai_diagnostics = listed_engine_diagnostics(Some(listed), "tachiai");
+                shell.listed_engines =
+                    LISTED_ENGINE_IDS.map(|id| listed_engine_diagnostics(Some(listed), id));
                 shell.set_engine_status(
                     FooterEngineStatus {
                         // Settings can verify GNUbg while the startup probe is running.
@@ -2138,7 +2142,8 @@ impl AppShell {
                 version: self.engine_versions.1.clone(),
                 fork_url: None,
             },
-            tachiai: self.tachiai_diagnostics.clone(),
+            tachiai: self.listed_engines[0].clone(),
+            puretd: self.listed_engines[1].clone(),
             active_analysis_jobs: self.active_jobs,
             tracked_bulk_job_ids,
             active_play_session_id,
