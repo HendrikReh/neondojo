@@ -8,6 +8,9 @@
 # TACHIAI_ORACLE_MAIN=CubeOracle runs the cube-decision oracle:
 #   echo 'cube 1 XGID=-b----E-C---eE---c-e----B-:0:0:1:00:0:0:0:0:10 money 0 1 0' \
 #     | TACHIAI_ORACLE_MAIN=CubeOracle tools/tachiai-oracle/run.sh
+# TACHIAI_ORACLE_MAIN=AnalysisOracle runs the checker-play analysis oracle:
+#   echo 'plays 2 1 5 3 1 XGID=-b----E-C---eE---c-e----B-:0:0:1:00:0:0:0:0:10 money 0 1 0' \
+#     | TACHIAI_ORACLE_MAIN=AnalysisOracle tools/tachiai-oracle/run.sh
 set -eu
 MAIN=${TACHIAI_ORACLE_MAIN:-TachiOracle}
 
