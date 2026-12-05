@@ -88,6 +88,25 @@ pub(crate) async fn hold_general_worker() -> GeneralWorkerHeld {
     }
 }
 
+/// The process-global workers, for a test outside this module that runs
+/// NeonGammon through them, such as a rollout. End the test with
+/// [`release`](WorkersHeld::release), which shuts the cached workers down.
+pub(crate) struct WorkersHeld {
+    _serial: Serial,
+}
+
+pub(crate) async fn hold_workers() -> WorkersHeld {
+    WorkersHeld {
+        _serial: serial().await,
+    }
+}
+
+impl WorkersHeld {
+    pub(crate) async fn release(self) {
+        shutdown_workers().await;
+    }
+}
+
 /// The scripted engines of the [`FakeWorker`]s, by the fingerprint of their
 /// profile: the directory each reports to and its mode.
 static FAKES: std::sync::Mutex<Vec<(String, std::path::PathBuf, String)>> =

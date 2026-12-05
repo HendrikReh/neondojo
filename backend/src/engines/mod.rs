@@ -16,7 +16,7 @@ pub(crate) use dispatch::{forced_pass, validate_evaluation};
 pub(crate) use game::GAME_TIMEOUT;
 #[cfg(all(test, unix))]
 pub(crate) use process::tests::{
-    FakeWorker, assert_reaped, hold_general_worker, unstartable_engine,
+    FakeWorker, assert_reaped, hold_general_worker, hold_workers, unstartable_engine,
 };
 pub(crate) use process::{DuelWorkers, VerifiedBatch, shutdown_workers};
 pub(crate) use provider::{EngineId, display_name};

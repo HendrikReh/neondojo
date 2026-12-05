@@ -31,6 +31,8 @@ mod players_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
+mod rollouts_tests;
+#[cfg(test)]
 mod statistics_tests;
 #[cfg(test)]
 mod tests;

@@ -16,18 +16,25 @@ pub(super) struct Source {
     pub occurrence_id: Uuid,
     pub match_uuid: Uuid,
     pub source_revision: i64,
-    format: MatchFormat,
-    game_no: i32,
-    kind: String,
-    notation: String,
-    player: i32,
-    board: Vec<i32>,
-    dice: Vec<i32>,
-    gnubg_match_id: String,
-    cube_enabled: Option<bool>,
-    beaver_enabled: Option<bool>,
-    max_cube_value: Option<i32>,
+    pub(super) format: MatchFormat,
+    pub(super) game_no: i32,
+    pub(super) kind: String,
+    pub(super) notation: String,
+    pub(super) player: i32,
+    pub(super) board: Vec<i32>,
+    pub(super) dice: Vec<i32>,
+    pub(super) gnubg_match_id: String,
+    pub(super) cube_enabled: Option<bool>,
+    pub(super) beaver_enabled: Option<bool>,
+    pub(super) max_cube_value: Option<i32>,
 }
+
+/// The largest original file read for its rollout rules.
+pub(super) const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
+
+/// The beaver rule and cube limit a match records; `None` where only its
+/// original file can tell.
+pub(super) type RecordedRules = (Option<bool>, Option<i32>);
 
 pub(super) async fn resolve(
     tx: &mut Transaction<'_, Postgres>,
@@ -88,6 +95,23 @@ impl Source {
         &self,
         tx: &mut Transaction<'_, Postgres>,
     ) -> Result<(bool, i32), DomainError> {
+        let recorded = self.recorded_rules()?;
+        if let (Some(beaver), Some(max_cube)) = recorded {
+            return Ok((beaver, max_cube));
+        }
+        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=$2",
+        )
+        .bind(self.match_uuid)
+        .bind(MAX_RULES_SOURCE)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+        self.rules_from_original(recorded, bytes).await
+    }
+
+    /// The rules the match records, without its original file.
+    pub(super) fn recorded_rules(&self) -> Result<RecordedRules, DomainError> {
         let money = EngineContext::decode(&self.gnubg_match_id)
             .map_err(invalid)?
             .away1
@@ -109,16 +133,23 @@ impl Source {
         let persisted_max_cube = self
             .max_cube_value
             .or((self.format == MatchFormat::Mat).then_some(32768));
+        Ok((persisted_beaver, persisted_max_cube))
+    }
+
+    /// The rules of [`recorded_rules`](Self::recorded_rules) completed from
+    /// the match's original file, at most [`MAX_RULES_SOURCE`] bytes.
+    pub(super) async fn rules_from_original(
+        &self,
+        (persisted_beaver, persisted_max_cube): RecordedRules,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<(bool, i32), DomainError> {
+        let money = EngineContext::decode(&self.gnubg_match_id)
+            .map_err(invalid)?
+            .away1
+            == 0;
         if let (Some(beaver), Some(max_cube)) = (persisted_beaver, persisted_max_cube) {
             return Ok((beaver, max_cube));
         }
-        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
-        )
-        .bind(self.match_uuid)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?;
         if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
             let format = self.format;
             let (beaver, cap) =

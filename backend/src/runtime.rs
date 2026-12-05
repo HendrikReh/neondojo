@@ -437,10 +437,74 @@ mod tests {
         }
     }
 
+    /// The worker of a runtime on a library claims a submitted rollout and
+    /// runs it to the end with NeonGammon (native).
+    #[tokio::test]
+    async fn a_library_worker_runs_a_rollout() {
+        use crate::position_rollouts::{CreateRolloutRequest, RolloutSubject};
+        // The rollout runs on the process-wide NeonGammon worker.
+        let workers = crate::engines::hold_workers().await;
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.sqlite3");
+        let mut config = CoreConfig::on_library(library.clone());
+        config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
+        let runtime = CoreRuntime::start(config).await.unwrap();
+        let facade = runtime.facade();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/analysis-game1.sgf");
+        let imported = facade.import_match_path(&source, None).await.unwrap();
+        // The pre-roll cube decision before the third checker play.
+        let move_id: uuid::Uuid = rusqlite::Connection::open(&library)
+            .unwrap()
+            .query_row(
+                "SELECT id FROM match_moves WHERE match_uuid = ?1 AND kind = 'checker'
+                 ORDER BY game_no, move_no LIMIT 1 OFFSET 2",
+                [crate::sqlite_store::codec::Id(imported.r#match.id)],
+                |row| row.get::<_, crate::sqlite_store::codec::Id>(0),
+            )
+            .unwrap()
+            .0;
+        let job = facade
+            .create_rollout(CreateRolloutRequest {
+                position_id: None,
+                move_id: Some(move_id),
+                subject: RolloutSubject::Cube,
+                boards: Vec::new(),
+                decision_plies: None,
+                trials: 36,
+                truncation_plies: Some(2),
+                seed: 7,
+                engine: None,
+                cubeful: None,
+            })
+            .await
+            .unwrap();
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+            loop {
+                let job = facade.get_job(job.id).await.unwrap();
+                if !matches!(job.status.as_str(), "queued" | "running") {
+                    return job;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the worker should finish the rollout");
+        assert_eq!(finished.status, "completed", "{:?}", finished.error);
+        assert_eq!(finished.progress, 100);
+        let lines = finished.result.unwrap()["lines"].as_array().unwrap().len();
+        assert!(
+            lines >= 3,
+            "a cube rollout has its decision lines, found {lines}"
+        );
+        runtime.shutdown().await.unwrap();
+        workers.release().await;
+    }
+
     /// Jobs left running by a process that ended without releasing them are
     /// recovered when the library opens again, before their lease runs out.
-    /// Rollouts stay queued on a library, so the worker leaves the recovered
-    /// state for the test to read; whole-match jobs would be claimed again.
+    /// The worker may claim a requeued job at once, so the test reads the
+    /// requeued one from the event its recovery wrote.
     #[tokio::test]
     async fn a_library_recovers_interrupted_jobs_when_it_opens() {
         use crate::sqlite_store::codec::{Id, Micros};
@@ -489,11 +553,23 @@ mod tests {
 
         let runtime = CoreRuntime::start(config()).await.unwrap();
         let facade = runtime.facade();
+        let db = rusqlite::Connection::open(&library).unwrap();
         // A rollout without saved lines restarts its progress, as on PostgreSQL.
-        let job = facade.get_job(retried).await.unwrap();
+        let (event, data): (String, String) = db
+            .query_row(
+                "SELECT event, data FROM job_events WHERE job_id = ?1 ORDER BY id LIMIT 1",
+                [Id(retried)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(
-            (job.status.as_str(), job.attempts, job.progress),
-            ("queued", 1, 0)
+            (event.as_str(), &data["status"], &data["progress"]),
+            (
+                "queued",
+                &serde_json::json!("queued"),
+                &serde_json::json!(0)
+            )
         );
         let job = facade.get_job(exhausted).await.unwrap();
         assert_eq!(job.status, "failed");
@@ -501,11 +577,11 @@ mod tests {
             job.error.as_deref(),
             Some("Worker lease expired after 3 attempts")
         );
-        let leases: i64 = rusqlite::Connection::open(&library)
-            .unwrap()
+        let leases: i64 = db
             .query_row(
-                "SELECT count(*) FROM jobs WHERE lease_token IS NOT NULL OR lease_until IS NOT NULL",
-                [],
+                "SELECT count(*) FROM jobs
+                 WHERE id = ?1 AND (lease_token IS NOT NULL OR lease_until IS NOT NULL)",
+                [Id(exhausted)],
                 |row| row.get(0),
             )
             .unwrap();
