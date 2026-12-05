@@ -4,6 +4,8 @@ How matches against GNUbg or NeonGammon, feedback modes and game results behave.
 
 ## Playing against an engine
 
+Choose GNUbg, NeonGammon or [TachiAI](settings.md#tachiai) as the bot engine. TachiAI plays at 1–4 ply and starts at 2-ply when you switch to it for a single match; it accepts or declines resignations itself.
+
 For NeonGammon, the default strength is **2-ply** (including when switching to NeonGammon for a single match in **New match**). Choose **2-ply + Top-2 (10 mEq)** in **New match** for a single match or in **Settings → Playing** as the default for future matches; the active configuration profile saves this choice (`play_top_two`, migration `0088_play_top_two`). In contact positions where the two leading checker plays are at most 0.010 equity apart at 2-ply, NeonGammon re-evaluates those two plays at 3-ply and plays the better one. Standard 2-ply applies to checker decisions in other positions and to all cube decisions. Choose either **2-ply + Top-2 (10 mEq)** or a difficulty preset. A paused match keeps the strength it started with.
 
 ### NeonGammon difficulty presets

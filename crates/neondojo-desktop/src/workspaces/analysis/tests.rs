@@ -1731,12 +1731,14 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             });
             window.render_frame(cx);
             assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
+            // GNUbg, NeonGammon (native) and TachiAI; NeonGammon (native)
+            // reports no depths.
             assert_eq!(
                 window
                     .within("recalc-dialog-body")
                     .find_all_by_role(Role::RadioButton)
                     .len(),
-                2
+                3
             );
             window.click("recalc-submit", cx);
             window.render_frame(cx);

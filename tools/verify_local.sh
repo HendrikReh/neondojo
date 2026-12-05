@@ -7,19 +7,23 @@
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
 #   tools/verify_local.sh --neongammon    run NeonGammon (native) on the pinned 4.1.0 assets
+#   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
 # NEONDOJO_TEST_DATABASE_URL overrides the PostgreSQL maintenance database
 # (default: the Compose server on port 54329). It applies only to the test
 # commands, so later app launches keep their library connection.
+# TACHIAI_ORACLE_DIR overrides where --tachiai reads BGBlitz's results
+# (default: local-data/tachiai-oracle in the main checkout).
 set -euo pipefail
 
-usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
 in_place=0
 standalone=0
 documentation=0
 neongammon=0
+tachiai=0
 release=0
 rev=HEAD
 while [ $# -gt 0 ]; do
@@ -28,11 +32,13 @@ while [ $# -gt 0 ]; do
     --standalone) standalone=1 ;;
     --docs) documentation=1 ;;
     --neongammon) neongammon=1 ;;
+    --tachiai) tachiai=1 ;;
     --release)
       release=1
       standalone=1
       documentation=1
       neongammon=1
+      tachiai=1
       ;;
     --commit) rev="${2:?--commit needs a revision}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -210,6 +216,20 @@ check_neongammon() {
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
 }
 
+# The workspace tests run TachiAI's oracle tests too, but those skip without
+# BGBlitz or its results, which a clean worktree never holds. Here they must
+# all run: the results come from the main checkout's ignored local-data/.
+check_tachiai() {
+  local oracle="${TACHIAI_ORACLE_DIR:-$main_checkout/local-data/tachiai-oracle}"
+  if [ ! -d "$oracle" ]; then
+    echo "No BGBlitz results in $oracle." >&2
+    echo "Make them as described in docs/development/testing.md#tachiai-checks-against-bgblitz, or set TACHIAI_ORACLE_DIR." >&2
+    return 1
+  fi
+  env TACHIAI_ORACLE_DIR="$oracle" TACHIAI_ORACLE_REQUIRED=1 \
+    cargo test --locked --release -p neondojo-tachiai
+}
+
 check_documentation() {
   local docs_python="${NEONDOJO_DOCS_PYTHON:-$root/target/docs-venv/bin/python}"
   if [ ! -x "$docs_python" ] && [ -z "${NEONDOJO_DOCS_PYTHON:-}" ]; then
@@ -272,6 +292,9 @@ if [ "$standalone" = 1 ]; then
 fi
 if [ "$neongammon" = 1 ]; then
   step "NeonGammon (native) on the pinned assets" check_neongammon
+fi
+if [ "$tachiai" = 1 ]; then
+  step "TachiAI against BGBlitz" check_tachiai
 fi
 if [ "$documentation" = 1 ]; then
   step "Handbook" check_documentation

@@ -273,6 +273,23 @@
       "expected_paths": []
     },
     {
+      "name": "TachiAI plays at 4-ply",
+      "changes": [
+        {
+          "path": "play.engine",
+          "value": "tachiai"
+        },
+        {
+          "path": "play.plies",
+          "value": 4
+        }
+      ],
+      "expected_paths": [
+        "play.engine",
+        "play.plies"
+      ]
+    },
+    {
       "name": "independent NeonGammon playing engine",
       "changes": [
         {

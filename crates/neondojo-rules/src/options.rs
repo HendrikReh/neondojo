@@ -151,6 +151,12 @@ mod tests {
         // The retired Python NeonGammon has no options.
         assert!(OPTIONS["engine_profiles"].get("bgsage").is_none());
         assert!(OPTIONS["engine_threads"].get("bgsage").is_none());
+        assert_eq!(engine_depths("tachiai", "analysis"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "play"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "duel"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_min_threads("tachiai"), 1);
+        assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
+        assert_eq!(engine_default_threads("tachiai", "play"), 2);
         assert_eq!(engine_min_threads("neongammon"), 2);
         assert_eq!(engine_default_threads("neongammon", "analysis"), 4);
         assert_eq!(engine_default_threads("neongammon", "play"), 2);

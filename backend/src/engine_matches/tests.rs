@@ -308,6 +308,65 @@ async fn cubeless_open_sage_plays_a_money_block_against_gnubg() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires local GNUbg and a BGBlitz install"]
+async fn tachiai_plays_cube_matches_and_money_blocks() {
+    let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
+    rules.check_installation().await.unwrap();
+    let tachiai = AnalysisEngine::TachiAi(crate::engines::TachiEngine::new(
+        crate::engines::TachiSnapshot::probe(2).await.unwrap(),
+    ));
+    let gnubg = AnalysisEngine::Gnubg(rules.clone());
+    let seed = Uuid::from_u128(47);
+    let schedule = |game| {
+        Ok(GameDice {
+            opening: dice::opening(seed, game)?,
+            turns: dice::turns(seed, game),
+        })
+    };
+    let mut cube_actions = 0;
+    for bots in [[&gnubg, &tachiai], [&tachiai, &gnubg]] {
+        let finished = engine_match::play(
+            &rules,
+            bots,
+            [1, 2],
+            DuelUnit::Match { length: 7 },
+            schedule,
+        )
+        .await
+        .unwrap();
+        assert!(
+            finished.scores.iter().any(|&score| score >= 7),
+            "{:?}",
+            finished.scores
+        );
+        let tachiai_side = usize::from(matches!(bots[1], AnalysisEngine::TachiAi(_)));
+        // TachiAI reports no engine cost; GNUbg does.
+        assert!(finished.costs[tachiai_side].is_none());
+        let turns = crate::import::sgf::parse_sgf_source_moves(&finished.sgf)
+            .unwrap()
+            .1;
+        cube_actions += turns
+            .iter()
+            .filter(|turn| turn.kind != "checker" && turn.player == tachiai_side as i32)
+            .count();
+    }
+    assert!(
+        cube_actions > 0,
+        "TachiAI made no cube action in two 7-point matches"
+    );
+    let finished = engine_match::play(
+        &rules,
+        [&tachiai, &tachiai],
+        [1, 2],
+        DuelUnit::MoneyCubeless { games: 2 },
+        schedule,
+    )
+    .await
+    .unwrap();
+    assert_eq!(finished.outcomes.unwrap().iter().flatten().sum::<i32>(), 2);
+}
+
 use super::{
     Competitor, DiceMode, DuelFormat, GameOutcomes, MatchCost, MatchResult, SeriesConfig,
     SideCostSummary, runner::match_plan, student_t_975, summarize,

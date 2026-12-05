@@ -504,6 +504,66 @@ os.execv(real,[real]+sys.argv[1:])
     assert!(list["runs"][0]["average_turn_ms"].is_null());
 }
 
+#[cfg(unix)]
+#[sqlx::test(migrations = "./migrations")]
+async fn stopping_the_worker_fails_its_benchmark_without_waiting_for_the_lease(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let script = directory.path().join("gnubg");
+    // Answer version probes; hang on the measurement itself.
+    std::fs::write(
+        &script,
+        "#!/bin/sh\ncase \"$*\" in *--version*) printf '%s\\n' 'GNU Backgammon test version';; *) exec sleep 30;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let state = AppState::new(
+        pool.clone(),
+        Engine::new(script.to_string_lossy().into_owned()),
+    );
+    let app = api::router(state.clone());
+    // Queue the run directly: creating one through the API needs a real
+    // GNUbg evaluation.
+    let id = insert_run(&pool, "queued").await;
+    sqlx::query("UPDATE benchmark_runs SET engine_path=$2,engine_version='GNU Backgammon test version' WHERE id=$1")
+        .bind(id)
+        .bind(script.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stop = state.shutdown.clone();
+    let worker = tokio::spawn(neondojo::jobs::worker(state, stop.clone()));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT status='running' FROM benchmark_runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(10), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, list) = call(app, "GET", "/api/benchmarks", Value::Null).await;
+    assert_eq!(list["runs"][0]["status"], "failed", "{list}");
+    assert!(
+        list["runs"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("restart")
+    );
+    assert_eq!(list["active"], false);
+    assert!(list["runs"][0]["total_elapsed_ms"].is_null());
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn expired_worker_is_failed_without_resuming_or_publishing_partial_times(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());
@@ -542,4 +602,109 @@ async fn expired_worker_is_failed_without_resuming_or_publishing_partial_times(p
     assert_eq!(list["active"], false);
     assert!(list["runs"][0]["total_elapsed_ms"].is_null());
     assert!(list["runs"][0]["average_move_ms"].is_null());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires PostgreSQL, GNUbg Python and a BGBlitz install"]
+async fn tachiai_runs_analysis_and_play_benchmarks_that_calibrate_estimates(pool: PgPool) {
+    let state = AppState::new(pool.clone(), engine());
+    let app = api::router(state.clone());
+    let source = neondojo::benchmarks::REFERENCE_SGF;
+    let imported = neondojo::store::import_match(
+        &pool,
+        "estimate.sgf",
+        "sgf",
+        source.as_bytes(),
+        source,
+        &neondojo::import::parse_sgf(source).unwrap(),
+    )
+    .await
+    .unwrap();
+    let estimate = async |plies: i32| {
+        call(
+            app.clone(),
+            "GET",
+            &format!(
+                "/api/matches/{}/analysis/estimate?engine_id=tachiai&plies={plies}",
+                imported.r#match.id
+            ),
+            Value::Null,
+        )
+        .await
+        .1
+    };
+    let before = estimate(2).await;
+    assert_eq!(before["unavailable_reason"], "no_matching_benchmark");
+    assert!(
+        before["engine_version"]
+            .as_str()
+            .unwrap()
+            .starts_with("TachiAI (BGBlitz")
+    );
+
+    let (status, runs) = call(
+        app.clone(),
+        "POST",
+        "/api/benchmarks",
+        json!({"engine_id":"tachiai","plies":[1, 2]}),
+    )
+    .await;
+    assert_eq!(status, 202, "{runs}");
+    assert_eq!(runs[0]["protocol"]["id"], "tachiai-match-v1-1ply-4threads");
+    assert_eq!(runs[1]["protocol"]["id"], "tachiai-match-v1-2ply-4threads");
+    assert_eq!(
+        runs[0]["engine_snapshot"]["engine"]["tachiai"]["threads"],
+        4
+    );
+    assert!(neondojo::jobs::run_one(&state).await.unwrap());
+    assert!(neondojo::jobs::run_one(&state).await.unwrap());
+    let (status, play) = call(
+        app.clone(),
+        "POST",
+        "/api/benchmarks/play",
+        json!({"engine_id":"tachiai","plies":4}),
+    )
+    .await;
+    assert_eq!(status, 202, "{play}");
+    assert_eq!(
+        play["play_reference"]["protocol_id"],
+        "tachiai-checker-turn-v1-4ply-2threads-gnubg-rules"
+    );
+    assert_eq!(play["engine_snapshot"]["engine"]["tachiai"]["threads"], 2);
+    assert!(play["engine_snapshot"]["rules_version"].is_string());
+    assert!(neondojo::jobs::run_one(&state).await.unwrap());
+
+    let (_, list) = call(app.clone(), "GET", "/api/benchmarks", Value::Null).await;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    for run in runs {
+        assert_eq!(run["status"], "completed", "{run}");
+        assert_eq!(run["engine_name"], "TachiAI");
+        assert!(run["total_elapsed_ms"].as_f64().unwrap() > 0.0);
+    }
+    let played = runs
+        .iter()
+        .find(|run| !run["play_reference"].is_null())
+        .unwrap();
+    assert_eq!(played["completed_turns"], 11);
+    assert!(played["average_turn_ms"].as_f64().unwrap() > 0.0);
+    let analysed = runs
+        .iter()
+        .find(|run| run["plies"] == 2 && run["play_reference"].is_null())
+        .unwrap();
+    assert_eq!(analysed["completed_games"], 10);
+    assert_eq!(analysed["analyzed_moves"], 460);
+
+    let after = estimate(2).await;
+    assert!(after["unavailable_reason"].is_null(), "{after}");
+    assert_eq!(after["benchmark"]["id"], analysed["id"]);
+    assert_eq!(
+        after["estimated_ms"].as_f64().unwrap(),
+        analysed["average_move_ms"].as_f64().unwrap() * 460.0
+    );
+    // No run measured 3-ply.
+    assert_eq!(
+        estimate(3).await["unavailable_reason"],
+        "no_matching_benchmark"
+    );
 }

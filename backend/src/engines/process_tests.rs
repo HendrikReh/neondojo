@@ -69,6 +69,7 @@ pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot 
             rollouts: None,
             ..SageSnapshot::native(plies, 2)
         }),
+        tachiai: None,
     }
 }
 

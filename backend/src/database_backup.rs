@@ -50,11 +50,12 @@ const DERIVED_TABLES: &[&str] = &[
 // These migrations leave the backed-up table layout and format compatible
 // with earlier archives. They only affect derived data, notifications,
 // indexes, views, triggers, how long job progress events are kept (0094),
-// legacy catalog labels (0097) or the engines settings accept (0109, 0110).
-// Restores run 0110's `retire_bgsage()` after the copy, and its settings
-// trigger maps the retired engine as archived rows arrive.
+// legacy catalog labels (0097), the engines settings accept (0109, 0110,
+// 0111, 0113) or the depths a play benchmark may measure (0112). Restores run
+// 0113's `retire_bgsage()` after the copy, and its settings trigger maps the
+// retired engine as archived rows arrive.
 const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[
-    89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105, 107, 109, 110,
+    89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105, 107, 109, 110, 111, 112, 113,
 ];
 
 // Parent tables precede their children so foreign keys remain enforced. Host
@@ -1203,7 +1204,7 @@ mod tests {
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(covered.len(), TABLES.len());
         // `engine_installations` held the retired Python NeonGammon's host
-        // path; it was never archived and migration 0110 drops it.
+        // path; it was never archived and migration 0113 drops it.
         covered.extend(["engine_installations".into(), "benchmark_machine".into()]);
         covered.extend(
             super::DERIVED_TABLES

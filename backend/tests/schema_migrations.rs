@@ -168,7 +168,7 @@ async fn incomplete_or_changed_former_history_is_rejected_unchanged(pool: PgPool
     assert_eq!(history(&pool).await, changed);
 }
 
-/// Migration 0110 and restores of older archives remove the work saved on
+/// Migration 0113 and restores of older archives remove the work saved on
 /// the retired Python NeonGammon (`bgsage`) and move its settings to the
 /// native engine; other work stays.
 #[sqlx::test(migrations = false)]

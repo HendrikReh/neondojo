@@ -1,4 +1,5 @@
-//! The immutable replay shared by every game checkpoint of a NeonGammon job.
+//! The immutable replay shared by every game checkpoint of a NeonGammon or
+//! TachiAI job.
 use crate::import::{
     ImportedPosition,
     sgf::{SourceMove, parse_sgf_events},
@@ -8,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 pub(crate) enum MatchEvaluator<'a> {
     Gnubg(&'a crate::engine::Engine, String),
     NeonGammon(&'a super::SageEngine, PreparedMatch),
+    TachiAi(&'a super::TachiEngine, PreparedMatch),
 }
 
 impl<'a> MatchEvaluator<'a> {
@@ -18,6 +20,11 @@ impl<'a> MatchEvaluator<'a> {
                 let replay =
                     tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
                 Self::NeonGammon(engine, replay)
+            }
+            super::AnalysisEngine::TachiAi(engine) => {
+                let replay =
+                    tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
+                Self::TachiAi(engine, replay)
             }
         })
     }
@@ -35,6 +42,11 @@ impl<'a> MatchEvaluator<'a> {
                     .await
             }
             Self::NeonGammon(engine, replay) => {
+                engine
+                    .analyze_prepared_game(replay, game_no, plies, timeout)
+                    .await
+            }
+            Self::TachiAi(engine, replay) => {
                 engine
                     .analyze_prepared_game(replay, game_no, plies, timeout)
                     .await

@@ -172,9 +172,18 @@ async fn execute(
         .with_expected_version(Some(series.engines.rules_version.clone()));
     let a = series.engines.a.engine()?;
     let b = series.engines.b.engine()?;
+    for bot in [&a, &b] {
+        ensure!(
+            bot.id().plays(),
+            "{} cannot play engine duels",
+            bot.id().display_name()
+        );
+    }
     let workers = crate::engines::DuelWorkers::new([&a, &b].map(|bot| match bot {
         crate::engines::AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
-        crate::engines::AnalysisEngine::Gnubg(_) => None,
+        crate::engines::AnalysisEngine::Gnubg(_) | crate::engines::AnalysisEngine::TachiAi(_) => {
+            None
+        }
     }));
     let configuration = &series.configuration;
     let unit = configuration.unit()?;

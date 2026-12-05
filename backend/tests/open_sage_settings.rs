@@ -598,7 +598,7 @@ async fn submissions_reject_the_retired_python_engine_with_422(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn engine_catalog_lists_gnubg_and_native_neongammon_during_a_benchmark(pool: PgPool) {
+async fn engine_catalog_lists_the_engines_during_a_benchmark(pool: PgPool) {
     // A running benchmark keeps the catalog from checking engines again.
     sqlx::query(
         "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
@@ -619,5 +619,5 @@ async fn engine_catalog_lists_gnubg_and_native_neongammon_during_a_benchmark(poo
         .iter()
         .map(|engine| engine["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["gnubg", "neongammon"], "{engines}");
+    assert_eq!(ids, ["gnubg", "neongammon", "tachiai"], "{engines}");
 }

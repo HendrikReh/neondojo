@@ -18,6 +18,7 @@ use sqlx::{
     migrate::{Migrate, MigrateError, Migrator},
 };
 use std::collections::{HashMap, HashSet};
+use tokio_util::sync::CancellationToken;
 
 /// The embedded migrations: the baseline followed by later changes.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -35,7 +36,8 @@ const AFTER_RELEASE_1_0: &[(i64, &str)] = &[(
 )];
 
 /// Adopts a database migrated with the former files, then applies pending
-/// migrations.
+/// migrations. Game cube rules left unknown by migration 0095 are read
+/// afterwards in the background by [`replay_game_cube_rules`].
 pub fn run(
     pool: &PgPool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'static>> {
@@ -52,9 +54,6 @@ pub fn run(
             .await
             .context("Applying migrations")?;
         drop(conn);
-        let mut tx = pool.begin().await?;
-        resolve_game_cube_rules(&mut tx).await?;
-        tx.commit().await?;
         Ok(())
     })
 }
@@ -120,17 +119,37 @@ async fn apply_embedded_migrations(conn: &mut sqlx::PgConnection) -> Result<(), 
     Ok(())
 }
 
-/// Only candidate sources marked by migration 0095 need to be replayed.
-/// Repeated startup and concurrent backfills keep all analysis rows intact.
-pub(super) async fn resolve_game_cube_rules(connection: &mut sqlx::PgConnection) -> Result<()> {
+/// Counts from one replay of legacy game cube rules.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CubeRuleReplay {
+    /// Matches whose pending games all received a rule.
+    pub resolved: usize,
+    /// Matches whose saved source could not supply a rule for every pending
+    /// game. Their remaining games stay unknown until a later start.
+    pub unresolved: usize,
+}
+
+/// Replays the game cube rules that migration 0095, or the restore of an
+/// older archive, left unknown. Each match is parsed outside any transaction
+/// and written in its own short one, so a large backlog neither holds locks
+/// on every pending match nor loses finished matches when a later one fails.
+/// Concurrent replays and repeated runs keep all analysis rows intact.
+pub async fn resolve_game_cube_rules(
+    pool: &PgPool,
+    stop: &CancellationToken,
+) -> Result<CubeRuleReplay> {
     let matches: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT DISTINCT g.match_uuid FROM match_games g JOIN matches m ON m.id=g.match_uuid LEFT JOIN matches origin ON m.collection_only AND origin.id=m.source_match_id WHERE g.cube_enabled IS NULL AND coalesce(origin.sgf,m.sgf)<>'' ORDER BY g.match_uuid")
-        .fetch_all(&mut *connection).await?;
+        .fetch_all(pool).await?;
+    let mut replay = CubeRuleReplay::default();
     for id in matches {
-        let source: Option<String> =
-            sqlx::query_scalar("SELECT coalesce(origin.sgf,m.sgf) FROM matches m LEFT JOIN matches origin ON m.collection_only AND origin.id=m.source_match_id WHERE m.id=$1 FOR UPDATE OF m")
-                .bind(id)
-                .fetch_optional(&mut *connection)
-                .await?;
+        if stop.is_cancelled() {
+            break;
+        }
+        // The saved source is immutable, so it is read and parsed unlocked.
+        let source: Option<String> = sqlx::query_scalar("SELECT coalesce(origin.sgf,m.sgf) FROM matches m LEFT JOIN matches origin ON m.collection_only AND origin.id=m.source_match_id WHERE m.id=$1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
         let Some(source) = source else { continue };
         let parsed = tokio::task::spawn_blocking(move || {
             crate::import::sgf::parse_sgf_with_context(&source).map(|(_, games)| {
@@ -144,20 +163,32 @@ pub(super) async fn resolve_game_cube_rules(connection: &mut sqlx::PgConnection)
         let rules = match parsed {
             Ok(rules) => rules,
             Err(error) => {
-                tracing::warn!(match_id = %id, %error, "Could not recover game cube rules from stored source");
+                tracing::debug!(match_id = %id, %error, "Could not read game cube rules from stored source");
+                replay.unresolved += 1;
                 continue;
             }
         };
-        sqlx::query("UPDATE match_games g SET cube_enabled=r.enabled FROM unnest($2::boolean[]) WITH ORDINALITY r(enabled,n) WHERE g.match_uuid=$1 AND g.game_no=r.n AND g.cube_enabled IS NULL")
-            .bind(id).bind(&rules).execute(&mut *connection).await?;
-        if rules.contains(&false) {
+        let mut tx = pool.begin().await?;
+        let exists: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM matches WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if exists.is_none() {
+            continue;
+        }
+        // Only games still unknown change; a concurrent replay that got here
+        // first leaves nothing for this one to repair.
+        let updated = sqlx::query("UPDATE match_games g SET cube_enabled=r.enabled FROM unnest($2::boolean[]) WITH ORDINALITY r(enabled,n) WHERE g.match_uuid=$1 AND g.game_no=r.n AND g.cube_enabled IS NULL")
+            .bind(id).bind(&rules).execute(&mut *tx).await?.rows_affected();
+        if updated > 0 && rules.contains(&false) {
             sqlx::query("SELECT repair_legacy_retained_checker_labels($1)")
                 .bind(id)
-                .execute(&mut *connection)
+                .execute(&mut *tx)
                 .await?;
             sqlx::query("DELETE FROM decision_index_matches WHERE match_id=$1")
                 .bind(id)
-                .execute(&mut *connection)
+                .execute(&mut *tx)
                 .await?;
             sqlx::query(
                 "DELETE FROM imported_analysis_projections p \
@@ -165,11 +196,52 @@ pub(super) async fn resolve_game_cube_rules(connection: &mut sqlx::PgConnection)
                  WHERE p.imported_analysis_id=ia.id AND ia.match_uuid=$1",
             )
             .bind(id)
-            .execute(&mut *connection)
+            .execute(&mut *tx)
             .await?;
         }
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM match_games WHERE match_uuid=$1 AND cube_enabled IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if pending {
+            tracing::debug!(match_id = %id, games = rules.len(), "Stored source has fewer games than the match");
+            replay.unresolved += 1;
+        } else if updated > 0 {
+            replay.resolved += 1;
+        }
     }
-    Ok(())
+    Ok(replay)
+}
+
+/// Runs [`resolve_game_cube_rules`] for a started backend or a finished
+/// restore and reports the outcome. Requests are served meanwhile; games
+/// whose rule is still unknown are treated as partial until it is read.
+pub(crate) async fn replay_game_cube_rules(state: &crate::api::AppState) {
+    match resolve_game_cube_rules(&state.pool, &state.shutdown).await {
+        Ok(replay) => {
+            if replay.resolved > 0 {
+                tracing::info!(
+                    matches = replay.resolved,
+                    "Read game cube rules from saved sources"
+                );
+                // Browse indexes drop the rows of matches whose rules changed.
+                state.wake_browse_full();
+            }
+            if replay.unresolved > 0 {
+                tracing::warn!(
+                    matches = replay.unresolved,
+                    "Saved sources do not give every game's cube rule; those games stay unknown"
+                );
+            }
+        }
+        Err(error) => tracing::warn!(
+            error = format!("{error:#}"),
+            "Could not read game cube rules from saved sources; the next start retries"
+        ),
+    }
 }
 
 fn baseline_checksum() -> &'static [u8] {
@@ -351,5 +423,131 @@ mod tests {
         assert_eq!(expanded, expected);
         let unknown = vec![(1, vec![0; 48]), later];
         assert_eq!(expanded_history(unknown.clone()), unknown);
+    }
+
+    const CUBEFUL: &str = "(;FF[4]GM[6];W[31hefe])";
+    const CUBELESS: &str = "(;FF[4]GM[6]RU[NoCube];W[31hefe])";
+
+    /// A match whose game rules migration 0095 marked for replay.
+    async fn pending(pool: &PgPool, sgf: &str) -> uuid::Uuid {
+        // A distinct comment keeps equal fixtures apart as separate imports.
+        let sgf = sgf.replacen("GM[6]", &format!("GM[6]GC[{}]", uuid::Uuid::new_v4()), 1);
+        let id = crate::historical_schema::insert_historical_match(pool, "pending.sgf", &sgf).await;
+        sqlx::query("UPDATE match_games SET cube_enabled=NULL WHERE match_uuid=$1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn rules(pool: &PgPool, id: uuid::Uuid) -> Vec<Option<bool>> {
+        sqlx::query_scalar(
+            "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn replay_resolves_each_match_and_keeps_unreadable_rules_unknown(pool: PgPool) {
+        let cubeless = pending(&pool, CUBELESS).await;
+        let unreadable = pending(&pool, CUBEFUL).await;
+        sqlx::query("UPDATE matches SET sgf='not an SGF' WHERE id=$1")
+            .bind(unreadable)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // The source holds one game; the library recorded a second.
+        let short = pending(&pool, CUBEFUL).await;
+        sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) VALUES($1,2,0,0,0,false,NULL)")
+            .bind(short)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let stop = CancellationToken::new();
+
+        let replay = resolve_game_cube_rules(&pool, &stop).await.unwrap();
+        assert_eq!(
+            replay,
+            CubeRuleReplay {
+                resolved: 1,
+                unresolved: 2
+            }
+        );
+        assert_eq!(rules(&pool, cubeless).await, [Some(false)]);
+        assert_eq!(rules(&pool, unreadable).await, [None]);
+        assert_eq!(rules(&pool, short).await, [Some(true), None]);
+
+        let again = resolve_game_cube_rules(&pool, &stop).await.unwrap();
+        assert_eq!(
+            again,
+            CubeRuleReplay {
+                resolved: 0,
+                unresolved: 2
+            }
+        );
+        assert_eq!(rules(&pool, cubeless).await, [Some(false)]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn replay_commits_each_match_before_the_next(pool: PgPool) {
+        let mut ids = [
+            pending(&pool, CUBELESS).await,
+            pending(&pool, CUBELESS).await,
+        ];
+        ids.sort();
+        let [first, second] = ids;
+        // Another writer holds the second match; the first must not wait for it.
+        let mut blocker = pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM matches WHERE id=$1 FOR UPDATE")
+            .bind(second)
+            .execute(&mut *blocker)
+            .await
+            .unwrap();
+        let replay = tokio::spawn({
+            let pool = pool.clone();
+            async move { resolve_game_cube_rules(&pool, &CancellationToken::new()).await }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while rules(&pool, first).await != [Some(false)] {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the first match stayed uncommitted while the replay waited for the second");
+        assert!(!replay.is_finished());
+        assert_eq!(rules(&pool, second).await, [None]);
+        blocker.commit().await.unwrap();
+        let replay = replay.await.unwrap().unwrap();
+        assert_eq!(
+            replay,
+            CubeRuleReplay {
+                resolved: 2,
+                unresolved: 0
+            }
+        );
+        assert_eq!(rules(&pool, second).await, [Some(false)]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_stopping_backend_leaves_the_rest_for_the_next_start(pool: PgPool) {
+        let id = pending(&pool, CUBELESS).await;
+        let stop = CancellationToken::new();
+        stop.cancel();
+        assert_eq!(
+            resolve_game_cube_rules(&pool, &stop).await.unwrap(),
+            CubeRuleReplay::default()
+        );
+        assert_eq!(rules(&pool, id).await, [None]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn migrating_does_not_wait_for_the_replay(pool: PgPool) {
+        let id = pending(&pool, CUBELESS).await;
+        run(&pool).await.unwrap();
+        assert_eq!(rules(&pool, id).await, [None]);
     }
 }

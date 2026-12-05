@@ -23,7 +23,7 @@ pub fn app(pool: &PgPool, engine: &str) -> Router {
 }
 
 /// Selects GNUbg for analysis and play. NeonGammon (native) is the default
-/// engine of a new library (migration 0110); tests of GNUbg behavior select
+/// engine of a new library (migration 0113); tests of GNUbg behavior select
 /// GNUbg first. Reading the settings creates them with the app's GNUbg path.
 pub async fn use_gnubg(app: &Router, pool: &PgPool) {
     let (status, settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;

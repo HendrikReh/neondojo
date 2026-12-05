@@ -15,6 +15,7 @@ pub enum MatchAnalysisEngine {
     /// NeonGammon (native): the in-process Rust port of the NeonGammon wheel.
     #[serde(rename = "neongammon")]
     NeonGammonNative,
+    Tachiai,
 }
 
 impl MatchAnalysisEngine {
@@ -28,6 +29,7 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
         match engine {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
             MatchAnalysisEngine::NeonGammonNative => Self::NeonGammonNative,
+            MatchAnalysisEngine::Tachiai => Self::TachiAi,
         }
     }
 }

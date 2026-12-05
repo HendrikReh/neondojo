@@ -319,7 +319,7 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Preparing target backup tables")?;
     copy_tables(&mut tx, &mut input.file, input.lengths, layout).await?;
-    // Archives from before migration 0110 may hold work saved on the retired
+    // Archives from before migration 0113 may hold work saved on the retired
     // Python NeonGammon; remove it as the migration did.
     sqlx::query("SELECT public.retire_bgsage()")
         .execute(&mut *tx)
@@ -435,23 +435,7 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
 /// start resolves the remaining rules, and each resolved match corrects its
 /// retained checker labels.
 pub(super) async fn backfill_game_cube_rules(state: &AppState) {
-    let backfill = async {
-        let mut tx = state
-            .pool
-            .begin()
-            .await
-            .context("Starting post-restore cube-rule backfill")?;
-        crate::schema_migrations::resolve_game_cube_rules(&mut tx).await?;
-        tx.commit()
-            .await
-            .context("Committing post-restore cube-rule backfill")
-    };
-    if let Err(error) = backfill.await {
-        tracing::warn!(
-            error = format!("{error:#}"),
-            "Could not replay legacy game cube rules after the restore; the next start retries"
-        );
-    }
+    crate::schema_migrations::replay_game_cube_rules(state).await;
 }
 
 #[cfg(test)]

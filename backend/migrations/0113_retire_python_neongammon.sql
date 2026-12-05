@@ -128,10 +128,10 @@ ALTER TABLE public.app_settings
     ALTER COLUMN play_engine SET DEFAULT 'neongammon',
     DROP CONSTRAINT app_settings_analysis_engine_check,
     ADD CONSTRAINT app_settings_analysis_engine_check
-        CHECK (analysis_engine = ANY (ARRAY['gnubg'::text, 'neongammon'::text])),
+        CHECK (analysis_engine = ANY (ARRAY['gnubg'::text, 'neongammon'::text, 'tachiai'::text])),
     DROP CONSTRAINT app_settings_play_engine_check,
     ADD CONSTRAINT app_settings_play_engine_check
-        CHECK (play_engine = ANY (ARRAY['gnubg'::text, 'neongammon'::text])),
+        CHECK (play_engine = ANY (ARRAY['gnubg'::text, 'neongammon'::text, 'tachiai'::text])),
     DROP CONSTRAINT app_settings_play_top_two_profile,
     ADD CONSTRAINT app_settings_play_top_two_profile
         CHECK ((NOT play_top_two) OR ((play_engine = 'neongammon'::text) AND (play_plies = 2))),
