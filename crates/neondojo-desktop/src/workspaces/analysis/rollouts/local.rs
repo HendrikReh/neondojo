@@ -596,7 +596,7 @@ fn default_engine(engines: &[EngineInfo], analysis_engine: Option<&str>) -> Matc
 }
 
 /// The engine of a saved rollout and its rollout heading.
-fn job_engine(snapshot: Option<&EngineSnapshot>) -> (&'static str, &'static str) {
+pub(super) fn job_engine(snapshot: Option<&EngineSnapshot>) -> (&'static str, &'static str) {
     if snapshot.is_some_and(|snapshot| snapshot.engine_id == "tachiai") {
         ("TachiAI", "tachiai")
     } else {
@@ -892,7 +892,7 @@ impl Render for LocalDialog {
                         let preview = self.preview.clone();
                         body = body.child(results::local(
                             locale,
-                            label(locale, job_engine(j.engine_snapshot.as_ref()).1),
+                            job_engine(j.engine_snapshot.as_ref()).1,
                             &result,
                             self.pos.as_ref(),
                             preview,

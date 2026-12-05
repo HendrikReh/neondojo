@@ -49,14 +49,14 @@ pub(super) fn source_line(locale: Locale, name: &str) -> String {
     }
 }
 
-/// The rules the trials were played under. BGBlitz's rollouts have no cube
-/// limit, so a TachiAI rollout names none.
-fn rules(locale: Locale, heading: &str, result: &LocalRolloutResult) -> String {
+/// The rules the trials were played under. `engine` is the rollout's heading
+/// key: BGBlitz's rollouts have no cube limit, so a TachiAI rollout names none.
+fn rules(locale: Locale, engine: &str, result: &LocalRolloutResult) -> String {
     let yn = |value: bool| label(locale, if value { "on" } else { "off" });
     [
         Some(field(locale, "bearoff", yn(result.bearoff_db))),
         Some(field(locale, "cubeAvailable", yn(result.cube_enabled))),
-        (heading != "tachiai").then(|| field(locale, "cubeLimit", result.max_cube_value)),
+        (engine != "tachiai").then(|| field(locale, "cubeLimit", result.max_cube_value)),
         Some(field(locale, "beaver", yn(result.beaver))),
     ]
     .into_iter()
@@ -85,9 +85,10 @@ fn stream_seeds(locale: Locale, result: &LocalRolloutResult) -> String {
     }
 }
 
+/// A finished rollout. `engine` is its heading key, `tachiai` or `neongammon`.
 pub(super) fn local(
     locale: Locale,
-    heading: &'static str,
+    engine: &'static str,
     result: &LocalRolloutResult,
     pos: Option<&Position>,
     preview: Option<ActionCb<String>>,
@@ -109,7 +110,7 @@ pub(super) fn local(
     let mut body = div()
         .v_flex()
         .gap(px(7.))
-        .child(div().text_label().child(heading))
+        .child(div().text_label().child(label(locale, engine)))
         .child(format!("{} · {side} · {}", label(locale, role), unit))
         .child(format!(
             "{} · {} · {}",
@@ -139,7 +140,7 @@ pub(super) fn local(
                 field(locale, "checkerPolicy", result.checker_plies),
                 field(locale, "cubePolicy", result.cube_plies)
             ),
-            rules(locale, heading, result),
+            rules(locale, engine, result),
             stream_seeds(locale, result),
         ]));
     if result.variance_reduction {
@@ -409,18 +410,34 @@ mod tests {
             "pre_roll_probabilities": null, "gap": null, "gap_interval": null,
         }))
         .unwrap();
+        // The heading keys the dialog passes for a saved rollout's engine.
+        let engine = |id: &str| {
+            super::super::local::job_engine(Some(&neondojo::settings::EngineSnapshot {
+                engine_id: id.into(),
+                gnubg_path: "gnubg".into(),
+                engine_version: None,
+                gnubg_threads: None,
+                gnubg_move_filter: None,
+                open_sage: None,
+                tachiai: None,
+            }))
+            .1
+        };
         let limit = label(Locale::En, "cubeLimit");
-        let neongammon = rules(Locale::En, "neongammon", &result);
+        let neongammon = rules(Locale::En, engine("bgsage"), &result);
         assert!(
             neongammon.contains(&format!("{limit} · 32768")),
             "{neongammon}"
         );
         // BGBlitz's rollouts have none.
-        let tachiai = rules(Locale::En, "tachiai", &result);
+        let tachiai = rules(Locale::En, engine("tachiai"), &result);
         assert!(
             !tachiai.contains(limit) && !tachiai.contains("32768"),
             "{tachiai}"
         );
         assert_eq!(tachiai.matches(" · ").count(), 5, "{tachiai}");
+        // Each key is also the rollout's heading in the catalog.
+        assert_eq!(label(Locale::En, engine("tachiai")), "TachiAI rollout");
+        assert_eq!(label(Locale::En, engine("bgsage")), "NeonGammon rollout");
     }
 }
