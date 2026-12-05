@@ -64,6 +64,7 @@
     "tachiai": "TachiAI-Rollout",
     "local": "Lokaler Rollout",
     "engine": "Engine",
+    "enginesReading": "Installierte Engines werden gelesen…",
     "cubeful": "Mit Doppler ausspielen",
     "tachiaiCubeless": "TachiAI rollt wie BGBlitz aus: beide Züge mit denselben Würfeln, ohne Doppler beim Matchstand, mit Varianzreduktion.",
     "tachiaiCubeful": "Mit Doppler rollt BGBlitz ohne Varianzreduktion aus: Die Fehler sind größer, oder es braucht mehr Durchgänge.",

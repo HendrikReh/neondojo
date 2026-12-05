@@ -21,7 +21,7 @@ use crate::{
 use futures_util::StreamExt;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window,
+    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
     base::StyledExt,
     component::{
         input::{Input, InputState},
@@ -708,6 +708,16 @@ impl Render for LocalDialog {
                     )
                 }),
         );
+        if self.engine.is_none() {
+            body = body.child(
+                div()
+                    .id("rollout-engines-reading")
+                    .test_support()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(label(locale, "enginesReading")),
+            );
+        }
         if tachiai {
             let hint = if subject == RolloutSubject::Cube {
                 "tachiaiCube"
@@ -1227,6 +1237,7 @@ mod tests {
                     );
                 }
                 assert!(window.try_find(cubeful).is_none());
+                assert!(window.find("rollout-engines-reading").visible());
                 assert_eq!(window.find("rollout-start").disabled(), Some(true));
                 assert!(dialog.read(cx).request(cx).is_none());
                 dialog.update(cx, |dialog, cx| {
@@ -1238,6 +1249,7 @@ mod tests {
                     window.within(group).find_by_label("TachiAI").checked(),
                     Some(true)
                 );
+                assert!(window.try_find("rollout-engines-reading").is_none());
                 assert_ne!(window.find("rollout-start").disabled(), Some(true));
             })
             .unwrap();

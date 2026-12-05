@@ -64,6 +64,7 @@
     "tachiai": "TachiAI rollout",
     "local": "Local rollout",
     "engine": "Engine",
+    "enginesReading": "Reading installed engines…",
     "cubeful": "Cubeful trials",
     "tachiaiCubeless": "TachiAI rolls out as BGBlitz does: both moves on the same dice, cubeless at the score, with variance reduction.",
     "tachiaiCubeful": "With the cube, BGBlitz rolls out without variance reduction: expect larger errors, or use more trials.",
