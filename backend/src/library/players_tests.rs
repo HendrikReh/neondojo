@@ -253,8 +253,9 @@ async fn insert_rated(pool: &PgPool, rated: &Rated, file: &str) {
     );
     let added = sqlx::query(
         "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 result, engine_config, created_at, source_revision)
+                 result, engine_config, engine_snapshot, created_at, source_revision)
              SELECT $1, m.id, 'match', $2, 'completed', $3, $3 - $4, $5::jsonb, 'p',
+                 '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}'::jsonb,
                  $6::timestamptz, m.source_revision + $7
              FROM matches m WHERE m.filename = $8",
     )

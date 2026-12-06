@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     analysis_statistics::catalog::CatalogStatisticsQuery,
-    configuration::{ErrorThresholds, InitializeConfiguration, ProfileConfiguration},
+    configuration::{ErrorThresholds, UpdateConfiguration},
     domain_error::DomainError,
     facade::BackendFacade,
     match_analysis::{AnalyzedGame, Decision},
@@ -185,9 +185,10 @@ async fn analysed_job(
     let token = Uuid::from_u128(0xf100 + n);
     sqlx::query(&format!(
         "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
-             lease_until, total_games, completed_games, game_no, engine_config, created_at)
+             lease_until, total_games, completed_games, game_no, engine_config, engine_snapshot, created_at)
          VALUES ($1, {}, 'match', 2, 'running', 1, $2, now() + interval '1 day', $3, 0, $4,
-             $5, timestamptz '2026-05-01 08:00:00+00' + $6 * interval '1 minute')",
+             $5, '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+             timestamptz '2026-05-01 08:00:00+00' + $6 * interval '1 minute')",
         by_name(name)
     ))
     .bind(job(n))
@@ -276,8 +277,9 @@ async fn seed_statistics(pool: &PgPool) {
     let finished = |n: u128, name: &str| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 engine_config, created_at)
+                 engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', 2, 'completed', 1, 1, 'f{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '2026-05-02 08:00:00+00')",
             job(n),
             by_name(name)
@@ -290,17 +292,6 @@ async fn seed_statistics(pool: &PgPool) {
         .unwrap();
     for sql in [
         format!("DELETE FROM imported_analyses WHERE match_uuid = '{unanalysed}'"),
-        // The first checkpoint of the failed job predates game summaries.
-        format!(
-            "UPDATE match_analysis_games SET summary = NULL WHERE job_id = '{}' AND game_no = 1",
-            job(3)
-        ),
-        // The long match's checkpoints predate game summaries, so its game
-        // statistics come from its decision totals.
-        format!(
-            "UPDATE match_analysis_games SET summary = NULL WHERE job_id = '{}'",
-            job(8)
-        ),
         // One decision of the long match's first game is gone, which moves
         // the end of its review's first scan batch onto a checker play.
         format!(
@@ -470,20 +461,6 @@ fn coarser() -> ErrorThresholds {
     }
 }
 
-/// The configuration fixture's base profile with `thresholds`.
-fn configuration(thresholds: ErrorThresholds) -> ProfileConfiguration {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/configuration-normalization.json"
-    ))
-    .unwrap();
-    let mut configuration = crate::configuration::validation::normalize(
-        serde_json::from_value(fixture["base"].clone()).unwrap(),
-    )
-    .unwrap();
-    configuration.analysis.error_thresholds = thresholds;
-    configuration
-}
-
 #[allow(clippy::too_many_lines)]
 async fn reads(facade: &BackendFacade, t: &mut Transcript, at: &Seeded, label: &str) {
     let missing = Uuid::from_u128(0xdead);
@@ -613,13 +590,12 @@ async fn reads(facade: &BackendFacade, t: &mut Transcript, at: &Seeded, label: &
         .await;
     }
     // Checker marks of a game.
-    let marks = |id: Uuid, game_no: i32, job_id: Option<Uuid>, analysis_id: Option<String>| async move {
+    let marks = |id: Uuid, game_no: i32, analysis_id: Option<String>| async move {
         facade
             .get_move_assessments(
                 id,
                 MoveAssessmentQuery {
                     game_no,
-                    job_id,
                     analysis_id,
                 },
             )
@@ -629,93 +605,55 @@ async fn reads(facade: &BackendFacade, t: &mut Transcript, at: &Seeded, label: &
         record(
             t,
             &format!("{label}: marks of game {game}"),
-            marks(at.results, game, None, analysis(job(1))),
+            marks(at.results, game, analysis(job(1))),
         )
         .await;
     }
-    for (name, id, game, job_id, analysis_id) in [
-        ("a game job", at.results, 2, Some(job(2)), None),
-        (
-            "a game job, another game",
-            at.results,
-            3,
-            Some(job(2)),
-            None,
-        ),
+    for (name, id, game, analysis_id) in [
+        ("a game job", at.results, 2, analysis(job(2))),
         (
             "a game job's analysis, another game",
             at.results,
             3,
-            None,
             analysis(job(2)),
         ),
-        (
-            "a job and another analysis",
-            at.results,
-            2,
-            Some(job(1)),
-            analysis(job(2)),
-        ),
-        (
-            "a job and its analysis",
-            at.results,
-            2,
-            Some(job(1)),
-            analysis(job(1)),
-        ),
-        ("the automatic choice", at.gnubg, 1, None, None),
+        ("the automatic choice", at.gnubg, 1, None),
         (
             "a position analysis",
             at.gnubg,
             at.position_game,
-            None,
             analysis(position_job(1)),
         ),
         (
             "a position analysis of another game",
             at.gnubg,
             at.position_game + 1,
-            None,
             analysis(position_job(1)),
         ),
-        (
-            "imported analyses",
-            at.hedgehog,
-            1,
-            None,
-            imported(at.hedgehog),
-        ),
-        (
-            "imported rollouts",
-            at.rollouts,
-            1,
-            None,
-            imported(at.rollouts),
-        ),
-        ("a missing game", at.results, 99, None, analysis(job(1))),
-        ("a match without analyses", at.unanalysed, 1, None, None),
+        ("imported analyses", at.hedgehog, 1, imported(at.hedgehog)),
+        ("imported rollouts", at.rollouts, 1, imported(at.rollouts)),
+        ("a missing game", at.results, 99, analysis(job(1))),
+        ("a match without analyses", at.unanalysed, 1, None),
         (
             "a match without analyses, a missing game",
             at.unanalysed,
             99,
             None,
-            None,
         ),
-        ("an invalid game", at.results, 0, None, None),
+        ("an invalid game", at.results, 0, None),
         (
             "a match without a game catalog",
             at.uncataloged,
             1,
-            None,
             analysis(job(9)),
         ),
-        ("a competition", at.competition, 1, None, None),
-        ("a missing match", missing, 1, None, None),
+        ("a competition", at.competition, 1, None),
+        ("a missing match", missing, 1, None),
     ] {
         record(
             t,
             &format!("{label}: marks of {name}"),
-            marks(id, game, job_id, analysis_id),
+            marks(id, game, analysis_id),
         )
         .await;
     }
@@ -806,14 +744,14 @@ async fn reads(facade: &BackendFacade, t: &mut Transcript, at: &Seeded, label: &
 
 async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
     reads(facade, t, at, "default thresholds").await;
-    let settings = facade.get_settings().await.unwrap();
-    let book = facade.get_opening_book().await.unwrap().config;
+    let current = facade.get_configuration().await.unwrap();
+    let mut updated = current.current_configuration;
+    updated.analysis.error_thresholds = coarser();
     record(t, "coarser thresholds", async {
         facade
-            .initialize_configuration(InitializeConfiguration {
-                expected_settings_version: settings.version,
-                expected_book_version: book.version,
-                configuration: configuration(coarser()),
+            .save_configuration(UpdateConfiguration {
+                expected_revision: current.revision,
+                configuration: updated,
             })
             .await
             .map(|state| state.current_configuration.analysis.error_thresholds)
@@ -920,8 +858,6 @@ fn covered(found: &Transcript) {
                 "statistics of imported analyses, a missing game",
                 "NotFound",
             ),
-            ("marks of a game job, another game", "UnprocessableEntity"),
-            ("marks of a job and another analysis", "UnprocessableEntity"),
             ("marks of a missing game", "NotFound"),
             ("marks of an invalid game", "UnprocessableEntity"),
             ("marks of a competition", "UnprocessableEntity"),

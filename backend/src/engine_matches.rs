@@ -87,8 +87,6 @@ pub struct CreateSeries {
 pub struct SeriesConfig {
     pub a: Competitor,
     pub b: Competitor,
-    /// Absent in series created before money blocks existed.
-    #[serde(default)]
     pub format: DuelFormat,
     /// 0 for money blocks.
     pub match_length: i32,

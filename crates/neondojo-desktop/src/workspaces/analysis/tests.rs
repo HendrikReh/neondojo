@@ -101,7 +101,7 @@ pub(super) fn sample_job(
     error: Option<&str>,
 ) -> Job {
     Job {
-        engine_snapshot: None,
+        engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
         id: Uuid::new_v4(),
         position_uuid: Some(position_id),
         match_uuid: None,
@@ -3075,7 +3075,6 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
                 match_id: mid,
                 game_no: 8,
                 analysis_id: None,
-                job_id: None,
                 items: vec![MoveAssessment {
                     position_id: pid,
                     severity: MoveSeverity::Blunder,
@@ -3241,7 +3240,7 @@ fn job_event_progress_patches_in_place_without_db_fetch() {
         completed_games: 0,
         plies: 3,
         attempts: 1,
-        engine_snapshot: None,
+        engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
         result: None,
         error: None,
         created_at: t0,
@@ -3312,7 +3311,7 @@ fn analysis_job_changed_emits_only_on_status_transitions(cx: &mut TestAppContext
                 completed_games: 0,
                 plies: 3,
                 attempts: 1,
-                engine_snapshot: None,
+                engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
                 result: None,
                 error: None,
                 created_at: Utc::now(),

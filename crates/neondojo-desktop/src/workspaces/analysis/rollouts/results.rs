@@ -413,7 +413,7 @@ mod tests {
         .unwrap();
         // The heading keys the dialog passes for a saved rollout's engine.
         let engine = |id: &str| {
-            super::super::local::job_engine(Some(&neondojo::settings::EngineSnapshot {
+            super::super::local::job_engine(&neondojo::settings::EngineSnapshot {
                 engine_id: id.into(),
                 gnubg_path: "gnubg".into(),
                 engine_version: None,
@@ -422,7 +422,7 @@ mod tests {
                 neongammon: None,
                 tachiai: None,
                 puretd: None,
-            }))
+            })
             .1
         };
         let limit = label(Locale::En, "cubeLimit");

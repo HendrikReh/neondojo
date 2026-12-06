@@ -1056,7 +1056,6 @@ async fn apply_against(
                 dirty: false,
                 differences: vec![],
                 profile: None,
-                initialization_warnings: vec![],
             })
         },
         move || async move { Ok(load_store.host.borrow().clone()) },

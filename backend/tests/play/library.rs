@@ -156,17 +156,19 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
     assert!(!moves.is_empty());
     let first = positions[0].0;
     sqlx::query("INSERT INTO annotations(id,position_uuid,tags,comment,version) VALUES($1,$2,ARRAY['kept'],'my note',1)").bind(uuid::Uuid::new_v4()).bind(first).execute(&pool).await.unwrap();
-    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1)
-        .await
-        .unwrap();
+    let job =
+        neondojo::store::create_match_job(&pool, match_id, 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
         .await
         .unwrap();
-    let queued = neondojo::store::create_match_job(&pool, match_id, 1, 1)
-        .await
-        .unwrap();
+    let queued =
+        neondojo::store::create_match_job(&pool, match_id, 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     // Advance through a checker action so the source really grows.
     for _ in 0..3 {
         let action = if session["phase"] == "roll" {
@@ -404,10 +406,16 @@ async fn bot_analysis_submission_uses_game_catalog_after_waiting_for_source_lock
     sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford) VALUES($1,2,0,1,0,false)").bind(match_id).execute(&mut *growth).await.unwrap();
     sqlx::query("UPDATE matches SET sgf=sgf||'(;GM[6]FF[4]PW[Human]PB[GNUbg]MI[length:5][game:1][ws:1][bs:0])',source_revision=source_revision+1 WHERE id=$1").bind(match_id).execute(&mut *growth).await.unwrap();
     let task_pool = pool.clone();
-    let submission =
-        tokio::spawn(
-            async move { neondojo::store::create_match_job(&task_pool, match_id, 1, 1).await },
-        );
+    let submission = tokio::spawn(async move {
+        neondojo::store::create_match_job(
+            &task_pool,
+            match_id,
+            1,
+            1,
+            &crate::support::gnubg_snapshot(),
+        )
+        .await
+    });
     tokio::task::yield_now().await;
     growth.commit().await.unwrap();
     let job = submission.await.unwrap().unwrap();
@@ -531,28 +539,20 @@ async fn advancing_live_play_match_cancels_running_analysis_job_immediately(pool
 
     let session_id = uuid::Uuid::new_v4();
     let sgf = "(;GM[6]FF[4]PW[Human]PB[GNUbg]MI[length:5][game:0][ws:0][bs:0];W[31hefe])";
-    let session_json = json!({
-        "id": session_id,
-        "version": 1,
-        "human_player": 0,
-        "human_name": "Human",
-        "match_length": 5,
-        "bearoff_direction": "right",
-        "play_mode": "tutor",
-        "engine": {"id": "gnubg", "version": "GNU Backgammon 1.08.003", "plies": 1},
-        "position": {
-            "id": session_id, "match_uuid": session_id, "ordinal": 0, "game_no": 1, "ply": 1,
-            "player": 0, "dice": [3, 1], "board": vec![0; 26],
-            "position_id": "4HPwATDgc/ABMA", "gnubg_match_id": "cIgAAAAAAAAA", "notation": ""
-        },
-        "phase": "move",
-        "can_double": false,
-        "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
-        "history": [],
-        "scores": [0, 0],
-        "game_no": 1,
-        "winner": null
-    });
+    let session_json = crate::support::play_session_json(
+        session_id,
+        json!({
+            "play_mode": "tutor",
+            "engine": {"id": "gnubg", "version": "GNU Backgammon 1.08.003", "plies": 1},
+            "position": {
+                "id": session_id, "match_uuid": session_id, "ordinal": 0, "game_no": 1, "ply": 1,
+                "player": 0, "dice": [3, 1], "board": vec![0; 26],
+                "position_id": "4HPwATDgc/ABMA", "gnubg_match_id": "cIgAAAAAAAAA", "notation": ""
+            },
+            "phase": "move",
+            "legal_moves": [{"notation": "8/5 6/5", "steps": []}]
+        }),
+    );
     let imported = neondojo::store::import_match_in_database(
         &pool,
         &format!("Bot match {session_id}.sgf"),
@@ -585,7 +585,8 @@ async fn advancing_live_play_match_cancels_running_analysis_job_immediately(pool
     .await
     .unwrap();
 
-    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1)
+    let snapshot = neondojo::settings::EngineSnapshot::gnubg(script.display().to_string());
+    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1, &snapshot)
         .await
         .unwrap();
     let worker = tokio::spawn({

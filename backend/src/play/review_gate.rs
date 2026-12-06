@@ -213,21 +213,19 @@ mod tests {
 
     const SOURCE: &str = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][ws:0][bs:0];W[31hefe];B[42qusu])\n(;GM[6]FF[4]MI[length:7][ws:1][bs:0];W[31hefe];B[42qusu])";
 
-    fn state(play_mode: Option<&str>, phase: &str, match_length: i32) -> Value {
-        let mut state = json!({
-            "id": Uuid::new_v4(), "version": 0, "human_player": 0, "human_name": "Human",
-            "match_length": match_length, "bearoff_direction": "right",
-            "engine": {"id": "gnubg", "version": "test", "plies": 1},
-            "position": {"id": Uuid::new_v4(), "match_uuid": Uuid::new_v4(), "ordinal": 0,
-                "game_no": 1, "ply": 0, "player": 0, "dice": [3, 1], "board": vec![0; 26],
-                "position_id": "", "gnubg_match_id": "", "notation": ""},
-            "phase": phase, "can_double": false, "legal_moves": [], "history": [],
-            "scores": [0, 0], "game_no": 1, "winner": null,
-        });
-        if let Some(mode) = play_mode {
-            state["play_mode"] = json!(mode);
-        }
-        state
+    fn state(play_mode: &str, phase: &str, match_length: i32) -> Value {
+        crate::play::test_session_json(
+            Uuid::new_v4(),
+            json!({
+                "version": 0,
+                "match_length": match_length,
+                "play_mode": play_mode,
+                "position": {"id": Uuid::new_v4(), "match_uuid": Uuid::new_v4(), "ordinal": 0,
+                    "game_no": 1, "ply": 0, "player": 0, "dice": [3, 1], "board": vec![0; 26],
+                    "position_id": "", "gnubg_match_id": "", "notation": ""},
+                "phase": phase,
+            }),
+        )
     }
 
     /// A match with an analysis of each kind `analysis_catalog_sources` lists.
@@ -257,10 +255,11 @@ mod tests {
             .execute(pool)
             .await
             .unwrap();
-        let analysis = crate::store::create_job(pool, position, "analysis", 1)
+        let snapshot = crate::settings::EngineSnapshot::gnubg("/missing/gnubg");
+        let analysis = crate::store::create_job(pool, position, "analysis", 1, &snapshot)
             .await
             .unwrap();
-        let game = crate::store::create_match_job_scoped(pool, id, 1, 1, Some(1))
+        let game = crate::store::create_match_job_scoped(pool, id, 1, 1, Some(1), &snapshot)
             .await
             .unwrap();
         sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,$2)")
@@ -294,13 +293,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let modes = [
-            None,
-            Some("competition"),
-            Some("training"),
-            Some("coach"),
-            Some("tutor"),
-        ];
+        let modes = ["competition", "training", "coach", "tutor"];
         let phases = [
             "opening_roll",
             "opening_result",

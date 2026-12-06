@@ -221,7 +221,7 @@ async fn a_new_library_starts_with_the_rows_of_a_new_postgresql_database(
     library::open(created.path.clone()).await?.close().await?;
     let report = transfer(&pool, &transferred.path, |_| {}).await?;
     assert_eq!(report.tables.len(), 63);
-    assert_eq!(report.tables.iter().map(|table| table.rows).sum::<u64>(), 7);
+    assert_eq!(report.tables.iter().map(|table| table.rows).sum::<u64>(), 9);
 
     let (created, transferred) = (connect(&created.path)?, connect(&transferred.path)?);
     for rows in [
@@ -262,8 +262,9 @@ async fn seed(pool: &PgPool) -> Result<Uuid> {
              gnubg_match_id
          FROM positions WHERE match_uuid = $1 ORDER BY ordinal LIMIT 1
          ON CONFLICT DO NOTHING",
-        "INSERT INTO jobs (id, position_uuid, kind, plies, status)
-         SELECT '00000000-0000-0000-0000-0000000000aa', id, 'analysis', 1, 'queued'
+        "INSERT INTO jobs (id, position_uuid, kind, plies, status, engine_config, engine_snapshot)
+         SELECT '00000000-0000-0000-0000-0000000000aa', id, 'analysis', 1, 'queued', 'transfer-gnubg',
+             '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}'::jsonb
          FROM positions WHERE match_uuid = $1 ORDER BY ordinal LIMIT 1",
     ] {
         sqlx::query(statement)

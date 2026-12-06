@@ -473,11 +473,11 @@ pub(super) async fn start_session(
         can_take_back: false,
         take_back_count: 0,
         paused: false,
-        engine_snapshots: Some(PlayEngineSnapshots {
+        engine_snapshots: PlayEngineSnapshots {
             rules,
             bot,
             analysis,
-        }),
+        },
         money_session_ended: false,
         match_forfeited: false,
         game_results: None,
@@ -528,7 +528,7 @@ pub(super) async fn start_session(
         winner: None,
         opening: None,
     };
-    probe_native(&session.rules_engine(&pinned_path)?)
+    probe_native(&session.rules_engine()?)
         .await
         .map_err(native_error)?;
     stage_opening(&mut session, false)?;
@@ -1220,39 +1220,34 @@ mod tests {
         // Native SETBOARD export says PL[W] despite a Black first action.
         let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0]RE[W+1R];PL[W]AE[a:y]AW[e]AB[b];B[31beef])\n(;GM[6]FF[4]MI[length:5][ws:1][bs:0];PL[W]AE[a:y]AW[y]AB[s][s][t][t][u][u][v][v][w][w][x][x];W[61])";
         let id = Uuid::new_v4();
-        let session: PlaySession = serde_json::from_value(serde_json::json!({
-            "id": id,
-            "version": 3,
-            "human_player": 0,
-            "human_name": "Human",
-            "match_length": 5,
-            "bearoff_direction": "right",
-            "engine": {"id": "gnubg", "version": "fixture", "plies": 1},
-            "position": {
-                "id": id,
-                "match_uuid": id,
-                "ordinal": 0,
-                "game_no": 2,
-                "ply": 1,
-                "player": 0,
-                "dice": [],
-                "board": vec![0; 26],
-                "position_id": "",
-                "gnubg_match_id": "",
-                "notation": ""
-            },
-            "phase": "roll",
-            "can_double": false,
-            "legal_moves": [],
-            "history": [
-                {"player": 1, "dice": [3, 1], "notation": "23/20*/19"},
-                {"player": 1, "dice": [], "notation": "resign"},
-                {"player": 0, "dice": [6, 1], "notation": "pass"}
-            ],
-            "scores": [1, 0],
-            "game_no": 2,
-            "winner": null
-        }))
+        let session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+            id,
+            serde_json::json!({
+                "version": 3,
+                "engine": {"id": "gnubg", "version": "fixture", "plies": 1},
+                "position": {
+                    "id": id,
+                    "match_uuid": id,
+                    "ordinal": 0,
+                    "game_no": 2,
+                    "ply": 1,
+                    "player": 0,
+                    "dice": [],
+                    "board": vec![0; 26],
+                    "position_id": "",
+                    "gnubg_match_id": "",
+                    "notation": ""
+                },
+                "phase": "roll",
+                "history": [
+                    {"player": 1, "dice": [3, 1], "notation": "23/20*/19"},
+                    {"player": 1, "dice": [], "notation": "resign"},
+                    {"player": 0, "dice": [6, 1], "notation": "pass"}
+                ],
+                "scores": [1, 0],
+                "game_no": 2
+            }),
+        ))
         .unwrap();
 
         let projected = project_game_results(session, sgf);
@@ -1270,30 +1265,22 @@ mod tests {
     fn manual_dice_validation_enforces_mode_range_and_distinct_opening() {
         let id = Uuid::new_v4();
         let make = |manual_dice: bool, opponent: PlayOpponent, phase: PlayPhase, player: i32| {
-            let mut session: PlaySession = serde_json::from_value(serde_json::json!({
-                "id": id,
-                "version": 1,
-                "opponent": opponent,
-                "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
-                "manual_dice": manual_dice,
-                "human_player": 0,
-                "human_name": "Alice",
-                "match_length": 5,
-                "bearoff_direction": "right",
-                "engine": {"id": "gnubg", "version": "test", "plies": 1},
-                "position": {
-                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
-                    "player": player, "dice": [], "board": vec![0; 26],
-                    "position_id": "", "gnubg_match_id": "", "notation": ""
-                },
-                "phase": phase,
-                "can_double": true,
-                "legal_moves": [],
-                "history": [],
-                "scores": [0, 0],
-                "game_no": 1,
-                "winner": null
-            }))
+            let mut session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+                id,
+                serde_json::json!({
+                    "opponent": opponent,
+                    "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
+                    "manual_dice": manual_dice,
+                    "human_name": "Alice",
+                    "position": {
+                        "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+                        "player": player, "dice": [], "board": vec![0; 26],
+                        "position_id": "", "gnubg_match_id": "", "notation": ""
+                    },
+                    "phase": phase,
+                    "can_double": true
+                }),
+            ))
             .unwrap();
             session.can_double = matches!(phase, PlayPhase::Roll) && session.is_human_turn();
             session
@@ -1363,6 +1350,7 @@ mod tests {
                 "analysis_plies": 3,
                 "play_engine": "gnubg",
                 "play_plies": 1,
+                "play_top_two": false,
                 "gnubg_path": "gnubg",
                 "gnubg_threads": null,
                 "gnubg_play_threads": null,
@@ -1414,30 +1402,18 @@ mod tests {
     fn take_back_validation_presentation_and_checkpoint_restore() {
         let id = Uuid::new_v4();
         let make = |opponent: PlayOpponent, manual_dice: bool| -> PlaySession {
-            serde_json::from_value(serde_json::json!({
-                "id": id,
-                "version": 2,
-                "opponent": opponent,
-                "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
-                "manual_dice": manual_dice,
-                "human_player": 0,
-                "human_name": "Alice",
-                "match_length": 5,
-                "bearoff_direction": "right",
-                "engine": {"id": "gnubg", "version": "test", "plies": 1},
-                "position": {
-                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
-                    "player": 0, "dice": [], "board": vec![0; 26],
-                    "position_id": "", "gnubg_match_id": "", "notation": ""
-                },
-                "phase": "roll",
-                "can_double": true,
-                "legal_moves": [],
-                "history": [],
-                "scores": [0, 0],
-                "game_no": 1,
-                "winner": null
-            }))
+            serde_json::from_value(crate::play::test_session_json(
+                id,
+                serde_json::json!({
+                    "version": 2,
+                    "opponent": opponent,
+                    "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
+                    "manual_dice": manual_dice,
+                    "human_name": "Alice",
+                    "phase": "roll",
+                    "can_double": true
+                }),
+            ))
             .unwrap()
         };
         let bare_req = PlayActionRequest {

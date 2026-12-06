@@ -5,10 +5,7 @@ mod matches;
 pub(crate) use analysis::move_analyses_with_thresholds;
 pub use analysis::{latest_match_job_scoped, match_analysis_jobs_for_scope, move_analyses};
 pub(crate) use jobs::{JobReviewStatus, claimed_job_engine, jobs_with_review_status};
-pub use jobs::{
-    create_job, create_job_with_snapshot, create_match_job, create_match_job_scoped,
-    create_match_job_scoped_with_snapshot, events, get_job,
-};
+pub use jobs::{create_job, create_match_job, create_match_job_scoped, events, get_job};
 pub(crate) use matches::{
     MatchImport, evaluation_cube_rule, game_catalog_on, get_match_on, import_source,
     insert_match_import, library_match_by_source, match_games_on, sqlite as matches_sqlite,

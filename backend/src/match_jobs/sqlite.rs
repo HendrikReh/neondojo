@@ -42,7 +42,7 @@ fn lease_until(now: DateTime<Utc>) -> Micros {
     Micros(now + chrono::Duration::from_std(LEASE).expect("the lease fits a duration"))
 }
 
-/// [`create_match_job_scoped_with_snapshot`](crate::store::create_match_job_scoped_with_snapshot)
+/// [`create_match_job_scoped`](crate::store::create_match_job_scoped)
 /// on a library: the active job of the same match, game scope, depth and
 /// engine, or a new queued one.
 pub(crate) async fn create_match_job(
@@ -51,15 +51,13 @@ pub(crate) async fn create_match_job(
     plies: i32,
     total_games: i32,
     game_no: Option<i32>,
-    snapshot: Option<EngineSnapshot>,
+    snapshot: EngineSnapshot,
 ) -> Result<Job> {
     ensure!(
         game_no.is_none_or(|n| n > 0 && total_games == 1),
         "Invalid game scope"
     );
-    let engine_config = snapshot
-        .as_ref()
-        .map_or_else(|| "legacy".into(), EngineSnapshot::fingerprint);
+    let engine_config = snapshot.fingerprint();
     library
         .write(move |tx| submit(tx, match_id, plies, game_no, &engine_config, snapshot))
         .await
@@ -71,7 +69,7 @@ fn submit(
     plies: i32,
     game_no: Option<i32>,
     engine_config: &str,
-    snapshot: Option<EngineSnapshot>,
+    snapshot: EngineSnapshot,
 ) -> Result<Job> {
     let source: Option<(bool, i64)> = tx
         .query_row(
@@ -109,7 +107,7 @@ fn submit(
             total_games,
             game_no,
             engine_config,
-            snapshot.as_ref().map(Json),
+            Json(snapshot),
             source_revision,
             now
         ],

@@ -41,11 +41,13 @@ async fn seed_actions(pool: &PgPool) {
     let rollout = |n: u128, occurrence: &str, minute: i32| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, result, engine_config,
-                 created_at)
+                 engine_snapshot, created_at)
              SELECT '{}', m.id, 'rollout', 2, 'completed',
                  jsonb_build_object('occurrence_id', ({occurrence})::text, 'match_uuid',
                      m.id::text, 'equity', 0.25),
-                 'r{n}', timestamptz '2026-02-05 08:00:00+00' + interval '{minute} minutes'
+                 'r{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-02-05 08:00:00+00' + interval '{minute} minutes'
              FROM matches m WHERE m.filename = '{GNUBG}'",
             job(n)
         )
@@ -91,8 +93,9 @@ async fn seed_actions(pool: &PgPool) {
         // competition.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 engine_config, created_at)
+                 engine_config, engine_snapshot, created_at)
              SELECT '{}', id, 'match', 2, 'completed', 1, 1, 'a11',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '2026-02-06 08:00:00+00'
              FROM matches WHERE filename = 'WC2014.xg'",
             job(11)

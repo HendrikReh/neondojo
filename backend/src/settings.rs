@@ -39,50 +39,25 @@ pub struct AppSettings {
     #[schema(minimum = 1, maximum = 3, default = 1)]
     pub play_plies: i32,
     /// Rescore the two closest NeonGammon 2-ply checker plays at 3-ply.
-    #[serde(default)]
     pub play_top_two: bool,
     pub gnubg_path: String,
-    /// Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.
+    /// Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread.
     #[schema(minimum = 1)]
     pub gnubg_threads: Option<i32>,
-    /// Host-local override for playing. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.
+    /// Host-local override for playing. Null uses one GNUbg calculation thread.
     #[schema(minimum = 1)]
     pub gnubg_play_threads: Option<i32>,
-    /// Host-local override for analyses and engine duels. Null uses four threads. Omit on PUT to keep the saved value.
+    /// Host-local override for analyses and engine duels. Null uses four threads.
     #[schema(minimum = 2)]
     pub neongammon_threads: Option<i32>,
-    /// Host-local override for playing. Null uses two threads. Omit on PUT to keep the saved value.
+    /// Host-local override for playing. Null uses two threads.
     #[schema(minimum = 2)]
     pub neongammon_play_threads: Option<i32>,
-    /// Host-local limit for simultaneously running analysis jobs. Null runs one job at a time. Omit on PUT to keep the saved value.
+    /// Host-local limit for simultaneously running analysis jobs. Null runs one job at a time.
     #[schema(minimum = 1, maximum = 8)]
     pub parallel_analysis_jobs: Option<i32>,
     #[serde(default = "default_bearoff_direction")]
     pub bearoff_direction: String,
-}
-
-#[derive(Deserialize)]
-struct SettingsUpdate {
-    #[serde(flatten)]
-    settings: AppSettings,
-    play_top_two: Option<bool>,
-    #[serde(default, deserialize_with = "thread_override")]
-    gnubg_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    gnubg_play_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    neongammon_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    neongammon_play_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    parallel_analysis_jobs: Option<Option<i32>>,
-}
-
-// Missing fields keep their saved values. Explicit null restores the default.
-fn thread_override<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<i32>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
 }
 
 pub(crate) fn neongammon_default_analysis_threads() -> u32 {
@@ -225,6 +200,18 @@ pub struct EngineSnapshot {
     pub puretd: Option<crate::engines::PureTdSnapshot>,
 }
 impl EngineSnapshot {
+    pub fn gnubg(path: impl Into<String>) -> Self {
+        Self {
+            engine_id: EngineId::Gnubg.id().into(),
+            gnubg_path: path.into(),
+            engine_version: None,
+            gnubg_threads: None,
+            gnubg_move_filter: None,
+            neongammon: None,
+            tachiai: None,
+            puretd: None,
+        }
+    }
     pub fn fingerprint(&self) -> String {
         let value = serde_json::to_vec(self).expect("engine snapshot is serializable");
         format!("{:x}", Sha256::digest(value))
@@ -633,47 +620,11 @@ pub(crate) async fn save_settings(
     state: &AppState,
     settings: AppSettings,
 ) -> Result<AppSettings, DomainError> {
-    let update = SettingsUpdate {
-        play_top_two: Some(settings.play_top_two),
-        gnubg_threads: Some(settings.gnubg_threads),
-        gnubg_play_threads: Some(settings.gnubg_play_threads),
-        neongammon_threads: Some(settings.neongammon_threads),
-        neongammon_play_threads: Some(settings.neongammon_play_threads),
-        parallel_analysis_jobs: Some(settings.parallel_analysis_jobs),
-        settings,
-    };
-    save_settings_update(state, update).await
-}
-
-async fn save_settings_update(
-    state: &AppState,
-    update: SettingsUpdate,
-) -> Result<AppSettings, DomainError> {
-    let SettingsUpdate {
-        mut settings,
-        play_top_two,
-        gnubg_threads,
-        gnubg_play_threads,
-        neongammon_threads,
-        neongammon_play_threads,
-        parallel_analysis_jobs,
-    } = update;
-    settings.play_top_two = play_top_two.unwrap_or(false);
     validate(&settings)?;
     let current = load(state).await?;
     if current.version != settings.version {
         return Err(conflict().into());
     }
-    if play_top_two.is_none() && supports_top_two(&settings.play_engine, settings.play_plies) {
-        settings.play_top_two = current.play_top_two;
-    }
-    settings.gnubg_threads = gnubg_threads.unwrap_or(current.gnubg_threads);
-    settings.gnubg_play_threads = gnubg_play_threads.unwrap_or(current.gnubg_play_threads);
-    settings.neongammon_threads = neongammon_threads.unwrap_or(current.neongammon_threads);
-    settings.neongammon_play_threads =
-        neongammon_play_threads.unwrap_or(current.neongammon_play_threads);
-    settings.parallel_analysis_jobs =
-        parallel_analysis_jobs.unwrap_or(current.parallel_analysis_jobs);
     if settings.parallel_analysis_jobs != current.parallel_analysis_jobs
         && let Some(jobs) = settings.parallel_analysis_jobs
     {
@@ -809,9 +760,9 @@ pub(crate) async fn store_settings(
 #[utoipa::path(put, path="/api/settings", request_body=AppSettings, responses((status=200,body=AppSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Settings")]
 async fn put_settings(
     State(state): State<AppState>,
-    Json(update): Json<SettingsUpdate>,
+    Json(settings): Json<AppSettings>,
 ) -> ApiResult<Json<AppSettings>> {
-    Ok(Json(save_settings_update(&state, update).await?))
+    Ok(Json(save_settings(&state, settings).await?))
 }
 fn conflict() -> ApiError {
     ApiError(

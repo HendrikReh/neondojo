@@ -429,7 +429,7 @@ async fn puretd_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPoo
 #[sqlx::test(migrations = "./migrations")]
 async fn competition_restricts_target_submission_history_progress_and_cancellation(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
-    let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued',$2) RETURNING id")
+    let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_config,engine_snapshot,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id")
         .bind(mat).bind(json!({"occurrence_id":position,"subject":"checker","lines":[]})).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES(gen_random_uuid(),$1,'','','',$2)")
         .bind(json!({"phase":"roll","play_mode":"competition","match_length":5})).bind(mat).execute(&pool).await.unwrap();
@@ -477,8 +477,8 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
     // The same checker occurrence is a legal target for a rollout of its pre-roll cube.
     // Every cube job is newer than both checker jobs.
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result,created_at)
-        SELECT gen_random_uuid(),$1,'rollout',1,'completed',
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,created_at)
+        SELECT gen_random_uuid(),$1,'rollout',1,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,
             jsonb_build_object('subject',CASE WHEN n<=2 THEN 'checker' ELSE 'cube' END,
                               'occurrence_id',$2::uuid),
             now() + n * interval '1 second' FROM generate_series(1,58) AS n",
@@ -692,8 +692,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
 
     // Insert completed local rollouts: one for saved_pos, one keyed by saved_move, and one for unsaved_pos.
     let saved_pos_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',2,'completed',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"checker","occurrence_id":saved_pos,"match_uuid":mat,"lines":[]}))
@@ -701,8 +701,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
     .await
     .unwrap();
     let saved_move_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',1,'completed',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',1,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"cube","occurrence_id":saved_move,"match_uuid":mat,"lines":[]}))
@@ -710,8 +710,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
     .await
     .unwrap();
     let unsaved_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',2,'completed',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"checker","occurrence_id":unsaved_pos,"match_uuid":mat,"lines":[]}))
@@ -891,8 +891,8 @@ async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPo
 
     // Insert a completed rollout and an in-flight queued rollout recorded at initial_rev.
     let completed_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'completed',$3) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3) RETURNING id",
     )
     .bind(mat)
     .bind(initial_rev)
@@ -901,8 +901,8 @@ async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPo
     .await
     .unwrap();
     let queued_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'queued',$3) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'queued','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3) RETURNING id",
     )
     .bind(mat)
     .bind(initial_rev)
@@ -950,8 +950,8 @@ async fn open_watch_job_events_stream_terminates_when_restore_begins(pool: PgPoo
 
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let job_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',2,'running',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'running','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"checker","occurrence_id":position,"match_uuid":mat,"lines":[]}))

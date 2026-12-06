@@ -295,29 +295,13 @@ async fn enqueue_rollout(
     result: &LocalRolloutResult,
     snapshot: &crate::settings::EngineSnapshot,
 ) -> anyhow::Result<Job> {
-    // Pre-upgrade jobs hashed the submission using the match revision at that time.
-    // Rebuild their keys from the incoming request, since running jobs can already
-    // contain checkpoint output in jobs.result. Keep their snapshots and leases intact.
-    let revisions: Vec<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT source_revision FROM jobs
-         WHERE kind='rollout' AND status IN ('queued','running') AND match_uuid=$1
-         AND result->>'occurrence_id'=$2 AND source_revision<>0",
-    )
-    .bind(result.match_uuid)
-    .bind(result.occurrence_id.to_string())
-    .fetch_all(&mut **tx)
-    .await?;
     let canonical_key = rollout_fingerprint(result, snapshot, 0)?;
-    let mut keys = vec![canonical_key.clone()];
-    for revision in revisions {
-        keys.push(rollout_fingerprint(result, snapshot, revision)?);
-    }
     loop {
         if let Some(job) = sqlx::query_as(
             "SELECT * FROM jobs WHERE kind='rollout' AND status IN ('queued','running')
-             AND engine_config=ANY($1) ORDER BY created_at,id LIMIT 1",
+             AND engine_config=$1 ORDER BY created_at,id LIMIT 1",
         )
-        .bind(&keys)
+        .bind(&canonical_key)
         .fetch_optional(&mut **tx)
         .await?
         {
@@ -464,7 +448,9 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn resubmission_reuses_legacy_rollouts_and_preserves_checkpoints(pool: sqlx::PgPool) {
+    async fn resubmission_deduplicates_active_rollouts_and_preserves_checkpoints(
+        pool: sqlx::PgPool,
+    ) {
         let (mut request, snapshot) = rollout_request_fixture();
         let sgf = "(;GM[6]FF[4]PW[A]PB[B]MI[length:5][ws:0][bs:0];W[31hefe])";
         let saved = crate::store::import_match(
@@ -480,17 +466,6 @@ mod tests {
         request.match_uuid = saved.r#match.id;
         request.occurrence_id = Uuid::new_v4();
         request.source_revision = 7;
-        // The old submitter hashed its original typed request before any checkpoint.
-        let old_key = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&request, &snapshot)).unwrap())
-        );
-        let old_id = Uuid::new_v4();
-        sqlx::query("INSERT INTO jobs(id,kind,match_uuid,source_revision,plies,status,engine_config,engine_snapshot,result)
-                     VALUES ($1,'rollout',$2,$3,1,'queued',$4,$5,$6)")
-            .bind(old_id).bind(request.match_uuid).bind(request.source_revision).bind(&old_key)
-            .bind(sqlx::types::Json(&snapshot)).bind(sqlx::types::Json(&request)).execute(&pool).await.unwrap();
-        request.source_revision = 9;
         let submit = |request: LocalRolloutResult| {
             let pool = &pool;
             let snapshot = &snapshot;
@@ -501,30 +476,32 @@ mod tests {
                 job
             }
         };
-        assert_eq!(submit(request.clone()).await.id, old_id);
+        let initial = submit(request.clone()).await;
+        request.source_revision = 9;
+        assert_eq!(submit(request.clone()).await.id, initial.id);
         sqlx::query("UPDATE jobs SET status='running',progress=50,result=jsonb_set(result,'{lines}',$2) WHERE id=$1")
-            .bind(old_id).bind(serde_json::json!([{"label":"first checkpoint"}])).execute(&pool).await.unwrap();
+            .bind(initial.id).bind(serde_json::json!([{"label":"first checkpoint"}])).execute(&pool).await.unwrap();
         let (a, b) = tokio::join!(submit(request.clone()), submit(request.clone()));
-        assert_eq!((a.id, b.id), (old_id, old_id));
+        assert_eq!((a.id, b.id), (initial.id, initial.id));
         assert_eq!(a.progress, 50);
         assert_eq!(a.result.unwrap()["lines"][0]["label"], "first checkpoint");
         let event_count: i64 =
             sqlx::query_scalar("SELECT count(*) FROM job_events WHERE job_id=$1")
-                .bind(old_id)
+                .bind(initial.id)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(event_count, 0);
+        assert_eq!(event_count, 1);
         let mut other = request.clone();
         other.seed += 1;
-        assert_ne!(submit(other).await.id, old_id);
+        assert_ne!(submit(other).await.id, initial.id);
         sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
-            .bind(old_id)
+            .bind(initial.id)
             .execute(&pool)
             .await
             .unwrap();
         let (a, b) = tokio::join!(submit(request.clone()), submit(request));
-        assert_ne!(a.id, old_id);
+        assert_ne!(a.id, initial.id);
         assert_eq!(a.id, b.id);
     }
 }

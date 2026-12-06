@@ -649,15 +649,16 @@ fn money_blocks_report_points_per_game_with_a_pair_interval() {
 
 #[test]
 fn saved_configuration_selects_a_validated_duel_unit() {
-    let legacy: SeriesConfig = serde_json::from_value(serde_json::json!({
+    let match_config: SeriesConfig = serde_json::from_value(serde_json::json!({
         "a": {"engine_id": "gnubg", "plies": 2},
         "b": {"engine_id": "gnubg", "plies": 2},
+        "format": "match",
         "match_length": 7, "count": 3, "mode": "paired", "seed": Uuid::nil(),
     }))
     .unwrap();
-    assert_eq!(legacy.format, DuelFormat::Match);
-    assert_eq!(legacy.unit().unwrap(), DuelUnit::Match { length: 7 });
-    let mut money = legacy.clone();
+    assert_eq!(match_config.format, DuelFormat::Match);
+    assert_eq!(match_config.unit().unwrap(), DuelUnit::Match { length: 7 });
+    let mut money = match_config.clone();
     money.format = DuelFormat::MoneyCubeless;
     money.match_length = 0;
     money.block_games = Some(1000);
@@ -856,7 +857,7 @@ async fn resume_requeues_the_same_series_and_preserves_committed_results(pool: s
     let seed = Uuid::new_v4();
     let side = serde_json::json!({"engine_id": "gnubg", "plies": 1});
     let config = serde_json::json!({
-        "a": side, "b": side, "match_length": 1, "count": 1, "mode": "paired", "seed": seed,
+        "a": side, "b": side, "format": "match", "match_length": 1, "count": 1, "mode": "paired", "seed": seed,
     });
     let snapshot = serde_json::json!({"engine_id": "gnubg", "gnubg_path": "/test/gnubg"});
     let engines = serde_json::json!({"a": snapshot, "b": snapshot, "rules_version": "test"});

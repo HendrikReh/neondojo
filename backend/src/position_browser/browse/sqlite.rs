@@ -430,7 +430,6 @@ fn page_row(row: &Row<'_>) -> rusqlite::Result<PageRow> {
         depth: row.get(36)?,
         equity_loss: row.get(37)?,
         card_ready: row.get::<_, Flag>(38)?.0,
-        sort_name: row.get(39)?,
     })
 }
 
@@ -439,7 +438,7 @@ fn page_rows(db: &Connection, ids: &[Uuid]) -> Result<Vec<PageRow>, DomainError>
     let analysis = analysis_ctes("shown", "SELECT unhex(value) AS id FROM json_each(?1)");
     Ok(db
         .prepare(&format!(
-            "WITH {analysis} SELECT {PAGE_COLUMNS}, {SQLITE_NAME}
+            "WITH {analysis} SELECT {PAGE_COLUMNS}
              FROM json_each(?1) page JOIN positions p ON p.id = unhex(page.value)
              JOIN matches m ON m.id = p.match_uuid JOIN databases d ON d.id = m.database_id
              JOIN shown x ON x.id = p.id

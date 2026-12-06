@@ -626,15 +626,18 @@ mod tests {
         .unwrap()
         .r#match
         .id;
+        let snapshot = crate::settings::EngineSnapshot::gnubg("gnubg");
         let job = sqlx::query_scalar(
-            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games)
-             VALUES(gen_random_uuid(),$1,'match',3,'completed',1,1) RETURNING id",
+            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot)
+             VALUES(gen_random_uuid(),$1,'match',3,'completed',1,1,$2,$3) RETURNING id",
         )
         .bind(id)
+        .bind(snapshot.fingerprint())
+        .bind(sqlx::types::Json(&snapshot))
         .fetch_one(pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
             .bind(job)
             .execute(pool)
             .await
@@ -723,7 +726,7 @@ mod tests {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
             .bind(job)
             .execute(&mut *tx)
             .await

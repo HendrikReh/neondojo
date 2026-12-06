@@ -58,8 +58,12 @@ pub static SCHEMA: Schema = Schema {
     latest_unreleased: true,
 };
 
-/// Rows every library starts with: the built-in match collections and the
-/// study preferences. `?1` is now.
+/// Canonical JSON of the seeded `'Standard'` profile. Empty opening-book paths
+/// resolve to the host's default paths when read.
+pub(crate) const DEFAULT_STANDARD_CONFIGURATION: &str = r#"{"schema_version":1,"general":{"player_name":"","locale":"en","play_sounds":true},"analysis":{"engine":"neongammon","plies":3,"scope":"game","search_filter":"engine_default","error_thresholds":{"questionable":0.005,"error":0.02,"blunder":0.08,"large_blunder":0.12}},"play":{"engine":"neongammon","plies":1,"top_two":false,"default_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true,"human_player":0,"match_length":7},"appearance":{"ui_theme":"graphite","mode":"system","board_theme":"forest","checker_theme":null,"dice_theme":"match-board","cube_theme":null,"move_preview_arrow_color":"orange","move_preview_arrow_opacity":100,"bearoff_direction":"right","board_view":"arrows","analysis_board_width":null,"analysis_overview_board_width":null,"analysis_errors_board_width":null,"analysis_statistics_board_width":null,"analysis_notes_board_width":null},"opening_book":{"provider":"automatic","path":"","xg_path":""},"library":{"database_id":"","filters":{"q":"","player":"","date_from":"","date_to":"","date_field":"played","tag":"","comment":"","position_id":"","tournament":"","round":"","match_name":"","match_type":"","result":"","match_points_min":"","match_points_max":""},"sort":"created_at","direction":"desc","visible_columns":["id","white","white_pr","black","black_pr","play_mode","match_length","score","played_at","created_at","tournament","position_count","analysis_status","tags","comment"],"column_order":["id","white","white_pr","black","black_pr","play_mode","match_length","score","played_at","created_at","tournament","position_count","analysis_status","tags","comment"],"column_widths":null},"positions":{"definition":{"schema_version":1,"sort":"match"},"show_played":false,"column_widths":null,"visible_columns":["origin","game","ply","player","dice","score","loss"]},"learning":{"deck_id":"__all__","filters":{"q":"","player":"","tag":"","comment":"","position_id":"","kind":"","status":""},"generation":{"min_loss":0.04,"player":""}},"annotations":{"filters":null},"review":{"player":"","kind":"","severity":"","errors_only":true}}"#;
+
+/// Rows every library starts with: the built-in match collections, the
+/// study preferences, and the default configuration profile. `?1` is now.
 const SEED: [&str; 2] = [
     "INSERT INTO databases
          (id, name, description, version, is_default, collection_only, created_at, updated_at)
@@ -81,6 +85,18 @@ fn version_1(tx: &Transaction<'_>) -> Result<()> {
     for statement in SEED {
         tx.execute(statement, [now])?;
     }
+    tx.execute(
+        "INSERT INTO configuration_profiles
+             (id, name, name_key, configuration, created_at, updated_at)
+         VALUES (x'00000000000000000000000000000001', 'Standard', 'standard', ?1, ?2, ?2)",
+        (DEFAULT_STANDARD_CONFIGURATION, now),
+    )?;
+    tx.execute(
+        "INSERT INTO configuration_state
+             (singleton, active_profile_id, current_configuration, updated_at)
+         VALUES (1, x'00000000000000000000000000000001', ?1, ?2)",
+        (DEFAULT_STANDARD_CONFIGURATION, now),
+    )?;
     Ok(())
 }
 

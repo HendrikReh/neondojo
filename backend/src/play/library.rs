@@ -464,6 +464,29 @@ mod tests {
         let sgf = include_str!("../../tests/fixtures/WC2014.gnubg.sgf");
         let session_id = Uuid::new_v4();
         let session: PlaySession = serde_json::from_value(json!({
+            "opponent": "bot",
+            "manual_dice": false,
+            "can_take_back": false,
+            "take_back_count": 0,
+            "paused": false,
+            "engine_snapshots": {
+                "rules": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+                "bot": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+                "analysis": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null }
+            },
+            "library_match_id": null,
+            "learning_used": false,
+            "game_learning_used": false,
+            "money_session_ended": false,
+            "match_forfeited": false,
+            "review": null,
+            "play_mode": "competition",
+            "tutor_threshold": 0.04,
+            "error_thresholds": { "questionable": 0.005, "error": 0.02, "blunder": 0.08, "large_blunder": 0.12 },
+            "training_auto_analysis": false,
+            "analysis_plies": 1,
+            "pending_decision": null,
+            "decisions": [],
             "id": session_id,
             "version": 1,
             "human_player": 0,
@@ -482,7 +505,8 @@ mod tests {
             "history": [],
             "scores": [11, 10],
             "game_no": 1,
-            "winner": 0
+            "winner": 0,
+            "opening": null
         }))
         .unwrap();
         sqlx::query(

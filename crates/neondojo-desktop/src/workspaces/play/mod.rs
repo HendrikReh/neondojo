@@ -2541,7 +2541,14 @@ pub(crate) mod tests {
             can_take_back: false,
             take_back_count: 0,
             paused: false,
-            engine_snapshots: None,
+            engine_snapshots: {
+                let snapshot = neondojo::settings::EngineSnapshot::gnubg("gnubg");
+                neondojo::play::PlayEngineSnapshots {
+                    rules: snapshot.clone(),
+                    bot: snapshot.clone(),
+                    analysis: snapshot,
+                }
+            },
             game_results: None,
             library_match_id: Some(Uuid::new_v4()),
             learning_used: false,

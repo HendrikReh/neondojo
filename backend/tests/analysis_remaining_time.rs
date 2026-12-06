@@ -22,9 +22,15 @@ async fn setup(pool: &PgPool) -> (axum::Router, Uuid) {
     )
     .await
     .unwrap();
-    let job = store::create_match_job(pool, imported.r#match.id, 1, 1)
-        .await
-        .unwrap();
+    let job = store::create_match_job(
+        pool,
+        imported.r#match.id,
+        1,
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     (
         api::router(AppState::new(
             pool.clone(),
@@ -250,10 +256,9 @@ async fn timing_calibration_uses_saved_job_installation_and_plies(pool: PgPool) 
         gnubg_path: run["engine_path"].as_str().unwrap().into(),
         engine_version: Some(run["engine_version"].as_str().unwrap().into()),
     };
-    let job =
-        store::create_match_job_scoped_with_snapshot(&pool, match_id, 1, 1, None, Some(&snapshot))
-            .await
-            .unwrap();
+    let job = store::create_match_job_scoped(&pool, match_id, 1, 1, None, &snapshot)
+        .await
+        .unwrap();
     // The worker and GET must never derive a running job's basis from current settings.
     sqlx::query(
         "UPDATE app_settings SET gnubg_path='/wrong-engine',analysis_plies=4 WHERE singleton=true",

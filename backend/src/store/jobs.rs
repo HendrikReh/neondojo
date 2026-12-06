@@ -33,19 +33,15 @@ pub(crate) async fn jobs_with_review_status(
     .await?)
 }
 
-pub async fn create_job(pool: &PgPool, position_id: Uuid, kind: &str, plies: i32) -> Result<Job> {
-    create_job_with_snapshot(pool, position_id, kind, plies, None).await
-}
-
-pub async fn create_job_with_snapshot(
+pub async fn create_job(
     pool: &PgPool,
     position_id: Uuid,
     kind: &str,
     plies: i32,
-    snapshot: Option<&crate::settings::EngineSnapshot>,
+    snapshot: &crate::settings::EngineSnapshot,
 ) -> Result<Job> {
-    let engine_config = snapshot.map_or_else(|| "legacy".into(), |s| s.fingerprint());
-    let snapshot = snapshot.map(serde_json::to_value).transpose()?;
+    let engine_config = snapshot.fingerprint();
+    let snapshot = serde_json::to_value(snapshot)?;
     let mut tx = pool.begin().await?;
     // Position jobs reference positions, so their FK does not itself protect the
     // owning match. Match management takes FOR UPDATE before checking active jobs.
@@ -92,8 +88,9 @@ pub async fn create_match_job(
     match_id: Uuid,
     plies: i32,
     total_games: i32,
+    snapshot: &crate::settings::EngineSnapshot,
 ) -> Result<Job> {
-    create_match_job_scoped(pool, match_id, plies, total_games, None).await
+    create_match_job_scoped(pool, match_id, plies, total_games, None, snapshot).await
 }
 
 pub async fn create_match_job_scoped(
@@ -102,24 +99,14 @@ pub async fn create_match_job_scoped(
     plies: i32,
     total_games: i32,
     game_no: Option<i32>,
-) -> Result<Job> {
-    create_match_job_scoped_with_snapshot(pool, match_id, plies, total_games, game_no, None).await
-}
-
-pub async fn create_match_job_scoped_with_snapshot(
-    pool: &PgPool,
-    match_id: Uuid,
-    plies: i32,
-    total_games: i32,
-    game_no: Option<i32>,
-    snapshot: Option<&crate::settings::EngineSnapshot>,
+    snapshot: &crate::settings::EngineSnapshot,
 ) -> Result<Job> {
     ensure!(
         game_no.is_none_or(|n| n > 0 && total_games == 1),
         "Invalid game scope"
     );
-    let engine_config = snapshot.map_or_else(|| "legacy".into(), |s| s.fingerprint());
-    let snapshot = snapshot.map(serde_json::to_value).transpose()?;
+    let engine_config = snapshot.fingerprint();
+    let snapshot = serde_json::to_value(snapshot)?;
     let mut tx = pool.begin().await?;
     let available: Option<bool> =
         sqlx::query_scalar("SELECT NOT collection_only FROM matches WHERE id=$1 FOR SHARE")
@@ -166,7 +153,6 @@ pub async fn create_match_job_scoped_with_snapshot(
     Ok(job)
 }
 
-/// A legacy row has no snapshot and intentionally retains the injected engine.
 /// New and recovered jobs use exactly the installation saved at submission time.
 /// Read after the worker registers for cancellation so a revoked claim cannot
 /// start an engine even if its cancellation signal preceded registration.
@@ -174,19 +160,13 @@ pub(crate) async fn claimed_job_engine(
     pool: &PgPool,
     job_id: Uuid,
     lease: Uuid,
-    fallback: &crate::engine::Engine,
 ) -> Result<crate::engines::AnalysisEngine> {
-    let snapshot: Option<serde_json::Value> =
+    let snapshot: serde_json::Value =
         sqlx::query_scalar("SELECT engine_snapshot FROM jobs WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
             .bind(job_id)
             .bind(lease)
             .fetch_optional(pool)
             .await?
             .context("Job lease was lost")?;
-    match snapshot {
-        Some(snapshot) => {
-            serde_json::from_value::<crate::settings::EngineSnapshot>(snapshot)?.engine()
-        }
-        None => Ok(crate::engines::AnalysisEngine::Gnubg(fallback.clone())),
-    }
+    serde_json::from_value::<crate::settings::EngineSnapshot>(snapshot)?.engine()
 }

@@ -988,7 +988,6 @@
     "gnubg_unavailable": "The configured GNUbg installation is not available.",
     "engine_unavailable": "The engine is not available.",
     "book_unavailable": "The selected opening book is not available.",
-    "legacy_reference_missing": "The previous selection no longer exists; all entries are shown.",
     "invalid_value": "Invalid value: {detail}"
   },
   "cube-context": {

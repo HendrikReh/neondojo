@@ -218,31 +218,17 @@ async fn thread_settings_are_validated_and_pinned_in_new_jobs(pool: PgPool) {
     }
     let (status, saved) = call(app.clone(), "PUT", "/api/settings", settings).await;
     assert_eq!(status, 200, "{saved}");
-    let mut legacy = saved.clone();
     for (field, threads) in configured {
         assert_eq!(saved[field], json!(threads), "{field}");
-        legacy.as_object_mut().unwrap().remove(field);
     }
-    let (status, updated) = call(app.clone(), "PUT", "/api/settings", legacy).await;
-    assert_eq!(status, 200, "{updated}");
-    for (field, threads) in configured {
-        assert_eq!(updated[field], json!(threads), "{field}");
-    }
-    let mut jobs = updated.clone();
+    let mut jobs = saved.clone();
     for invalid in [0, 9] {
         jobs["parallel_analysis_jobs"] = json!(invalid);
         let (status, rejected) = call(app.clone(), "PUT", "/api/settings", jobs.clone()).await;
         assert_eq!(status, 422, "{invalid}: {rejected}");
     }
     jobs["parallel_analysis_jobs"] = json!(3);
-    let (status, parallel) = call(app.clone(), "PUT", "/api/settings", jobs).await;
-    assert_eq!(status, 200, "{parallel}");
-    assert_eq!(parallel["parallel_analysis_jobs"], 3);
-    let mut kept = parallel.clone();
-    kept.as_object_mut()
-        .unwrap()
-        .remove("parallel_analysis_jobs");
-    let (status, updated) = call(app.clone(), "PUT", "/api/settings", kept).await;
+    let (status, updated) = call(app.clone(), "PUT", "/api/settings", jobs).await;
     assert_eq!(status, 200, "{updated}");
     assert_eq!(updated["parallel_analysis_jobs"], 3);
     let (status, after) = call(app.clone(), "POST", &endpoint, json!({})).await;

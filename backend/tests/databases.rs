@@ -39,7 +39,7 @@ async fn target(pool: &PgPool, label: &str) -> Uuid {
     id
 }
 async fn checkpoint_jobs(pool: &PgPool, match_id: Uuid) {
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) SELECT id,coalesce(game_no,1) FROM jobs WHERE match_uuid=$1 AND status IN ('completed','running','failed') ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) SELECT id,coalesce(game_no,1),'{}'::jsonb FROM jobs WHERE match_uuid=$1 AND status IN ('completed','running','failed') ON CONFLICT DO NOTHING")
         .bind(match_id).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) SELECT j.id,p.id,coalesce(j.game_no,1),1,p.player,'checker',0.0,'{\"best\":\"8/5 6/5\",\"evaluation_status\":\"evaluated\",\"played_equity\":0,\"best_equity\":0,\"equity_loss\":0}'::jsonb FROM jobs j JOIN LATERAL (SELECT id,player FROM positions WHERE match_uuid=j.match_uuid ORDER BY ordinal LIMIT 1) p ON true WHERE j.match_uuid=$1 AND j.status IN ('completed','running','failed') ON CONFLICT DO NOTHING")
         .bind(match_id).execute(pool).await.unwrap();
@@ -213,7 +213,7 @@ async fn clearing_unsorted_preserves_the_system_database_and_other_matches(pool:
 
     let job = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status) VALUES($1,$2,'match',1,'queued')",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'match',1,'queued','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
     )
     .bind(job)
     .bind(unsorted)
@@ -462,7 +462,7 @@ async fn deletion_guards_active_jobs_and_nonempty_database(pool: PgPool) {
         409
     );
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status) VALUES($1,$2,'match',1,'running')",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'match',1,'running','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
     )
     .bind(Uuid::new_v4())
     .bind(id)
@@ -515,7 +515,7 @@ async fn active_job_guard_covers_match_and_position_jobs(pool: PgPool) {
     // Finished jobs of either kind never block; queued and running ones do.
     for (status, plies) in [("completed", 1), ("failed", 2)] {
         sqlx::query(
-            "INSERT INTO jobs(id,match_uuid,kind,plies,status) VALUES($1,$2,'match',$3,$4)",
+            "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'match',$3,$4,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
         )
         .bind(Uuid::new_v4())
         .bind(idle)
@@ -525,7 +525,7 @@ async fn active_job_guard_covers_match_and_position_jobs(pool: PgPool) {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO jobs(id,position_uuid,kind,plies,status) VALUES($1,$2,'analysis',$3,$4)",
+            "INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'analysis',$3,$4,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
         )
         .bind(Uuid::new_v4())
         .bind(position(idle).await)
@@ -536,7 +536,7 @@ async fn active_job_guard_covers_match_and_position_jobs(pool: PgPool) {
         .unwrap();
     }
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status) VALUES($1,$2,'match',1,'running')",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'match',1,'running','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
     )
     .bind(Uuid::new_v4())
     .bind(by_match)
@@ -545,7 +545,7 @@ async fn active_job_guard_covers_match_and_position_jobs(pool: PgPool) {
     .unwrap();
     let position_job = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO jobs(id,position_uuid,kind,plies,status) VALUES($1,$2,'dice',1,'queued')",
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'dice',1,'queued','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
     )
     .bind(position_job)
     .bind(position(by_position).await)
@@ -674,7 +674,7 @@ async fn deep_copy_preserves_all_completed_analyses_and_remaps_selection(pool: P
         (2, "running", "running", 9.0),
     ] {
         let result = native_result(rating, 4.0);
-        sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,result,created_at) VALUES($1,$2,'match',1,$3,1,1,$4,$5,now()+$6*interval '1 second')").bind(Uuid::new_v4()).bind(id).bind(status).bind(config).bind(result).bind(n).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result,created_at) VALUES($1,$2,'match',1,$3,1,1,$4,'{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$5,now()+$6*interval '1 second')").bind(Uuid::new_v4()).bind(id).bind(status).bind(config).bind(result).bind(n).execute(&pool).await.unwrap();
     }
     checkpoint_jobs(&pool, id).await;
     sqlx::query("INSERT INTO analysis_selections(match_id,analysis_id) SELECT $1,'job:'||id::text FROM jobs WHERE match_uuid=$1 AND engine_config='old'").bind(id).execute(&pool).await.unwrap();
@@ -1068,7 +1068,7 @@ async fn latest_completed_missing_native_statistics_suppresses_older_pr(pool: Pg
             json!({"total_games":1,"completed_games":1,"performance_rating":null}),
         ),
     ] {
-        sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result,created_at) VALUES($1,$2,'match',1,'completed',1,1,$3,now()+$4*interval '1 second')").bind(Uuid::new_v4()).bind(id).bind(result).bind(n).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result,created_at) VALUES($1,$2,'match',1,'completed',1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3,now()+$4*interval '1 second')").bind(Uuid::new_v4()).bind(id).bind(result).bind(n).execute(&pool).await.unwrap();
     }
     checkpoint_jobs(&pool, id).await;
     let (status, page) = request(&pool, "GET", "/api/library/matches", None).await;
@@ -1093,7 +1093,14 @@ async fn position_submission_respects_match_deletion_lock(pool: PgPool) {
         .unwrap();
     let submit_pool = pool.clone();
     let mut submission = tokio::spawn(async move {
-        neondojo::store::create_job(&submit_pool, position, "analysis", 1).await
+        neondojo::store::create_job(
+            &submit_pool,
+            position,
+            "analysis",
+            1,
+            &crate::support::gnubg_snapshot(),
+        )
+        .await
     });
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(200), &mut submission)
@@ -1140,7 +1147,7 @@ async fn exact_position_cursor_cannot_cross_database_filter(pool: PgPool) {
 async fn scoped_game_analysis_has_partial_status_and_never_whole_match_pr(pool: PgPool) {
     let id = target(&pool, "Scoped analysis status").await;
     let scoped = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,game_no,result) VALUES($1,$2,'match',1,'completed',1,1,1,$3)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,game_no,engine_config,engine_snapshot,result) VALUES($1,$2,'match',1,'completed',1,1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
         .bind(scoped).bind(id).bind(native_result(2.5,4.0)).execute(&pool).await.unwrap();
     checkpoint_jobs(&pool, id).await;
     let (status, page) = request(&pool, "GET", "/api/library/matches", None).await;
@@ -1153,7 +1160,7 @@ async fn scoped_game_analysis_has_partial_status_and_never_whole_match_pr(pool: 
         );
     }
     let latest = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,game_no,created_at) VALUES($1,$2,'match',1,'queued',1,2,now()+interval '1 second')")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,game_no,engine_config,engine_snapshot,created_at) VALUES($1,$2,'match',1,'queued',1,2,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',now()+interval '1 second')")
         .bind(latest).bind(id).execute(&pool).await.unwrap();
     for expected in ["queued", "running", "failed"] {
         sqlx::query("UPDATE jobs SET status=$2 WHERE id=$1")
@@ -1170,14 +1177,14 @@ async fn scoped_game_analysis_has_partial_status_and_never_whole_match_pr(pool: 
         assert!(page["items"][0]["white_pr"].is_null());
     }
     // A whole-match status takes precedence even when the scoped job is newer.
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result,created_at) VALUES($1,$2,'match',1,'completed',1,1,$3,now()-interval '1 second')")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result,created_at) VALUES($1,$2,'match',1,'completed',1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3,now()-interval '1 second')")
         .bind(Uuid::new_v4()).bind(id).bind(native_result(1.0,3.0)).execute(&pool).await.unwrap();
     checkpoint_jobs(&pool, id).await;
     let (_, page) = request(&pool, "GET", "/api/library/matches", None).await;
     assert_eq!(page["items"][0]["analysis_status"], "completed");
     assert_eq!(page["items"][0]["white_pr"], 1.0);
     let rerun = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games) VALUES($1,$2,'match',1,'queued',1)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,engine_config,engine_snapshot) VALUES($1,$2,'match',1,'queued',1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')")
         .bind(rerun).bind(id).execute(&pool).await.unwrap();
     for (job_status, expected) in [
         ("queued", "queued"),
