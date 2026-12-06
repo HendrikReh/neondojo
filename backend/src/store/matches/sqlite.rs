@@ -59,7 +59,7 @@ pub(crate) fn default_database_id(db: &Connection) -> Result<Uuid> {
 }
 
 /// Everything an import writes, owned so the write can run on the writer thread.
-struct Insert {
+pub(crate) struct Insert {
     database_id: Uuid,
     filename: String,
     format: String,
@@ -75,6 +75,40 @@ struct Insert {
     warnings: Vec<ImportWarning>,
 }
 
+impl Insert {
+    pub(crate) fn from_prepared(database_id: Uuid, prepared: MatchImport<'_>) -> Self {
+        let MatchImport {
+            filename,
+            format,
+            bytes,
+            sgf,
+            imported,
+            hash,
+            metadata,
+            source_moves,
+            source_analysis,
+            beaver_enabled,
+            max_cube_value,
+            warnings,
+        } = prepared;
+        Self {
+            database_id,
+            filename: filename.to_owned(),
+            format: format.to_owned(),
+            bytes: bytes.to_vec(),
+            sgf: sgf.to_owned(),
+            imported: imported.clone(),
+            hash,
+            metadata,
+            source_moves,
+            source_analysis,
+            beaver_enabled,
+            max_cube_value,
+            warnings,
+        }
+    }
+}
+
 /// Import a prepared source into `database_id`, or answer with the match
 /// already imported there from the same bytes.
 pub(crate) async fn insert_match_import(
@@ -82,39 +116,11 @@ pub(crate) async fn insert_match_import(
     database_id: Uuid,
     prepared: MatchImport<'_>,
 ) -> Result<ImportResponse> {
-    let MatchImport {
-        filename,
-        format,
-        bytes,
-        sgf,
-        imported,
-        hash,
-        metadata,
-        source_moves,
-        source_analysis,
-        beaver_enabled,
-        max_cube_value,
-        warnings,
-    } = prepared;
-    let insert = Insert {
-        database_id,
-        filename: filename.to_owned(),
-        format: format.to_owned(),
-        bytes: bytes.to_vec(),
-        sgf: sgf.to_owned(),
-        imported: imported.clone(),
-        hash,
-        metadata,
-        source_moves,
-        source_analysis,
-        beaver_enabled,
-        max_cube_value,
-        warnings,
-    };
+    let insert = Insert::from_prepared(database_id, prepared);
     library.write(move |tx| write_import(tx, insert)).await
 }
 
-fn write_import(tx: &mut WriteTx<'_>, insert: Insert) -> Result<ImportResponse> {
+pub(crate) fn write_import(tx: &mut WriteTx<'_>, insert: Insert) -> Result<ImportResponse> {
     let Insert {
         database_id,
         filename,

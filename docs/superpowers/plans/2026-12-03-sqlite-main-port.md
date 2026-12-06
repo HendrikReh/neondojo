@@ -689,8 +689,19 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 ### 8. Backup, standalone libraries and first launch
 
 - [ ] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
-- [ ] Import of a standalone library: original match bytes, match details, notes and saved positions.
+- [x] Import of a standalone library: original match bytes, match details, notes and saved positions.
 - [ ] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors.
+
+#### Standalone library import as built
+
+**Scope and sources.** [`library::standalone_import`](../../../backend/src/library/standalone_import.rs) (exposed on `BackendFacade::import_standalone_library_path`) imports a NeonDojo Standalone SQLite library (`NDJ1`, schema v9) into the main SQLite library (`NDJ2`), accepting either a live Standalone `library.sqlite3` (resolving `<path>.current` / `.generations/<uuid>/library.sqlite3`) or an exported Standalone `.neondojo-sqlite` backup. The source file is validated read-only via `untrusted_sqlite` and read inside a pinned snapshot transaction.
+
+**Entities and idempotency.**
+- **Full matches (`collection_only = 0`):** original `.xg` bytes are parsed off-thread (`convert_xg` -> `parse_sgf` -> `MatchImport::prepare`) and committed atomically per match with `match_details` (`display_name`, `played_on`, `tournament`), checker notes (`decisions.comment`), cube notes (`cube_notes.comment`), and saved checker positions (with `position_game_plans` and `imported_analysis::projections` refreshed). Cube-only Standalone bookmarks have no counterpart in main `saved_positions` and are counted in `StandaloneImportReport.skipped_cube_bookmarks`. Re-importing into the same target database deduplicates by match SHA-256 and merges any missing details, notes, or bookmarks idempotently.
+- **Retained hosts (`collection_only = 1`):** deleted Standalone matches that kept bookmarked positions are recreated under `COLLECTION_DATABASE_ID` (`Saved positions`) with `sha256 = standalone:<host_id>`, preserving `match_games`, `positions`, `match_moves`, `imported_analyses` (+ `derived::mark_imported_analysis_rows`), checker/cube `annotations`, and `saved_positions`.
+- **Practice history:** `practice_attempts` rows are copied into `mistake_practice_attempts` keyed by their original UUID (`game_plan = "Standalone"`, `mistake_kind = "checker" | "unclassified_cube"`), so repeated imports skip already-imported attempts.
+
+**Tests.** [`library/standalone_import_tests.rs`](../../../backend/src/library/standalone_import_tests.rs) builds a real Standalone library via `DecisionLibrary`, exercises full matches, edited details, checker/cube notes, checker/cube bookmarks, a deleted-match retained host, practice history, idempotent re-import from a Standalone `.neondojo-sqlite` backup, and rejection of missing, foreign, main-schema (`NDJ2`), and unsupported-version SQLite files.
 
 ### 9. Cutover
 
