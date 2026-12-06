@@ -295,7 +295,7 @@ impl DiagnosticsSnapshot {
         if let Some(url) = self.neongammon.fork_url.as_deref() {
             lines.push(format!(
                 "{}: {}",
-                I18n::t(locale, "app", "versions.openSageFork"),
+                I18n::t(locale, "app", "versions.neongammonSource"),
                 redact_postgres_uri(url)
             ));
         }

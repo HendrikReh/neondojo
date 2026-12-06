@@ -107,7 +107,7 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
 fn sample_job(id: Uuid, match_id: Uuid, status: &str, progress: i32) -> Job {
     let now = Utc::now();
     Job {
-        engine_snapshot: None,
+        engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
         id,
         position_uuid: None,
         match_uuid: Some(match_id),

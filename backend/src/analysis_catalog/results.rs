@@ -87,16 +87,6 @@ pub(crate) async fn load_position_result(
     .map_err(anyhow::Error::from)?
     .ok_or_else(DomainError::missing)?;
     crate::play::require_review_available_on(&mut *tx, position.match_uuid).await?;
-    let imported_loaded: bool =
-        sqlx::query_scalar("SELECT imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(position.match_uuid)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?
-            .ok_or_else(DomainError::missing)?;
-    if !imported_loaded {
-        return Err(crate::browse_indexes::preparing(state, "Imported analysis").into());
-    }
     let Some(selected) = resolve_selection_on(&mut tx, position.match_uuid, analysis_id).await?
     else {
         return Ok(None);
@@ -195,7 +185,7 @@ pub(super) fn position_job_analysis(
         .filter(|a| !a.candidates.is_empty())?;
     // Historical NeonGammon results record the applied mode in their engine identity.
     let engine_rule = || {
-        let snapshot = job.engine_snapshot.as_ref()?.open_sage.as_ref()?;
+        let snapshot = job.engine_snapshot.neongammon.as_ref()?;
         let normalized = analysis
             .engine
             .strip_prefix("NeonGammon (native) ")

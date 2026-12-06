@@ -119,7 +119,6 @@ pub(crate) async fn load(
     match_id: Option<Uuid>,
     player: Option<&[String]>,
 ) -> ApiResult<Vec<SourceDecision>> {
-    super::imported::catalog_legacy(pool, database, match_id, player).await?;
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     let saved = read_saved_decisions(&mut tx, database, match_id, player).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;

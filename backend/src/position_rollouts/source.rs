@@ -103,7 +103,7 @@ impl Source {
         } else {
             self.beaver_enabled.or(match beaver_rule {
                 BeaverRule::Off => Some(false),
-                BeaverRule::InOriginal(_) | BeaverRule::Unknown => None,
+                BeaverRule::InOriginal | BeaverRule::Unknown => None,
             })
         };
         let persisted_max_cube = self
@@ -489,7 +489,7 @@ mod tests {
         let ctx = EngineContext::decode(&accepted.evaluation_match_id).unwrap();
         assert_eq!(
             (ctx.away1, ctx.away2, ctx.cube_value, ctx.cube_owner),
-            (4, 1, 2, "player")
+            (4, 1, 2, neongammon_engine::cube::CubeOwner::Player)
         );
         for (src, limit) in [
             (redouble(true, 1, false), 8),

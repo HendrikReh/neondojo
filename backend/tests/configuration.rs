@@ -9,11 +9,21 @@ use sqlx::PgPool;
 use support::call;
 
 #[sqlx::test(migrations = "./migrations")]
-async fn configuration_requires_explicit_initialization(pool: PgPool) {
-    let app = api::router(AppState::new(pool, Engine::new("/missing/gnubg".into())));
-    let (code, error) = call(app, "GET", "/api/configuration", json!(null)).await;
-    assert_eq!(code, 409, "{error}");
-    assert_eq!(error["code"], "configuration_not_initialized");
+async fn fresh_database_has_seeded_standard_configuration(pool: PgPool) {
+    let app = api::router(AppState::new(
+        pool.clone(),
+        Engine::new("/missing/gnubg".into()),
+    ));
+    let (code, state) = call(app, "GET", "/api/configuration", json!(null)).await;
+    assert_eq!(code, 200, "{state}");
+    assert_eq!(state["active_profile"]["name"], "Standard");
+    assert_eq!(state["revision"], 1);
+    assert_eq!(state["dirty"], false);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM configuration_profiles")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -38,28 +48,6 @@ async fn play_uses_default_thresholds_when_configuration_cannot_be_loaded(pool: 
         session["tutor_threshold"],
         neondojo::configuration::ErrorThresholds::default().error,
     );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn initialization_imports_browser_values_and_keeps_backend_authority(pool: PgPool) {
-    let (app, state) = profile_support::initialized(&pool, false).await;
-    assert_eq!(state["active_profile"]["name"], "Standard");
-    assert_eq!(state["current_configuration"]["general"]["locale"], "de");
-    assert_eq!(state["current_configuration"]["general"]["player_name"], "");
-    assert_eq!(state["current_configuration"]["analysis"]["plies"], 3);
-    assert_eq!(
-        state["current_configuration"]["appearance"]["board_theme"],
-        "walnut"
-    );
-    assert_eq!(state["dirty"], false);
-    let (code,again)=call(app,"POST","/api/configuration/initialize",json!({"expected_settings_version":-1,"expected_book_version":-1,"configuration":profile_support::config()})).await;
-    assert_eq!(code, 200);
-    assert_eq!(state, again);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM configuration_profiles")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -139,46 +127,6 @@ async fn invalid_configuration_is_rejected_before_any_projection_changes(pool: P
     assert_eq!(error["issues"][0]["path"], "appearance.board_theme");
     let (_, current) = call(app, "GET", "/api/configuration", Value::Null).await;
     assert_eq!(state, current);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn initialization_is_concurrent_and_warns_about_missing_legacy_references(pool: PgPool) {
-    let app = api::router(AppState::new(
-        pool.clone(),
-        Engine::new("/missing/gnubg".into()),
-    ));
-    let (_, settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    let (_, book) = call(app.clone(), "GET", "/api/opening-book", Value::Null).await;
-    let mut config = profile_support::config();
-    config["library"]["database_id"] = json!("11111111-1111-1111-1111-111111111111");
-    config["learning"]["deck_id"] = json!("22222222-2222-2222-2222-222222222222");
-    let body = json!({"expected_settings_version":settings["version"],"expected_book_version":book["config"]["version"],"configuration":config});
-    let (a, b) = tokio::join!(
-        call(
-            app.clone(),
-            "POST",
-            "/api/configuration/initialize",
-            body.clone()
-        ),
-        call(app.clone(), "POST", "/api/configuration/initialize", body)
-    );
-    assert_eq!(a.0, 200, "{}", a.1);
-    assert_eq!(b.0, 200, "{}", b.1);
-    assert_eq!(a.1["active_profile"]["id"], b.1["active_profile"]["id"]);
-    let warned = if a.1.get("initialization_warnings").is_some() {
-        &a.1
-    } else {
-        &b.1
-    };
-    assert_eq!(
-        warned["initialization_warnings"].as_array().unwrap().len(),
-        2
-    );
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM configuration_profiles")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -508,57 +456,6 @@ async fn money_game_target_is_a_valid_persisted_play_preference(pool: PgPool) {
             422
         );
     }
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn loads_pre_play_mode_profiles_without_changing_saved_preferences(pool: PgPool) {
-    let (app, state) = profile_support::initialized(&pool, false).await;
-    let mut legacy = state["current_configuration"].clone();
-    for field in ["column_order", "visible_columns"] {
-        legacy["library"][field]
-            .as_array_mut()
-            .unwrap()
-            .retain(|id| id != "play_mode");
-    }
-    legacy["library"]["column_widths"] = json!({"actions": 110, "white": 211});
-    legacy["positions"]["column_widths"] = json!({"actions": 40});
-    sqlx::query("UPDATE configuration_profiles SET configuration=$1")
-        .bind(&legacy)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE configuration_state SET current_configuration=$1")
-        .bind(&legacy)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let (status, loaded) = call(app.clone(), "GET", "/api/configuration", Value::Null).await;
-    assert_eq!(status, 200, "{loaded}");
-    assert_eq!(loaded["dirty"], false);
-    let config = &loaded["current_configuration"];
-    assert_eq!(
-        config["library"]["column_order"],
-        state["current_configuration"]["library"]["column_order"]
-    );
-    assert_eq!(
-        config["library"]["visible_columns"],
-        legacy["library"]["visible_columns"]
-    );
-    assert_eq!(
-        config["library"]["column_widths"],
-        json!({"actions": 160, "white": 211})
-    );
-    assert_eq!(config["positions"]["column_widths"], json!({"actions": 60}));
-    let (status, result) = call(
-        app,
-        "PUT",
-        "/api/configuration",
-        json!({"expected_revision":loaded["revision"],"configuration":legacy}),
-    )
-    .await;
-    assert_eq!(status, 200, "{result}");
-    assert_eq!(result, loaded);
 }
 
 #[sqlx::test(migrations = "./migrations")]

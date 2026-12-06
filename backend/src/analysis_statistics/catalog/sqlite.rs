@@ -1,8 +1,4 @@
 //! Statistics of a match's chosen analysis on the SQLite library.
-//!
-//! A match whose move or imported-analysis catalogs are missing has them
-//! catalogued from its stored source first; PostgreSQL answers 503 until its
-//! browse-index worker has catalogued them.
 
 use super::{
     CatalogStatisticsQuery, ImportedStatsInputs, MatchAnalysisStatistics, POSITION_LIMIT,
@@ -15,9 +11,7 @@ use crate::{
     move_catalog::sqlite::review_blocked,
     review_decisions::sqlite::all_review,
     sqlite_store::{Store, codec::Id},
-    store::matches_sqlite::{
-        POSITION, ensure_imported_catalog, ensure_source_catalogs, game_catalog, position,
-    },
+    store::matches_sqlite::{POSITION, game_catalog, position},
 };
 use rusqlite::params;
 use uuid::Uuid;
@@ -46,7 +40,6 @@ pub(super) async fn match_statistics(
     if !found {
         return Err(DomainError::missing());
     }
-    ensure_imported_catalog(library, id).await?;
     let requested = query.analysis_id.clone();
     let selected = library
         .read(move |db| resolve_selection(db, id, requested.as_deref()))
@@ -62,13 +55,9 @@ pub(super) async fn match_statistics(
         return Ok(no_statistics(analysis_id));
     }
     let key = analysis_id.clone().ok_or_else(DomainError::missing)?;
-    ensure_source_catalogs(library, id).await?;
     let source_games = game_catalog(library, id)
         .await?
         .ok_or_else(DomainError::missing)?;
-    if source_games.is_empty() {
-        return Err(crate::browse_indexes::preparing(state, "The match game catalog").into());
-    }
     let game_no = query.game_no;
     if game_no.is_some_and(|n| !source_games.iter().any(|g| g.game_no == n)) {
         return Err(DomainError::missing());

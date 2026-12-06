@@ -33,20 +33,6 @@ pub(crate) fn preserve(db: &Connection, source: Uuid) -> Result<()> {
     if positions.is_empty() {
         return Ok(());
     }
-    // Early imports may still have no game catalog. Recover their rules before
-    // the deletion removes the only copy of the SGF.
-    let uncataloged: Option<String> = db
-        .query_row(
-            "SELECT sgf FROM matches WHERE id = ?1 AND sgf <> ''
-               AND NOT EXISTS (SELECT 1 FROM match_games WHERE match_uuid = ?1)",
-            [Id(source)],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(sgf) = uncataloged {
-        let games = crate::import::parse_sgf(&sgf)?.games;
-        crate::store::matches_sqlite::insert_games(db, source, &games)?;
-    }
     let rules = rollout_rules(db, source)?;
     let host = Uuid::new_v4();
     let match_no: i64 = db.query_row(
@@ -66,13 +52,12 @@ pub(crate) fn preserve(db: &Connection, source: Uuid) -> Result<()> {
         "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
              position_count, original, sgf, created_at, database_id, display_name, played_on,
              tournament, round, place, result_state, white_score, black_score, metadata_version,
-             moves_cataloged, games_cataloged, source_metadata_loaded, imported_analysis_loaded,
              collection_only, source_match_id, source_match_no, source_database_id,
              source_database_name, play_mode, play_assisted, play_human_side, source_revision,
              import_warnings, beaver_enabled, max_cube_value, match_no, player_source_platform)
          SELECT ?2, m.filename, m.format, ?3, m.white, m.black, m.match_length, ?4, x'', '',
              m.created_at, ?5, m.display_name, m.played_on, m.tournament, m.round, m.place,
-             m.result_state, m.white_score, m.black_score, m.metadata_version, 1, 1, 1, 1, 1,
+             m.result_state, m.white_score, m.black_score, m.metadata_version, 1,
              m.id, m.match_no, m.database_id, d.name, m.play_mode, m.play_assisted,
              m.play_human_side, m.source_revision, m.import_warnings, ?6, ?7, ?8, ?9
          FROM matches m JOIN databases d ON d.id = m.database_id WHERE m.id = ?1",
@@ -92,19 +77,15 @@ pub(crate) fn preserve(db: &Connection, source: Uuid) -> Result<()> {
     // `catalog_match_players` does.
     derived::catalog_match_players(db, host)?;
 
-    // Clone just the games needed by the retained occurrences. Legacy rows with
-    // no game catalog still have their exact score/cube context in GNU IDs.
+    // Clone just the games needed by the retained occurrences.
     let games: Vec<(i64, i64, i64, i64, i64, Option<i64>)> = db
         .prepare(
-            "SELECT p.game_no, count(*),
-                 coalesce(max(g.white_score), max(p.source_white_score), 0),
-                 coalesce(max(g.black_score), max(p.source_black_score), 0),
-                 coalesce(max(g.crawford), max(p.source_crawford), 0),
-                 min(g.cube_enabled)
+            "SELECT g.game_no, count(*), g.white_score, g.black_score, g.crawford, g.cube_enabled
              FROM positions p
-             LEFT JOIN match_games g ON g.match_uuid = p.match_uuid AND g.game_no = p.game_no
+             JOIN match_games g ON g.match_uuid = p.match_uuid AND g.game_no = p.game_no
              WHERE p.id IN (SELECT unhex(value) FROM json_each(?1))
-             GROUP BY p.game_no ORDER BY p.game_no",
+             GROUP BY g.game_no, g.white_score, g.black_score, g.crawford, g.cube_enabled
+             ORDER BY g.game_no",
         )?
         .query_map([Ids(&positions)], |row| {
             Ok((

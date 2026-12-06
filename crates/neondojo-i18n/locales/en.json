@@ -467,7 +467,7 @@
     "app.healthChecking": "Checking {engine}",
     "app.healthUnavailable": "{engine} unavailable",
     "app.healthCheckFailed": "Could not check {engine}",
-    "versions.openSageFork": "NeonGammon source",
+    "versions.neongammonSource": "NeonGammon source",
     "versions.loading": "Loading …",
     "versions.unavailable": "Unavailable",
     "versions.retry": "Try again",
@@ -773,7 +773,6 @@
   "configuration-issue": {
     "engine_unavailable": "The engine is not available.",
     "book_unavailable": "The selected opening book is not available.",
-    "legacy_reference_missing": "The previous selection no longer exists; all entries are shown.",
     "invalid_value": "Invalid value: {detail}"
   },
   "cube-context": {
@@ -1360,9 +1359,6 @@
     "playerName": "Your name",
     "strength": "Playing strength",
     "presetEngineUnavailable": "NeonGammon is unavailable because its networks are missing. Reinstall NeonDojo.",
-    "presetUnsupported": "This NeonGammon version does not support difficulty presets. Choose a ply setting below.",
-    "fullStrengthRequiresCubeDepth": "Full Strength requires verified 2-ply cube analysis.",
-    "presetUnverifiedDepth": "Using {presets} requires verified {depth} checker play.",
     "beginner": "Beginner",
     "casual": "Casual",
     "intermediate": "Intermediate",
@@ -2007,8 +2003,8 @@
     "engineThreadsHeading": "Threads and parallel jobs",
     "gnubgAnalysisThreads": "GNUbg threads for analysis",
     "gnubgPlayThreads": "GNUbg threads for playing",
-    "sageAnalysisThreads": "NeonGammon threads for analysis",
-    "sagePlayThreads": "NeonGammon threads for playing",
+    "neongammonAnalysisThreads": "NeonGammon threads for analysis",
+    "neongammonPlayThreads": "NeonGammon threads for playing",
     "defaultThreads": "Default ({count})",
     "parallelAnalysisJobs": "Simultaneous analysis jobs",
     "parallelAnalysisJobsHelp": "Sets the limit for position, dice equity and match analyses. Jobs share the available CPU threads.",

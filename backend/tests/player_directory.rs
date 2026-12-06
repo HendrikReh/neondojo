@@ -332,8 +332,8 @@ async fn ratings_weight_decisions_and_keep_analysis_profiles_separate(pool: PgPo
             }),
         };
         let job: Uuid = sqlx::query_scalar(
-            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result)
-                     VALUES(gen_random_uuid(),$1,'match',$2,'completed',1,1,$3) RETURNING id",
+            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result)
+                     VALUES(gen_random_uuid(),$1,'match',$2,'completed',1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3) RETURNING id",
         )
         .bind(match_id)
         .bind(plies)

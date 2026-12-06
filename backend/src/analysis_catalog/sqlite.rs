@@ -22,13 +22,13 @@ use super::{
 use crate::{
     api::{AppState, MatchAnalysisEngine},
     domain_error::DomainError,
-    imported_analysis::sqlite::{catalog_unless, loaded, records},
+    imported_analysis::sqlite::records,
     jobs::sqlite::{JOB, get_job, job},
     library::derived,
     model::{Job, Position},
     move_catalog::sqlite::review_blocked,
     sqlite_store::codec::{Flag, Id, Json, Micros},
-    store::matches_sqlite::{POSITION, ensure_imported_catalog, get_position, position},
+    store::matches_sqlite::{POSITION, get_position, position},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -94,13 +94,6 @@ fn entry_of(
     .optional()
 }
 
-/// Whether the imported analyses of `match_id` are catalogued, after the
-/// review gate; the match has to exist.
-fn match_loaded(db: &Connection, match_id: Uuid) -> Result<bool, DomainError> {
-    review_blocked(db, match_id)?;
-    loaded(db, match_id)?.ok_or_else(DomainError::missing)
-}
-
 /// [`list_catalog`](super::list_catalog) on a library, with the validated
 /// page size `limit`.
 pub(super) async fn list_catalog(
@@ -110,8 +103,6 @@ pub(super) async fn list_catalog(
     limit: i64,
 ) -> Result<AnalysisCatalogPage, DomainError> {
     let library = state.library().expect("a library");
-    let found = library.read(move |db| match_loaded(db, id)).await?;
-    catalog_unless(library, id, found).await?;
     library
         .read(move |db| {
             review_blocked(db, id)?;
@@ -258,10 +249,6 @@ pub(super) async fn select_analysis(
     request: AnalysisSelectionUpdate,
 ) -> Result<AnalysisSelection, DomainError> {
     let library = state.library().expect("a library");
-    library.read(move |db| review_blocked(db, id)).await?;
-    if !ensure_imported_catalog(library, id).await? {
-        return Err(DomainError::missing());
-    }
     let key = request.analysis_id.clone();
     library
         .write(move |tx| {
@@ -409,17 +396,10 @@ pub(super) async fn position_result(
             .ok_or_else(DomainError::missing)?;
         Ok(position)
     };
-    let (match_id, found) = library
-        .read(move |db| {
-            let position = position_with_rule(db)?;
-            Ok::<_, DomainError>((position.match_uuid, match_loaded(db, position.match_uuid)?))
-        })
-        .await?;
-    catalog_unless(library, match_id, found).await?;
     library
         .read(move |db| {
             let position = position_with_rule(db)?;
-            match_loaded(db, position.match_uuid)?;
+            review_blocked(db, position.match_uuid)?;
             let Some(selected) =
                 resolve_selection(db, position.match_uuid, analysis_id.as_deref())?
             else {

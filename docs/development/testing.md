@@ -23,7 +23,7 @@ DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
   cargo test -p neondojo --test integration position_browser::
 ```
 
-The filter matches substrings, so `play::` also selects `open_sage_play::` and `settings::` also selects `open_sage_settings::`. Exclude those with `--skip open_sage_play::` or `--skip open_sage_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon](../open-sage-local.md#engine-behavior).
+The filter matches substrings, so `play::` also selects `neongammon_play::` and `settings::` also selects `neongammon_settings::`. Exclude those with `--skip neongammon_play::` or `--skip neongammon_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon](../neongammon-native.md#engine-behavior).
 
 [cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
@@ -43,7 +43,7 @@ The default checks cover formatting, workspace Clippy with warnings denied, work
 
 `--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
 
-`--neongammon` runs NeonGammon on the pinned 4.1.1 assets: live checker, cube, and match analysis (`open_sage::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. Python 3.12 creates a reusable environment under `target/` and installs the wheels from the [requirements lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) with every SHA-256 hash checked. Pip cannot download the release wheel itself, because the NeonGammon repository is private. The script takes the wheels of the [local installation](../open-sage-local.md#download-the-two-wheels) in `local-data/neongammon-<version>/wheels` of the main checkout. If they are missing, it downloads the release wheel with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip the environment. [Parity with the 4.1.1 wheel](../open-sage-local.md#parity-with-the-411-wheel)
+`--neongammon` runs NeonGammon on the pinned 4.1.1 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-4.1.1/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 4.1.1 wheel](../neongammon-native.md#parity-with-the-411-wheel)
 
 `--tachiai` runs the [TachiAI checks against BGBlitz](#tachiai-checks-against-bgblitz) in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from `local-data/tachiai-oracle` of the main checkout; set `TACHIAI_ORACLE_DIR` to use another directory. It needs BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install).
 
@@ -320,7 +320,7 @@ With PostgreSQL running and `DATABASE_URL` set as described under [Verification]
 ```sh
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
 GNUBG_BIN=/absolute/path/to/gnubg \
-  cargo test -p neondojo --test integration play:: -- --ignored --skip open_sage_play::
+  cargo test -p neondojo --test integration play:: -- --ignored --skip neongammon_play::
 ```
 
 ### Engine Duel process reuse

@@ -57,12 +57,12 @@ fn position_analysis(engine: &str, cube_enabled: &str) -> String {
 
 /// A saved NeonGammon engine snapshot whose engine identity names the
 /// checker mode, and that identity for cubeless play.
-fn sage_snapshot() -> (Value, String) {
-    let sage = crate::engines::SageSnapshot::native(2, 2);
-    let engine = sage.describe("cubeless");
+fn neongammon_snapshot() -> (Value, String) {
+    let neongammon = crate::engines::NeonGammonSnapshot::native(2, 2);
+    let engine = neongammon.describe("cubeless");
     (
         serde_json::json!({"engine_id": "neongammon", "gnubg_path": "", "engine_version": null,
-            "open_sage": sage}),
+            "neongammon": neongammon}),
         engine,
     )
 }
@@ -72,13 +72,15 @@ fn sage_snapshot() -> (Value, String) {
 /// listed running whole-match job, a stored choice of an older source
 /// revision, and a match whose imported analyses are not catalogued yet.
 pub(super) async fn seed_catalog(pool: &PgPool) {
-    let (snapshot, sage_engine) = sage_snapshot();
+    let (snapshot, sage_engine) = neongammon_snapshot();
     let p1 = position_at(GNUBG, 1);
     let p2 = position_at(GNUBG, 2);
     let position_job = |n: u128, position: &str, kind: &str, status: &str, at: &str| {
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, created_at)
-             VALUES ('{}', {position}, '{kind}', 2, '{status}', timestamptz '{at}')",
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, engine_config, engine_snapshot, created_at)
+             VALUES ('{}', {position}, '{kind}', 2, '{status}', 'cat-{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '{at}')",
             job(n)
         )
     };
@@ -174,14 +176,6 @@ pub(super) async fn seed_catalog(pool: &PgPool) {
         format!(
             "DELETE FROM imported_analyses WHERE position_uuid = {}",
             position_at(HEDGEHOG, 5)
-        ),
-        // A match imported before the library kept imported analyses.
-        format!(
-            "DELETE FROM imported_analyses WHERE match_uuid = {}",
-            by_name(UNCATALOGUED)
-        ),
-        format!(
-            "UPDATE matches SET imported_analysis_loaded = false WHERE filename = '{UNCATALOGUED}'"
         ),
     ];
     for sql in statements {
@@ -1257,119 +1251,13 @@ fn covered(found: &Transcript, at: &Seeded) {
         .iter()
         .filter(|row| row[1] == "new")
         .count();
-    // The catalogued match and the deleted imported analysis.
-    assert_eq!(renewed, 2, "{revisions}");
+    // The deleted imported analysis.
+    assert_eq!(renewed, 1, "{revisions}");
 }
 
 #[sqlx::test]
 async fn analysis_catalog_matches_postgres(pool: PgPool) {
     let (library, found, at) = compare(pool).await;
     covered(&found, &at);
-    library.close().await;
-}
-
-/// A library catalogs the imported analyses of a match imported before it
-/// kept them when any read needs them; PostgreSQL answers 503 until its
-/// browse-index worker has catalogued them.
-#[sqlx::test]
-async fn a_library_catalogs_imported_analyses_when_read(pool: PgPool) {
-    seed(&pool).await;
-    seed_catalog(&pool).await;
-    let at = seeded(&pool).await;
-    let (position, source_move): (Uuid, Uuid) = sqlx::query_as(&format!(
-        "SELECT p.id, mm.id FROM positions p JOIN match_moves mm ON mm.position_uuid = p.id
-         WHERE p.match_uuid = {} ORDER BY p.ordinal LIMIT 1",
-        by_name(UNCATALOGUED)
-    ))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let postgres = BackendFacade::new(crate::api::AppState::new(
-        pool.clone(),
-        crate::engine::Engine::new(MISSING_GNUBG.into()),
-    ));
-    let Err(preparing) = postgres
-        .list_analysis_catalog(at.uncatalogued, AnalysisCatalogQuery::default())
-        .await
-    else {
-        panic!("PostgreSQL catalogues the match in its browse-index worker");
-    };
-    assert_eq!(
-        preparing.body.code.as_deref(),
-        Some("index_preparing"),
-        "{preparing:?}"
-    );
-    let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
-    let facade = &library.facade;
-    let id = at.uncatalogued;
-    let uncatalogue = || async {
-        library
-            .store()
-            .write(move |tx| -> anyhow::Result<()> {
-                tx.execute(
-                    "DELETE FROM imported_analyses WHERE match_uuid = ?1",
-                    [crate::sqlite_store::codec::Id(id)],
-                )?;
-                tx.execute(
-                    "UPDATE matches SET imported_analysis_loaded = 0 WHERE id = ?1",
-                    [crate::sqlite_store::codec::Id(id)],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-    };
-    let catalogued = || async {
-        library
-            .store()
-            .read(move |db| -> anyhow::Result<i64> {
-                Ok(db.query_row(
-                    "SELECT count(*) FROM imported_analyses WHERE match_uuid = ?1",
-                    [crate::sqlite_store::codec::Id(id)],
-                    |row| row.get(0),
-                )?)
-            })
-            .await
-            .unwrap()
-    };
-    uncatalogue().await;
-    let page = facade
-        .list_analysis_catalog(id, AnalysisCatalogQuery::default())
-        .await
-        .unwrap();
-    assert!(page.items.iter().any(|entry| entry.source == "imported"));
-    let records = catalogued().await;
-    assert!(records > 0);
-    uncatalogue().await;
-    assert_eq!(
-        facade.get_imported_analysis(id).await.unwrap().record_count,
-        records
-    );
-    uncatalogue().await;
-    assert!(
-        !facade
-            .get_position_imported_analysis(position)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    uncatalogue().await;
-    assert!(
-        !facade
-            .get_move_imported_analysis(source_move)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    uncatalogue().await;
-    let result = facade
-        .get_position_analysis_result(position, None)
-        .await
-        .unwrap()
-        .expect("the imported analysis of the position");
-    assert!(!result.records.is_empty());
-    uncatalogue().await;
-    facade.select_displayed_analysis(id, None).await.unwrap();
-    assert_eq!(catalogued().await, records);
     library.close().await;
 }

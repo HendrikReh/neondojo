@@ -819,11 +819,16 @@ mod tests {
             0,
             "scoring and revealing must not silently choose a saved analysis"
         );
-        let job = store::create_job(&pool, id, "analysis", 2).await.unwrap();
+        let snapshot = crate::settings::EngineSnapshot::gnubg(state.engine.binary());
+        let job = store::create_job(&pool, id, "analysis", 2, &snapshot)
+            .await
+            .unwrap();
         assert!(crate::jobs::run_one(&state).await.unwrap());
         let completed = store::get_job(&pool, job.id).await.unwrap().unwrap();
         assert_eq!(completed.status, "completed", "{:?}", completed.error);
-        let newer = store::create_job(&pool, id, "analysis", 1).await.unwrap();
+        let newer = store::create_job(&pool, id, "analysis", 1, &snapshot)
+            .await
+            .unwrap();
         assert!(crate::jobs::run_one(&state).await.unwrap());
         let newer = store::get_job(&pool, newer.id).await.unwrap().unwrap();
         assert_eq!(newer.status, "completed", "{:?}", newer.error);

@@ -597,10 +597,10 @@ fn default_engine(engines: &[EngineInfo], analysis_engine: Option<&str>) -> Matc
 }
 
 /// The engine of a saved rollout and its rollout heading.
-pub(super) fn job_engine(snapshot: Option<&EngineSnapshot>) -> (&'static str, &'static str) {
-    match snapshot.map(|snapshot| snapshot.engine_id.as_str()) {
-        Some("tachiai") => ("TachiAI", "tachiai"),
-        Some("puretd") => ("PureTD", "puretd"),
+pub(super) fn job_engine(snapshot: &EngineSnapshot) -> (&'static str, &'static str) {
+    match snapshot.engine_id.as_str() {
+        "tachiai" => ("TachiAI", "tachiai"),
+        "puretd" => ("PureTD", "puretd"),
         _ => ("NeonGammon", "neongammon"),
     }
 }
@@ -814,16 +814,13 @@ impl Render for LocalDialog {
                         } else {
                             job.status.as_str()
                         };
-                        let mut caption = format!(
-                            "{} · {} · {}",
+                        let (engine, _) = job_engine(&job.engine_snapshot);
+                        let caption = format!(
+                            "{engine} · {} · {} · {}",
                             format_datetime_short_local(locale, job.created_at),
                             I18n::t(locale, "rollouts", status),
                             format_percent(locale, f64::from(job.progress) / 100., 0),
                         );
-                        if job.engine_snapshot.is_some() {
-                            let (engine, _) = job_engine(job.engine_snapshot.as_ref());
-                            caption = format!("{engine} · {caption}");
-                        }
                         (job.id, caption)
                     }),
                     self.selected_job,
@@ -849,11 +846,7 @@ impl Render for LocalDialog {
             {
                 body = body.child(div().text_color(p.danger_text).child(err.clone()));
             }
-            if let Some(engine) = j
-                .engine_snapshot
-                .as_ref()
-                .and_then(|s| s.open_sage.as_ref())
-            {
+            if let Some(engine) = j.engine_snapshot.neongammon.as_ref() {
                 let full_fp = engine.artifact_fingerprint.clone();
                 let short_fp: String = full_fp.chars().take(12).collect();
                 let short_display = if full_fp.chars().count() > 12 {
@@ -884,7 +877,7 @@ impl Render for LocalDialog {
                         ),
                 );
             }
-            if let Some(engine) = j.engine_snapshot.as_ref().and_then(|s| s.tachiai.as_ref()) {
+            if let Some(engine) = j.engine_snapshot.tachiai.as_ref() {
                 let full_fp = engine.weights_fingerprint.clone();
                 let short_fp: String = full_fp.chars().take(12).collect();
                 body = body.child(
@@ -910,7 +903,7 @@ impl Render for LocalDialog {
                         ),
                 );
             }
-            if let Some(engine) = j.engine_snapshot.as_ref().and_then(|s| s.puretd.as_ref()) {
+            if let Some(engine) = j.engine_snapshot.puretd.as_ref() {
                 let full_fp = engine.weights_fingerprint.clone();
                 let short_fp: String = full_fp.chars().take(12).collect();
                 body = body.child(
@@ -942,7 +935,7 @@ impl Render for LocalDialog {
                         let preview = self.preview.clone();
                         body = body.child(results::local(
                             locale,
-                            job_engine(j.engine_snapshot.as_ref()).1,
+                            job_engine(&j.engine_snapshot).1,
                             &result,
                             self.pos.as_ref(),
                             preview,
@@ -1058,7 +1051,7 @@ mod tests {
                 let other_id = other.id;
                 let cancelled = sample_job(position, "failed", None, Some("Cancelled by user"));
                 let cancelled_label = format!(
-                    "{} · Cancelled · 40%",
+                    "NeonGammon · {} · Cancelled · 40%",
                     format_datetime_short_local(current_locale(cx), cancelled.created_at)
                 );
                 dialog.update(cx, |dialog, cx| {
@@ -1318,7 +1311,6 @@ mod tests {
             version: None,
             fork: None,
             plies: vec![1, 2],
-            difficulty_presets: None,
             max_parallel_threads: None,
         };
         let all = [
@@ -1372,26 +1364,22 @@ mod tests {
 
     #[test]
     fn saved_rollouts_name_their_engine() {
-        assert_eq!(job_engine(None), ("NeonGammon", "neongammon"));
         let snapshot = |id: &str| EngineSnapshot {
             engine_id: id.into(),
             gnubg_path: "gnubg".into(),
             engine_version: None,
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: None,
+            neongammon: None,
             tachiai: None,
             puretd: None,
         };
         assert_eq!(
-            job_engine(Some(&snapshot("neongammon"))),
+            job_engine(&snapshot("neongammon")),
             ("NeonGammon", "neongammon")
         );
-        assert_eq!(
-            job_engine(Some(&snapshot("tachiai"))),
-            ("TachiAI", "tachiai")
-        );
-        assert_eq!(job_engine(Some(&snapshot("puretd"))), ("PureTD", "puretd"));
+        assert_eq!(job_engine(&snapshot("tachiai")), ("TachiAI", "tachiai"));
+        assert_eq!(job_engine(&snapshot("puretd")), ("PureTD", "puretd"));
     }
 
     #[test]

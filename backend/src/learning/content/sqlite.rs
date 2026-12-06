@@ -65,33 +65,12 @@ fn row(row: &Row<'_>) -> rusqlite::Result<(CardRow, String)> {
 
 /// The card content of the saved positions among `ids`, `None` for one
 /// without a usable analysis; positions that are not saved, or belong to a
-/// running competition, are left out. Matches without move and analysis
-/// catalogs are catalogued first.
+/// running competition, are left out.
 pub(crate) async fn saved_position_cards(
     library: &Store,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Option<CardContent>>, DomainError> {
     let ids = ids.to_vec();
-    let legacy: Vec<Uuid> = {
-        let ids = ids.clone();
-        library
-            .read(move |db| {
-                Ok::<_, DomainError>(
-                    db.prepare(
-                        "SELECT DISTINCT m.id FROM positions p JOIN matches m ON m.id = p.match_uuid
-                         WHERE p.id IN (SELECT unhex(value) FROM json_each(?1))
-                             AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)
-                         ORDER BY m.id",
-                    )?
-                    .query_map([Ids(&ids)], |row| row.get::<_, Id>(0).map(Uuid::from))?
-                    .collect::<rusqlite::Result<_>>()?,
-                )
-            })
-            .await?
-    };
-    for match_id in legacy {
-        crate::store::matches_sqlite::ensure_source_catalogs(library, match_id).await?;
-    }
     let rows = library
         .read(move |db| {
             let sql = format!(

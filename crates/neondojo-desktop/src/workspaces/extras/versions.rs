@@ -744,7 +744,7 @@ impl Render for VersionInfoView {
                                                         .child(I18n::t(
                                                             locale,
                                                             "app",
-                                                            "versions.openSageFork",
+                                                            "versions.neongammonSource",
                                                         ))
                                                         .child(
                                                             gpui_kit::base::Link::new(
@@ -844,7 +844,6 @@ mod tests {
             version: version.map(str::to_owned),
             fork: None,
             plies: Vec::new(),
-            difficulty_presets: None,
             max_parallel_threads: None,
         };
         let loading = listed_engine_diagnostics(None, "tachiai");

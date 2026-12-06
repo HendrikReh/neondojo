@@ -693,11 +693,10 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let configured_engine = match state.library() {
-        Some(library) => match sqlite::claimed_engine_snapshot(library, job.id, token).await? {
-            Some(snapshot) => snapshot.engine()?,
-            None => crate::engines::AnalysisEngine::Gnubg(state.engine.clone()),
-        },
-        None => store::claimed_job_engine(&state.pool, job.id, token, &state.engine).await?,
+        Some(library) => sqlite::claimed_engine_snapshot(library, job.id, token)
+            .await?
+            .engine()?,
+        None => store::claimed_job_engine(&state.pool, job.id, token).await?,
     };
     if job.kind == "rollout" {
         return crate::position_rollouts::execute(state, job, token, configured_engine).await;
