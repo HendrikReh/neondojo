@@ -17,6 +17,8 @@ mod anki_sync_tests;
 #[cfg(test)]
 mod anki_tests;
 #[cfg(test)]
+mod benchmarks_tests;
+#[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod cards_tests;
@@ -46,6 +48,8 @@ mod positions_tests;
 mod reports_tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod rollouts_tests;
 #[cfg(test)]
 mod rounds_tests;
 #[cfg(test)]

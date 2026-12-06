@@ -707,7 +707,7 @@ async fn sync(facade: &BackendFacade, t: &mut Transcript, targets: &Targets) {
 
 /// The rows the scenario writes. Times compare as before or after the
 /// seed's last.
-const TABLES: [(&str, &str, &str); 4] = [
+const TABLES: [(&str, &str, &str); 5] = [
     (
         "links",
         "SELECT json_build_array(d.name, s.link_id::text, s.profile, s.collection_key,
@@ -764,6 +764,20 @@ const TABLES: [(&str, &str, &str); 4] = [
         "SELECT json_array(c.signature, r.review_id, r.rating, c.anki_review_count)
          FROM anki_received_reviews r JOIN learning_cards c ON c.id = r.card_id
          ORDER BY r.review_id",
+    ),
+    (
+        "schedules",
+        "SELECT json_build_array(c.signature, c.review_count, c.version,
+             round(c.stability * 1000000)::bigint, round(c.difficulty * 1000000)::bigint,
+             (extract(epoch FROM c.last_review) * 1000000)::bigint,
+             (extract(epoch FROM c.due_at) * 1000000)::bigint)::text
+         FROM learning_cards c WHERE c.anki_review_count > 0
+         ORDER BY c.signature COLLATE \"C\"",
+        "SELECT json_array(c.signature, c.review_count, c.version,
+             CAST(round(c.stability * 1000000) AS INTEGER),
+             CAST(round(c.difficulty * 1000000) AS INTEGER), c.last_review, c.due_at)
+         FROM learning_cards c WHERE c.anki_review_count > 0
+         ORDER BY c.signature",
     ),
 ];
 
