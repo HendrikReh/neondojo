@@ -212,6 +212,7 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             // after its lease.
             crate::jobs::sqlite::recover_interrupted(library.store()).await?;
             crate::benchmarks::sqlite::recover_interrupted(library.store()).await?;
+            crate::engine_matches::recover_interrupted(library.store()).await?;
             Ok(Opened::Library(library))
         }
     }
@@ -412,9 +413,12 @@ mod tests {
             // So do the benchmarks.
             let history = facade.list_benchmarks().await.unwrap();
             assert!(history.runs.is_empty() && !history.active);
+            // So do the engine duels.
+            let duels = facade.list_engine_matches(None).await.unwrap();
+            assert!(duels.runs.is_empty() && duels.next_cursor.is_none());
             // An area that has not moved there says so.
-            let Err(unported) = facade.list_engine_matches(None).await else {
-                panic!("engine duels run on PostgreSQL only");
+            let Err(unported) = facade.backup_target_counts().await else {
+                panic!("database backups run on PostgreSQL only");
             };
             assert_eq!(
                 unported.kind,

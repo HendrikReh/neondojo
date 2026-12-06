@@ -20,7 +20,7 @@ pub fn compute_checker_turns(
 pub(crate) async fn list_sessions_service(
     state: &AppState,
 ) -> Result<Vec<PlaySession>, DomainError> {
-    let rows = recent_sessions(&state.pool).await?;
+    let rows = recent_sessions(state).await?;
     let mut sessions = Vec::with_capacity(rows.len());
     for (session, sgf) in rows {
         // Keep the list bounded: only one source replay is queued at a time.

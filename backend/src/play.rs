@@ -14,6 +14,9 @@ mod review_gate;
 mod routes;
 mod rules_process;
 mod service;
+mod sqlite;
+#[cfg(test)]
+pub(crate) mod testing;
 pub use feedback::{
     FeedbackOperation, PlayAlternative, PlayAttempt, PlayDecision, PlayFeedbackRequest, PlayMode,
     PlayReview, PlayReviewRequest,

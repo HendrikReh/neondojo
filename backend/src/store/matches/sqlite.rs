@@ -59,8 +59,7 @@ pub(crate) fn default_database_id(db: &Connection) -> Result<Uuid> {
 }
 
 /// Everything an import writes, owned so the write can run on the writer thread.
-struct Insert {
-    database_id: Uuid,
+pub(crate) struct OwnedImport {
     filename: String,
     format: String,
     bytes: Vec<u8>,
@@ -75,6 +74,39 @@ struct Insert {
     warnings: Vec<ImportWarning>,
 }
 
+impl From<MatchImport<'_>> for OwnedImport {
+    fn from(prepared: MatchImport<'_>) -> Self {
+        let MatchImport {
+            filename,
+            format,
+            bytes,
+            sgf,
+            imported,
+            hash,
+            metadata,
+            source_moves,
+            source_analysis,
+            beaver_enabled,
+            max_cube_value,
+            warnings,
+        } = prepared;
+        Self {
+            filename: filename.to_owned(),
+            format: format.to_owned(),
+            bytes: bytes.to_vec(),
+            sgf: sgf.to_owned(),
+            imported: imported.clone(),
+            hash,
+            metadata,
+            source_moves,
+            source_analysis,
+            beaver_enabled,
+            max_cube_value,
+            warnings,
+        }
+    }
+}
+
 /// Import a prepared source into `database_id`, or answer with the match
 /// already imported there from the same bytes.
 pub(crate) async fn insert_match_import(
@@ -82,41 +114,19 @@ pub(crate) async fn insert_match_import(
     database_id: Uuid,
     prepared: MatchImport<'_>,
 ) -> Result<ImportResponse> {
-    let MatchImport {
-        filename,
-        format,
-        bytes,
-        sgf,
-        imported,
-        hash,
-        metadata,
-        source_moves,
-        source_analysis,
-        beaver_enabled,
-        max_cube_value,
-        warnings,
-    } = prepared;
-    let insert = Insert {
-        database_id,
-        filename: filename.to_owned(),
-        format: format.to_owned(),
-        bytes: bytes.to_vec(),
-        sgf: sgf.to_owned(),
-        imported: imported.clone(),
-        hash,
-        metadata,
-        source_moves,
-        source_analysis,
-        beaver_enabled,
-        max_cube_value,
-        warnings,
-    };
-    library.write(move |tx| write_import(tx, insert)).await
+    let import = OwnedImport::from(prepared);
+    library
+        .write(move |tx| write_import(tx, database_id, import))
+        .await
 }
 
-fn write_import(tx: &mut WriteTx<'_>, insert: Insert) -> Result<ImportResponse> {
-    let Insert {
-        database_id,
+/// [`insert_match_import`] inside the write `tx`.
+pub(crate) fn write_import(
+    tx: &mut WriteTx<'_>,
+    database_id: Uuid,
+    import: OwnedImport,
+) -> Result<ImportResponse> {
+    let OwnedImport {
         filename,
         format,
         bytes,
@@ -129,7 +139,7 @@ fn write_import(tx: &mut WriteTx<'_>, insert: Insert) -> Result<ImportResponse> 
         beaver_enabled,
         max_cube_value,
         warnings,
-    } = insert;
+    } = import;
     let available = tx
         .query_row(
             "SELECT 1 FROM databases WHERE id = ?1 AND NOT collection_only AND id <> ?2",
@@ -265,7 +275,7 @@ pub(crate) fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame])
     Ok(())
 }
 
-fn insert_moves(
+pub(crate) fn insert_moves(
     db: &Connection,
     match_id: Uuid,
     positions: &HashMap<(i32, i32), Uuid>,
@@ -337,6 +347,19 @@ fn insert_analyses(
         derived::mark_imported_analysis_rows(db, &[match_id])?;
     }
     Ok(())
+}
+
+/// The positions of a stored match, keyed by `(game_no, ply)`.
+pub(crate) fn stored_positions(
+    db: &Connection,
+    match_id: Uuid,
+) -> Result<HashMap<(i32, i32), Uuid>> {
+    Ok(db
+        .prepare("SELECT game_no, ply, id FROM positions WHERE match_uuid = ?1")?
+        .query_map([Id(match_id)], |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get::<_, Id>(2)?.0))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The columns [`position`] reads, from a `positions` row `p`.
