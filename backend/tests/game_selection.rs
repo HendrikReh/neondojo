@@ -437,41 +437,25 @@ async fn selected_game_analysis_is_isolated_deduplicated_and_recoverable(pool: P
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn legacy_catalog_backfills_once_under_concurrent_requests(pool: PgPool) {
+async fn catalog_remains_readable_when_source_result_projection_is_unavailable(pool: PgPool) {
     let (_, app, id) = setup(&pool).await;
-    // Simulate a pre-migration match; checker rows alone cannot recover games 2/3.
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
     let endpoint = format!("/api/matches/{id}/games");
-    let (a, b) = tokio::join!(
-        call(app.clone(), "GET", &endpoint, Value::Null),
-        call(app.clone(), "GET", &endpoint, Value::Null)
-    );
-    assert_eq!(a.0, 200, "{:?}", a);
-    assert_eq!(a, b);
-    assert_eq!(a.1.as_array().unwrap().len(), 4);
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM match_games WHERE match_uuid=$1")
-        .bind(id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(rows, 4);
-    // A warm catalog remains readable if source result projection is unavailable.
+    let (status, initial) = call(app.clone(), "GET", &endpoint, Value::Null).await;
+    assert_eq!(status, 200, "{initial}");
+    assert_eq!(initial.as_array().unwrap().len(), 4);
+    // A cataloged match remains readable if source result projection is unavailable.
     sqlx::query("UPDATE matches SET sgf='not SGF' WHERE id=$1")
         .bind(id)
         .execute(&pool)
         .await
         .unwrap();
-    let (status, mut unavailable) = call(app.clone(), "GET", &endpoint, Value::Null).await;
+    let (status, unavailable) = call(app.clone(), "GET", &endpoint, Value::Null).await;
     assert_eq!(status, 200);
-    let mut expected = a.1.clone();
+    let mut expected = initial.clone();
     for game in expected.as_array_mut().unwrap() {
         game.as_object_mut().unwrap().remove("result");
     }
-    for game in unavailable.as_array_mut().unwrap() {
+    for game in unavailable.as_array().unwrap() {
         assert!(game["result"].is_null());
     }
     assert_eq!(unavailable, expected);

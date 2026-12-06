@@ -180,7 +180,6 @@ pub struct AddCards {
     /// Restrict a match analysis source to this source game.
     pub game_no: Option<i32>,
     pub position_id: Option<Uuid>,
-    pub job_id: Option<Uuid>,
     pub min_loss: Option<f64>,
     pub player: Option<i32>,
     #[serde(default)]

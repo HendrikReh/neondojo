@@ -300,7 +300,6 @@ pub(super) fn request() -> AddCards {
         match_id: None,
         game_no: None,
         position_id: None,
-        job_id: None,
         min_loss: None,
         player: None,
         tags: vec![],
@@ -508,7 +507,8 @@ async fn cards(facade: &BackendFacade, t: &mut Transcript, saved: &Saved, ids: &
         (
             "add: native job, first game",
             AddCards {
-                job_id: Some(ids.gnubg_job),
+                match_id: Some(ids.gnubg),
+                analysis_id: Some(format!("job:{}", ids.gnubg_job)),
                 game_no: Some(1),
                 min_loss: Some(0.01),
                 ..request()
@@ -517,7 +517,8 @@ async fn cards(facade: &BackendFacade, t: &mut Transcript, saved: &Saved, ids: &
         (
             "add: native job, second game",
             AddCards {
-                job_id: Some(ids.gnubg_job),
+                match_id: Some(ids.gnubg),
+                analysis_id: Some(format!("job:{}", ids.gnubg_job)),
                 game_no: Some(2),
                 min_loss: Some(0.03),
                 tags: vec!["native".into()],
@@ -537,30 +538,9 @@ async fn cards(facade: &BackendFacade, t: &mut Transcript, saved: &Saved, ids: &
         (
             "add: native job, game outside",
             AddCards {
-                job_id: Some(ids.gnubg_job),
+                match_id: Some(ids.gnubg),
+                analysis_id: Some(format!("job:{}", ids.gnubg_job)),
                 game_no: Some(99),
-                ..request()
-            },
-        ),
-        (
-            "add: job and another analysis",
-            AddCards {
-                job_id: Some(ids.gnubg_job),
-                analysis_id: Some(format!("imported:{}", ids.gnubg)),
-                ..request()
-            },
-        ),
-        (
-            "add: position analysis job",
-            AddCards {
-                job_id: Some(job(8)),
-                ..request()
-            },
-        ),
-        (
-            "add: missing job",
-            AddCards {
-                job_id: Some(MISSING),
                 ..request()
             },
         ),
@@ -568,14 +548,6 @@ async fn cards(facade: &BackendFacade, t: &mut Transcript, saved: &Saved, ids: &
             "add: missing match",
             AddCards {
                 match_id: Some(MISSING),
-                ..request()
-            },
-        ),
-        (
-            "add: position and job",
-            AddCards {
-                position_id: Some(position),
-                job_id: Some(ids.gnubg_job),
                 ..request()
             },
         ),

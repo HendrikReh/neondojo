@@ -1,4 +1,4 @@
-use super::validation::{changed_resources, enum_string, normalize, resources, upgrade_columns};
+use super::validation::{changed_resources, enum_string, normalize, resources};
 use super::*;
 use sqlx::{Postgres, Row, Transaction};
 
@@ -32,15 +32,15 @@ pub(crate) async fn begin(state: &AppState) -> Result<Transaction<'_, Postgres>>
     lock(&mut tx).await?;
     Ok(tx)
 }
-pub(super) fn configuration(mut value: Value) -> Result<ProfileConfiguration> {
-    if let Some(locale) = value.pointer_mut("/general/locale")
-        && matches!(locale.as_str(), Some("es" | "fr" | "it" | "pl"))
-    {
-        *locale = Value::String("en".into());
-    }
-    let mut config = serde_json::from_value(value)
+pub(super) fn configuration(value: Value) -> Result<ProfileConfiguration> {
+    let mut config: ProfileConfiguration = serde_json::from_value(value)
         .map_err(|e| ConfigurationError::invalid("configuration", e.to_string()))?;
-    upgrade_columns(&mut config);
+    if config.opening_book.path.is_empty() {
+        config.opening_book.path = crate::opening_book::default_path();
+    }
+    if config.opening_book.xg_path.is_empty() {
+        config.opening_book.xg_path = crate::opening_book::xg_book::default_path();
+    }
     Ok(config)
 }
 pub(crate) fn value(config: &ProfileConfiguration) -> Value {
@@ -87,7 +87,9 @@ pub(crate) async fn profiles(
         .collect()
 }
 pub(crate) async fn state(tx: &mut Transaction<'_, Postgres>) -> Result<ConfigurationState> {
-    let row=sqlx::query("SELECT revision,active_profile_id,current_configuration FROM configuration_state WHERE singleton=true FOR UPDATE").fetch_optional(&mut **tx).await?.ok_or_else(||ConfigurationError::new(StatusCode::CONFLICT,"configuration_not_initialized","Configuration has not been initialized"))?;
+    let row = sqlx::query("SELECT revision,active_profile_id,current_configuration FROM configuration_state WHERE singleton=true FOR UPDATE")
+        .fetch_one(&mut **tx)
+        .await?;
     let active_profile = profile(tx, row.get("active_profile_id")).await?;
     let current_configuration = configuration(row.get("current_configuration"))?;
     let differences = super::differences(&active_profile.configuration, &current_configuration);
@@ -98,7 +100,6 @@ pub(crate) async fn state(tx: &mut Transaction<'_, Postgres>) -> Result<Configur
         dirty: !differences.is_empty(),
         differences,
         profile: None,
-        initialization_warnings: vec![],
     })
 }
 pub(crate) async fn read(app: &AppState) -> Result<ConfigurationState> {
@@ -141,85 +142,6 @@ pub(crate) async fn name(
         ));
     }
     Ok((display, key))
-}
-pub(crate) async fn initialize(
-    state_ref: &AppState,
-    input: InitializeConfiguration,
-) -> Result<ConfigurationState> {
-    initialize_from_legacy(
-        state_ref,
-        input.configuration,
-        Some((input.expected_settings_version, input.expected_book_version)),
-    )
-    .await
-}
-
-pub(crate) async fn initialize_from_legacy(
-    state_ref: &AppState,
-    mut config: ProfileConfiguration,
-    expected_versions: Option<(i64, i64)>,
-) -> Result<ConfigurationState> {
-    if let Some(library) = state_ref.library() {
-        return super::sqlite::initialize_from_legacy(library, config, expected_versions).await;
-    }
-    let mut tx = begin(state_ref).await?;
-    if initialized(&mut tx).await? {
-        let result = state(&mut tx).await?;
-        tx.commit().await?;
-        return Ok(result);
-    }
-    let app: crate::settings::AppSettings =
-        sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true FOR UPDATE")
-            .fetch_one(&mut *tx)
-            .await?;
-    let book: crate::opening_book::BookConfig =
-        sqlx::query_as("SELECT * FROM opening_book_settings WHERE singleton=true FOR UPDATE")
-            .fetch_one(&mut *tx)
-            .await?;
-    if let Some((settings_version, book_version)) = expected_versions {
-        revision(settings_version, app.version)?;
-        revision(book_version, book.version)?;
-    }
-    ProfileSettings::from(&app).apply(&mut config);
-    config.opening_book = ConfigurationBook::from(&book);
-    let mut warnings = vec![];
-    if !config.library.database_id.is_empty()
-        && !exists(&mut tx, "databases", &config.library.database_id).await?
-    {
-        config.library.database_id.clear();
-        warnings.push(ConfigurationIssue {
-            path: "library.database_id".into(),
-            code: "legacy_reference_missing".into(),
-            engine: None,
-            message: "The previously selected database no longer exists; all databases are shown"
-                .into(),
-        });
-    }
-    if !config.learning.is_collection_scope()
-        && !exists(&mut tx, "decks", &config.learning.deck_id).await?
-    {
-        config.learning.deck_id = "__all__".into();
-        warnings.push(ConfigurationIssue{path:"learning.deck_id".into(),code:"legacy_reference_missing".into(),engine:None,message:"The previously selected deck no longer exists; all cards were selected during migration".into()});
-    }
-    let config = normalize(config)?;
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO configuration_profiles(id,name,name_key,configuration) VALUES($1,'Standard','standard',$2)").bind(id).bind(value(&config)).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO configuration_state(singleton,active_profile_id,current_configuration) VALUES(true,$1,$2)").bind(id).bind(value(&config)).execute(&mut *tx).await?;
-    let mut result = state(&mut tx).await?;
-    result.initialization_warnings = warnings;
-    tx.commit().await?;
-    Ok(result)
-}
-async fn exists(tx: &mut Transaction<'_, Postgres>, table: &str, id: &str) -> Result<bool> {
-    let Ok(id) = Uuid::parse_str(id) else {
-        return Ok(false);
-    };
-    Ok(
-        sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=$1)"))
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await?,
-    )
 }
 /// The profile settings that `app_settings` repeats for engine and job code.
 /// The other columns of that table belong to the installation.
@@ -413,15 +335,8 @@ pub(crate) async fn restore(
     Ok(result)
 }
 
-async fn initialized(tx: &mut Transaction<'_, Postgres>) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM configuration_state)")
-            .fetch_one(&mut **tx)
-            .await?,
-    )
-}
-/// Compare the effective configuration so a legacy row with defaulted fields
-/// also keeps its revision. Refresh the derived settings tables in either case.
+/// Compare the effective configuration so an unchanged write keeps its
+/// revision. Refresh the derived settings tables in either case.
 async fn edit_current_settings(
     tx: &mut Transaction<'_, Postgres>,
     edit: impl FnOnce(&mut ProfileConfiguration),
@@ -436,16 +351,12 @@ async fn edit_current_settings(
     write_state(tx, &config, state.active_profile.id).await
 }
 
-/// Saves the profile settings of `PUT /api/settings`. Until the configuration
-/// is initialized, which imports them, the settings table is their only place.
+/// Saves the profile settings of `PUT /api/settings`.
 pub(crate) async fn save_app(
     tx: &mut Transaction<'_, Postgres>,
     app: &crate::settings::AppSettings,
 ) -> Result<()> {
     let settings = ProfileSettings::from(app);
-    if !initialized(tx).await? {
-        return settings.project(tx).await;
-    }
     edit_current_settings(tx, |config| settings.apply(config)).await
 }
 /// Saves the book choice of `PUT /api/opening-book`, like [`save_app`].
@@ -454,9 +365,6 @@ pub(crate) async fn save_book(
     book: &crate::opening_book::BookConfig,
 ) -> Result<()> {
     let book = ConfigurationBook::from(book);
-    if !initialized(tx).await? {
-        return book.project(tx).await;
-    }
     edit_current_settings(tx, |config| config.opening_book = book).await
 }
 
@@ -477,16 +385,6 @@ mod tests {
         ))
         .unwrap();
         normalize(serde_json::from_value(fixture["base"].clone()).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn retired_locales_preserve_the_rest_of_a_saved_configuration() {
-        let expected = value(&changed());
-        for locale in ["es", "fr", "it", "pl"] {
-            let mut legacy = expected.clone();
-            legacy["general"]["locale"] = Value::String(locale.into());
-            assert_eq!(value(&configuration(legacy).unwrap()), expected);
-        }
     }
 
     /// Every profile setting differs from `base` and from the table defaults.
@@ -531,10 +429,8 @@ mod tests {
         projected.opening_book = ConfigurationBook::from(&book(pool).await);
         assert_eq!(value(&projected), value(expected));
         let mut tx = pool.begin().await.unwrap();
-        if initialized(&mut tx).await.unwrap() {
-            let state = state(&mut tx).await.unwrap();
-            assert_eq!(value(&state.current_configuration), value(expected));
-        }
+        let state = state(&mut tx).await.unwrap();
+        assert_eq!(value(&state.current_configuration), value(expected));
     }
 
     async fn rows(pool: &PgPool) -> AppState {
@@ -544,25 +440,18 @@ mod tests {
     }
 
     async fn initialize_base(pool: &PgPool) {
-        let state = rows(pool).await;
+        let _state = rows(pool).await;
         let mut tx = pool.begin().await.unwrap();
         let config = base();
-        ProfileSettings::from(&config)
-            .project(&mut tx)
+        let active = state(&mut tx).await.unwrap().active_profile.id;
+        sqlx::query("UPDATE configuration_profiles SET configuration=$1 WHERE id=$2")
+            .bind(value(&config))
+            .bind(active)
+            .execute(&mut *tx)
             .await
             .unwrap();
-        config.opening_book.project(&mut tx).await.unwrap();
+        write_state(&mut tx, &config, active).await.unwrap();
         tx.commit().await.unwrap();
-        initialize(
-            &state,
-            InitializeConfiguration {
-                expected_settings_version: app(pool).await.version,
-                expected_book_version: book(pool).await.version,
-                configuration: config,
-            },
-        )
-        .await
-        .unwrap();
         assert_projected(pool, &base()).await;
     }
 
@@ -623,34 +512,8 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn settings_saved_before_initialization_are_imported(pool: PgPool) {
-        let state = rows(&pool).await;
-        save_all(&pool, &changed()).await;
-        assert_projected(&pool, &changed()).await;
-        let imported = initialize(
-            &state,
-            InitializeConfiguration {
-                expected_settings_version: app(&pool).await.version,
-                expected_book_version: book(&pool).await.version,
-                configuration: base(),
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            value(&imported.current_configuration),
-            value(&changed()),
-            "the tables are the source until the configuration exists"
-        );
-        assert!(!imported.dirty);
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn unchanged_legacy_book_repairs_projections_without_revising_the_profile(pool: PgPool) {
+    async fn unchanged_book_repairs_projections_without_revising_the_profile(pool: PgPool) {
         initialize_base(&pool).await;
-        // Older configurations acquire the default for top_two when read.
-        sqlx::query("UPDATE configuration_state SET current_configuration = current_configuration #- '{play,top_two}'")
-            .execute(&pool).await.unwrap();
         sqlx::query("UPDATE app_settings SET player_name='Drifted'")
             .execute(&pool)
             .await

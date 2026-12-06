@@ -2,7 +2,6 @@
 //! own module, in the migrations' format check and in the shared configuration
 //! options; the matches below then name every property it must answer.
 
-use super::match_context::MatchContext;
 use crate::{engine::Engine, model::ImportWarning};
 use anyhow::{Context, Result};
 use std::future::Future;
@@ -49,8 +48,7 @@ pub(crate) fn supported_extensions() -> String {
 type Read<T> = fn(&[u8]) -> Result<T>;
 
 /// Matches whose file can hold evaluations that count as decisions, see
-/// [`MatchFormat::supplies_decisions`]. The migrations' partial index
-/// `matches_pending_imported_catalog` has the same condition.
+/// [`MatchFormat::supplies_decisions`].
 macro_rules! supplies_decisions_sql {
     ($match_row:literal) => {
         concat!($match_row, ".format IN ('xg','bgf','sgf')")
@@ -59,6 +57,7 @@ macro_rules! supplies_decisions_sql {
 pub(crate) use supplies_decisions_sql;
 
 impl MatchFormat {
+    #[cfg(test)]
     pub(crate) const ALL: [Self; 5] = [Self::Mat, Self::Sgf, Self::Xg, Self::Bgf, Self::Ogxm];
 
     /// The format of files with this lowercase extension.
@@ -111,31 +110,11 @@ impl MatchFormat {
         }
     }
 
-    /// Reads the canonical SGF again from the stored original. The stored SGF of
-    /// an older XG or BGF import can lack analyses and outcomes that the
-    /// original holds; the SGF of every other format is complete.
-    pub(crate) fn rereader(self) -> Option<Read<String>> {
-        match self {
-            Self::Xg => Some(super::xg_to_sgf),
-            Self::Bgf => Some(super::bgf_to_sgf),
-            Self::Mat | Self::Sgf | Self::Ogxm => None,
-        }
-    }
-
-    /// Date, event, round and place recorded in the original file.
-    pub(crate) fn match_context(self, original: &[u8]) -> Result<MatchContext> {
-        match self {
-            Self::Xg => super::xg::read_match_context(original),
-            Self::Bgf => super::bgf::read_match_context(original),
-            Self::Mat | Self::Sgf | Self::Ogxm => Ok(MatchContext::default()),
-        }
-    }
-
     pub(crate) fn beaver_rule(self) -> BeaverRule {
         match self {
             // These public importers reject the beaver rule, including its RU form.
             Self::Sgf | Self::Bgf | Self::Ogxm => BeaverRule::Off,
-            Self::Xg => BeaverRule::InOriginal(super::xg_beaver_rule),
+            Self::Xg => BeaverRule::InOriginal,
             // MAT has no reliable money-session beaver declaration.
             Self::Mat => BeaverRule::Unknown,
         }
@@ -179,7 +158,7 @@ impl MatchFormat {
 /// Where a money session's beaver rule is recorded.
 pub(crate) enum BeaverRule {
     Off,
-    InOriginal(Read<bool>),
+    InOriginal,
     Unknown,
 }
 
@@ -228,13 +207,6 @@ mod tests {
         let decisions =
             ids(|format| format.supplies_decisions("checker") || format.supplies_decisions("cube"));
         assert_eq!(named(supplies_decisions_sql!("m")), decisions);
-        let index: String = sqlx::query_scalar(
-            "SELECT pg_get_indexdef('matches_pending_imported_catalog'::regclass)",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(named(&index), decisions);
         for format in MatchFormat::ALL {
             let stored: MatchFormat = sqlx::query_scalar("SELECT $1::text")
                 .bind(format.id())

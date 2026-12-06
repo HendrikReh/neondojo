@@ -287,17 +287,6 @@ pub struct PositionBrowserQuery {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cursor {
-    scope: String,
-    name: String,
-    match_id: Uuid,
-    ordinal: i32,
-    id: Uuid,
-    loss: Option<f64>,
-}
-
 /// Table cursors identify an anchor in the same filtered query. Sort values are
 /// read from that row, keeping long comments and tag arrays out of the URL.
 #[derive(Debug, Serialize, Deserialize)]
@@ -305,13 +294,6 @@ struct Cursor {
 struct TableCursor {
     scope: String,
     anchor: Uuid,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-enum BrowserCursor {
-    Legacy(Cursor),
-    Table(TableCursor),
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

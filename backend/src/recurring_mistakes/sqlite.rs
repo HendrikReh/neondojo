@@ -10,7 +10,7 @@
 
 use super::{
     MistakePracticeDay, MistakePracticeHistory, MistakeReference, SourceDecision,
-    imported::{self, ImportedEvent, ImportedGame, ImportedRow, LEGACY_RETRY, MAX_LEGACY_SOURCES},
+    imported::{self, ImportedEvent, ImportedGame, ImportedRow},
     index::{self, Candidate, GroupRow, IndexRow, Published},
     search::{DecisionSearchSort, LossDirection, Search},
     source::{Game, MAX_DECISIONS, MAX_GAMES, MAX_SOURCE_BYTES, Row, SavedDecisions, TOO_BROAD},
@@ -99,57 +99,6 @@ impl Scope {
 fn require_database(db: &Connection, id: Uuid) -> ApiResult<()> {
     if !crate::databases::sqlite::library_database_exists(db, id)? {
         return Err(ApiError::invalid("Choose an existing database"));
-    }
-    Ok(())
-}
-
-/// `imported::catalog_legacy`: catalog the older foreign imports of the
-/// scope whose catalogs are missing, 16 per request.
-async fn catalog_legacy(
-    library: &Store,
-    database: Option<Uuid>,
-    match_id: Option<Uuid>,
-    player: Option<&[String]>,
-) -> ApiResult<()> {
-    let scope = Scope::new(database, match_id, player);
-    let (games, bytes, ids) = library
-        .read(move |db| -> ApiResult<(i64, i64, Vec<Uuid>)> {
-            let pending = format!(
-                "FROM eligible m LEFT JOIN match_games g ON g.match_uuid = m.id
-                 WHERE {DECISION_FORMATS}
-                   AND (NOT m.imported_analysis_loaded OR NOT m.moves_cataloged)"
-            );
-            let (games, bytes) = db.query_row(
-                &format!(
-                    "{} SELECT count(*),
-                         coalesce(max(octet_length(m.original) + octet_length(m.sgf)), 0)
-                     {pending}",
-                    eligible()
-                ),
-                scope.values().as_slice(),
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            let ids = db
-                .prepare(&format!(
-                    "{} SELECT DISTINCT m.id {pending} ORDER BY m.id LIMIT {}",
-                    eligible(),
-                    MAX_LEGACY_SOURCES + 1
-                ))?
-                .query_map(scope.values().as_slice(), |row| row.get::<_, Id>(0))?
-                .map(|id| id.map(Uuid::from))
-                .collect::<rusqlite::Result<_>>()?;
-            Ok((games, bytes, ids))
-        })
-        .await?;
-    if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
-        return Err(ApiError::invalid(TOO_BROAD));
-    }
-    let more = ids.len() > MAX_LEGACY_SOURCES;
-    for id in ids.into_iter().take(MAX_LEGACY_SOURCES) {
-        crate::store::matches_sqlite::ensure_source_catalogs(library, id).await?;
-    }
-    if more {
-        return Err(ApiError::invalid(LEGACY_RETRY));
     }
     Ok(())
 }
@@ -377,7 +326,6 @@ pub(crate) async fn load(
     match_id: Option<Uuid>,
     player: Option<Vec<String>>,
 ) -> ApiResult<Vec<SourceDecision>> {
-    catalog_legacy(library, database, match_id, player.as_deref()).await?;
     library
         .read(move |db| read_saved_decisions(db, database, match_id, player.as_deref()))
         .await?
@@ -563,7 +511,6 @@ pub(super) async fn refresh_scope(
 /// under.
 pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
     for _ in 0..index::MAX_PUBLISH_ATTEMPTS {
-        catalog_legacy(library, None, Some(id), None).await?;
         let read = library
             .read(
                 move |db| -> ApiResult<Option<(Candidate, SavedDecisions)>> {

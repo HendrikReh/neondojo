@@ -136,8 +136,8 @@ pub(crate) async fn create_series(
     .map_err(|error| {
         DomainError::invalid(format!("GNUbg play installation check failed: {error:#}"))
     })?;
-    let sage_threads =
-        settings::clamp_background_sage_threads(settings.sage_analysis_threads()).await;
+    let neongammon_threads =
+        settings::clamp_background_neongammon_threads(settings.neongammon_analysis_threads()).await;
     let snapshot = |side: &Competitor| {
         let path = path.clone();
         let version = version.clone();
@@ -153,14 +153,14 @@ pub(crate) async fn create_series(
                     engine_version: Some(version),
                     gnubg_threads,
                     gnubg_move_filter: None,
-                    open_sage: None,
+                    neongammon: None,
                     tachiai: None,
                     puretd: None,
                 })
             } else {
                 let name = EngineId::parse(&id).map_or("Engine", EngineId::display_name);
                 let mut snapshot =
-                    settings::snapshot_for(state, &id, &path, None, sage_threads, plies)
+                    settings::snapshot_for(state, &id, &path, None, neongammon_threads, plies)
                         .await
                         .map_err(|error| {
                             DomainError::invalid(format!(
@@ -175,11 +175,14 @@ pub(crate) async fn create_series(
                     } else if let Some(puretd) = snapshot.puretd.as_mut() {
                         puretd.cubeless = true;
                     } else {
-                        snapshot = settings::cubeless_sage(snapshot).await.map_err(|error| {
-                            DomainError::invalid(format!(
-                                "NeonGammon cubeless check failed: {error:#}"
-                            ))
-                        })?;
+                        snapshot =
+                            settings::cubeless_neongammon(snapshot)
+                                .await
+                                .map_err(|error| {
+                                    DomainError::invalid(format!(
+                                        "NeonGammon cubeless check failed: {error:#}"
+                                    ))
+                                })?;
                     }
                 }
                 Ok(snapshot)

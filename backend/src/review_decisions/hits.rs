@@ -40,8 +40,7 @@ impl HitRefreshQueue {
 }
 
 /// Saved data a hit set was built from: projection version, analysis, source
-/// revision and catalog state, 0089 analysis revision tokens, and per-game
-/// cube rules.
+/// revision, 0089 analysis revision tokens, and per-game cube rules.
 pub(super) async fn hits_fingerprint(
     connection: &mut sqlx::PgConnection,
     match_id: Uuid,
@@ -50,7 +49,6 @@ pub(super) async fn hits_fingerprint(
 ) -> ApiResult<String> {
     Ok(sqlx::query_scalar(
         "SELECT concat_ws('|', $3::text, m.source_revision::text, m.format,
-                m.moves_cataloged::text, m.imported_analysis_loaded::text,
                 coalesce(n.revision, '0:0'),
                 coalesce(i.revision, ''),
                 coalesce((SELECT string_agg(
@@ -71,26 +69,21 @@ pub(super) async fn hits_fingerprint(
 }
 
 /// Refresh one `(match_id, analysis_id)` review hit set outside a GET request.
-/// Returns `Ok(false)` when the match or analysis no longer exists or is uncataloged.
+/// Returns `Ok(false)` when the match or analysis no longer exists.
 pub async fn refresh_hits(
     pool: &sqlx::PgPool,
     match_id: Uuid,
     analysis_id: &str,
 ) -> ApiResult<bool> {
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
-    let row: Option<(MatchFormat, bool, bool)> = sqlx::query_as(
-        "SELECT format,moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1",
-    )
-    .bind(match_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let Some((format, moves_cataloged, imported_loaded)) = row else {
+    let format: Option<MatchFormat> = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
+        .bind(match_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let Some(format) = format else {
         return Ok(false);
     };
-    if !moves_cataloged || !imported_loaded {
-        return Ok(false);
-    }
     let selected =
         match crate::analysis_catalog::resolve_selection_on(&mut tx, match_id, Some(analysis_id))
             .await

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     analysis_catalog::{SelectedAnalysis, sqlite::resolve_selection},
-    api::{ApiError, ApiResult},
+    api::ApiResult,
     domain_error::DomainError,
     import::MatchFormat,
     model::{Job, Position},
@@ -70,8 +70,7 @@ fn row(row: &Row<'_>) -> rusqlite::Result<(CardRow, String)> {
 
 /// The card content of the saved positions among `ids`, `None` for one
 /// without a usable analysis; positions that are not saved, or belong to a
-/// running competition, are left out. Matches without move and analysis
-/// catalogs are catalogued first.
+/// running competition, are left out.
 pub(crate) async fn saved_position_cards(
     library: &Store,
     ids: &[Uuid],
@@ -90,26 +89,6 @@ pub(super) async fn position_cards(
     saved_only: bool,
 ) -> Result<HashMap<Uuid, Option<CardContent>>, DomainError> {
     let ids = ids.to_vec();
-    let legacy: Vec<Uuid> = {
-        let ids = ids.clone();
-        library
-            .read(move |db| {
-                Ok::<_, DomainError>(
-                    db.prepare(
-                        "SELECT DISTINCT m.id FROM positions p JOIN matches m ON m.id = p.match_uuid
-                         WHERE p.id IN (SELECT unhex(value) FROM json_each(?1))
-                             AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)
-                         ORDER BY m.id",
-                    )?
-                    .query_map([Ids(&ids)], |row| row.get::<_, Id>(0).map(Uuid::from))?
-                    .collect::<rusqlite::Result<_>>()?,
-                )
-            })
-            .await?
-    };
-    for match_id in legacy {
-        crate::store::matches_sqlite::ensure_source_catalogs(library, match_id).await?;
-    }
     let rows = library
         .read(move |db| {
             let sql = format!(
@@ -194,16 +173,12 @@ pub(super) async fn position(library: &Store, id: Uuid) -> ApiResult<Option<Posi
 }
 
 /// [`resolve_selection`](crate::analysis_catalog::resolve_selection) on the
-/// library: the imported catalog is loaded first, and a missing match is
-/// missing.
+/// library.
 pub(super) async fn selection(
     library: &Store,
     match_id: Uuid,
     requested: Option<String>,
 ) -> ApiResult<Option<SelectedAnalysis>> {
-    if !crate::store::matches_sqlite::ensure_imported_catalog(library, match_id).await? {
-        return Err(ApiError::missing());
-    }
     Ok(library
         .read(move |db| resolve_selection(db, match_id, requested.as_deref()))
         .await?)
@@ -219,7 +194,6 @@ pub(super) async fn imported_decision_rows(
     player: Option<i32>,
     ids: Option<Vec<Uuid>>,
 ) -> ApiResult<Vec<ImportedDecisionRow>> {
-    crate::store::matches_sqlite::ensure_source_catalogs(library, match_id).await?;
     library
         .read(move |db| {
             let sql = format!(

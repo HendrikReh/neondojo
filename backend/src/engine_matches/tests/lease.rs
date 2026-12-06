@@ -1,5 +1,5 @@
 use super::super::{Competitor, DiceMode, DuelFormat, SeriesConfig, SeriesEngines, dice, runner};
-use crate::{engines::SageSnapshot, settings::EngineSnapshot};
+use crate::{engines::NeonGammonSnapshot, settings::EngineSnapshot};
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -49,7 +49,7 @@ elif '-t' in sys.argv:
         engine_version: None,
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: Some(fakes[side].profile.clone()),
+        neongammon: Some(fakes[side].profile.clone()),
         tachiai: None,
         puretd: None,
     };
@@ -211,7 +211,7 @@ async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
         engine_version: None,
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: Some(SageSnapshot::native(2, 2)),
+        neongammon: Some(NeonGammonSnapshot::native(2, 2)),
         tachiai: None,
         puretd: None,
     };

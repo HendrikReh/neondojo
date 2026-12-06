@@ -93,9 +93,6 @@ pub(crate) async fn create_bookmark(
         state.wake_browse_saved_positions();
         return Ok(bookmark);
     }
-    crate::imported_analysis::projections::prepare_bookmark_source(&state.pool, id)
-        .await
-        .map_err(anyhow::Error::from)?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     lock_position(&mut tx, id).await?;
     sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1) ON CONFLICT(position_uuid) DO NOTHING")

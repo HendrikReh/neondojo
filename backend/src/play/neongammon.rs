@@ -1,8 +1,11 @@
-//! Sage chooses actions; GNUbg alone executes rules, rolls dice and scores games.
+//! NeonGammon chooses actions; GNUbg alone executes rules, rolls dice and scores games.
 use super::{NativeSnapshot, PlayAlternative, PlayPhase, PlaySession};
 use crate::{
     api::AppState,
-    engines::{EngineCost, SageCheckerCandidate, SageDifficulty, SageEngine, VerifiedBatch},
+    engines::{
+        EngineCost, NeonGammonCheckerCandidate, NeonGammonDifficulty, NeonGammonEngine,
+        VerifiedBatch,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -15,11 +18,7 @@ pub(super) fn schedule_warmup(session: &PlaySession, state: &AppState) {
     {
         return;
     }
-    let Some(snapshot) = session
-        .engine_snapshots
-        .as_ref()
-        .and_then(|snapshots| snapshots.bot.open_sage.as_ref())
-    else {
+    let Some(snapshot) = session.engine_snapshots.bot.neongammon.as_ref() else {
         return;
     };
     // Session reads can arrive in bursts. Keep one speculative task pending
@@ -34,7 +33,7 @@ pub(super) fn schedule_warmup(session: &PlaySession, state: &AppState) {
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => {}
-            result = async { SageEngine::for_play(snapshot)?.warm_play().await } => {
+            result = async { NeonGammonEngine::for_play(snapshot)?.warm_play().await } => {
                 if let Err(error) = result {
                     tracing::debug!(%error, "Could not warm NeonGammon for play");
                 }
@@ -43,10 +42,10 @@ pub(super) fn schedule_warmup(session: &PlaySession, state: &AppState) {
     });
 }
 
-/// The chosen move, Sage's candidates and the engine cost of the evaluation.
+/// The chosen move, NeonGammon's candidates and the engine cost of the evaluation.
 type CheckerChoice = (
     Option<String>,
-    Vec<SageCheckerCandidate>,
+    Vec<NeonGammonCheckerCandidate>,
     Option<EngineCost>,
 );
 
@@ -72,7 +71,7 @@ fn legal_move_boards(
 /// terminal bear-off entry when `target` also bears off all of `player`'s
 /// checkers (NeonGammon can stop at a winning bear-off before using all
 /// playable dice).
-fn match_sage_board<'a, T>(
+fn match_neongammon_board<'a, T>(
     entries: &'a [T],
     board_of: impl Fn(&T) -> &[i32; 26],
     target: &[i32; 26],
@@ -93,7 +92,7 @@ fn match_sage_board<'a, T>(
 }
 
 pub(super) async fn chosen_move(
-    bot: &SageEngine,
+    bot: &NeonGammonEngine,
     snapshot: &NativeSnapshot,
     top_two: bool,
     batch: Option<&mut VerifiedBatch<'_>>,
@@ -127,8 +126,8 @@ pub(super) async fn chosen_move(
         &snapshot.legal_moves,
     )?;
     let &(matched_index, matched_board) =
-        match_sage_board(&legal, |(_, board)| board, &best.board, snapshot.player).ok_or_else(
-            || {
+        match_neongammon_board(&legal, |(_, board)| board, &best.board, snapshot.player)
+            .ok_or_else(|| {
                 anyhow::anyhow!(
                     "NeonGammon best move is absent from GNUbg legal results for {} (player {}, dice {:?}): best {:?} -> {:?}; GNUbg has {} candidates",
                     snapshot.native_id,
@@ -138,8 +137,7 @@ pub(super) async fn chosen_move(
                     best.board,
                     legal.len()
                 )
-            },
-        )?;
+            })?;
     if matched_board == best.board {
         return Ok((
             Some(snapshot.legal_moves[matched_index].notation.clone()),
@@ -147,7 +145,7 @@ pub(super) async fn chosen_move(
             cost,
         ));
     }
-    // Sage stopped at a winning bear-off before using all playable dice.
+    // NeonGammon stopped at a winning bear-off before using all playable dice.
     // Prefer its highest-ranked exact legal winning candidate when present;
     // otherwise align the winning best candidate with the matched legal move.
     let legal_by_board: HashMap<[i32; 26], &str> = legal
@@ -178,13 +176,13 @@ pub(super) async fn chosen_move(
 pub(super) struct ChosenAction {
     pub action: &'static str,
     pub notation: Option<String>,
-    pub checker: Option<Vec<SageCheckerCandidate>>,
+    pub checker: Option<Vec<NeonGammonCheckerCandidate>>,
     /// Engine work for this decision, when the worker reported it.
     pub cost: Option<EngineCost>,
 }
 
 pub(super) async fn choose(
-    bot: &SageEngine,
+    bot: &NeonGammonEngine,
     snapshot: &NativeSnapshot,
     top_two: bool,
     batch: Option<&mut VerifiedBatch<'_>>,
@@ -244,9 +242,9 @@ fn all_borne_off(board: &[i32; 26], player: i32) -> bool {
 }
 
 pub(super) async fn choose_difficulty(
-    bot: &SageEngine,
+    bot: &NeonGammonEngine,
     snapshot: &NativeSnapshot,
-    difficulty: SageDifficulty,
+    difficulty: NeonGammonDifficulty,
     seed: u64,
 ) -> Result<(&'static str, Option<String>)> {
     let (position, context) = snapshot
@@ -266,7 +264,7 @@ pub(super) async fn choose_difficulty(
                 &snapshot.legal_moves,
             )?;
             let &(index, _) =
-                match_sage_board(&legal, |(_, board)| board, &chosen, snapshot.player)
+                match_neongammon_board(&legal, |(_, board)| board, &chosen, snapshot.player)
                     .context("NeonGammon opponent selected an illegal checker board")?;
             return Ok(("move", Some(snapshot.legal_moves[index].notation.clone())));
         }
@@ -302,7 +300,7 @@ pub(super) fn decision_seed(session: &PlaySession, snapshot: &NativeSnapshot) ->
 
 fn checker_alternatives(
     session: &PlaySession,
-    candidates: &[SageCheckerCandidate],
+    candidates: &[NeonGammonCheckerCandidate],
 ) -> Result<Vec<PlayAlternative>> {
     let best = candidates
         .first()
@@ -323,7 +321,7 @@ fn checker_alternatives(
     )?;
     let mut alternatives = Vec::with_capacity(legal.len());
     for (index, after) in legal {
-        let candidate = match_sage_board(
+        let candidate = match_neongammon_board(
             candidates,
             |candidate| &candidate.board,
             &after,
@@ -350,7 +348,7 @@ fn checker_alternatives(
 /// statistics, so its play reviews report no first-attempt PR.
 pub(super) async fn alternatives(
     session: &PlaySession,
-    engine: &SageEngine,
+    engine: &NeonGammonEngine,
 ) -> Result<Vec<PlayAlternative>> {
     if matches!(session.phase, PlayPhase::Move) {
         let candidates = engine
@@ -388,7 +386,7 @@ mod tests {
     use crate::engine::Engine;
 
     #[test]
-    fn terminal_bearoff_hint_matches_early_stop_sage_candidate() {
+    fn terminal_bearoff_hint_matches_early_stop_neongammon_candidate() {
         use super::super::{PlayMove, PlayStep};
         use uuid::Uuid;
 
@@ -400,46 +398,39 @@ mod tests {
         before[3] = 1;
         before[24] = -14;
 
-        let mut sage_early_stop = before;
-        sage_early_stop[3] = 0;
+        let mut neongammon_early_stop = before;
+        neongammon_early_stop[3] = 0;
 
-        let mut session: PlaySession = serde_json::from_value(serde_json::json!({
-            "id": Uuid::new_v4(),
-            "version": 0,
-            "human_player": 0,
-            "human_name": "Human",
-            "match_length": 0,
-            "bearoff_direction": "right",
-            "engine": {"id": "neongammon", "version": "test", "plies": 2},
-            "position": {
-                "id": Uuid::new_v4(),
-                "match_uuid": Uuid::new_v4(),
-                "ordinal": 0,
-                "game_no": 1,
-                "ply": 1,
-                "player": 0,
-                "dice": [5, 2],
-                "board": before.to_vec(),
-                "position_id": "",
-                "gnubg_match_id": "",
-                "notation": ""
-            },
-            "phase": "move",
-            "can_double": false,
-            "legal_moves": [],
-            "history": [],
-            "scores": [0, 0],
-            "game_no": 1,
-            "winner": null
-        }))
+        let mut session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+            Uuid::new_v4(),
+            serde_json::json!({
+                "version": 0,
+                "match_length": 0,
+                "engine": {"id": "neongammon", "version": "test", "plies": 2},
+                "position": {
+                    "id": Uuid::new_v4(),
+                    "match_uuid": Uuid::new_v4(),
+                    "ordinal": 0,
+                    "game_no": 1,
+                    "ply": 1,
+                    "player": 0,
+                    "dice": [5, 2],
+                    "board": before.to_vec(),
+                    "position_id": "",
+                    "gnubg_match_id": "",
+                    "notation": ""
+                },
+                "phase": "move"
+            }),
+        ))
         .unwrap();
         session.legal_moves = vec![PlayMove {
             notation: "3/1* 1/off".into(),
             steps: vec![PlayStep { from: 3, to: 1 }, PlayStep { from: 1, to: -1 }],
         }];
 
-        let candidates = vec![SageCheckerCandidate {
-            board: sage_early_stop,
+        let candidates = vec![NeonGammonCheckerCandidate {
+            board: neongammon_early_stop,
             notation: "3/off".into(),
             equity: 1.0,
             probabilities: vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
@@ -456,7 +447,7 @@ mod tests {
         non_terminal[3] = 0;
         non_terminal[1] = 1;
         non_terminal[0] = -1;
-        let missing = vec![SageCheckerCandidate {
+        let missing = vec![NeonGammonCheckerCandidate {
             board: non_terminal,
             notation: "3/1*".into(),
             equity: 0.5,
@@ -470,7 +461,7 @@ mod tests {
     async fn full_strength_uses_pinned_checker_depth_and_two_ply_cube() {
         use crate::backgammon::ids::{match_id, position_id};
 
-        let mut profile = SageEngine::probe(2, 2).await.unwrap();
+        let mut profile = NeonGammonEngine::probe(2, 2).await.unwrap();
         let opening = [
             0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0,
         ];
@@ -490,12 +481,12 @@ mod tests {
         let cube_context = match_id(5, [0, 1], 1, 3, false, false, 0, [0, 0]);
         for (plies, expected_move) in [(2, old_move), (3, new_move)] {
             profile.plies = plies;
-            let bot = SageEngine::for_play(profile.clone()).unwrap();
+            let bot = NeonGammonEngine::for_play(profile.clone()).unwrap();
             let chosen = bot
                 .opponent_checker_board(
                     &checker_position,
                     &checker_context,
-                    SageDifficulty::FullStrength,
+                    NeonGammonDifficulty::FullStrength,
                     42,
                 )
                 .await
@@ -505,7 +496,7 @@ mod tests {
                 .opponent_cube(
                     &cube_position,
                     &cube_context,
-                    SageDifficulty::FullStrength,
+                    NeonGammonDifficulty::FullStrength,
                     42,
                 )
                 .await
@@ -519,7 +510,7 @@ mod tests {
     async fn bot_cube_decision_equals_the_full_cube_evaluation() {
         use crate::backgammon::ids::{match_id, position_id};
 
-        let mut profile = SageEngine::probe(2, 2).await.unwrap();
+        let mut profile = NeonGammonEngine::probe(2, 2).await.unwrap();
         // The 5-away/4-away contact position of the Full Strength test.
         let cube_board = [
             0, -1, 0, 2, -1, 0, 4, 2, 2, 0, 0, 0, -4, 3, 0, 0, 0, -3, 2, -4, -2, 0, 0, 0, 0, 0,
@@ -528,7 +519,7 @@ mod tests {
         let offer = match_id(5, [0, 1], 1, 3, false, false, 0, [0, 0]);
         for plies in [2, 3] {
             profile.plies = plies;
-            let bot = SageEngine::for_play(profile.clone()).unwrap();
+            let bot = NeonGammonEngine::for_play(profile.clone()).unwrap();
             // Warm the worker so neither side pays its start-up.
             bot.cube(&position, &offer).await.unwrap();
             let (mut full_us, mut decision_us) = (Vec::new(), Vec::new());
@@ -558,14 +549,14 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires locked NeonGammon and GNUbg with embedded Python; no database"]
-    async fn sage_executes_reference_checker_turns_using_gnubg_rules() {
-        let bot = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
+    async fn neongammon_executes_reference_checker_turns_using_gnubg_rules() {
+        let bot = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
         let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
         for turn in turns {
             benchmark_checker_turn(
-                &ExternalBot::Sage(&bot),
+                &ExternalBot::NeonGammon(&bot),
                 &rules,
                 (
                     turn["sgf"].as_str().unwrap(),
@@ -589,8 +580,8 @@ mod reuse_tests {
 
     #[tokio::test]
     #[ignore = "requires GNUbg Python and the NeonGammon assets"]
-    async fn sage_reference_uses_one_rules_process_per_turn() {
-        let bot = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
+    async fn neongammon_reference_uses_one_rules_process_per_turn() {
+        let bot = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let binary =
             crate::engine::resolve_binary(&std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()))
@@ -609,7 +600,7 @@ mod reuse_tests {
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
         for turn in &turns {
             benchmark_checker_turn(
-                &ExternalBot::Sage(&bot),
+                &ExternalBot::NeonGammon(&bot),
                 &rules,
                 (
                     turn["sgf"].as_str().unwrap(),
@@ -624,7 +615,7 @@ mod reuse_tests {
         assert_eq!(
             std::fs::read_to_string(counter).unwrap().lines().count(),
             turns.len(),
-            "Each Sage checker turn must retain one GNUbg process for inspection and execution"
+            "Each NeonGammon checker turn must retain one GNUbg process for inspection and execution"
         );
     }
 }

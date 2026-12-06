@@ -54,9 +54,15 @@ async fn real_native_analysis_flows_into_answer_hidden_checker_and_cube_practice
         "the opening split is a substantial blunder"
     );
     let app = api::router(state.clone());
-    let job = store::create_match_job(&pool, imported.r#match.id, 1, 2)
-        .await
-        .unwrap();
+    let job = store::create_match_job(
+        &pool,
+        imported.r#match.id,
+        1,
+        2,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
     let completed = store::get_job(&pool, job.id).await.unwrap().unwrap();
     assert_eq!(completed.status, "completed", "{:?}", completed.error);

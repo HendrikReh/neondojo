@@ -59,9 +59,15 @@ async fn bgf_import_persists_cube_rules_and_gates_standard_evaluation(pool: PgPo
                 .unwrap()
                 .items
                 .remove(0);
-            let job = store::create_job(&pool, position.id, "analysis", 1)
-                .await
-                .unwrap();
+            let job = store::create_job(
+                &pool,
+                position.id,
+                "analysis",
+                1,
+                &crate::support::gnubg_snapshot(),
+            )
+            .await
+            .unwrap();
             assert!(jobs::run_one(&state).await.unwrap());
             let finished = store::get_job(&pool, job.id).await.unwrap().unwrap();
             assert_eq!(finished.status, "failed");
@@ -468,9 +474,10 @@ async fn all_four_formats_are_atomic_and_engine_failures_are_persisted(pool: PgP
         imported.push(result.r#match.id);
     }
     // A BGF source reaches the real native checker/cube analysis worker, too.
-    let bgf_job = store::create_match_job(&pool, imported[3], 1, 1)
-        .await
-        .unwrap();
+    let bgf_job =
+        store::create_match_job(&pool, imported[3], 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
     let analyzed = store::get_job(&pool, bgf_job.id).await.unwrap().unwrap();
     assert_eq!(analyzed.status, "completed", "{:?}", analyzed.error);
@@ -489,7 +496,8 @@ async fn all_four_formats_are_atomic_and_engine_failures_are_persisted(pool: PgP
         .unwrap()
         .items
         .remove(0);
-    let job = store::create_job(&pool, position.id, "analysis", 1)
+    let broken_snapshot = neondojo::settings::EngineSnapshot::gnubg("/nonexistent/neondojo/gnubg");
+    let job = store::create_job(&pool, position.id, "analysis", 1, &broken_snapshot)
         .await
         .unwrap();
     let broken_state = AppState::new(
@@ -510,7 +518,7 @@ async fn all_four_formats_are_atomic_and_engine_failures_are_persisted(pool: PgP
         "failed"
     );
     // Expired leases stop after the third attempt instead of looping forever.
-    let retried = store::create_job(&pool, position.id, "analysis", 1)
+    let retried = store::create_job(&pool, position.id, "analysis", 1, &broken_snapshot)
         .await
         .unwrap();
     sqlx::query("UPDATE jobs SET status='running',attempts=3,lease_until=now()-interval '1 second' WHERE id=$1").bind(retried.id).execute(&pool).await.unwrap();
@@ -521,13 +529,25 @@ async fn all_four_formats_are_atomic_and_engine_failures_are_persisted(pool: PgP
 
     // Deterministically simulate the worker completing the conflicting row
     // after INSERT ON CONFLICT, before create_job's follow-up SELECT.
-    let existing = store::create_job(&pool, position.id, "analysis", 1)
-        .await
-        .unwrap();
+    let existing = store::create_job(
+        &pool,
+        position.id,
+        "analysis",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(&format!("CREATE FUNCTION complete_conflicting_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE jobs SET status='completed' WHERE id='{}'::uuid; RETURN NULL; END $$; CREATE TRIGGER complete_after_insert AFTER INSERT ON jobs FOR EACH STATEMENT EXECUTE FUNCTION complete_conflicting_job();",existing.id)).execute(&pool).await.unwrap();
-    let replacement = store::create_job(&pool, position.id, "analysis", 1)
-        .await
-        .unwrap();
+    let replacement = store::create_job(
+        &pool,
+        position.id,
+        "analysis",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     assert_ne!(replacement.id, existing.id);
     assert_eq!(replacement.status, "queued");
 }

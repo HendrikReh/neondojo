@@ -4,7 +4,7 @@ use crate::json_errors::{Json, Path};
 use anyhow::{Context, Result};
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{Postgres, QueryBuilder};
 use std::collections::HashMap;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
@@ -46,7 +46,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/moves/{id}", get(get_move))
 }
 
-/// Persist played source moves in the caller's transaction and mark `moves_cataloged = true`.
+/// Persist played source moves in the caller's transaction.
 pub(crate) async fn insert_moves(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     match_id: Uuid,
@@ -96,10 +96,6 @@ pub(crate) async fn insert_moves(
         query.push(" ON CONFLICT(match_uuid,game_no,move_no) DO NOTHING");
         query.build().execute(&mut **tx).await?;
     }
-    sqlx::query("UPDATE matches SET moves_cataloged=true WHERE id=$1")
-        .bind(match_id)
-        .execute(&mut **tx)
-        .await?;
     Ok(())
 }
 
@@ -129,49 +125,6 @@ pub(crate) async fn trim_moves(
     Ok(())
 }
 
-/// Backfill legacy sources once under the immutable source's match lock. The completion
-/// marker also records empty games without relying on the presence of rows.
-pub async fn ensure_catalog(pool: &PgPool, match_id: Uuid) -> Result<bool> {
-    // Completed catalogs must not fetch the potentially large SGF artifact or
-    // serialize ordinary game navigation behind a write lock.
-    match sqlx::query_scalar::<_, bool>("SELECT moves_cataloged FROM matches WHERE id=$1")
-        .bind(match_id)
-        .fetch_optional(pool)
-        .await?
-    {
-        None => return Ok(false),
-        Some(true) => return Ok(true),
-        Some(false) => {}
-    }
-    let mut tx = pool.begin().await?;
-    let source: Option<(String, bool)> =
-        sqlx::query_as("SELECT sgf,moves_cataloged FROM matches WHERE id=$1 FOR UPDATE")
-            .bind(match_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((source, complete)) = source else {
-        return Ok(false);
-    };
-    if complete {
-        tx.commit().await?;
-        return Ok(true);
-    }
-    let (imported, moves) =
-        tokio::task::spawn_blocking(move || crate::import::sgf::parse_sgf_source_moves(&source))
-            .await??;
-    for game in imported.games {
-        sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(match_uuid,game_no) DO NOTHING")
-            .bind(match_id).bind(game.game_no).bind(game.position_count).bind(game.white_score).bind(game.black_score).bind(game.crawford).bind(game.cube_enabled).execute(&mut *tx).await?;
-    }
-    sqlx::query("UPDATE matches SET games_cataloged=true WHERE id=$1 AND NOT games_cataloged")
-        .bind(match_id)
-        .execute(&mut *tx)
-        .await?;
-    insert_moves(&mut tx, match_id, &moves).await?;
-    tx.commit().await?;
-    Ok(true)
-}
-
 pub(crate) async fn load_game_decisions(
     state: &AppState,
     id: Uuid,
@@ -182,17 +135,13 @@ pub(crate) async fn load_game_decisions(
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     crate::play::require_review_available_on(&mut *tx, id).await?;
-    let cataloged: Option<bool> =
-        sqlx::query_scalar("SELECT moves_cataloged FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let Some(cataloged) = cataloged else {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if !exists {
         return Err(crate::domain_error::DomainError::missing());
-    };
-    if !cataloged {
-        return Err(crate::browse_indexes::preparing(state, "The match move catalog").into());
     }
     let game_id: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM match_games WHERE match_uuid=$1 AND game_no=$2")

@@ -133,14 +133,13 @@ type BootSnapshot = (
 async fn boot_core_and_snapshot(
     prior_runtime: Option<Arc<CoreRuntime>>,
     core_config: neondojo::runtime::CoreConfig,
-    desktop_defaults: neondojo::configuration::ProfileConfiguration,
 ) -> anyhow::Result<BootSnapshot> {
     if let Some(prior) = prior_runtime {
         shutdown_core_runtime(prior).await;
     }
     let runtime = CoreRuntime::start(core_config).await?;
     let facade = runtime.facade();
-    let config_state = facade.configuration_for_startup(desktop_defaults).await?;
+    let config_state = facade.get_configuration().await?;
     Ok((Arc::new(runtime), facade, config_state))
 }
 
@@ -915,13 +914,6 @@ impl AppShell {
             .detach();
         }
 
-        let local = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
-        let defaults = crate::settings::draft_guard::default_profile_configuration(
-            Locale::parse(&local.locale),
-            local.appearance.theme,
-            local.appearance.mode,
-            &local,
-        );
         let credentials = cx.background_executor().spawn(async {
             use crate::settings::provider::{credentials_path, load_credentials};
             match credentials_path() {
@@ -938,7 +930,7 @@ impl AppShell {
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };
-            boot_core_and_snapshot(prior_runtime, core_config, defaults).await
+            boot_core_and_snapshot(prior_runtime, core_config).await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1087,16 +1079,11 @@ impl AppShell {
             SavedPlayDefaults::from_profile(&cfg.current_configuration.play, cfg.revision),
             cx,
         );
-        let warnings: Vec<SharedString> = cfg
-            .initialization_warnings
-            .iter()
-            .map(|issue| SharedString::from(issue.message.clone()))
-            .collect();
         self.profile = ProfileHeaderSummary {
             name: SharedString::from(cfg.active_profile.name),
             modified: cfg.dirty,
-            warning_count: warnings.len(),
-            initialization_warnings: warnings,
+            warning_count: 0,
+            initialization_warnings: Vec::new(),
             profiles: vec![SharedString::from(
                 cfg.profile
                     .as_ref()
@@ -1167,16 +1154,7 @@ impl AppShell {
             return;
         }
 
-        let local = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
-        let defaults = crate::settings::draft_guard::default_profile_configuration(
-            Locale::parse(&local.locale),
-            local.appearance.theme,
-            local.appearance.mode,
-            &local,
-        );
-        let read = TokioBridge::spawn_read(cx, async move {
-            facade.configuration_for_startup(defaults).await
-        });
+        let read = TokioBridge::spawn_read(cx, async move { facade.get_configuration().await });
         self._config_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |shell, window, cx| {
@@ -3978,18 +3956,7 @@ mod tests {
             (ConfigurationLocale::De, ConfigurationLocale::En),
         ] {
             let core = core();
-            let local = LocalUiState {
-                board_theme: "retired-board".into(),
-                ..LocalUiState::default()
-            };
-            let defaults = crate::settings::draft_guard::default_profile_configuration(
-                Locale::En,
-                local.appearance.theme,
-                local.appearance.mode,
-                &local,
-            );
-            let (runtime, facade, state) =
-                boot_core_and_snapshot(None, core, defaults).await.unwrap();
+            let (runtime, facade, state) = boot_core_and_snapshot(None, core).await.unwrap();
             assert_eq!(state.current_configuration.general.locale, expected);
             assert_eq!(state.active_profile.name, "Standard");
             assert_eq!(
@@ -4442,7 +4409,6 @@ mod tests {
             format_about_version(&VersionInfo {
                 release: "2.0.0",
                 commit: "3acae3821984e382",
-                version: "3acae3821984e382",
             }),
             "NeonDojo 2.0.0 (3acae38)"
         );
@@ -4450,7 +4416,6 @@ mod tests {
             format_about_version(&VersionInfo {
                 release: "2.0.0",
                 commit: "",
-                version: "",
             }),
             "NeonDojo 2.0.0"
         );

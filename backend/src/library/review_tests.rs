@@ -8,12 +8,12 @@ use super::{
     catalog_tests::seed_catalog,
     parity::{self, MISSING_GNUBG, Transcript},
     statistics_tests::{
-        COMPETITION, GNUBG, HEDGEHOG, RESULTS, ROLLOUTS, by_name, coarser, configuration, job,
-        position_job, seed_statistics,
+        COMPETITION, GNUBG, HEDGEHOG, RESULTS, ROLLOUTS, by_name, coarser, job, position_job,
+        seed_statistics,
     },
 };
 use crate::{
-    configuration::InitializeConfiguration,
+    configuration::UpdateConfiguration,
     domain_error::DomainError,
     facade::BackendFacade,
     review_decisions::{ReviewDecisionPage, ReviewQuery},
@@ -661,13 +661,13 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
     .await;
     numbered_pages(facade, t, "a deleted hit", at.gnubg, &long).await;
     // Other thresholds grade the hit sets' decisions anew.
-    let settings = facade.get_settings().await.unwrap();
-    let book = facade.get_opening_book().await.unwrap().config;
+    let current = facade.get_configuration().await.unwrap();
+    let mut updated = current.current_configuration;
+    updated.analysis.error_thresholds = coarser();
     facade
-        .initialize_configuration(InitializeConfiguration {
-            expected_settings_version: settings.version,
-            expected_book_version: book.version,
-            configuration: configuration(coarser()),
+        .save_configuration(UpdateConfiguration {
+            expected_revision: current.revision,
+            configuration: updated,
         })
         .await
         .unwrap();

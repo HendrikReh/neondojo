@@ -4,7 +4,7 @@ use super::{BackendFacade, FacadeFuture};
 use crate::{
     configuration::{
         self, ConfigurationAvailability, ConfigurationProfile, ConfigurationState,
-        InitializeConfiguration, ProfileConfiguration, RestoreConfiguration, UpdateConfiguration,
+        RestoreConfiguration, UpdateConfiguration,
     },
     opening_book::{self, BookConfigWrite, BookSettings, BookStatus, xg_book::XgBookStatus},
     profiles::{
@@ -24,30 +24,6 @@ impl BackendFacade {
         })
     }
 
-    /// Read the active profile, adopting installation settings only on first launch.
-    pub fn configuration_for_startup(
-        &self,
-        desktop_defaults: ProfileConfiguration,
-    ) -> FacadeFuture<'_, ConfigurationState> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            match configuration::store::read(&self.state).await {
-                Err(error)
-                    if error.0 == axum::http::StatusCode::CONFLICT
-                        && error.1.code.as_deref() == Some("configuration_not_initialized") =>
-                {
-                    Ok(configuration::store::initialize_from_legacy(
-                        &self.state,
-                        desktop_defaults,
-                        None,
-                    )
-                    .await?)
-                }
-                result => Ok(result?),
-            }
-        })
-    }
-
     pub fn save_configuration(
         &self,
         input: UpdateConfiguration,
@@ -55,16 +31,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(configuration::store::update(&self.state, input).await?)
-        })
-    }
-
-    pub fn initialize_configuration(
-        &self,
-        input: InitializeConfiguration,
-    ) -> FacadeFuture<'_, ConfigurationState> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            Ok(configuration::store::initialize(&self.state, input).await?)
         })
     }
 

@@ -30,43 +30,31 @@ NeonGammon uses the networks and the bearoff database of the NeonGammon 4.1.1 wh
 
 1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder.
 2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
-3. `local-data/neongammon-4.1.1/venv/lib/python3.12/site-packages/neongammon/_assets` (with fallback to `neongammon-4.1.0`) in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's install.
+3. `local-data/neongammon-4.1.1/assets` in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's extracted assets.
 
 The files are loaded once per process and verified against the SHA-256 digests NeonGammon 4.1.1 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
 
 ## Developer setup
 
-Builds take the assets from the locked NeonGammon 4.1.1 wheel (tag commit `6f9fbcf37631128f79c73a587e33da0fcbceced4`, cp312 wheel SHA-256 `805d5f436ec82b97e54876270d75571fc1b1aa9c527e64334515a4e3445df612`). Install it once under `local-data/` of the main checkout; NeonDojo does not run its Python code. Use native ARM64 CPython 3.12 on macOS 14 or later and run the commands from the repository root.
+Builds take the assets from the pinned NeonGammon 4.1.1 wheel (tag commit `6f9fbcf37631128f79c73a587e33da0fcbceced4`, cp312 wheel SHA-256 `805d5f436ec82b97e54876270d75571fc1b1aa9c527e64334515a4e3445df612`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Run the commands from the repository root.
 
-### Download the two wheels
+### Download and extract the verified wheel
 
-On a connected ARM64 Mac, download the CPython 3.12 wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in the same `wheels/` directory and skip the `gh` command.
+On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in `local-data/neongammon-4.1.1/wheels/` and skip the `gh` command.
 
 ```sh
 engine_dir=local-data/neongammon-4.1.1
 mkdir -p "$engine_dir/wheels"
 gh release download v4.1.1 --repo HendrikReh/neongammon \
-  --pattern '*-cp312-cp312-*_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
+  --pattern 'neongammon-4.1.1-cp312-cp312-macosx_11_0_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
 ```
 
-Create a copy of the installation lock that uses the local release wheel. Pip then downloads the pinned NumPy wheel and verifies both SHA-256 hashes. The `sed` command removes only the online release listing. [Checked-in lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock)
+Verify the wheel against the [pinned SHA-256 manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extract `neongammon/_assets/*` directly into `local-data/neongammon-4.1.1/assets` (works offline once the wheel is downloaded):
 
 ```sh
-sed '/^--find-links /d' tools/open-sage/requirements-macos-arm64.lock > "$engine_dir/requirements.lock"
-python3.12 -m pip download --only-binary=:all: --require-hashes \
-  --find-links "$engine_dir/wheels" -r "$engine_dir/requirements.lock" \
-  --dest "$engine_dir/wheels"
-```
-
-### Install from the verified wheels
-
-The rest of the setup works offline. For another Mac, copy the two wheels and `requirements.lock` into the same checkout-relative paths. The environment must be at `local-data/neongammon-4.1.1/venv`, where builds and development runs look for the assets.
-
-```sh
-engine_dir=local-data/neongammon-4.1.1
-python3.12 -m venv "$engine_dir/venv"
-"$engine_dir/venv/bin/python" -m pip install --no-index --only-binary=:all: --require-hashes \
-  --find-links "$engine_dir/wheels" -r "$engine_dir/requirements.lock"
+python3 tools/neongammon/extract_assets.py \
+  --wheel "$engine_dir/wheels/neongammon-4.1.1-cp312-cp312-macosx_11_0_arm64.whl" \
+  --output "$engine_dir/assets"
 ```
 
 ### Check the assets
@@ -167,14 +155,14 @@ The ignored NeonGammon tests need only the assets, which a checkout finds automa
 
 ```sh
 tools/verify_local.sh --neongammon
-cargo test -p neondojo --test integration open_sage:: -- --ignored --test-threads=1
+cargo test -p neondojo --test integration neongammon:: -- --ignored --test-threads=1
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration open_sage_settings:: -- --ignored --test-threads=1
+  cargo test -p neondojo --test integration neongammon_settings:: -- --ignored --test-threads=1
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration open_sage_play:: -- --ignored --test-threads=1
+  cargo test -p neondojo --test integration neongammon_play:: -- --ignored --test-threads=1
 ```
 
-In addition to the default checks, `tools/verify_local.sh --neongammon` installs the pinned wheel into a reusable environment under `target/` for its assets only, unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It then runs `open_sage::native_checker_cube_and_match_analysis` and `native_matches_the_recorded_wheel`. [Local verification](development/testing.md#local-verification)
+In addition to the default checks, `tools/verify_local.sh --neongammon` verifies the pinned wheel's SHA-256 and extracts its assets under `target/` (reusing `local-data/neongammon-4.1.0/assets` if present), unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It then runs `neongammon::native_checker_cube_and_match_analysis` and `native_matches_the_recorded_wheel`. [Local verification](development/testing.md#local-verification)
 
 ## Retirement of the Python engine
 

@@ -1,0 +1,3 @@
+# NeonGammon 4.1.1 macOS arm64 release wheel (assets only; no Python venv or NumPy required).
+# GitHub release: HendrikReh/neongammon v4.1.1 (tag commit 6f9fbcf37631128f79c73a587e33da0fcbceced4).
+805d5f436ec82b97e54876270d75571fc1b1aa9c527e64334515a4e3445df612  neongammon-4.1.1-cp312-cp312-macosx_11_0_arm64.whl

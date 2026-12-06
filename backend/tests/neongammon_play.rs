@@ -80,11 +80,11 @@ async fn sage_full_game_both_colors_restores_pinned_engines_and_has_no_gnubg_pr(
         assert_eq!(status, 201, "{session}");
         assert_eq!(session["engine_snapshots"]["rules"]["engine_id"], "gnubg");
         assert_eq!(
-            session["engine_snapshots"]["bot"]["open_sage"]["threads"],
+            session["engine_snapshots"]["bot"]["neongammon"]["threads"],
             2
         );
         assert_eq!(
-            session["engine_snapshots"]["analysis"]["open_sage"]["threads"],
+            session["engine_snapshots"]["analysis"]["neongammon"]["threads"],
             4
         );
         let pinned = session["engine_snapshots"].clone();
@@ -357,7 +357,7 @@ async fn bot_and_hint_engines_are_independent_in_both_directions(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires GNUbg with embedded Python and the NeonGammon assets, run serially"]
 async fn benchmark_hint_and_practice_finish_while_a_verified_batch_owns_general(pool: PgPool) {
-    use neondojo::{engines::SageEngine, import, store};
+    use neondojo::{engines::NeonGammonEngine, import, store};
     use tokio::{
         sync::Notify,
         time::{Duration, timeout},
@@ -368,8 +368,8 @@ async fn benchmark_hint_and_practice_finish_while_a_verified_batch_owns_general(
         json!({"human_player":0,"match_length":1,"play_mode":"training","training_auto_analysis":false})).await;
     assert_eq!(status, 201, "{session}");
     let session = first_checker_decision(&app, session).await;
-    let engine = SageEngine::new(
-        serde_json::from_value(session["engine_snapshots"]["analysis"]["open_sage"].clone())
+    let engine = NeonGammonEngine::new(
+        serde_json::from_value(session["engine_snapshots"]["analysis"]["neongammon"].clone())
             .unwrap(),
     )
     .unwrap();
@@ -462,7 +462,7 @@ async fn session_pins_each_distinct_neongammon_profile(pool: PgPool) {
     let rules = temp.path().join("rules");
     std::fs::write(&rules, "#!/bin/sh\necho 'GNU Backgammon test'\nif [ \"$1\" != --version ]; then printf ready > ready.txt; fi\n").unwrap();
     std::fs::set_permissions(&rules, std::fs::Permissions::from_mode(0o700)).unwrap();
-    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,play_engine,analysis_engine,play_plies,analysis_plies,open_sage_play_threads,open_sage_threads)
+    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,play_engine,analysis_engine,play_plies,analysis_plies,neongammon_play_threads,neongammon_threads)
         VALUES(true,$1,'neongammon','neongammon',2,2,2,2)")
         .bind(rules.to_str().unwrap()).execute(&pool).await.unwrap();
     let app = api::router(AppState::new(
@@ -471,7 +471,7 @@ async fn session_pins_each_distinct_neongammon_profile(pool: PgPool) {
     ));
     // The analysis profile follows its own depth and width; the bot keeps its own.
     for (depth, threads) in [(2, 2), (3, 2), (2, 3)] {
-        sqlx::query("UPDATE app_settings SET analysis_plies=$1,open_sage_threads=$2")
+        sqlx::query("UPDATE app_settings SET analysis_plies=$1,neongammon_threads=$2")
             .bind(depth)
             .bind(threads)
             .execute(&pool)
@@ -488,15 +488,15 @@ async fn session_pins_each_distinct_neongammon_profile(pool: PgPool) {
         for side in ["bot", "analysis"] {
             assert_eq!(session["engine_snapshots"][side]["engine_id"], "neongammon");
         }
-        let bot = &session["engine_snapshots"]["bot"]["open_sage"];
+        let bot = &session["engine_snapshots"]["bot"]["neongammon"];
         assert_eq!(bot["plies"], 2);
         assert_eq!(bot["threads"], 2);
         assert_eq!(
-            session["engine_snapshots"]["analysis"]["open_sage"]["plies"],
+            session["engine_snapshots"]["analysis"]["neongammon"]["plies"],
             depth
         );
         assert_eq!(
-            session["engine_snapshots"]["analysis"]["open_sage"]["threads"],
+            session["engine_snapshots"]["analysis"]["neongammon"]["threads"],
             threads
         );
     }

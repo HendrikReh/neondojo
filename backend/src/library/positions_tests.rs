@@ -107,11 +107,13 @@ pub(super) async fn seed_positions(pool: &PgPool) -> Targets {
         // A later position analysis with a usable candidate: rollout-54's
         // analysis is now this one.
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, result, created_at)
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, result, engine_config, engine_snapshot, created_at)
              SELECT '{}', id, 'analysis', 2, 'completed',
                  '{{\"engine\": \"GNU Backgammon\", \"plies\": 2, \"candidates\":
                      [{{\"rank\": 1, \"notation\": \"8/5 6/5\", \"equity\": 0.1,
                          \"probabilities\": [0.55, 0.12, 0.01, 0.45, 0.1, 0.01]}}]}}',
+                 'pos-gnubg',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '2026-02-05 08:00:00+00'
              FROM positions WHERE match_uuid = {} ORDER BY ordinal OFFSET 1 LIMIT 1",
             job(8),
@@ -605,82 +607,23 @@ async fn saved_position_browse_matches_postgres(pool: PgPool) {
 }
 
 /// The browse of a library whose saved positions lack their game plans and
-/// projections, and whose matches lack their catalogs, equals the browse of
-/// the library they were taken from, and so do the game decisions read first.
+/// projections equals the browse of the library they were taken from.
 #[sqlx::test]
 async fn a_library_fills_in_what_the_browse_reads(pool: PgPool) {
     seed(&pool).await;
-    let ids = seed_positions(&pool).await;
+    let _ids = seed_positions(&pool).await;
     let complete = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
     let stripped = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
-    let gnubg = ids.gnubg;
-    // The gnubg match and the matches whose saved positions have imported
-    // checker records; their projections need the move catalog.
-    let legacy = "SELECT id FROM matches WHERE id = ?1 OR id IN (SELECT p.match_uuid
-         FROM saved_positions s JOIN positions p ON p.id = s.position_uuid
-         JOIN imported_analyses a ON a.position_uuid = p.id AND a.kind = 'checker')"
-        .to_owned();
-    // A move note goes with its catalogued move, so neither library keeps
-    // the notes on the moves stripped below.
-    for library in [&complete, &stripped] {
-        let legacy = legacy.clone();
-        library
-            .store()
-            .write(move |tx| -> anyhow::Result<()> {
-                tx.execute(
-                    &format!(
-                        "DELETE FROM annotations WHERE move_uuid IN
-                             (SELECT id FROM match_moves WHERE match_uuid IN ({legacy}))"
-                    ),
-                    [crate::sqlite_store::codec::Id(gnubg)],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
-    let stripped_matches = stripped
+    stripped
         .store()
-        .write(move |tx| -> anyhow::Result<usize> {
+        .write(|tx| -> anyhow::Result<()> {
             tx.execute_batch(
                 "DELETE FROM position_game_plans; DELETE FROM imported_analysis_projections;",
             )?;
-            tx.execute(
-                &format!("DELETE FROM match_moves WHERE match_uuid IN ({legacy})"),
-                [crate::sqlite_store::codec::Id(gnubg)],
-            )?;
-            Ok(tx.execute(
-                &format!("UPDATE matches SET moves_cataloged = 0 WHERE id IN ({legacy})"),
-                [crate::sqlite_store::codec::Id(gnubg)],
-            )?)
+            Ok(())
         })
         .await
         .unwrap();
-    assert!(
-        stripped_matches > 1,
-        "only {stripped_matches} match stripped"
-    );
-    let moves = |decisions: crate::move_catalog::GameDecisions| {
-        decisions
-            .items
-            .into_iter()
-            .map(|event| {
-                (
-                    event.move_no,
-                    event.kind,
-                    event.notation,
-                    event.position_uuid,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let expected = moves(complete.facade.get_move_catalog(gnubg, 1).await.unwrap());
-    assert!(!expected.is_empty());
-    assert_eq!(
-        moves(stripped.facade.get_move_catalog(gnubg, 1).await.unwrap()),
-        expected,
-        "the decisions of an uncatalogued game"
-    );
     let read = async |facade: &BackendFacade, t: &mut Transcript| {
         for definition in [
             json!({"game_plan": "opening"}),

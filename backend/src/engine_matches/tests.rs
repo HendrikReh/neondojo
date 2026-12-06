@@ -16,12 +16,13 @@ use uuid::Uuid;
 async fn mixed_duels_retain_checker_evaluations_for_both_sides(pool: sqlx::PgPool) {
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
     rules.check_installation().await.unwrap();
-    let sage =
-        crate::engines::SageEngine::new(crate::engines::SageEngine::probe(2, 2).await.unwrap())
-            .unwrap();
+    let neongammon = crate::engines::NeonGammonEngine::new(
+        crate::engines::NeonGammonEngine::probe(2, 2).await.unwrap(),
+    )
+    .unwrap();
     let engines = [
         AnalysisEngine::Gnubg(rules.clone()),
-        AnalysisEngine::OpenSage(sage),
+        AnalysisEngine::NeonGammon(neongammon),
     ];
     for sage_side in [1, 0] {
         let bots = if sage_side == 1 {
@@ -260,15 +261,15 @@ async fn cubeless_money_block_plays_independent_games_without_cube_or_jacoby() {
 
 #[tokio::test]
 #[ignore = "requires local GNUbg and the NeonGammon assets"]
-async fn cubeless_open_sage_plays_a_money_block_against_gnubg() {
-    let mut profile = crate::engines::SageSnapshot {
+async fn cubeless_neongammon_plays_a_money_block_against_gnubg() {
+    let mut profile = crate::engines::NeonGammonSnapshot {
         cubeless: true,
-        ..crate::engines::SageEngine::probe(2, 2).await.unwrap()
+        ..crate::engines::NeonGammonEngine::probe(2, 2).await.unwrap()
     };
     profile.plies = 2;
-    let sage = crate::engines::SageEngine::new(profile).unwrap();
+    let sage = crate::engines::NeonGammonEngine::new(profile).unwrap();
     assert!(sage.version().await.unwrap().contains("2ply cubeless"));
-    let sage = AnalysisEngine::OpenSage(sage);
+    let sage = AnalysisEngine::NeonGammon(sage);
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
     let gnubg = AnalysisEngine::Gnubg(rules.clone());
     let seed = Uuid::from_u128(31);
@@ -648,15 +649,16 @@ fn money_blocks_report_points_per_game_with_a_pair_interval() {
 
 #[test]
 fn saved_configuration_selects_a_validated_duel_unit() {
-    let legacy: SeriesConfig = serde_json::from_value(serde_json::json!({
+    let match_config: SeriesConfig = serde_json::from_value(serde_json::json!({
         "a": {"engine_id": "gnubg", "plies": 2},
         "b": {"engine_id": "gnubg", "plies": 2},
+        "format": "match",
         "match_length": 7, "count": 3, "mode": "paired", "seed": Uuid::nil(),
     }))
     .unwrap();
-    assert_eq!(legacy.format, DuelFormat::Match);
-    assert_eq!(legacy.unit().unwrap(), DuelUnit::Match { length: 7 });
-    let mut money = legacy.clone();
+    assert_eq!(match_config.format, DuelFormat::Match);
+    assert_eq!(match_config.unit().unwrap(), DuelUnit::Match { length: 7 });
+    let mut money = match_config.clone();
     money.format = DuelFormat::MoneyCubeless;
     money.match_length = 0;
     money.block_games = Some(1000);
@@ -855,7 +857,7 @@ async fn resume_requeues_the_same_series_and_preserves_committed_results(pool: s
     let seed = Uuid::new_v4();
     let side = serde_json::json!({"engine_id": "gnubg", "plies": 1});
     let config = serde_json::json!({
-        "a": side, "b": side, "match_length": 1, "count": 1, "mode": "paired", "seed": seed,
+        "a": side, "b": side, "format": "match", "match_length": 1, "count": 1, "mode": "paired", "seed": seed,
     });
     let snapshot = serde_json::json!({"engine_id": "gnubg", "gnubg_path": "/test/gnubg"});
     let engines = serde_json::json!({"a": snapshot, "b": snapshot, "rules_version": "test"});
@@ -1068,9 +1070,9 @@ async fn read_json(response: axum::response::Response) -> serde_json::Value {
 
 #[tokio::test]
 #[ignore = "requires local GNUbg and the NeonGammon assets"]
-async fn open_sage_and_gnubg_complete_both_legs() {
-    let sage = crate::engines::SageEngine::probe(2, 2).await.unwrap();
-    let sage = AnalysisEngine::OpenSage(crate::engines::SageEngine::new(sage).unwrap());
+async fn neongammon_and_gnubg_complete_both_legs() {
+    let sage = crate::engines::NeonGammonEngine::probe(2, 2).await.unwrap();
+    let sage = AnalysisEngine::NeonGammon(crate::engines::NeonGammonEngine::new(sage).unwrap());
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
     let gnubg = AnalysisEngine::Gnubg(rules.clone());
     let seed = Uuid::nil();
@@ -1120,8 +1122,10 @@ async fn open_sage_and_gnubg_complete_both_legs() {
 #[tokio::test]
 #[ignore = "requires local GNUbg and the NeonGammon assets"]
 async fn mixed_duel_preserves_legal_moves_for_retained_seed() {
-    let sage = crate::engines::SageEngine::probe(3, 10).await.unwrap();
-    let sage = AnalysisEngine::OpenSage(crate::engines::SageEngine::new(sage).unwrap());
+    let sage = crate::engines::NeonGammonEngine::probe(3, 10)
+        .await
+        .unwrap();
+    let sage = AnalysisEngine::NeonGammon(crate::engines::NeonGammonEngine::new(sage).unwrap());
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()))
         .with_threads(Some(10));
     let gnubg = AnalysisEngine::Gnubg(rules.clone());

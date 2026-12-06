@@ -474,28 +474,30 @@ mod tests {
         checker.checker_no = Some(2);
         checker.dice = Some([5, 1]);
         let id = uuid::Uuid::new_v4();
-        let mut session: PlaySession = serde_json::from_value(json!({
-            "id":id, "version":3, "human_player":1, "human_name":"Private player",
-            "match_length":7, "bearoff_direction":"right",
-            "engine":{"id":"gnubg","version":"test","plies":2},
-            "phase":"match_over","scores":[7,0],"game_no":1,"winner":0,
-            "match_forfeited":true,"can_double":false,"legal_moves":[],
-            "position":{"id":id,"match_uuid":id,"ordinal":0,"game_no":1,"ply":0,
-                "player":0,"dice":[],"board":vec![0; 26],"position_id":"","gnubg_match_id":"","notation":""},
-            "history":[{"player":0,"dice":[3,1],"notation":"8/5 6/5"},
-                {"player":1,"dice":[5,1],"notation":"13/8 8/7"}],
-            "decisions":[{"id":uuid::Uuid::new_v4(),"game_no":1,"history_index":1,
-                "original_action":"move","action":"move","first_loss":0.2,"loss":0.1,
-                "warning":false,"revealed":false,"assisted":false,"retry_count":1,
-                "alternatives":[],"attempts":[],"committed":true}],
-            "review":{"analysis_plies":2,"assisted":true,"first_attempt_loss":0.5,
-                "final_choice_loss":0.4,"first_attempt_count":2,"retry_count":1,
-                "first_attempt_rating":null,"first_attempt_rating_decisions":0,
-                "first_attempt_rating_method":"test","first_attempt_rating_profile":"test",
-                "independent_first_attempt_count":2,"assisted_first_attempt_count":0,
-                "games":[{"engine":"test","game_no":1,"decisions":[opening,cube,checker]}]
-            }
-        })).unwrap();
+        let mut session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+            id,
+            json!({
+                "version":3, "human_player":1, "human_name":"Private player",
+                "match_length":7,
+                "engine":{"id":"gnubg","version":"test","plies":2},
+                "phase":"match_over","scores":[7,0],"game_no":1,"winner":0,
+                "match_forfeited":true,
+                "history":[{"player":0,"dice":[3,1],"notation":"8/5 6/5"},
+                    {"player":1,"dice":[5,1],"notation":"13/8 8/7"}],
+                "decisions":[{"id":uuid::Uuid::new_v4(),"game_no":1,"history_index":1,
+                    "original_action":"move","action":"move","first_loss":0.2,"loss":0.1,
+                    "warning":false,"revealed":false,"assisted":false,"retry_count":1,
+                    "alternatives":[],"attempts":[],"committed":true}],
+                "review":{"analysis_plies":2,"assisted":true,"first_attempt_loss":0.5,
+                    "final_choice_loss":0.4,"first_attempt_count":2,"retry_count":1,
+                    "first_attempt_rating":null,"first_attempt_rating_decisions":0,
+                    "first_attempt_rating_method":"test","first_attempt_rating_profile":"test",
+                    "independent_first_attempt_count":2,"assisted_first_attempt_count":0,
+                    "games":[{"engine":"test","game_no":1,"decisions":[opening,cube,checker]}]
+                }
+            }),
+        ))
+        .unwrap();
         let input = build(&session, sgf, "de").unwrap();
         assert_eq!(input["coverage"]["evaluated_decisions"], 2);
         let items = input["decision_evidence"].as_array().unwrap();
