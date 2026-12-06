@@ -29,13 +29,17 @@ use neondojo::database_backup::{
     BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
 };
 use neondojo::domain_error::{DomainError, ErrorKind};
-use neondojo_i18n::{I18n, Locale, format_datetime_medium_local, format_int, format_signed_diff};
+use neondojo::library::standalone_import::StandaloneImportReport;
+use neondojo_i18n::{
+    I18n, Locale, Param, format_datetime_medium_local, format_int, format_signed_diff,
+};
 use std::path::PathBuf;
 
 /// Events emitted by [`DatabaseBackupWorkspace`] to [`super::ExtrasWorkspace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseBackupEvent {
     Restored,
+    StandaloneImported,
 }
 
 /// Direction of a backup-vs-target row count difference.
@@ -150,6 +154,20 @@ enum CheckPhase {
     Compatible(BackupContents),
     Incompatible(Option<BackupContents>),
     Error(SharedString),
+}
+
+#[derive(Debug, Clone)]
+enum StandaloneImportPhase {
+    Idle,
+    Pending(PathBuf),
+    Done {
+        path: PathBuf,
+        report: StandaloneImportReport,
+    },
+    Error {
+        path: PathBuf,
+        message: SharedString,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -469,6 +487,57 @@ fn format_backup_created_at(locale: Locale, contents: &BackupContents, filename:
     I18n::t(locale, "database-backup", "missingDate").to_string()
 }
 
+/// Formats summary count chips for a completed [`StandaloneImportReport`].
+pub fn format_standalone_import_counts(
+    locale: Locale,
+    report: &StandaloneImportReport,
+) -> Vec<String> {
+    let format_item = |label_key: &str, imported: u64, skipped: u64| {
+        let label = I18n::t(locale, "database-backup", label_key);
+        let imported_str = format_int(locale, imported as i64);
+        if skipped > 0 {
+            let skipped_str = I18n::format(
+                locale,
+                "database-backup",
+                "standaloneSkippedCount",
+                &[("count", Param::from(skipped as i64))],
+            );
+            format!("{label}: {imported_str} ({skipped_str})")
+        } else {
+            format!("{label}: {imported_str}")
+        }
+    };
+
+    let mut items = vec![format_item(
+        "matches",
+        report.matches_imported,
+        report.matches_skipped,
+    )];
+    if report.retained_hosts_imported > 0 || report.retained_hosts_skipped > 0 {
+        items.push(format_item(
+            "standaloneRetainedHosts",
+            report.retained_hosts_imported,
+            report.retained_hosts_skipped,
+        ));
+    }
+    items.push(format_item(
+        "standaloneNotes",
+        report.notes_imported,
+        report.notes_skipped,
+    ));
+    items.push(format_item(
+        "savedPositions",
+        report.saved_positions_imported,
+        report.saved_positions_skipped,
+    ));
+    items.push(format_item(
+        "standalonePracticeAttempts",
+        report.practice_attempts_imported,
+        report.practice_attempts_skipped,
+    ));
+    items
+}
+
 /// Complete GPUI Database Backup sub-workspace.
 pub struct DatabaseBackupWorkspace {
     visible: bool,
@@ -476,7 +545,9 @@ pub struct DatabaseBackupWorkspace {
     selected_file: Option<PathBuf>,
     check_phase: Option<CheckPhase>,
     restored_notice: bool,
+    standalone_import_phase: StandaloneImportPhase,
     _task: Option<Task<()>>,
+    _standalone_task: Option<Task<()>>,
 }
 
 impl DatabaseBackupWorkspace {
@@ -487,7 +558,9 @@ impl DatabaseBackupWorkspace {
             selected_file: None,
             check_phase: None,
             restored_notice: false,
+            standalone_import_phase: StandaloneImportPhase::Idle,
             _task: None,
+            _standalone_task: None,
         }
     }
 
@@ -673,6 +746,98 @@ impl DatabaseBackupWorkspace {
             None,
         );
     }
+
+    fn choose_and_import_standalone_library(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.standalone_import_phase,
+            StandaloneImportPhase::Pending(_)
+        ) {
+            return;
+        }
+        let locale = current_locale(cx);
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(I18n::t(locale, "database-backup", "standaloneChooseFile").into()),
+        });
+
+        self._standalone_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |ws, cx| {
+                ws.import_standalone_path(path, cx);
+            });
+        }));
+    }
+
+    pub(crate) fn import_standalone_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if matches!(
+            self.standalone_import_phase,
+            StandaloneImportPhase::Pending(_)
+        ) {
+            return;
+        }
+        let locale = current_locale(cx);
+        self.standalone_import_phase = StandaloneImportPhase::Pending(path.clone());
+        self.restored_notice = false;
+        cx.notify();
+
+        let path_for_task = path.clone();
+        let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
+            facade
+                .import_standalone_library_path(&path_for_task, None)
+                .await
+        }) else {
+            self.standalone_import_phase = StandaloneImportPhase::Error {
+                path,
+                message: I18n::t(locale, "database-backup", "standaloneImportFailure").into(),
+            };
+            cx.notify();
+            return;
+        };
+
+        self._standalone_task = Some(cx.spawn(async move |this, cx| {
+            let res = write_task.await;
+            let _ = this.update(cx, |ws, cx| {
+                match res {
+                    Ok(Ok(report)) => {
+                        let imported_any = report.imported_any();
+                        ws.standalone_import_phase = StandaloneImportPhase::Done { path, report };
+                        if imported_any {
+                            cx.emit(DatabaseBackupEvent::StandaloneImported);
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        ws.standalone_import_phase = StandaloneImportPhase::Error {
+                            path,
+                            message: format!(
+                                "{} {}",
+                                I18n::t(locale, "database-backup", "standaloneImportFailure"),
+                                format_domain_error(locale, &err)
+                            )
+                            .into(),
+                        };
+                    }
+                    Err(err) => {
+                        ws.standalone_import_phase = StandaloneImportPhase::Error {
+                            path,
+                            message: format!(
+                                "{} {err}",
+                                I18n::t(locale, "database-backup", "standaloneImportFailure")
+                            )
+                            .into(),
+                        };
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
 }
 
 impl EventEmitter<DatabaseBackupEvent> for DatabaseBackupWorkspace {}
@@ -685,12 +850,29 @@ impl Render for DatabaseBackupWorkspace {
 
         let exporting = matches!(self.export_phase, ExportPhase::Pending);
         let checking = matches!(self.check_phase, Some(CheckPhase::Pending));
+        let importing_standalone = matches!(
+            self.standalone_import_phase,
+            StandaloneImportPhase::Pending(_)
+        );
+        let busy = exporting || checking || importing_standalone;
+        let on_sqlite_library = cx
+            .try_global::<crate::app_context::DesktopAppContext>()
+            .is_some_and(|ctx| ctx.bootstrap.library.is_some());
         let compatible = matches!(self.check_phase, Some(CheckPhase::Compatible(_)));
         let filename = self
             .selected_file
             .as_ref()
             .and_then(|f| f.file_name().and_then(|n| n.to_str()))
             .map(str::to_string);
+        let standalone_filename = match &self.standalone_import_phase {
+            StandaloneImportPhase::Idle => None,
+            StandaloneImportPhase::Pending(path)
+            | StandaloneImportPhase::Done { path, .. }
+            | StandaloneImportPhase::Error { path, .. } => path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string),
+        };
         let contents = match &self.check_phase {
             Some(CheckPhase::Compatible(c)) => Some(c),
             Some(CheckPhase::Incompatible(c)) => c.as_ref(),
@@ -701,6 +883,7 @@ impl Render for DatabaseBackupWorkspace {
         let choose_ent = entity.clone();
         let retry_ent = entity.clone();
         let review_ent = entity.clone();
+        let standalone_ent = entity.clone();
 
         div()
             .id("database-backup-workspace")
@@ -755,7 +938,7 @@ impl Render for DatabaseBackupWorkspace {
                                 ActionButton::new("backup-export-btn")
                                     .icon(ActionIconName::Export)
                                     .label(I18n::t(locale, "database-backup", "exportTitle"))
-                                    .disabled(exporting || checking)
+                                    .disabled(busy)
                                     .palette(p)
                                     .on_click(move |_, _, cx| {
                                         export_ent.update(cx, |ws, cx| ws.export_backup(cx));
@@ -816,7 +999,7 @@ impl Render for DatabaseBackupWorkspace {
                                 ActionButton::new("backup-choose-file-btn")
                                     .icon(ActionIconName::Open)
                                     .label(I18n::t(locale, "database-backup", "chooseFile"))
-                                    .disabled(exporting || checking)
+                                    .disabled(busy)
                                     .palette(p)
                                     .on_click(move |_, _, cx| {
                                         choose_ent
@@ -930,7 +1113,7 @@ impl Render for DatabaseBackupWorkspace {
                                     .icon(ActionIconName::Import)
                                     .label(I18n::t(locale, "database-backup", "review"))
                                     .primary()
-                                    .disabled(exporting)
+                                    .disabled(exporting || importing_standalone)
                                     .palette(p)
                                     .on_click(move |_, window, cx| {
                                         review_ent
@@ -940,6 +1123,130 @@ impl Render for DatabaseBackupWorkspace {
                         )
                     }),
             )
+            // Standalone library import panel (available on SQLite main library)
+            .when(on_sqlite_library, |this| {
+                this.child(
+                    div()
+                        .id("backup-standalone-import-panel")
+                        .test_support()
+                        .v_flex()
+                        .gap(px(10.0))
+                        .p(px(16.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface)
+                        .child(div().text_panel().text_color(p.text).child(I18n::t(
+                            locale,
+                            "database-backup",
+                            "standaloneImportTitle",
+                        )))
+                        .child(div().text_body().text_color(p.muted).child(I18n::t(
+                            locale,
+                            "database-backup",
+                            "standaloneImportHelp",
+                        )))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(12.0))
+                                .child(
+                                    ActionButton::new("backup-standalone-choose-btn")
+                                        .icon(ActionIconName::Import)
+                                        .label(I18n::t(
+                                            locale,
+                                            "database-backup",
+                                            "standaloneChooseFile",
+                                        ))
+                                        .disabled(busy)
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| {
+                                            standalone_ent.update(cx, |ws, cx| {
+                                                ws.choose_and_import_standalone_library(cx)
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_body()
+                                        .text_color(if standalone_filename.is_some() {
+                                            p.text
+                                        } else {
+                                            p.muted
+                                        })
+                                        .child(standalone_filename.clone().unwrap_or_else(|| {
+                                            I18n::t(locale, "database-backup", "noFile").to_string()
+                                        })),
+                                ),
+                        )
+                        .child(match &self.standalone_import_phase {
+                            StandaloneImportPhase::Idle => div().into_any_element(),
+                            StandaloneImportPhase::Pending(_) => div()
+                                .id("backup-standalone-pending")
+                                .test_support()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "database-backup", "standaloneImporting"))
+                                .into_any_element(),
+                            StandaloneImportPhase::Done { report, .. } => {
+                                let banner_text = if report.imported_any() {
+                                    I18n::t(locale, "database-backup", "standaloneDone")
+                                } else {
+                                    I18n::t(locale, "database-backup", "standaloneNothingNew")
+                                };
+                                let counts = format_standalone_import_counts(locale, report);
+                                let skipped_cube_msg =
+                                    (report.skipped_cube_bookmarks > 0).then(|| {
+                                        I18n::format(
+                                            locale,
+                                            "database-backup",
+                                            "standaloneSkippedCubeBookmarks",
+                                            &[(
+                                                "count",
+                                                Param::from(report.skipped_cube_bookmarks as i64),
+                                            )],
+                                        )
+                                    });
+                                div()
+                                    .v_flex()
+                                    .gap(px(8.0))
+                                    .child(
+                                        StatusBanner::new(
+                                            "backup-standalone-done",
+                                            BannerKind::Success,
+                                            banner_text,
+                                        )
+                                        .palette(p),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("backup-standalone-counts")
+                                            .test_support()
+                                            .h_flex()
+                                            .gap(px(16.0))
+                                            .flex_wrap()
+                                            .p(px(10.0))
+                                            .rounded(px(6.0))
+                                            .bg(p.surface_alt)
+                                            .text_table()
+                                            .children(counts),
+                                    )
+                                    .when_some(skipped_cube_msg, |this, msg| {
+                                        this.child(div().text_meta().text_color(p.muted).child(msg))
+                                    })
+                                    .into_any_element()
+                            }
+                            StandaloneImportPhase::Error { message, .. } => StatusBanner::new(
+                                "backup-standalone-error",
+                                BannerKind::Error,
+                                message.clone(),
+                            )
+                            .palette(p)
+                            .into_any_element(),
+                        }),
+                )
+            })
     }
 }
 
@@ -1000,5 +1307,240 @@ mod tests {
             classify_restore_error(Locale::En, &drain),
             RestoreFailureKind::DrainUnavailable(_)
         ));
+    }
+
+    #[test]
+    fn formats_standalone_import_counts_in_english_and_german() {
+        let report = StandaloneImportReport {
+            matches_imported: 2,
+            matches_skipped: 1,
+            retained_hosts_imported: 1,
+            retained_hosts_skipped: 0,
+            match_details_applied: 2,
+            notes_imported: 3,
+            notes_skipped: 0,
+            saved_positions_imported: 4,
+            saved_positions_skipped: 2,
+            skipped_cube_bookmarks: 1,
+            practice_attempts_imported: 5,
+            practice_attempts_skipped: 0,
+        };
+        assert!(report.imported_any());
+
+        let en = format_standalone_import_counts(Locale::En, &report);
+        assert_eq!(
+            en,
+            vec![
+                "Matches: 2 (1 already present)",
+                "Saved-position hosts: 1",
+                "Notes: 3",
+                "Saved positions: 4 (2 already present)",
+                "Practice attempts: 5",
+            ]
+        );
+
+        let de = format_standalone_import_counts(Locale::De, &report);
+        assert_eq!(
+            de,
+            vec![
+                "Matches: 2 (1 bereits vorhanden)",
+                "Positionshosts: 1",
+                "Notizen: 3",
+                "Gespeicherte Positionen: 4 (2 bereits vorhanden)",
+                "Übungsversuche: 5",
+            ]
+        );
+
+        let empty = StandaloneImportReport {
+            matches_skipped: 2,
+            ..StandaloneImportReport::default()
+        };
+        assert!(!empty.imported_any());
+        // Retained-host line is omitted when both imported and skipped are 0.
+        assert_eq!(format_standalone_import_counts(Locale::En, &empty).len(), 4);
+    }
+
+    #[gpui_kit::test]
+    async fn standalone_import_panel_renders_on_sqlite_library_and_imports_standalone_file(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::{
+            app_context::{DesktopAppContext, shutdown_core_runtime},
+            configure_app,
+            local_state::LocalUiState,
+            tokio_bridge::TokioBridge,
+        };
+        use gpui_kit::{WindowOptions, prelude::*, test::TestWindowExt};
+        use neondojo::{
+            decision_library::DecisionLibrary,
+            facade::BackendFacade,
+            runtime::{CoreConfig, CoreRuntime},
+        };
+        use std::{
+            path::Path,
+            sync::{
+                Arc,
+                atomic::{AtomicUsize, Ordering},
+            },
+            time::{Duration, Instant},
+        };
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let main_lib = tmp.path().join("main.sqlite3");
+        let standalone_lib = tmp.path().join("standalone.sqlite3");
+        let missing_lib = tmp.path().join("missing.sqlite3");
+        let wc2014 =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");
+
+        cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).expect("init tokio bridge");
+        });
+
+        let imported_events = Arc::new(AtomicUsize::new(0));
+        let imported_events_sub = Arc::clone(&imported_events);
+        let (window, workspace) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    let ws = cx.new(|cx| DatabaseBackupWorkspace::new(window, cx));
+                    cx.subscribe(&ws, move |_, event: &DatabaseBackupEvent, _| {
+                        if matches!(event, DatabaseBackupEvent::StandaloneImported) {
+                            imported_events_sub.fetch_add(1, Ordering::SeqCst);
+                        }
+                    })
+                    .detach();
+                    ws
+                })
+            })
+            .expect("open backup window");
+
+        // On PostgreSQL bootstrap (`library: None`), the Standalone import panel stays hidden.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("backup-standalone-import-panel").is_none());
+        })
+        .expect("render on postgres");
+
+        // Build a real Standalone library and boot the main app runtime on a SQLite library.
+        let handle = cx.update(|cx| TokioBridge::handle(cx));
+        let (runtime, facade) = handle.block_on(async {
+            let standalone = DecisionLibrary::sqlite_unchecked(standalone_lib.clone())
+                .await
+                .expect("open standalone library");
+            let checker = standalone.import(wc2014).await.expect("import WC2014");
+            standalone
+                .save(&checker, "Imported from Standalone UI".into())
+                .await
+                .expect("save note");
+            standalone
+                .set_saved(&checker, true)
+                .await
+                .expect("save position");
+            drop(standalone);
+
+            let runtime = Arc::new(
+                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()))
+                    .await
+                    .expect("start main sqlite runtime"),
+            );
+            let facade = BackendFacade::new(runtime.state().clone());
+            (runtime, facade)
+        });
+
+        cx.update(|cx| {
+            let mut app_ctx = cx.global::<DesktopAppContext>().clone();
+            app_ctx.bootstrap.library = Some(main_lib.clone());
+            app_ctx.set_connected(Arc::clone(&runtime), facade);
+            cx.set_global(app_ctx);
+        });
+
+        // Now the Standalone import panel is visible.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("backup-standalone-import-panel").visible());
+            workspace.update(cx, |ws, cx| {
+                ws.import_standalone_path(standalone_lib.clone(), cx);
+            });
+        })
+        .expect("start first standalone import");
+
+        let wait_until_idle = |cx: &mut gpui_kit::TestAppContext| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                cx.run_until_parked();
+                let pending = cx.read_entity(&workspace, |ws, _| {
+                    matches!(
+                        ws.standalone_import_phase,
+                        StandaloneImportPhase::Pending(_)
+                    )
+                });
+                if !pending {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "standalone import timed out");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        wait_until_idle(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("backup-standalone-done").visible());
+            assert!(window.find("backup-standalone-counts").visible());
+        })
+        .expect("render first standalone result");
+        cx.read_entity(&workspace, |ws, _| match &ws.standalone_import_phase {
+            StandaloneImportPhase::Done { report, .. } => {
+                assert_eq!(report.matches_imported, 1);
+                assert_eq!(report.notes_imported, 1);
+                assert_eq!(report.saved_positions_imported, 1);
+            }
+            other => panic!("expected Done phase, got {other:?}"),
+        });
+        assert_eq!(imported_events.load(Ordering::SeqCst), 1);
+
+        // Second import of the same file is idempotent and does not emit StandaloneImported again.
+        cx.update_window(window, |_, _, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.import_standalone_path(standalone_lib.clone(), cx);
+            });
+        })
+        .expect("start repeat standalone import");
+        wait_until_idle(cx);
+        cx.read_entity(&workspace, |ws, _| match &ws.standalone_import_phase {
+            StandaloneImportPhase::Done { report, .. } => {
+                assert!(!report.imported_any());
+                assert_eq!(report.matches_skipped, 1);
+            }
+            other => panic!("expected Done phase on repeat, got {other:?}"),
+        });
+        assert_eq!(imported_events.load(Ordering::SeqCst), 1);
+
+        // Missing file renders the error banner.
+        cx.update_window(window, |_, _, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.import_standalone_path(missing_lib, cx);
+            });
+        })
+        .expect("start missing file standalone import");
+        wait_until_idle(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("backup-standalone-error").visible());
+        })
+        .expect("render standalone error");
+
+        let prior = cx.update(|cx| {
+            let mut app_ctx = cx.global::<DesktopAppContext>().clone();
+            let prior = app_ctx.take_runtime_for_shutdown();
+            cx.set_global(app_ctx);
+            prior
+        });
+        drop(runtime);
+        if let Some(prior) = prior {
+            handle.block_on(shutdown_core_runtime(prior));
+        }
     }
 }

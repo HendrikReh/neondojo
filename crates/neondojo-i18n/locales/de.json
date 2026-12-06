@@ -834,7 +834,19 @@
     "cancel": "Abbrechen",
     "replace": "Datenbank ersetzen",
     "restoring": "Sicherung wird eingespielt …",
-    "done": "Die Sicherung wurde eingespielt. Arbeitsbereiche und Einstellungen wurden aus der wiederhergestellten Datenbank neu geladen."
+    "done": "Die Sicherung wurde eingespielt. Arbeitsbereiche und Einstellungen wurden aus der wiederhergestellten Datenbank neu geladen.",
+    "standaloneImportTitle": "NeonDojo-Standalone-Bibliothek importieren",
+    "standaloneImportHelp": "Importiere Matches, Matchdetails, Notizen, gespeicherte Positionen und Übungsverlauf aus einer NeonDojo-Standalone-Bibliothek (.sqlite3) oder Sicherung (.neondojo-sqlite). Bereits vorhandene Matches, Notizen und Versuche werden automatisch übersprungen.",
+    "standaloneChooseFile": "Standalone-Datei wählen",
+    "standaloneImporting": "Standalone-Bibliothek wird importiert …",
+    "standaloneDone": "Standalone-Bibliothek wurde importiert.",
+    "standaloneNothingNew": "Keine neuen Daten gefunden – alle Inhalte dieser Standalone-Bibliothek waren bereits vorhanden.",
+    "standaloneRetainedHosts": "Positionshosts",
+    "standaloneNotes": "Notizen",
+    "standalonePracticeAttempts": "Übungsversuche",
+    "standaloneSkippedCount": "{count} bereits vorhanden",
+    "standaloneSkippedCubeBookmarks": "{count, plural, one {# Doppler-Lesezeichen übersprungen (in den gespeicherten Positionen nicht unterstützt)} other {# Doppler-Lesezeichen übersprungen (in den gespeicherten Positionen nicht unterstützt)}}",
+    "standaloneImportFailure": "Die Standalone-Bibliothek konnte nicht importiert werden."
   },
   "decision-search": {
     "title": "Analysierte Entscheidungen",

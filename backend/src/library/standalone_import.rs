@@ -77,6 +77,19 @@ pub struct StandaloneImportReport {
     pub practice_attempts_skipped: u64,
 }
 
+impl StandaloneImportReport {
+    /// Returns `true` when the import wrote at least one match, retained host,
+    /// match-details update, note, saved position, or practice attempt.
+    pub fn imported_any(&self) -> bool {
+        self.matches_imported > 0
+            || self.retained_hosts_imported > 0
+            || self.match_details_applied > 0
+            || self.notes_imported > 0
+            || self.saved_positions_imported > 0
+            || self.practice_attempts_imported > 0
+    }
+}
+
 #[derive(Debug, Clone)]
 struct StandaloneDetails {
     display_name: String,
