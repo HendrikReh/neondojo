@@ -493,6 +493,12 @@ async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) ->
         format!("{refused:#}").contains("already exists"),
         "{refused:#}"
     );
+    assert_eq!(
+        refused.downcast_ref(),
+        Some(&TransferError::DestinationExists {
+            path: fixture.path.clone()
+        })
+    );
     assert_eq!(fixture.files(), ["library.sqlite3"]);
     Ok(())
 }
@@ -513,6 +519,10 @@ async fn a_schema_difference_stops_the_transfer_before_it_writes(pool: PgPool) -
         message.contains("decks.version: only in SQLite"),
         "{message}"
     );
+    assert!(matches!(
+        refused.downcast_ref(),
+        Some(TransferError::SchemaDiffers { differences }) if differences.len() == 2
+    ));
     assert!(fixture.files().is_empty());
     Ok(())
 }
@@ -531,6 +541,78 @@ async fn a_library_from_another_migration_is_not_transferred(pool: PgPool) -> Re
         format!("{refused:#}").contains("is at migration"),
         "{refused:#}"
     );
+    assert!(matches!(
+        refused.downcast_ref(),
+        Some(TransferError::OtherMigration { found, expected }) if found + 1 == *expected
+    ));
     assert!(fixture.files().is_empty());
+    Ok(())
+}
+
+/// Progress names every copied table in order, then the verification; a
+/// transfer cancelled before it starts or between tables leaves no file.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_transfer_reports_its_progress_and_stops_when_cancelled(pool: PgPool) -> Result<()> {
+    use std::sync::{Arc, Mutex};
+
+    let finished = fixture();
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let seen = steps.clone();
+    let report = transfer_with(
+        &pool,
+        &finished.path,
+        move |step| {
+            seen.lock().unwrap().push(match step {
+                TransferProgress::Copied { table, done, total } => {
+                    format!("{done}/{total} {}", table.name)
+                }
+                TransferProgress::Verifying => "verifying".to_owned(),
+            })
+        },
+        CancellationToken::new(),
+    )
+    .await?;
+    let total = report.tables.len();
+    let mut expected = report
+        .tables
+        .iter()
+        .enumerate()
+        .map(|(index, table)| format!("{}/{total} {}", index + 1, table.name))
+        .collect::<Vec<_>>();
+    expected.push("verifying".to_owned());
+    assert_eq!(*steps.lock().unwrap(), expected);
+
+    let cancelled = fixture();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let refused = transfer_with(&pool, &cancelled.path, |_| {}, cancel)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.downcast_ref(), Some(&TransferError::Cancelled));
+    assert!(cancelled.files().is_empty());
+
+    // Cancelled after the third table: no table follows, nothing is left.
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    let copied = Arc::new(Mutex::new(0));
+    let counted = copied.clone();
+    let refused = transfer_with(
+        &pool,
+        &cancelled.path,
+        move |step| {
+            if let TransferProgress::Copied { done, .. } = step {
+                *counted.lock().unwrap() = *done;
+                if *done == 3 {
+                    stop.cancel();
+                }
+            }
+        },
+        cancel,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.downcast_ref(), Some(&TransferError::Cancelled));
+    assert_eq!(*copied.lock().unwrap(), 3);
+    assert!(cancelled.files().is_empty());
     Ok(())
 }

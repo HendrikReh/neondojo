@@ -234,7 +234,11 @@ fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
     (schema.functions)(&db)?;
     let latest = i32::try_from(schema.steps.len())?;
     // Decide before any pragma that would rewrite a foreign or newer file.
-    let found = identity(&db)?;
+    let found = identity(&db).map_err(|err| match err.sqlite_error_code() {
+        // Any file that is not SQLite at all.
+        Some(rusqlite::ErrorCode::NotADatabase) => OpenError::NotALibrary.into(),
+        _ => anyhow::Error::from(err),
+    })?;
     if found != (0, 0, 0) {
         if found.0 != schema.application_id {
             return Err(OpenError::NotALibrary.into());
