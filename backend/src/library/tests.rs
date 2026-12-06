@@ -601,6 +601,7 @@ async fn settings_accept_puretd_at_its_analysis_depths() -> Result<()> {
                 set_analysis("puretd", 2),
                 set_analysis("puretd", 3),
                 set_analysis("puretd", 4),
+                set_analysis("puretd", 5),
                 set_analysis("puretd", 0),
                 set_play("puretd", 1),
                 set_play("puretd", 2),
@@ -613,7 +614,7 @@ async fn settings_accept_puretd_at_its_analysis_depths() -> Result<()> {
     assert_eq!(
         accepted,
         [
-            true, true, true, false, false, true, true, true, false, false
+            true, true, true, true, false, false, true, true, true, false, false
         ]
     );
     library.close().await
