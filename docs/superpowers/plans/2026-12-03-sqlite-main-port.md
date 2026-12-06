@@ -728,7 +728,7 @@ The pure checks and choices are shared: `check_stored`, `result_state`, `filenam
 
 **Pause and resume.** One write picks a resumed match's destination in priority order among collections that are not collection-only and hold no copy of it. It then updates the session, and moves the match or archives a detached one in Paused Matches. A moved match gets its player catalog rebuilt, as PostgreSQL's trigger on `database_id` does.
 
-**Starting a session.** A new session refuses a live benchmark on PostgreSQL only, since benchmarks run there until their slice. The benchmark port changes `has_live_run` to take the state; the two changes meet in `start_session`.
+**Starting a session.** A new session refuses a benchmark that holds a live lease, on both stores: `start_session` asks the store `state` runs on through `benchmarks::has_live_run`, which the [benchmark port](#benchmarks-as-built) made store-aware. The parity scenario starts a session while a run measures.
 
 **Legacy backfill.** `library::backfill` archives sessions saved before sessions kept library matches. It stays on PostgreSQL: a transferred library carries the archived matches.
 

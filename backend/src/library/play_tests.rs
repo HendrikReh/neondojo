@@ -917,6 +917,49 @@ async fn money_session(facade: &BackendFacade, t: &mut Transcript, review: Optio
     sessions_and_matches(state, t, "after the resume into bot matches").await;
 }
 
+/// A benchmark run that holds a live lease refuses a new session on both
+/// stores; the run is removed afterwards.
+async fn measuring_benchmark(facade: &BackendFacade, t: &mut Transcript) {
+    let state = facade.state();
+    let run = Uuid::from_u128(0xbe4c);
+    let token = Uuid::from_u128(0xbe4d);
+    let columns = "id, queue_no, status, created_at, started_at, machine, engine_id, \
+                   engine_name, engine_version, engine_path, plies, play_reference, \
+                   worker_token, lease_until";
+    exec(
+        state,
+        format!(
+            "INSERT INTO benchmark_runs ({columns}) VALUES ({}, 900, 'running', now(), now(), \
+             '{{}}', 'neongammon', 'NeonGammon', 'test', 'unused', 1, \
+             '{{\"total_turns\": 1}}', {}, now() + interval '1 hour')",
+            pg(run),
+            pg(token)
+        ),
+        format!(
+            "INSERT INTO benchmark_runs ({columns}) VALUES ({}, 900, 'running', \
+             CAST(unixepoch('subsec') * 1000000 AS INTEGER), \
+             CAST(unixepoch('subsec') * 1000000 AS INTEGER), '{{}}', 'neongammon', \
+             'NeonGammon', 'test', 'unused', 1, '{{\"total_turns\": 1}}', {}, \
+             CAST((unixepoch('subsec') + 3600) * 1000000 AS INTEGER))",
+            lib(run),
+            lib(token)
+        ),
+    )
+    .await;
+    let request = serde_json::from_value(json!({"human_player": 0, "match_length": 1})).unwrap();
+    t.step(
+        "start while a benchmark measures",
+        facade.create_play_session(request).await,
+    )
+    .ok();
+    exec(
+        state,
+        format!("DELETE FROM benchmark_runs WHERE id = {}", pg(run)),
+        format!("DELETE FROM benchmark_runs WHERE id = {}", lib(run)),
+    )
+    .await;
+}
+
 async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
     bot_match(facade, t).await;
     let review = human_match(facade, t).await;
@@ -931,6 +974,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
         facade.get_play_session(Uuid::from_u128(0xdead)).await,
     )
     .ok();
+    measuring_benchmark(facade, t).await;
     tables(facade.state(), t, "at the end").await;
 
     // Each refusal the scenario provokes, and only those.
@@ -963,6 +1007,9 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
              Bot Matches or Unsorted before resuming"
                 .into(),
             "missing: Not found".into(),
+            "start while a benchmark measures: A benchmark is using the engines; \
+             retry after it finishes"
+                .into(),
         ]
     );
 }
