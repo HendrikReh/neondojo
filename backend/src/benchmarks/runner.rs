@@ -6,13 +6,13 @@ use crate::{
     api::AppState,
     engine::{Engine, benchmark_exclusive},
     jobs::JobStore,
-    sqlite_store::{Store, codec::Micros},
+    sqlite_store::Store,
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::time::Duration;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::worker_lease::{self, LEASE, Owner, RENEW_INTERVAL};
@@ -119,29 +119,26 @@ async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<Option<BenchmarkRun>
 }
 
 /// [`worker_lease::watch`] on a library: return when the worker no longer
-/// holds a live lease on its run, renewing it while it does. The library's
-/// single writer takes no row locks, so a renewal never waits behind one.
+/// holds its run, renewing the lease while it does.
+///
+/// Unlike PostgreSQL's watch it sets no deadline: a renewal that waits for
+/// the writer behind a long write still holds the run when it gets its
+/// turn, since only a cancellation, a release or a claim after the task
+/// ended takes it away (see [`sqlite`]). The worker stops when the run is
+/// lost, not when the writer is busy.
 async fn watch_library(library: &Store, id: Uuid, token: Uuid, mut renewed: Instant) -> Result<()> {
     loop {
-        let deadline = renewed + LEASE;
-        let poll = async {
-            tokio::time::sleep(LEASE_POLL).await;
-            let attempt = Instant::now();
-            if attempt.duration_since(renewed) >= RENEW_INTERVAL {
-                let held = sqlite::renew(library, id, token).await?;
-                renewed = attempt;
-                Ok(held)
-            } else {
-                let now = Micros(chrono::Utc::now());
-                library
-                    .read(move |db| sqlite::holds(db, id, token, now))
-                    .await
-            }
+        tokio::time::sleep(LEASE_POLL).await;
+        let attempt = Instant::now();
+        let held = if attempt.duration_since(renewed) >= RENEW_INTERVAL {
+            let held = sqlite::renew(library, id, token).await?;
+            renewed = attempt;
+            held
+        } else {
+            library.read(move |db| sqlite::holds(db, id, token)).await?
         };
-        match timeout_at(deadline, poll).await {
-            Ok(Ok(true)) => {}
-            Ok(Ok(false)) | Err(_) => return Ok(()),
-            Ok(Err(error)) => return Err(error),
+        if !held {
+            return Ok(());
         }
     }
 }
@@ -633,11 +630,12 @@ mod tests {
         assert_still_running(&pool, id).await;
     }
 
-    /// On a library, the watch renews a lease that would otherwise run out
-    /// while the run measures, and returns once the run is cancelled.
+    /// On a library, the watch keeps a run whose lease ran out while another
+    /// write held the writer: its renewal waits its turn and renews the
+    /// lease. It returns once the run is cancelled.
     #[tokio::test]
-    async fn a_library_watch_renews_the_lease_and_stops_on_cancellation() {
-        use crate::sqlite_store::codec::{Id, Json};
+    async fn a_library_watch_outlasts_a_busy_writer_and_stops_on_cancellation() {
+        use crate::sqlite_store::codec::{Id, Json, Micros};
         let folder = tempfile::tempdir().unwrap();
         let library = crate::library::Library::open(folder.path().join("library.sqlite3"))
             .await
@@ -676,16 +674,31 @@ mod tests {
                 )?)
             })
         };
-        let claimed = lease().await.unwrap();
-        // The claim's lease runs out 1.5 s from now unless the watch renews it.
-        let renewed = Instant::now() - LEASE + Duration::from_millis(1500);
-        let watch = watch_library(&store, id, token, renewed);
+        // Another write holds the writer for 2 s, and the lease runs out
+        // meanwhile. The watch last renewed longer ago than a lease lasts.
+        let busy = store.clone();
+        let stall = tokio::spawn(async move {
+            busy.write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE benchmark_runs SET lease_until = ?2 WHERE id = ?1",
+                    rusqlite::params![Id(id), Micros(tx.now() - chrono::Duration::seconds(1))],
+                )?;
+                std::thread::sleep(Duration::from_secs(2));
+                Ok(())
+            })
+            .await
+        });
+        let watch = watch_library(&store, id, token, Instant::now() - 2 * LEASE);
         tokio::pin!(watch);
         tokio::select! {
-            result = &mut watch => panic!("the watch stopped while it held the lease: {result:?}"),
-            () = tokio::time::sleep(Duration::from_secs(3)) => {}
+            result = &mut watch => panic!("the watch gave up the run while the writer was busy: {result:?}"),
+            () = tokio::time::sleep(Duration::from_secs(4)) => {}
         }
-        assert!(lease().await.unwrap() > claimed, "the lease was renewed");
+        stall.await.unwrap().unwrap();
+        assert!(
+            lease().await.unwrap() > chrono::Utc::now().timestamp_micros(),
+            "the renewal after the busy writer renewed the lease"
+        );
         sqlite::cancel(&store, id).await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), watch)
             .await

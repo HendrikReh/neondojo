@@ -2,11 +2,21 @@
 //! and deletion of runs, the worker's claim, lease and records, and the
 //! completed runs an analysis estimate can use.
 //!
-//! The same states, leases and fences as on PostgreSQL. The library has one
-//! writer, so a submission and a claim need neither the claim's advisory
-//! lock nor `FOR UPDATE SKIP LOCKED`, and finishing a run needs no row lock
-//! before it checks the lease: each is one write. `benchmark_runs.queue_no`
-//! draws from the `counters` table inside that write.
+//! The same states and leases as on PostgreSQL. The library has one writer,
+//! so a submission and a claim need neither the claim's advisory lock nor
+//! `FOR UPDATE SKIP LOCKED`, and finishing a run needs no row lock first:
+//! each is one write. `benchmark_runs.queue_no` draws from the `counters`
+//! table inside that write.
+//!
+//! A worker's writes are fenced by its token and the `running` status, not
+//! by the lease's expiry ([`HELD`]). On PostgreSQL an expired lease means
+//! another backend may have taken the run. A library has one owner, which
+//! its file lock guarantees, and that process starts no other benchmark
+//! while one measures. So only the worker's own cancellation, release or a
+//! claim after its task ended takes a run away, and each changes the status.
+//! A renewal that waited behind a long write therefore still holds the run.
+//! The lease is still written: a claim fails a run whose task died without
+//! finishing once its lease expires.
 
 use super::{
     BenchmarkHistory, BenchmarkReference, BenchmarkRun, Machine, REFERENCE_SGF,
@@ -40,10 +50,9 @@ const RUN: &str = "engine_snapshot, id, status, created_at, started_at, finished
     play_reference, startup_elapsed_ms, total_elapsed_ms, average_move_ms, average_turn_ms,
     completed_games, analyzed_moves, completed_turns, error";
 
-/// The lease fence of a worker's writes: `?1` the run, `?2` its token, `?3`
-/// the transaction's time.
-const HELD: &str =
-    "WHERE id = ?1 AND worker_token = ?2 AND status = 'running' AND lease_until > ?3";
+/// The fence of a worker's writes: `?1` the run, `?2` its token. Not the
+/// lease's expiry: see the module documentation.
+const HELD: &str = "WHERE id = ?1 AND worker_token = ?2 AND status = 'running'";
 
 /// A benchmark run read with [`RUN`].
 fn run(row: &Row<'_>) -> rusqlite::Result<BenchmarkRun> {
@@ -409,8 +418,7 @@ pub(crate) enum Progress {
     Turns(i32),
 }
 
-/// Record `progress` on the run `token` holds with a live lease. Whether it
-/// was still held.
+/// Record `progress` on the run `token` holds. Whether it was still held.
 pub(crate) async fn record(
     library: &Store,
     id: Uuid,
@@ -423,8 +431,8 @@ pub(crate) async fn record(
             let (id, token) = (Id(id), Id(token));
             let updated = match progress {
                 Progress::Startup(elapsed) => tx.execute(
-                    &format!("UPDATE benchmark_runs SET startup_elapsed_ms = ?4 {HELD}"),
-                    params![id, token, now, elapsed],
+                    &format!("UPDATE benchmark_runs SET startup_elapsed_ms = ?3 {HELD}"),
+                    params![id, token, elapsed],
                 )?,
                 Progress::Started => tx.execute(
                     &format!("UPDATE benchmark_runs SET started_at = ?3 {HELD}"),
@@ -432,13 +440,13 @@ pub(crate) async fn record(
                 )?,
                 Progress::Games { games, moves } => tx.execute(
                     &format!(
-                        "UPDATE benchmark_runs SET completed_games = ?4, analyzed_moves = ?5 {HELD}"
+                        "UPDATE benchmark_runs SET completed_games = ?3, analyzed_moves = ?4 {HELD}"
                     ),
-                    params![id, token, now, games, moves],
+                    params![id, token, games, moves],
                 )?,
                 Progress::Turns(turns) => tx.execute(
-                    &format!("UPDATE benchmark_runs SET completed_turns = ?4 {HELD}"),
-                    params![id, token, now, turns],
+                    &format!("UPDATE benchmark_runs SET completed_turns = ?3 {HELD}"),
+                    params![id, token, turns],
                 )?,
             };
             Ok(updated == 1)
@@ -446,8 +454,7 @@ pub(crate) async fn record(
         .await
 }
 
-/// Publish how a run ended, fenced by its lease: a worker whose lease
-/// expired or that lost the run publishes nothing.
+/// Publish how a run ended: a worker that lost the run publishes nothing.
 pub(crate) async fn finish(
     library: &Store,
     id: Uuid,
@@ -486,25 +493,25 @@ pub(crate) async fn finish(
         .await
 }
 
-/// Extend the lease of the run `token` holds. Whether it was still held.
+/// Extend the lease of the run `token` holds, even one that expired while
+/// the renewal waited for the writer. Whether it was still held.
 pub(crate) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool> {
     library
         .write(move |tx| {
-            let now = tx.now();
-            let lease_until = now + chrono::Duration::from_std(LEASE)?;
+            let lease_until = tx.now() + chrono::Duration::from_std(LEASE)?;
             Ok(tx.execute(
-                &format!("UPDATE benchmark_runs SET lease_until = ?4 {HELD}"),
-                params![Id(id), Id(token), Micros(now), Micros(lease_until)],
+                &format!("UPDATE benchmark_runs SET lease_until = ?3 {HELD}"),
+                params![Id(id), Id(token), Micros(lease_until)],
             )? == 1)
         })
         .await
 }
 
-/// Whether `token` still holds the run with a live lease.
-pub(crate) fn holds(db: &Connection, id: Uuid, token: Uuid, now: Micros) -> Result<bool> {
+/// Whether `token` still holds the run.
+pub(crate) fn holds(db: &Connection, id: Uuid, token: Uuid) -> Result<bool> {
     Ok(db.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM benchmark_runs {HELD})"),
-        params![Id(id), Id(token), now],
+        params![Id(id), Id(token)],
         |row| row.get(0),
     )?)
 }

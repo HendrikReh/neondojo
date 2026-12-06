@@ -895,10 +895,11 @@ async fn run_state(
 }
 
 /// What `runner`'s PostgreSQL tests check of a worker's lease, on a
-/// library: one run at a time, oldest first; only the holder of a live
-/// lease records, renews and publishes; an expired lease fails its run at
-/// the next claim; a cancelled run is lost to its worker; and a stopping
-/// worker fails only its own run.
+/// library: one run at a time, oldest first; only the holder records,
+/// renews and publishes; an expired lease fails its run at the next claim;
+/// a cancelled run is lost to its worker; and a stopping worker fails only
+/// its own run. Unlike on PostgreSQL, a holder whose lease expired keeps
+/// the run until a claim, a cancellation or a release takes it.
 #[tokio::test]
 async fn a_library_fences_benchmark_workers_by_their_lease() {
     use crate::benchmarks::sqlite::{
@@ -977,10 +978,9 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
     );
     assert!(!renew(&store, third, stale).await.unwrap());
     assert!(renew(&store, third, token).await.unwrap());
-    let now = Micros(chrono::Utc::now());
     let held = store
         .read(move |db| {
-            Ok::<_, anyhow::Error>((holds(db, third, token, now)?, holds(db, third, stale, now)?))
+            Ok::<_, anyhow::Error>((holds(db, third, token)?, holds(db, third, stale)?))
         })
         .await
         .unwrap();
@@ -996,36 +996,42 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
         ("running".into(), None, 1, None, true)
     );
 
-    // Once its lease expires, the holder can do nothing either.
-    store
-        .write(move |tx| -> anyhow::Result<()> {
-            tx.execute(
-                "UPDATE benchmark_runs SET lease_until = ?2 WHERE id = ?1",
-                rusqlite::params![Id(third), Micros(tx.now())],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert!(!record(&store, third, token, games()).await.unwrap());
-    assert!(!renew(&store, third, token).await.unwrap());
-    let now = Micros(chrono::Utc::now());
-    assert!(
-        !store
-            .read(move |db| holds(db, third, token, now))
+    // Its lease runs out, as when a renewal waits behind a long write.
+    let expire = async || {
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE benchmark_runs SET lease_until = ?2 WHERE id = ?1",
+                    rusqlite::params![Id(third), Micros(tx.now())],
+                )?;
+                Ok(())
+            })
             .await
             .unwrap()
-    );
-    finish(&store, third, token, Ok(100.0)).await.unwrap();
-    assert_eq!(
-        run_state(&library, third).await,
-        ("running".into(), None, 1, None, true)
-    );
+    };
+    expire().await;
     // An expired run holds no engine, but needs a worker to fail it.
     assert_eq!(running().await, (false, None, true));
-    // The next claim fails it and takes the next run by its queue number.
+    // Nothing else took the run, so its holder still records, holds and
+    // renews it: one process owns the library.
+    assert!(record(&store, third, token, games()).await.unwrap());
+    assert!(store.read(move |db| holds(db, third, token)).await.unwrap());
+    assert!(renew(&store, third, token).await.unwrap());
+    assert_eq!(running().await, (true, Some("test".into()), true));
+    // The next claim fails a run whose lease expired, as one whose task
+    // died leaves it, and takes the next run by its queue number.
+    expire().await;
     let next = claim(&store, stale).await.unwrap().unwrap();
     assert_eq!(next.id, first);
+    assert_eq!(
+        run_state(&library, third).await,
+        ("failed".into(), Some(LEASE_EXPIRED.into()), 1, None, false)
+    );
+    // Its former holder then can do nothing.
+    assert!(!record(&store, third, token, games()).await.unwrap());
+    assert!(!renew(&store, third, token).await.unwrap());
+    assert!(!store.read(move |db| holds(db, third, token)).await.unwrap());
+    finish(&store, third, token, Ok(100.0)).await.unwrap();
     assert_eq!(
         run_state(&library, third).await,
         ("failed".into(), Some(LEASE_EXPIRED.into()), 1, None, false)
@@ -1036,13 +1042,7 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
         cancel(&store, first).await.unwrap().unwrap().status,
         "cancelled"
     );
-    let now = Micros(chrono::Utc::now());
-    assert!(
-        !store
-            .read(move |db| holds(db, first, stale, now))
-            .await
-            .unwrap()
-    );
+    assert!(!store.read(move |db| holds(db, first, stale)).await.unwrap());
     finish(&store, first, stale, Ok(100.0)).await.unwrap();
     assert_eq!(release(&store, stale).await.unwrap(), None);
     let (status, error, _, total, _) = run_state(&library, first).await;
