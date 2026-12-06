@@ -260,7 +260,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
 async fn release_benchmark(state: &AppState, token: Uuid) {
     match tokio::time::timeout(
         Duration::from_secs(5),
-        crate::benchmarks::release(&state.pool, token),
+        crate::benchmarks::release_in(state, token),
     )
     .await
     {
@@ -289,9 +289,7 @@ async fn fill(
         return Ok(());
     }
     let slots = crate::settings::load_analysis_job_slots_in(state).await?;
-    // Benchmarks run on PostgreSQL only until their port; a library leaves
-    // a queued benchmark queued.
-    if state.library().is_none() && crate::benchmarks::needs_worker(&state.pool).await? {
+    if crate::benchmarks::needs_worker(state).await? {
         // Wait for all in-flight analysis/rollout jobs to drain before spawning
         // the exclusive benchmark so it does not contend with active jobs.
         // Returning early prevents new analysis jobs from claiming slots.
@@ -340,7 +338,7 @@ async fn fill(
 
 /// Runs one queued benchmark or analysis job to completion.
 pub async fn run_one(state: &AppState) -> Result<bool> {
-    if state.library().is_none() && crate::benchmarks::run_one(state).await? {
+    if crate::benchmarks::run_one(state).await? {
         return Ok(true);
     }
     let Some(claimed) = claim(state).await? else {

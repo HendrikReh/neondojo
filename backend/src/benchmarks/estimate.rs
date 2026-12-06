@@ -1,7 +1,7 @@
 //! Read-only scope estimates calibrated by complete local native measurements.
 use super::{
     BenchmarkRun, Machine, known_protocol_id, machine, reference, reference_for,
-    running_engine_version,
+    running_engine_version_in,
 };
 use crate::domain_error::DomainError;
 use crate::json_errors::{Json, Path, Query};
@@ -287,12 +287,7 @@ pub(crate) async fn estimate_match_analysis(
         }
         EngineId::Gnubg => {
             if let Ok(path) = resolve_binary_async(&binary).await {
-                // Benchmarks do not run on a library, so none holds the engine there.
-                let running = match state.library() {
-                    Some(_) => None,
-                    None => running_engine_version(&state.pool, &path).await?,
-                };
-                let version = match running {
+                let version = match running_engine_version_in(state, &path).await? {
                     Some(version) => Some(version),
                     None => tokio::time::timeout(
                         Duration::from_secs(2),
