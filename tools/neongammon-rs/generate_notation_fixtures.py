@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate move-notation golden fixtures for the Rust NeonGammon port.
 
-Run with the NeonGammon 4.1.0 interpreter after `generate_fixtures.py`, for
+Run with the NeonGammon 4.1.1 interpreter after `generate_fixtures.py`, for
 example:
 
-    local-data/neongammon-4.1.0/venv/bin/python -I \
+    local-data/neongammon-4.1.1/venv/bin/python -I \
         tools/neongammon-rs/generate_notation_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
-        crates/neongammon-engine/tests/fixtures/notation-4.1.0.json
+        crates/neongammon-engine/tests/fixtures/core-4.1.1.json \
+        crates/neongammon-engine/tests/fixtures/notation-4.1.1.json
 
 The oracle is `neongammon.text_export.compute_move_notation`, which NeonDojo's
 worker uses for every checker candidate. Each core position is recorded with
@@ -33,8 +33,8 @@ def main() -> int:
     args = parser.parse_args()
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.0":
-        print(f"expected NeonGammon 4.1.0, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "4.1.1":
+        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
         return 1
     import neongammon
     from neongammon.text_export import compute_move_notation
@@ -61,7 +61,7 @@ def main() -> int:
         if plays:
             fallback.append({"board": board, "dice": [d1, d2], "plays": plays,
                              "notation": [compute_move_notation(board, b, d1, d2) for b in plays]})
-    json.dump({"neongammon": "4.1.0", "cases": cases + fallback}, open(args.output, "w"),
+    json.dump({"neongammon": "4.1.1", "cases": cases + fallback}, open(args.output, "w"),
               separators=(",", ":"))
     plays = sum(len(c["plays"]) for c in cases + fallback)
     print(f"{len(cases)} legal and {len(fallback)} fallback cases, {plays} plays")

@@ -12,10 +12,11 @@ use uuid::Uuid;
 #[serde(rename_all = "lowercase")]
 pub enum MatchAnalysisEngine {
     Gnubg,
-    Bgsage,
-    /// NeonGammon (native): the in-process Rust port of the NeonGammon wheel.
+    /// NeonGammon: the in-process Rust port of the NeonGammon wheel.
     #[serde(rename = "neongammon")]
     NeonGammonNative,
+    Tachiai,
+    Puretd,
 }
 
 impl MatchAnalysisEngine {
@@ -28,8 +29,9 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
     fn from(engine: &MatchAnalysisEngine) -> Self {
         match engine {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
-            MatchAnalysisEngine::Bgsage => Self::NeonGammon,
             MatchAnalysisEngine::NeonGammonNative => Self::NeonGammonNative,
+            MatchAnalysisEngine::Tachiai => Self::TachiAi,
+            MatchAnalysisEngine::Puretd => Self::PureTd,
         }
     }
 }
@@ -109,18 +111,18 @@ async fn submit_match_analysis_checked(
                 plies,
                 total,
                 request.game_no,
-                Some(snapshot),
+                snapshot,
             )
             .await?
         }
         None => {
-            store::create_match_job_scoped_with_snapshot(
+            store::create_match_job_scoped(
                 &state.pool,
                 id,
                 plies,
                 total,
                 request.game_no,
-                Some(&snapshot),
+                &snapshot,
             )
             .await?
         }

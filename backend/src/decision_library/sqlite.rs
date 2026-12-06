@@ -348,9 +348,15 @@ fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> 
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
     ))?;
     let version = identity(&db)?;
+    if version.0 == APP_ID && (1..SCHEMA_VERSION).contains(&version.1) {
+        anyhow::bail!(
+            "Decision library schema version {} is no longer supported (requires version {SCHEMA_VERSION})",
+            version.1
+        );
+    }
     ensure!(
         (initialize && version == (0, 0, 0))
-            || version.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&version.1),
+            || (version.0 == APP_ID && version.1 == SCHEMA_VERSION),
         "Unsupported decision library"
     );
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
@@ -363,41 +369,18 @@ fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> 
     db.execute_batch(&format!(
         "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES}"
     ))?;
-    if version.1 < SCHEMA_VERSION {
+    if version == (0, 0, 0) {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
         if initialize && current == (0, 0, 0) {
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.pragma_update(None, "application_id", APP_ID)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         } else {
             ensure!(
-                current.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&current.1),
+                current.0 == APP_ID && current.1 == SCHEMA_VERSION,
                 "Unsupported decision library"
             );
-        }
-        if current.1 < 2 {
-            catalog::migrate(&tx)?;
-        }
-        if current.1 < 3 {
-            tx.execute_batch(include_str!("cube_review.sql"))?;
-        }
-        if current.1 < 4 {
-            tx.execute_batch(include_str!("library_search.sql"))?;
-        }
-        if current.1 < 5 {
-            tx.execute_batch(include_str!("saved_positions.sql"))?;
-        }
-        if current.1 < 6 {
-            tx.execute_batch(include_str!("match_details.sql"))?;
-        }
-        if current.1 < 7 {
-            tx.execute_batch(include_str!("match_retention.sql"))?;
-        }
-        if current.1 < 8 {
-            error_search::migrate(&tx)?;
-        }
-        if current.1 < 9 {
-            tx.execute_batch(include_str!("practice_history.sql"))?;
         }
         tx.commit()?;
     }
@@ -1216,19 +1199,54 @@ mod tests {
     }
 
     #[test]
-    fn version_eight_library_gains_an_empty_practice_history() -> Result<()> {
+    fn fresh_v9_library_creates_reopens_and_rejects_older_schema_versions() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite3");
-        let db = writer(&path)?;
-        db.execute_batch("DROP TABLE IF EXISTS practice_attempts; PRAGMA user_version=8;")?;
-        drop(db);
 
         let db = writer(&path)?;
-        assert_eq!(identity(&db)?.1, 9);
+        assert_eq!(identity(&db)?.0, APP_ID);
+        assert_eq!(identity(&db)?.1, SCHEMA_VERSION);
         let attempts: i64 = db.query_row("SELECT count(*) FROM practice_attempts", [], |row| {
             row.get(0)
         })?;
         assert_eq!(attempts, 0);
+        drop(db);
+
+        // Reopening an existing v9 library succeeds cleanly.
+        let db = writer(&path)?;
+        assert_eq!(identity(&db)?.1, SCHEMA_VERSION);
+        drop(db);
+
+        // Older schema versions (< 9) are rejected with a clear error without
+        // modifying the file.
+        for legacy_version in [1, 8] {
+            let legacy_path = directory.path().join(format!("v{legacy_version}.sqlite3"));
+            let legacy = Connection::open(&legacy_path)?;
+            legacy.pragma_update(None, "application_id", APP_ID)?;
+            legacy.pragma_update(None, "user_version", legacy_version)?;
+            legacy.execute_batch("CREATE TABLE placeholder(id INTEGER PRIMARY KEY);")?;
+            drop(legacy);
+
+            let error = writer(&legacy_path).unwrap_err();
+            let message = format!("{error:#}");
+            assert!(
+                message.contains(&format!("version {legacy_version} is no longer supported"))
+                    && message.contains(&format!("requires version {SCHEMA_VERSION}")),
+                "unexpected error for v{legacy_version}: {message}"
+            );
+            let check =
+                Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            assert_eq!(identity(&check)?.1, legacy_version);
+        }
+
+        // Newer schema versions (> 9) are also rejected.
+        let future_path = directory.path().join("v10.sqlite3");
+        let future = Connection::open(&future_path)?;
+        future.pragma_update(None, "application_id", APP_ID)?;
+        future.pragma_update(None, "user_version", SCHEMA_VERSION + 1)?;
+        drop(future);
+        assert!(writer(&future_path).is_err());
+
         Ok(())
     }
 
@@ -1739,17 +1757,20 @@ mod tests {
     {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
-        let mut db = Connection::open(&path)?;
-        db.pragma_update(None, "application_id", APP_ID)?;
-        db.execute_batch(include_str!("schema.sql"))?;
-        db.execute_batch(include_str!("catalogs.sql"))?;
-        db.execute_batch(include_str!("cube_review.sql"))?;
+        let mut db = writer(&path)?;
         let tx = db.transaction()?;
         for index in 0..27 {
+            let id = Uuid::new_v4();
+            let filename = format!("Round {index:02} \"100%\".xg");
             tx.execute(
                 "INSERT INTO matches(id,filename,hash,original,sgf,white,black,games,decision_count)
-                 VALUES(randomblob(16),?,randomblob(32),x'','', 'Müller','Mayfield','[]',1)",
-                [format!("Round {index:02} \"100%\".xg")],
+                 VALUES(?,?,randomblob(32),x'','', 'Müller','Mayfield','[]',1)",
+                params![id.as_bytes(), filename],
+            )?;
+            tx.execute(
+                "INSERT INTO match_search(match_id,search_text)
+                 SELECT id,white || ' ' || black || ' ' || filename FROM matches WHERE id=?",
+                [id.as_bytes()],
             )?;
         }
         tx.commit()?;
@@ -1898,89 +1919,6 @@ mod tests {
             (2, "Updated double")
         );
         assert_eq!(library.event(response.played.id).await?.comment, "Drop");
-        Ok(())
-    }
-
-    #[test]
-    fn existing_libraries_preserve_saved_occurrences_and_roll_back_on_error() -> Result<()> {
-        for (prior, damaged) in [
-            (1, false),
-            (1, true),
-            (2, false),
-            (4, false),
-            (5, false),
-            (6, false),
-        ] {
-            let dir = tempfile::tempdir()?;
-            let path = dir.path().join("library.sqlite");
-            let mut db = Connection::open(&path)?;
-            db.pragma_update(None, "application_id", 0x4e444a31)?;
-            db.execute_batch(include_str!("schema.sql"))?;
-            db.execute_batch(include_str!("catalogs.sql"))?;
-            db.pragma_update(None, "user_version", 2)?;
-            let data = Match::prepare(&wc2014())?;
-            let target = data.rows.last().unwrap().0;
-            let tx = db.transaction()?;
-            data.insert(&tx)?;
-            tx.execute(
-                "UPDATE decisions SET comment='Bearoff note',version=1 WHERE id=?",
-                [target],
-            )?;
-            tx.execute("INSERT INTO resume VALUES(1,?)", [target])?;
-            // Recreate the prior schema with its existing saved note and occurrence IDs.
-            if prior == 1 {
-                tx.execute_batch(
-                    "DROP TABLE imported_analyses; DROP TABLE match_moves; PRAGMA user_version=1",
-                )?;
-            }
-            if prior >= 4 {
-                tx.execute_batch(include_str!("cube_review.sql"))?;
-                tx.execute_batch(include_str!("library_search.sql"))?;
-            }
-            if prior >= 5 {
-                tx.execute_batch(include_str!("saved_positions.sql"))?;
-            }
-            if prior >= 6 {
-                tx.execute_batch(include_str!("match_details.sql"))?;
-                tx.execute("INSERT INTO match_details(match_id,display_name,version) VALUES(?,'WC2014 final',1)", [data.id.as_bytes()])?;
-            }
-            if damaged {
-                tx.execute("UPDATE matches SET sgf='invalid'", [])?;
-            }
-            tx.commit()?;
-            drop(db);
-            let opened = writer(&path);
-            assert_eq!(opened.is_err(), damaged);
-            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            assert_eq!(version, if damaged { 1 } else { SCHEMA_VERSION });
-            if prior >= 6 {
-                let (name, retained): (String, bool) = db.query_row(
-                    "SELECT d.display_name,m.collection_only FROM match_details d JOIN matches m ON m.id=d.match_id WHERE m.id=?",
-                    [data.id.as_bytes()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                assert_eq!((name.as_str(), retained), ("WC2014 final", false));
-            }
-            let (id, note, revision): ([u8;16],String,i32) = db.query_row(
-                if damaged { "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id" } else { "SELECT d.id,d.comment,d.version FROM resume r JOIN match_moves e ON e.id=r.move_id JOIN decisions d ON d.id=e.position_uuid" },
-                [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
-            assert_eq!((id, note.as_str(), revision), (target, "Bearoff note", 1));
-            if damaged {
-                let tables:i32 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('match_moves','imported_analyses')",[], |r|r.get(0))?;
-                assert_eq!(tables, 0);
-            } else {
-                let data: String = db.query_row(
-                    "SELECT data FROM match_moves WHERE position_uuid=?",
-                    [target],
-                    |row| row.get(0),
-                )?;
-                let records = catalog::event_analysis(&db, &serde_json::from_str(&data)?)?;
-                assert_eq!(records.len(), 1);
-                assert_eq!(records[0].source_move_no, 67);
-                assert_eq!(records[0].candidates[0].equity, Some(1.0));
-            }
-        }
         Ok(())
     }
 

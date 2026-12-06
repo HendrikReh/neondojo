@@ -17,11 +17,11 @@ As a result, "GNUbg 3-ply vs. NeonGammon 3-ply" says little about which engine i
 
 | Aspect | GNUbg | NeonGammon |
 |---|---|---|
-| How a decision is made | Inside a GNUbg process via the native adapter: `set player N gnubg; nextturn` ([native.py](https://github.com/HendrikReh/neondojo/blob/main/backend/src/play/native.py)) | Persistent Python worker, `BgBotAnalyzer.checker_play` / `cube_decision` ([worker.py](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/worker.py)) |
-| Process lifetime | One verified rules process per game. Later games load the preceding SGF checkpoint at startup | One worker per distinct saved NeonGammon profile for the match or money block (up to two). Each game verifies participating profiles at its boundaries |
-| Settings | NeonDojo 1–5-ply (GNUbg-native 0–4), cubeful (`cubeful off` with cube and Jacoby off for `money_cubeless`), deterministic, noise 0, default move filter | `eval_level`, `parallel_threads`, `cubeful` (`False` for `money_cubeless`); `filter_max_moves` and `filter_threshold` are supported by the library but not exposed |
-| Time limit | None. Only the 180 s timeout per call, which aborts | None. Only the 180 s timeout per call, which aborts and terminates the worker |
-| Timing measurement in duels | CPU and wall time around each `nextturn()` of a bot turn (step 1) | CPU and wall time around each evaluation request in the worker (step 1) |
+| How a decision is made | Inside a GNUbg process via the native adapter: `set player N gnubg; nextturn` ([native.py](https://github.com/HendrikReh/neondojo/blob/main/backend/src/play/native.py)) | NeonGammon in the NeonDojo process, the Rust port of the analyzer's `checker_play` / `cube_decision` ([native.rs](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs)). Until December 5, 2026 a persistent Python worker ran the wheel |
+| Process lifetime | One verified rules process per game. Later games load the preceding SGF checkpoint at startup | One worker per distinct saved NeonGammon profile for the match or money block (up to two). Each game is a verified block for each participating profile |
+| Settings | NeonDojo 1–5-ply (GNUbg-native 0–4), cubeful (`cubeful off` with cube and Jacoby off for `money_cubeless`), deterministic, noise 0, default move filter | Depth, thread count and cubeless mode (for `money_cubeless`) from the saved profile; the wheel's `filter_max_moves` and `filter_threshold` are not exposed |
+| Time limit | None. Only the 180 s timeout per call, which aborts | None. Only the 180 s timeout per call, which aborts and discards the worker |
+| Timing measurement in duels | CPU and wall time around each `nextturn()` of a bot turn (step 1) | Process CPU time and wall time around each evaluation request (step 1). The process CPU time includes other threads' concurrent work |
 
 Neither engine offers a native time limit or an anytime search. A hard CPU limit per decision can therefore not simply be set. The process structure also adds a lot of overhead (process start, SGF replay, version and integrity checks) that has nothing to do with playing strength. Any measurement has to exclude it.
 
@@ -31,7 +31,7 @@ Neither engine offers a native time limit or an anytime search. A hard CPU limit
 
 - **CPU time instead of wall time.** It counts the work of all threads, as in "CPU cycles". It is largely unaffected by other load such as analysis jobs, and it makes engines with different thread counts comparable. Wall time is recorded alongside it because it is what the user waits for.
 - **Per turn instead of per individual decision.** One GNUbg `nextturn` covers the cube decision and the checker play of a turn and cannot be split cleanly. For NeonGammon, the turn consists of the `cube_decision` call (if a double is possible) plus `checker_play`. A take/pass response counts as its own turn of the responding side.
-- **Measuring point:** `resource.getrusage(RUSAGE_SELF)` (user + system time) and `time.perf_counter_ns()` (converted to microseconds), both directly around `gnubg.nextturn()` in `native.py` and around the analyzer calls in `worker.py`. Process start, SGF loading, replay, `verify()` and version checks stay outside.
+- **Measuring point:** `resource.getrusage(RUSAGE_SELF)` (user + system time) and `time.perf_counter_ns()` (converted to microseconds), directly around `gnubg.nextturn()` in `native.py`; for NeonGammon, `getrusage(RUSAGE_SELF)` and the wall clock around each request in `native.rs` (in `worker.py` until the Python engine was retired). Process start, SGF loading, replay, `verify()` and version checks stay outside.
 - **Implemented denominator:** all measured work of a side, including cube decisions, divided by its checker moves, including forced moves and passes. Turns without a choice cost almost nothing, and because paired dice give both sides similar forced turns, the step 1 implementation keeps them in the count. Excluding them would need a legal-move count for every GNUbg turn and remains possible later.
 
 Caveat: the GNUbg measurement in the adapter also includes GNUbg's own move execution in `nextturn`. That is small compared with the evaluation, but it is not zero. The documentation must state this.
@@ -72,7 +72,7 @@ For third-party engines, a small protocol would be needed (position, dice, match
 
 ## Proposed order
 
-1. **A: measurement (done).** `native.py` and `worker.py` measure CPU and wall time, and the runner stores sums per match and side, plus checker moves, in `engine_match_results` (`cpu_us_*`, `wall_us_*`, `moves_*`; migration 0075, now part of the schema baseline). The series statistics show CPU and elapsed time per move. Still open: maximum and p95 per turn, which would need per-turn values or a histogram.
+1. **A: measurement (done).** `native.py` and NeonGammon's `native.rs` (formerly `worker.py`) measure CPU and wall time, and the runner stores sums per match and side, plus checker moves, in `engine_match_results` (`cpu_us_*`, `wall_us_*`, `moves_*`; migration 0075, now part of the schema baseline). The series statistics show CPU and elapsed time per move. Still open: maximum and p95 per turn, which would need per-turn values or a histogram.
 2. **Expose move filters in the duel profile.** For GNUbg, the filter set explicitly (default vs. Top14, with the filter part of the snapshot); for NeonGammon, `filter_max_moves`/`filter_threshold`. Recording the filter is a correctness gain even without a budget, because the current default is implicit.
 3. **B: calibration and budget mode.** Reference set of turns, a calibration job (a persisted background job like the benchmark, with exclusive engine access), budget selection when a series is created, and display of planned vs. actual cost.
 4. Decide on C/D only once an external engine with its own time control is available.

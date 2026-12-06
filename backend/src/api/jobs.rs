@@ -71,20 +71,11 @@ pub(crate) async fn submit_position_job(
                 request.position_id,
                 kind,
                 plies,
-                Some(snapshot),
+                snapshot,
             )
             .await?
         }
-        None => {
-            store::create_job_with_snapshot(
-                &state.pool,
-                request.position_id,
-                kind,
-                plies,
-                Some(&snapshot),
-            )
-            .await?
-        }
+        None => store::create_job(&state.pool, request.position_id, kind, plies, &snapshot).await?,
     };
     state.notify_job_status(job.id);
     state.wake.notify_one();

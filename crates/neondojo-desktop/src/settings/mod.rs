@@ -1,4 +1,4 @@
-//! Complete NeonDojo Settings & Profiles dialog (`SettingsDialog.tsx`).
+//! Complete NeonDojo Settings & Profiles dialog.
 //!
 //! Hosts the categories (`General`, `Appearance`, `Analysis`, `Playing`,
 //! `Board`, `Engines`, `AI provider`, `Profiles`) in a 164px vertical `TextNavBar` sidebar
@@ -77,7 +77,7 @@ use neondojo::profiles::{
     ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
     ProfileSourceAction, RenameConfigurationProfile, SaveConfigurationProfile,
 };
-use neondojo::settings::{EngineInfo, OpenSageInstallation, supports_top_two};
+use neondojo::settings::{EngineInfo, supports_top_two};
 use neondojo_board::{
     BgBlitzThemeEntry, BgBlitzThemeScanWarning, BoardThemeConfig, BoardView, ThemeAtlasCache,
     discover_bgblitz_themes,
@@ -153,7 +153,6 @@ pub type OnSettingsApplied = Rc<dyn Fn(AppliedSettingsEvent, &mut Window, &mut A
 pub(crate) enum ApplyDraftStep {
     ProfileConfiguration,
     HostSettings,
-    OpenSage,
     MyPlayerProfile,
 }
 
@@ -166,7 +165,6 @@ pub(crate) enum ApplyDraftStep {
 pub(crate) struct ApplyDraftOutcome {
     pub saved_cfg: Option<neondojo::configuration::ConfigurationState>,
     pub saved_host: Option<neondojo::settings::AppSettings>,
-    pub saved_sage: Option<OpenSageInstallation>,
     pub saved_my: Option<neondojo::player_directory::MyPlayerProfile>,
     /// Host settings read again after the profile configuration was saved.
     pub latest_host: Option<neondojo::settings::AppSettings>,
@@ -175,16 +173,14 @@ pub(crate) struct ApplyDraftOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn execute_apply_draft_steps<F1, Fut1, F5, Fut5, F2, Fut2, F3, Fut3, F4, Fut4>(
+pub(crate) async fn execute_apply_draft_steps<F1, Fut1, F5, Fut5, F2, Fut2, F4, Fut4>(
     update_cfg: Option<UpdateConfiguration>,
     host_payload: Option<neondojo::settings::AppSettings>,
     saved_host: neondojo::settings::AppSettings,
-    sage_update: Option<(i64, String)>,
     my_profile_update: Option<Option<Uuid>>,
     save_cfg: F1,
     load_host: F5,
     save_host: F2,
-    verify_sage: F3,
     set_my_profile: F4,
 ) -> ApplyDraftOutcome
 where
@@ -202,10 +198,6 @@ where
     F2: FnOnce(neondojo::settings::AppSettings) -> Fut2,
     Fut2: std::future::Future<
             Output = Result<neondojo::settings::AppSettings, neondojo::domain_error::DomainError>,
-        >,
-    F3: FnOnce(i64, String) -> Fut3,
-    Fut3: std::future::Future<
-            Output = Result<OpenSageInstallation, neondojo::domain_error::DomainError>,
         >,
     F4: FnOnce(Option<Uuid>) -> Fut4,
     Fut4: std::future::Future<
@@ -256,16 +248,6 @@ where
             }
         }
     }
-    if let Some((version, path)) = sage_update {
-        match verify_sage(version, path).await {
-            Ok(inst) => outcome.saved_sage = Some(inst),
-            Err(err) => {
-                outcome.failed_step = Some(ApplyDraftStep::OpenSage);
-                outcome.error = Some(err);
-                return outcome;
-            }
-        }
-    }
     if let Some(id) = my_profile_update {
         match set_my_profile(id).await {
             Ok(my) => outcome.saved_my = Some(my),
@@ -286,7 +268,6 @@ pub struct SettingsDialogView {
     category: SettingsCategory,
     draft: SettingsDraft,
     engines: Vec<EngineInfo>,
-    sage_installation: Option<OpenSageInstallation>,
     virtual_profiles: Vec<VirtualPlayerProfile>,
     profiles: Vec<ConfigurationProfile>,
     active_profile_id: Option<Uuid>,
@@ -304,7 +285,6 @@ pub struct SettingsDialogView {
     // Persistent GPUI inputs & board preview
     player_name_input: Entity<InputState>,
     gnubg_path_input: Entity<InputState>,
-    sage_path_input: Entity<InputState>,
     profile_name_input: Entity<InputState>,
     provider: provider::ProviderInputs,
     threshold_inputs: ThresholdInputEntities,
@@ -317,11 +297,9 @@ pub struct SettingsDialogView {
     loading: bool,
     saving: bool,
     checking_gnubg: bool,
-    verifying_sage: bool,
     save_error: Option<SharedString>,
     conflict: bool,
     gnubg_check_error: Option<SharedString>,
-    sage_error: Option<SharedString>,
     profile_error: Option<SharedString>,
     profile_conflict: bool,
 
@@ -331,8 +309,6 @@ pub struct SettingsDialogView {
     load_generation: u64,
     _gnubg_check_task: Option<Task<()>>,
     gnubg_check_generation: u64,
-    _verify_sage_task: Option<Task<()>>,
-    verify_sage_generation: u64,
 }
 
 /// A successful probe of the active GNUbg settings.
@@ -378,9 +354,6 @@ impl SettingsDialogView {
         });
         let gnubg_path_input = cx.new(|cx| {
             InputState::new(window, cx).default_value(draft.draft_host.gnubg_path.clone())
-        });
-        let sage_path_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("/path/to/neongammon/venv/bin/python")
         });
         let profile_name_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(I18n::t(locale, "profile", "name")));
@@ -638,21 +611,6 @@ impl SettingsDialogView {
                 }
             },
         ));
-        subscriptions.push(cx.subscribe_in(
-            &sage_path_input,
-            window,
-            |this, state, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let val = state.read(cx).value().to_string();
-                    if val != this.draft.draft_sage_path {
-                        this.draft.draft_sage_path = val;
-                        this.sage_error = None;
-                        this.save_error = None;
-                        cx.notify();
-                    }
-                }
-            },
-        ));
 
         let mut saved_board_themes = local_state.saved_board_themes.clone();
         saved_board_themes.sort_by(|a, b| {
@@ -667,7 +625,6 @@ impl SettingsDialogView {
             category: initial_category,
             draft,
             engines: Vec::new(),
-            sage_installation: None,
             virtual_profiles: Vec::new(),
             profiles: Vec::new(),
             active_profile_id: None,
@@ -682,7 +639,6 @@ impl SettingsDialogView {
             changing_theme_files: false,
             player_name_input,
             gnubg_path_input,
-            sage_path_input,
             profile_name_input,
             provider,
             threshold_inputs,
@@ -693,11 +649,9 @@ impl SettingsDialogView {
             loading: false,
             saving: false,
             checking_gnubg: false,
-            verifying_sage: false,
             save_error: None,
             conflict: false,
             gnubg_check_error: None,
-            sage_error: None,
             profile_error: None,
             profile_conflict: false,
             on_applied,
@@ -706,8 +660,6 @@ impl SettingsDialogView {
             load_generation: 0,
             _gnubg_check_task: None,
             gnubg_check_generation: 0,
-            _verify_sage_task: None,
-            verify_sage_generation: 0,
         };
 
         if view.facade.is_some() {
@@ -736,10 +688,6 @@ impl SettingsDialogView {
         let gnubg_path = self.draft.draft_host.gnubg_path.clone();
         self.gnubg_path_input
             .update(cx, |s, cx| s.set_value(gnubg_path, window, cx));
-
-        let sage_path = self.draft.draft_sage_path.clone();
-        self.sage_path_input
-            .update(cx, |s, cx| s.set_value(sage_path, window, cx));
 
         let q = self.draft.thresholds.questionable.clone();
         let e = self.draft.thresholds.error.clone();
@@ -793,16 +741,15 @@ impl SettingsDialogView {
         cx.notify();
 
         let task = TokioBridge::spawn_read(cx, async move {
-            let (cfg, settings, engines, sage, profiles, virtuals, my_profile) = tokio::join!(
+            let (cfg, settings, engines, profiles, virtuals, my_profile) = tokio::join!(
                 facade.get_configuration(),
                 facade.get_settings(),
                 facade.list_engines(),
-                facade.get_open_sage(),
                 facade.list_profiles(),
                 facade.list_virtual_profiles(),
                 facade.get_my_player_profile(),
             );
-            (cfg, settings, engines, sage, profiles, virtuals, my_profile)
+            (cfg, settings, engines, profiles, virtuals, my_profile)
         });
 
         self.observe_load_from_backend(generation, task, window, cx);
@@ -819,7 +766,6 @@ impl SettingsDialogView {
             >,
             Result<neondojo::settings::AppSettings, neondojo::domain_error::DomainError>,
             Result<Vec<EngineInfo>, neondojo::domain_error::DomainError>,
-            Result<OpenSageInstallation, neondojo::domain_error::DomainError>,
             Result<Vec<ConfigurationProfile>, neondojo::domain_error::DomainError>,
             Result<
                 neondojo::player_directory::VirtualPlayerList,
@@ -840,21 +786,13 @@ impl SettingsDialogView {
                     return;
                 }
                 view.loading = false;
-                let Ok((cfg_res, host_res, eng_res, sage_res, prof_res, vp_res, my_res)) = result
-                else {
+                let Ok((cfg_res, host_res, eng_res, prof_res, vp_res, my_res)) = result else {
                     cx.notify();
                     return;
                 };
                 if let Ok(engines) = eng_res {
                     view.engines = engines;
                 }
-                let loaded_sage_path = if let Ok(sage) = sage_res {
-                    let path = sage.python_path.clone();
-                    view.sage_installation = Some(sage);
-                    Some(path)
-                } else {
-                    None
-                };
                 if let Ok(profs) = prof_res {
                     view.profiles = profs;
                 }
@@ -876,20 +814,9 @@ impl SettingsDialogView {
                             host_settings,
                             my_id,
                         );
-                        if let Some(path) = loaded_sage_path {
-                            view.draft.saved_sage_path = path.clone();
-                            view.draft.draft_sage_path = path;
-                        }
                         view.sync_inputs_from_draft(window, cx);
                     }
                     (Err(err), _) | (_, Err(err)) => {
-                        if let Some(path) = loaded_sage_path {
-                            view.draft.saved_sage_path = path.clone();
-                            view.draft.draft_sage_path = path.clone();
-                            view.sage_path_input.update(cx, |inp, cx| {
-                                inp.set_value(path, window, cx);
-                            });
-                        }
                         let locale = current_locale(cx);
                         view.save_error = Some(format_domain_error(locale, &err).into());
                     }
@@ -908,7 +835,7 @@ impl SettingsDialogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.verifying_sage {
+        if self.saving {
             return;
         }
         if !self.draft.is_dirty() {
@@ -1006,16 +933,6 @@ impl SettingsDialogView {
             let host_payload = destinations
                 .host_engines
                 .then(|| self.draft.host_settings_payload());
-            let sage_update = (self.draft.draft_sage_path.trim()
-                != self.draft.saved_sage_path.trim())
-            .then(|| {
-                let version = self
-                    .sage_installation
-                    .as_ref()
-                    .map(|s| s.version)
-                    .unwrap_or(1);
-                (version, self.draft.draft_sage_path.clone())
-            });
             let my_profile_update = destinations
                 .my_player_profile
                 .then_some(self.draft.draft_my_player_profile);
@@ -1026,12 +943,10 @@ impl SettingsDialogView {
                     update_cfg,
                     host_payload,
                     saved_host,
-                    sage_update,
                     my_profile_update,
                     |input| facade.save_configuration(input),
                     || facade.get_settings(),
                     |settings| facade.save_settings(settings),
-                    |version, path| facade.verify_open_sage(version, path),
                     |id| facade.set_my_player_profile(id),
                 )
                 .await
@@ -1043,7 +958,6 @@ impl SettingsDialogView {
             // Offline / headless test commit: rebase locally and apply live UI changes.
             self.draft.saved_config = self.draft.draft_config.clone();
             self.draft.saved_host = self.draft.draft_host.clone();
-            self.draft.saved_sage_path = self.draft.draft_sage_path.clone();
             self.draft.saved_my_player_profile = self.draft.draft_my_player_profile;
             self.draft.gnubg_edited = false;
             self.commit_live_ui_effects(window, cx);
@@ -1106,11 +1020,6 @@ impl SettingsDialogView {
             cx.emit(GnubgInstallationVerified);
         } else if let Some(latest) = outcome.latest_host {
             self.draft.rebase_host(latest);
-        }
-        if let Some(inst) = outcome.saved_sage {
-            self.draft.saved_sage_path = inst.python_path.clone();
-            self.draft.draft_sage_path = inst.python_path.clone();
-            self.sage_installation = Some(inst);
         }
         if let Some(my) = outcome.saved_my {
             let id = my.profile.map(|p| p.id);
@@ -1276,75 +1185,6 @@ impl SettingsDialogView {
                     Err(err) => {
                         let locale = current_locale(cx);
                         view.gnubg_check_error = Some(format_domain_error(locale, &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    fn verify_sage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(facade) = self.facade.clone() else {
-            return;
-        };
-        self.verify_sage_generation = self.verify_sage_generation.wrapping_add(1);
-        let generation = self.verify_sage_generation;
-        let path = self.sage_path_input.read(cx).value().to_string();
-        let version = self
-            .sage_installation
-            .as_ref()
-            .map(|s| s.version)
-            .unwrap_or(1);
-        self.verifying_sage = true;
-        self.busy.set_busy_cx(true, cx);
-        self.sage_error = None;
-        cx.notify();
-
-        let task =
-            TokioBridge::spawn_write(
-                cx,
-                async move { facade.verify_open_sage(version, path).await },
-            );
-        self.observe_verify_sage(generation, task, window, cx);
-    }
-
-    fn observe_verify_sage(
-        &mut self,
-        generation: u64,
-        task: Task<
-            Result<
-                Result<OpenSageInstallation, neondojo::domain_error::DomainError>,
-                tokio::task::JoinError,
-            >,
-        >,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self._verify_sage_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |view, _, cx| {
-                if view.verify_sage_generation != generation {
-                    return;
-                }
-                view.verifying_sage = false;
-                view.busy.set_busy_cx(false, cx);
-                let res = match result {
-                    Ok(res) => res,
-                    Err(join_err) => {
-                        view.sage_error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                        return;
-                    }
-                };
-                match res {
-                    Ok(inst) => {
-                        view.draft.saved_sage_path = inst.python_path.clone();
-                        view.draft.draft_sage_path = inst.python_path.clone();
-                        view.sage_installation = Some(inst);
-                    }
-                    Err(err) => {
-                        let locale = current_locale(cx);
-                        view.sage_error = Some(format_domain_error(locale, &err).into());
                     }
                 }
                 cx.notify();
@@ -1677,7 +1517,7 @@ impl Render for SettingsDialogView {
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
         let pane_height = (f32::from(window.viewport_size().height) - 240.0).clamp(180.0, 620.0);
         let apply_label = I18n::t(locale, "profile", "apply");
-        let disabled = self.saving || self.verifying_sage || self.provider.busy;
+        let disabled = self.saving || self.provider.busy;
         let entity = cx.entity();
 
         let nav_items: Vec<TextNavItem> = SettingsCategory::ALL
@@ -2030,22 +1870,14 @@ impl Render for SettingsDialogView {
             SettingsCategory::Engines => render_engines_section(
                 &self.draft,
                 &self.gnubg_path_input,
-                &self.sage_path_input,
-                self.sage_installation.as_ref(),
                 self.checking_gnubg,
-                self.verifying_sage,
                 self.gnubg_check_error.as_deref(),
-                self.sage_error.as_deref(),
                 disabled,
                 p,
                 EngineSectionCallbacks {
                     on_check_gnubg: Rc::new({
                         let ent = entity.clone();
                         move |window, cx| ent.update(cx, |v, cx| v.check_gnubg(window, cx))
-                    }),
-                    on_verify_sage: Rc::new({
-                        let ent = entity.clone();
-                        move |window, cx| ent.update(cx, |v, cx| v.verify_sage(window, cx))
                     }),
                     on_concurrency: Rc::new({
                         let ent = entity.clone();
@@ -2058,11 +1890,11 @@ impl Render for SettingsDialogView {
                                     HostConcurrencyField::GnubgPlay => {
                                         v.draft.draft_host.gnubg_play_threads = value;
                                     }
-                                    HostConcurrencyField::SageAnalysis => {
-                                        v.draft.draft_host.open_sage_threads = value;
+                                    HostConcurrencyField::NeonGammonAnalysis => {
+                                        v.draft.draft_host.neongammon_threads = value;
                                     }
-                                    HostConcurrencyField::SagePlay => {
-                                        v.draft.draft_host.open_sage_play_threads = value;
+                                    HostConcurrencyField::NeonGammonPlay => {
+                                        v.draft.draft_host.neongammon_play_threads = value;
                                     }
                                     HostConcurrencyField::ParallelJobs => {
                                         v.draft.draft_host.parallel_analysis_jobs = value;

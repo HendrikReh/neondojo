@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod sqlite;
+
 pub(super) async fn reveal_card(
     pool: &PgPool,
     id: Uuid,

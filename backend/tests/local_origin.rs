@@ -247,6 +247,7 @@ async fn play_benchmarks_require_a_json_body_type(pool: PgPool) {
     }
     // An empty body or `null` still selects the saved play profile, which then
     // fails only because this test has no engine.
+    support::use_gnubg(&app, &pool).await;
     for body in ["", "null"] {
         let (status, response) = send(
             &app,

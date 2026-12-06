@@ -1,5 +1,4 @@
-//! Authoritative option tables embedded from `shared/configuration-options.json`
-//! and `shared/neongammon-releases.json`.
+//! Authoritative option tables embedded from `shared/configuration-options.json`.
 
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -9,9 +8,6 @@ pub static OPTIONS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../shared/configuration-options.json"))
         .expect("valid embedded configuration options")
 });
-
-/// Raw embedded `shared/neongammon-releases.json` string.
-pub const NEONGAMMON_RELEASES_JSON: &str = include_str!("../../../shared/neongammon-releases.json");
 
 /// Inclusive range and default for simultaneously running analysis jobs.
 pub fn parallel_analysis_jobs() -> (i32, i32, i32) {
@@ -147,23 +143,37 @@ mod tests {
         let (min_jobs, max_jobs, default_jobs) = parallel_analysis_jobs();
         assert!(min_jobs >= 1 && default_jobs >= min_jobs && default_jobs <= max_jobs);
         assert_eq!(engine_depths("gnubg", "analysis"), vec![1, 2, 3, 4, 5]);
-        assert_eq!(engine_depths("bgsage", "analysis"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("neongammon", "analysis"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("neongammon", "play"), vec![1, 2]);
+        assert_eq!(engine_depths("neongammon", "duel"), vec![1, 2, 3, 4]);
         assert_eq!(engine_min_threads("gnubg"), 1);
-        assert_eq!(engine_min_threads("bgsage"), 2);
         assert_eq!(engine_default_threads("gnubg", "analysis"), 1);
-        assert_eq!(engine_default_threads("bgsage", "analysis"), 4);
-        assert_eq!(engine_default_threads("bgsage", "play"), 2);
-        for purpose in ["analysis", "play", "duel"] {
-            assert_eq!(
-                engine_depths("neongammon", purpose),
-                engine_depths("bgsage", purpose)
-            );
-        }
+        // The retired Python NeonGammon has no options.
+        assert!(OPTIONS["engine_profiles"].get("bgsage").is_none());
+        assert!(OPTIONS["engine_threads"].get("bgsage").is_none());
+        assert_eq!(engine_depths("tachiai", "analysis"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "play"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "duel"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_min_threads("tachiai"), 1);
+        assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
+        assert_eq!(engine_default_threads("tachiai", "play"), 2);
+        assert_eq!(engine_depths("puretd", "analysis"), vec![1, 2, 3]);
+        assert_eq!(engine_depths("puretd", "play"), vec![1, 2, 3]);
+        assert_eq!(engine_depths("puretd", "duel"), vec![1, 2, 3]);
+        assert_eq!(engine_min_threads("puretd"), 1);
+        assert_eq!(engine_default_threads("puretd", "analysis"), 4);
+        assert_eq!(engine_default_threads("puretd", "play"), 2);
         assert_eq!(engine_min_threads("neongammon"), 2);
         assert_eq!(engine_default_threads("neongammon", "analysis"), 4);
         assert_eq!(engine_default_threads("neongammon", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
+        assert_eq!(board_themes().len(), 9);
         assert!(board_themes().contains(&"forest"));
+        assert!(board_themes().iter().all(|t| !t.starts_with("bgblitz:")));
+        assert!(valid_board_theme("forest"));
+        assert!(valid_board_theme("bgblitz:bg-earth"));
+        assert!(!valid_board_theme("bgblitz:"));
+        assert!(!valid_board_theme("unknown-theme"));
         assert_eq!(default_move_preview_arrow_color(), "orange");
         assert!(valid_move_preview_arrow_color("orange"));
         assert!(!valid_move_preview_arrow_color("magenta"));
@@ -179,9 +189,5 @@ mod tests {
         assert!(!valid_move_preview_arrow_opacity(19));
         assert!(!valid_move_preview_arrow_opacity(101));
         assert!(match_file_extensions().contains(&".xg"));
-        let releases: Value =
-            serde_json::from_str(NEONGAMMON_RELEASES_JSON).expect("valid releases JSON");
-        assert!(releases.get("3.2.2").is_some());
-        assert!(releases.get("4.0.0").is_some());
     }
 }

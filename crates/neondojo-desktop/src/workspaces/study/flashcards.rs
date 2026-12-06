@@ -64,7 +64,7 @@ use neondojo_i18n::{
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
-/// Grouped deck hierarchy entry matching `web/src/workspaces/study/flashcards/deck-groups.ts`.
+/// Grouped deck hierarchy entry.
 #[derive(Debug, Clone)]
 pub struct DeckGroup<'a> {
     pub path: String,

@@ -58,7 +58,7 @@ pub enum StudyReportGroup<'a> {
 }
 
 /// Groups money games (`match_length == 0`) by durable `session_id` (sorted by
-/// `game_no` ascending) while keeping point matches individual (`study-report-groups.ts`).
+/// `game_no` ascending) while keeping point matches individual.
 pub fn group_study_reports<'a>(reports: &'a [StudyReportSummary]) -> Vec<StudyReportGroup<'a>> {
     let mut groups: Vec<StudyReportGroup<'a>> = Vec::new();
     let mut money_idx: HashMap<Uuid, usize> = HashMap::new();
@@ -159,8 +159,7 @@ pub fn human_review_decisions(session: &PlaySession) -> Vec<ReviewDecisionEntry>
     out
 }
 
-/// Resolves native decision ordinals against immutable archived source history
-/// (`web/src/workspaces/study/reports/learning-review-positions.ts`).
+/// Resolves native decision ordinals against immutable archived source history.
 pub fn build_learning_review_positions(
     review: &PlayReview,
     history: &PlayHistorySnapshots,

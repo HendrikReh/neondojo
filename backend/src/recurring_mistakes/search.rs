@@ -84,7 +84,7 @@ impl LossDirection {
     /// forward, ascending reverses every key so it is read backward. The row
     /// number within the match only orders otherwise equal decisions, such as
     /// a checker play and a cube action at the same imported move.
-    fn order_by(self) -> &'static str {
+    pub(super) fn order_by(self) -> &'static str {
         match self {
             Self::Desc => "d.equity_loss DESC,d.match_id,d.game_no,d.decision_no,d.seq",
             Self::Asc => {
@@ -233,7 +233,7 @@ impl DecisionHit {
 /// $6/$7 loss range, $8/$9 away scores, $10/$11 cube. Every column is a key
 /// or an included column of decision_index_player_loss, so the filters are
 /// evaluated on index entries.
-const FILTER: &str = "($3::text IS NULL OR d.question_kind=$3)
+pub(super) const FILTER: &str = "($3::text IS NULL OR d.question_kind=$3)
    AND ($4::text IS NULL OR (d.equity_loss>0 AND d.mistake_kind=$4))
    AND ($5::text IS NULL OR d.game_plan=$5)
    AND d.equity_loss>=$6
@@ -248,29 +248,41 @@ type Scalar<'q, O> = QueryScalar<'q, Postgres, O, PgArguments>;
 /// One validated decision search: $1 the player's lowercase names, $2 the
 /// database, then the filters.
 pub(super) struct Search {
-    player: Vec<String>,
-    database: Option<Uuid>,
-    kind: Option<&'static str>,
-    mistake: Option<&'static str>,
-    plan: Option<&'static str>,
-    min_loss: f64,
-    max_loss: Option<f64>,
-    away: Option<i32>,
-    opponent_away: Option<i32>,
-    cube_value: Option<i32>,
-    owner: Option<&'static str>,
-    direction: LossDirection,
-    sort: DecisionSearchSort,
-    page: usize,
-    limit: usize,
+    pub(super) player: Vec<String>,
+    pub(super) database: Option<Uuid>,
+    pub(super) kind: Option<&'static str>,
+    pub(super) mistake: Option<&'static str>,
+    pub(super) plan: Option<&'static str>,
+    pub(super) min_loss: f64,
+    pub(super) max_loss: Option<f64>,
+    pub(super) away: Option<i32>,
+    pub(super) opponent_away: Option<i32>,
+    pub(super) cube_value: Option<i32>,
+    pub(super) owner: Option<&'static str>,
+    pub(super) direction: LossDirection,
+    pub(super) sort: DecisionSearchSort,
+    pub(super) page: usize,
+    pub(super) limit: usize,
 }
 
 impl Search {
     /// Validate a request and resolve its player to the profile's names.
     pub(super) async fn new(pool: &PgPool, q: DecisionSearchQuery) -> ApiResult<Self> {
+        let mut search = Self::validated(q)?;
+        search.player = crate::player_scope::names(pool, &search.player[0]).await?;
+        if let Some(id) = search.database {
+            super::source::require_database(pool, id).await?;
+        }
+        Ok(search)
+    }
+
+    /// A validated request whose `player` holds the one validated name it
+    /// asks for; the caller resolves it to the profile's names, then checks
+    /// the database. Name resolution cannot refuse, so the refusals keep
+    /// their order.
+    pub(super) fn validated(q: DecisionSearchQuery) -> ApiResult<Self> {
         let player = validate_player(&q.player)?;
         let min_loss = validate_loss(q.min_loss.or(Some(0.0)))?;
-        let player = crate::player_scope::names(pool, &player).await?;
         if q.max_loss
             .is_some_and(|max| !max.is_finite() || max < min_loss)
         {
@@ -300,11 +312,8 @@ impl Search {
                 "limit must be 1 to {MAX_LIMIT} and page must start within the first {MAX_OFFSET} decisions"
             )));
         }
-        if let Some(id) = q.database_id {
-            super::source::require_database(pool, id).await?;
-        }
         Ok(Self {
-            player,
+            player: vec![player],
             database: q.database_id,
             kind: q.kind.map(DecisionKind::name),
             mistake: q.mistake_kind.map(super::history::kind_name),
@@ -330,13 +339,13 @@ impl Search {
         self.database
     }
 
-    fn offset(&self) -> usize {
+    pub(super) fn offset(&self) -> usize {
         (self.page - 1) * self.limit
     }
 
     /// A database filter joins the match. Without one, no join is needed:
     /// every indexed decision belongs to an existing match.
-    fn scope(&self) -> (&'static str, &'static str) {
+    pub(super) fn scope(&self) -> (&'static str, &'static str) {
         if self.database.is_some() {
             ("JOIN matches m ON m.id=d.match_id", "m.database_id=$2")
         } else {
@@ -454,6 +463,17 @@ pub(crate) async fn search_decisions_sorted_service(
     q: DecisionSearchQuery,
     sort: DecisionSearchSort,
 ) -> Result<DecisionSearchPage, crate::domain_error::DomainError> {
+    if let Some(library) = s.library() {
+        let mut search = Search::validated(q)?;
+        search.sort = sort;
+        let (items, total, search) = super::sqlite::search(library, search).await?;
+        return Ok(DecisionSearchPage {
+            items,
+            total,
+            page: search.page,
+            limit: search.limit,
+        });
+    }
     let mut search = Search::new(&s.pool, q).await?;
     search.sort = sort;
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;

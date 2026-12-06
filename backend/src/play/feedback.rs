@@ -23,10 +23,6 @@ pub(crate) fn default_threshold() -> f64 {
 pub(crate) fn default_auto_analysis() -> bool {
     true
 }
-/// Sessions saved before the depth was recorded used GNUbg's native 2-ply.
-pub(crate) fn default_analysis_plies() -> i32 {
-    3
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlayAlternative {
@@ -404,13 +400,147 @@ pub(super) fn cube_alternatives(
         .collect()
 }
 
+/// TachiAI feedback: every legal move, or the cube decision, at the
+/// session's analysis depth. Moves the search drops at that depth are
+/// valued at 2-ply at most (`TachiEngine::legal_plays`), so the best move
+/// is always one the search kept. `rating_decisions` stays 0, as for
+/// NeonGammon.
+async fn tachiai_alternatives(
+    session: &PlaySession,
+    engine: &crate::engines::TachiEngine,
+) -> anyhow::Result<Vec<PlayAlternative>> {
+    use anyhow::Context as _;
+    let position = &session.position;
+    if !matches!(session.phase, PlayPhase::Move) {
+        let (_, _, cube) = engine
+            .cube_equities(
+                &position.position_id,
+                &position.gnubg_match_id,
+                session.analysis_plies,
+            )
+            .await?;
+        return Ok(cube_alternatives(
+            &session.phase,
+            cube.no_double,
+            cube.take,
+            cube.pass,
+            cube.probabilities
+                .context("TachiAI omitted cube probabilities")?,
+            |_| 0,
+        ));
+    }
+    if session.legal_moves.is_empty() {
+        return Ok(vec![forced_pass_alternative()]);
+    }
+    let plays = engine
+        .legal_plays(
+            &position.position_id,
+            &position.gnubg_match_id,
+            session.analysis_plies,
+        )
+        .await?;
+    let best = plays
+        .iter()
+        .map(|play| play.equity)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mut alternatives = Vec::with_capacity(session.legal_moves.len());
+    for (index, choice) in session.legal_moves.iter().enumerate() {
+        let after =
+            super::native_move_board(&position.board, position.player, &position.dice, choice)?;
+        let play = plays
+            .iter()
+            .find(|play| play.after == after)
+            .context("TachiAI omitted a legal checker result")?;
+        alternatives.push(PlayAlternative {
+            rating_decisions: 0,
+            action: "move".into(),
+            move_index: Some(index),
+            notation: choice.notation.clone(),
+            loss: crate::match_analysis::normalized_loss(play.equity, best),
+            equity: Some(play.equity),
+            probabilities: Some(play.probabilities.clone()),
+        });
+    }
+    alternatives.sort_by(|a, b| a.loss.total_cmp(&b.loss));
+    Ok(alternatives)
+}
+
+/// PureTD feedback: every legal move, or the cube decision, at the
+/// session's analysis depth. `rating_decisions` stays 0, as for NeonGammon
+/// and TachiAI.
+async fn puretd_alternatives(
+    session: &PlaySession,
+    engine: &crate::engines::PureTdEngine,
+) -> anyhow::Result<Vec<PlayAlternative>> {
+    use anyhow::Context as _;
+    let position = &session.position;
+    if !matches!(session.phase, PlayPhase::Move) {
+        let (_, _, cube) = engine
+            .cube_equities(
+                &position.position_id,
+                &position.gnubg_match_id,
+                session.analysis_plies,
+            )
+            .await?;
+        return Ok(cube_alternatives(
+            &session.phase,
+            cube.no_double,
+            cube.take,
+            cube.pass,
+            cube.probabilities
+                .context("PureTD omitted cube probabilities")?,
+            |_| 0,
+        ));
+    }
+    if session.legal_moves.is_empty() {
+        return Ok(vec![forced_pass_alternative()]);
+    }
+    let plays = engine
+        .legal_plays(
+            &position.position_id,
+            &position.gnubg_match_id,
+            session.analysis_plies,
+        )
+        .await?;
+    let best = plays
+        .iter()
+        .map(|play| play.equity)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mut alternatives = Vec::with_capacity(session.legal_moves.len());
+    for (index, choice) in session.legal_moves.iter().enumerate() {
+        let after =
+            super::native_move_board(&position.board, position.player, &position.dice, choice)?;
+        let play = plays
+            .iter()
+            .find(|play| play.after == after)
+            .context("PureTD omitted a legal checker result")?;
+        alternatives.push(PlayAlternative {
+            rating_decisions: 0,
+            action: "move".into(),
+            move_index: Some(index),
+            notation: choice.notation.clone(),
+            loss: crate::match_analysis::normalized_loss(play.equity, best),
+            equity: Some(play.equity),
+            probabilities: Some(play.probabilities.clone()),
+        });
+    }
+    alternatives.sort_by(|a, b| a.loss.total_cmp(&b.loss));
+    Ok(alternatives)
+}
+
 pub(super) async fn analyze_decision(
     session: &PlaySession,
-    path: &str,
+    _path: &str,
 ) -> anyhow::Result<Vec<PlayAlternative>> {
-    let engine = match session.analysis_engine(path)?.interactive() {
-        crate::engines::AnalysisEngine::OpenSage(engine) => {
-            return super::open_sage::alternatives(session, &engine).await;
+    let engine = match session.analysis_engine()?.interactive() {
+        crate::engines::AnalysisEngine::NeonGammon(engine) => {
+            return super::neongammon::alternatives(session, &engine).await;
+        }
+        crate::engines::AnalysisEngine::TachiAi(engine) => {
+            return tachiai_alternatives(session, &engine).await;
+        }
+        crate::engines::AnalysisEngine::PureTd(engine) => {
+            return puretd_alternatives(session, &engine).await;
         }
         crate::engines::AnalysisEngine::Gnubg(engine) => engine,
     };
@@ -495,7 +625,73 @@ pub(super) async fn analyze_decision(
 mod tests {
     use super::*;
     fn session(mode: PlayMode) -> PlaySession {
-        serde_json::from_value(serde_json::json!({"id":Uuid::new_v4(),"version":0,"human_player":0,"human_name":"Human","match_length":5,"bearoff_direction":"right","engine":{"id":"gnubg","version":"test","plies":1},"position":{"id":Uuid::new_v4(),"match_uuid":Uuid::new_v4(),"ordinal":0,"game_no":1,"ply":0,"player":0,"dice":[3,1],"board":vec![0;26],"position_id":"","gnubg_match_id":"","notation":""},"phase":"move","can_double":false,"legal_moves":[],"history":[],"scores":[0,0],"game_no":1,"winner":null,"play_mode":mode})).unwrap()
+        let snapshot = crate::settings::EngineSnapshot::gnubg("gnubg");
+        PlaySession {
+            opponent: PlayOpponent::Bot,
+            opponent_name: None,
+            manual_dice: false,
+            can_take_back: false,
+            take_back_count: 0,
+            paused: false,
+            engine_snapshots: PlayEngineSnapshots {
+                rules: snapshot.clone(),
+                bot: snapshot.clone(),
+                analysis: snapshot,
+            },
+            game_results: None,
+            library_match_id: None,
+            learning_used: false,
+            game_learning_used: false,
+            money_session_ended: false,
+            match_forfeited: false,
+            study_report_id: None,
+            study_report_version: None,
+            review_game_no: None,
+            review: None,
+            play_mode: mode,
+            tutor_threshold: 0.04,
+            error_thresholds: crate::configuration::ErrorThresholds::default(),
+            training_auto_analysis: true,
+            analysis_plies: 3,
+            pending_decision: None,
+            decisions: Vec::new(),
+            id: Uuid::new_v4(),
+            version: 0,
+            human_player: 0,
+            human_name: "Human".into(),
+            match_length: 5,
+            bearoff_direction: "right".into(),
+            engine: PlayEngine {
+                id: "gnubg".into(),
+                version: "test".into(),
+                plies: 1,
+                top_two: false,
+                difficulty: None,
+            },
+            position: Position {
+                cube_enabled: None,
+                id: Uuid::new_v4(),
+                match_uuid: Uuid::new_v4(),
+                ordinal: 0,
+                game_no: 1,
+                ply: 0,
+                player: 0,
+                dice: vec![3, 1],
+                board: vec![0; 26],
+                position_id: String::new(),
+                gnubg_match_id: String::new(),
+                notation: String::new(),
+            },
+            phase: PlayPhase::Move,
+            can_double: false,
+            legal_moves: Vec::new(),
+            legal_turns: None,
+            history: Vec::new(),
+            scores: [0, 0],
+            game_no: 1,
+            winner: None,
+            opening: None,
+        }
     }
     #[test]
     fn empty_money_report_yields_while_sgf_preparation_is_queued() {
@@ -560,11 +756,11 @@ mod tests {
         state.position.position_id = "4HPwATDgc/ABMA".into();
         state.position.gnubg_match_id = "cInlAAAAAAAE".into();
         let engine = crate::engines::unstartable_engine(state.analysis_plies);
-        state.engine_snapshots = Some(PlayEngineSnapshots {
+        state.engine_snapshots = PlayEngineSnapshots {
             rules: engine.clone(),
             bot: engine.clone(),
             analysis: engine,
-        });
+        };
         let analysis = crate::engines::hold_general_worker().await;
         let hint = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -671,17 +867,6 @@ mod tests {
         let pending = state.pending_decision.unwrap();
         assert_eq!(pending.first_rating_decisions, Some(0));
         assert_eq!(pending.rating_decisions, Some(1));
-    }
-    #[test]
-    fn legacy_sessions_resume_competition() {
-        let mut value = serde_json::to_value(session(PlayMode::Coach)).unwrap();
-        value.as_object_mut().unwrap().remove("play_mode");
-        assert_eq!(
-            serde_json::from_value::<PlaySession>(value)
-                .unwrap()
-                .play_mode,
-            PlayMode::Competition
-        );
     }
     #[test]
     fn tutor_warning_is_neutral_and_first_attempt_survives_retry() {

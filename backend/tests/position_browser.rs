@@ -77,9 +77,6 @@ async fn setup(pool: &PgPool) -> (axum::Router, Uuid, Vec<Position>) {
     .unwrap();
     let id = imported.r#match.id;
     save_match(pool, id).await;
-    neondojo::move_catalog::ensure_catalog(pool, id)
-        .await
-        .unwrap();
     let positions = sqlx::query_as("SELECT * FROM positions WHERE match_uuid=$1 ORDER BY ordinal")
         .bind(id)
         .fetch_all(pool)
@@ -300,7 +297,7 @@ async fn similar_practice_reveals_the_saved_checker_answer(pool: PgPool) {
     let result = json!({"engine":"Saved GNU Backgammon hint","plies":2,"candidates":[{
         "rank":1,"notation":"8/5 6/5","equity":0.2,"probabilities":[]
     }]});
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',2,'completed',$3)")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
         .bind(Uuid::new_v4())
         .bind(position.id)
         .bind(result)
@@ -342,7 +339,7 @@ async fn similar_practice_uses_imported_answers_and_respects_competition(pool: P
     let (app, match_id, positions) = setup(&pool).await;
     let position = &positions[0];
     let uri = format!("/api/positions/{}/practice-answer", position.id);
-    sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET format='xg' WHERE id=$1")
         .bind(match_id)
         .execute(&pool)
         .await
@@ -478,16 +475,20 @@ async fn similar_practice_scores_with_neongammon_and_never_falls_back_to_gnubg(p
     .unwrap();
     std::fs::set_permissions(&gnubg, std::fs::Permissions::from_mode(0o755)).unwrap();
     let gnubg = gnubg.display().to_string();
-    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,analysis_engine,analysis_plies) VALUES(true,$1,'bgsage',2)")
+    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,analysis_engine,analysis_plies) VALUES(true,$1,'neongammon',2)")
         .bind(&gnubg)
         .execute(&pool)
         .await
         .unwrap();
     let app = api::router(AppState::new(pool, Engine::new(gnubg)));
     let uri = format!("/api/positions/{}/practice-score", positions[0].id);
-    // This test database has no verified NeonGammon installation. Practice
-    // evaluations run one at a time per process; wait for other tests' turns.
-    let (status, error) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+    // NeonGammon scores when its assets are present and is
+    // unavailable otherwise. Practice evaluations run one at a time per
+    // process; wait for other tests' turns.
+    let assets = neondojo::engines::NeonGammonEngine::probe(2, 2)
+        .await
+        .is_ok();
+    let (status, score) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
             let (status, body) = call(
                 app.clone(),
@@ -504,8 +505,13 @@ async fn similar_practice_scores_with_neongammon_and_never_falls_back_to_gnubg(p
     })
     .await
     .expect("another practice evaluation kept the engine busy");
-    assert_eq!(status, 503, "{error}");
-    assert_eq!(error["error"], "Exercise evaluation is unavailable");
+    if assets {
+        assert_eq!(status, 200, "{score}");
+        assert!(score["best_equity"].is_number(), "{score}");
+    } else {
+        assert_eq!(status, 503, "{score}");
+        assert_eq!(score["error"], "Exercise evaluation is unavailable");
+    }
     // A forced-pass check needs no engine; this position has a legal move.
     let (status, invalid) = call(app, "POST", &uri, Some(json!({"steps":[]}))).await;
     assert_eq!(status, 422, "{invalid}");
@@ -943,11 +949,11 @@ async fn native(
         .bind(match_id).bind(plies).bind(status).bind(position.id).fetch_optional(pool).await.unwrap();
     let id = existing.unwrap_or_else(Uuid::new_v4);
     if existing.is_none() {
-        sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,result,total_games,completed_games) VALUES($1,$2,'match',$3,$4,$5,1,1)")
+        sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,total_games,completed_games) VALUES($1,$2,'match',$3,$4,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$5,1,1)")
             .bind(id).bind(match_id).bind(plies).bind(status).bind(json!({"engine":format!("GNU Backgammon {plies}")})).execute(pool).await.unwrap();
     }
     sqlx::query(
-        "INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        "INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,$2,'{}') ON CONFLICT DO NOTHING",
     )
     .bind(id)
     .bind(position.game_no)
@@ -966,7 +972,7 @@ async fn native_loss_and_readiness_use_one_latest_completed_full_match(pool: PgP
     native(&pool, id, &positions[0], 1, 0.5, "completed").await;
     let authoritative = native(&pool, id, &positions[0], 2, 0.09, "completed").await;
     native(&pool, id, &positions[0], 3, 0.9, "running").await;
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',2,'completed',$3)")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
         .bind(Uuid::new_v4()).bind(positions[1].id).bind(json!({"engine":"GNU Backgammon hint","plies":2,"candidates":[{"rank":1,"notation":"best","equity":0.2,"probabilities":[]}]})).execute(&pool).await.unwrap();
     let ready = search(app.clone(), json!({"analysis_state":"ready","sort":"loss"})).await;
     assert_eq!(ready["items"].as_array().unwrap().len(), 1);
@@ -1299,7 +1305,7 @@ async fn readiness_keeps_stale_explicit_hint_unavailable_without_using_older_ans
         (2, json!([])),
     ] {
         let job = Uuid::new_v4();
-        sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',$3,'completed',$4)")
+        sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',$3,'completed','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$4)")
             .bind(job).bind(positions[0].id).bind(plies)
             .bind(json!({"engine":"GNU Backgammon","plies":plies,"candidates":candidates}))
             .execute(&pool).await.unwrap();
@@ -1332,7 +1338,7 @@ async fn an_empty_selected_individual_hint_blocks_match_solution_fallback(pool: 
     let (app, id, positions) = setup(&pool).await;
     native(&pool, id, &positions[0], 2, 0.08, "completed").await;
     let selected = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',2,'completed',$3)")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
         .bind(selected).bind(positions[0].id)
         .bind(json!({"engine":"GNU Backgammon","plies":2,"candidates":[]}))
         .execute(&pool).await.unwrap();
@@ -1412,7 +1418,7 @@ async fn forced_zero_loss_is_ready_but_missing_native_equities_or_blank_answers_
         .await
         .unwrap();
     let selected = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',2,'completed',$3)")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
         .bind(selected).bind(positions[0].id)
         .bind(json!({"engine":"GNU Backgammon","plies":2,"candidates":[{"notation":"   ","equity":0.0,"rank":1,"probabilities":[]}]}))
         .execute(&pool).await.unwrap();
@@ -1570,9 +1576,6 @@ async fn table_columns_sort_both_directions_with_nulls_last_ties_and_keyset_page
     .r#match
     .id;
     save_match(&pool, second_match).await;
-    neondojo::move_catalog::ensure_catalog(&pool, second_match)
-        .await
-        .unwrap();
     let second: Vec<Position> =
         sqlx::query_as("SELECT * FROM positions WHERE match_uuid=$1 ORDER BY ordinal")
             .bind(second_match)
@@ -1985,9 +1988,10 @@ async fn global_cursors_are_invalidated_while_v1_saved_definitions_still_round_t
                 .unwrap()
                 .starts_with("saved-positions-v1:")
         );
-        let mut expected = old.clone();
-        expected["scope"] = generated["scope"].clone();
-        assert_eq!(generated, expected);
+        assert_eq!(
+            generated,
+            json!({"scope": generated["scope"], "anchor": item["position"]["id"]})
+        );
         let (status, saved) = call(
             app.clone(),
             "POST",

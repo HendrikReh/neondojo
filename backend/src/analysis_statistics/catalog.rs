@@ -133,19 +133,12 @@ struct ImportedStatsInputs {
 }
 
 async fn load_imported_inputs_on(
-    state: &AppState,
     tx: &mut sqlx::PgConnection,
     id: Uuid,
     key: &str,
     game_no: Option<i32>,
 ) -> ApiResult<ImportedStatsInputs> {
     let source_games = crate::store::match_games_on(&mut *tx, id).await?;
-    if source_games.is_empty() {
-        return Err(crate::browse_indexes::preparing(
-            state,
-            "The match game catalog",
-        ));
-    }
     if game_no.is_some_and(|n| !source_games.iter().any(|g| g.game_no == n)) {
         return Err(ApiError::missing());
     }
@@ -349,19 +342,15 @@ pub(crate) async fn load_match_statistics(
         return sqlite::match_statistics(state, library, id, query).await;
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let flags: Option<(bool, bool)> =
-        sqlx::query_as("SELECT moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let Some((moves_cataloged, imported_loaded)) = flags else {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if !exists {
         return Err(DomainError::missing());
-    };
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    if !imported_loaded {
-        return Err(crate::browse_indexes::preparing(state, "Imported analysis").into());
     }
+    crate::play::require_review_available_on(&mut *tx, id).await?;
     let selected = resolve_selection_on(&mut tx, id, query.analysis_id.as_deref()).await?;
     let analysis_id = selected.as_ref().map(|s| s.id());
     if let Some(SelectedAnalysis::Job(job)) = &selected
@@ -375,11 +364,8 @@ pub(crate) async fn load_match_statistics(
         tx.commit().await.map_err(anyhow::Error::from)?;
         return Ok(no_statistics(analysis_id));
     }
-    if !moves_cataloged {
-        return Err(crate::browse_indexes::preparing(state, "The match analysis catalog").into());
-    }
     let key = analysis_id.as_deref().ok_or_else(DomainError::missing)?;
-    let inputs = load_imported_inputs_on(state, &mut tx, id, key, query.game_no).await?;
+    let inputs = load_imported_inputs_on(&mut tx, id, key, query.game_no).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     let data = tokio::task::spawn_blocking(move || summarize_imported_entry(analysis_id, inputs))
         .await

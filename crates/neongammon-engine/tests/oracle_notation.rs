@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Comparison of the move notation with golden fixtures from the NeonGammon
-//! 4.1.0 wheel (`tools/neongammon-rs/generate_notation_fixtures.py`): every
+//! 4.1.1 wheel (`tools/neongammon-rs/generate_notation_fixtures.py`): every
 //! legal play of several rolls per position, the play order of the move
 //! generator, and boards only the board-difference fallback describes.
 
@@ -26,7 +26,7 @@ struct Case {
 
 #[test]
 fn notation_matches_wheel() {
-    let fixture: Fixture = read_fixture("notation-4.1.0.json");
+    let fixture: Fixture = read_fixture("notation-4.1.1.json");
     let mut m = Mismatches::default();
     let mut fallback = 0;
     for case in &fixture.cases {

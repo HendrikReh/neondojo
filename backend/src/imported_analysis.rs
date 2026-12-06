@@ -1,7 +1,7 @@
 //! Immutable analysis supplied by the imported artifact, separate from engine jobs.
+pub(crate) mod neongammon;
 pub(crate) mod projections;
 pub(crate) mod rollout;
-pub(crate) mod sage;
 pub(crate) mod sqlite;
 use crate::import::MatchFormat;
 #[cfg(test)]
@@ -277,6 +277,7 @@ fn bgf_analysis(m: &SourceMove, cube_available: bool, value: Value) -> Vec<Impor
     result
 }
 /// Extract only analysis actually present in the validated source, with its own units.
+#[cfg(test)]
 pub(crate) fn extract(sgf: &str) -> Result<Vec<ImportedAnalysisData>> {
     extract_with_moves(sgf).map(|(_, records)| records)
 }
@@ -307,7 +308,7 @@ pub(crate) fn extract_with_moves(
             .zip(source_moves)
         {
             if let Some(value) = text(node, "BGTSC") {
-                result.push(sage::extract(m, game.cube_enabled, &value)?);
+                result.push(neongammon::extract(m, &value)?);
             }
             for (property, kind) in [("XGA", "checker"), ("XGC", "cube")] {
                 if let Some(v) = text(node, property) {
@@ -540,10 +541,6 @@ pub(crate) async fn insert_records(
         });
         q.build().execute(&mut **tx).await?;
     }
-    sqlx::query("UPDATE matches SET imported_analysis_loaded=true WHERE id=$1")
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
     Ok(())
 }
 /// Copy immutable source records with new row and position identities.
@@ -558,46 +555,7 @@ pub(crate) async fn copy_records(
     sqlx::query("INSERT INTO imported_analyses(id,match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) SELECT gen_random_uuid(),$2,pm.new,a.source_ordinal,a.game_no,a.source_move_no,a.kind,a.data FROM imported_analyses a LEFT JOIN unnest($3::uuid[],$4::uuid[]) AS pm(old,new) ON pm.old=a.position_uuid WHERE a.match_uuid=$1 ORDER BY a.source_ordinal")
         .bind(source).bind(target).bind(&old).bind(&new)
         .execute(&mut **tx).await?;
-    sqlx::query("UPDATE matches SET imported_analysis_loaded=(SELECT imported_analysis_loaded FROM matches WHERE id=$1) WHERE id=$2").bind(source).bind(target).execute(&mut **tx).await?;
     Ok(())
-}
-/// Earlier libraries already retain exact originals. Catalog lazily from them,
-/// while holding the match row lock so concurrent readers cannot duplicate rows.
-pub(crate) async fn ensure_catalog(pool: &PgPool, id: Uuid) -> Result<bool> {
-    let loaded: Option<bool> =
-        sqlx::query_scalar("SELECT imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
-    let Some(loaded) = loaded else {
-        return Ok(false);
-    };
-    if loaded {
-        return Ok(true);
-    }
-    let mut tx = pool.begin().await?;
-    let row: Option<(bool, MatchFormat, Vec<u8>, String)> = sqlx::query_as(
-        "SELECT imported_analysis_loaded,format,original,sgf FROM matches WHERE id=$1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((loaded, format, original, sgf)) = row else {
-        return Ok(false);
-    };
-    if !loaded {
-        let records = tokio::task::spawn_blocking(move || {
-            let source = match format.rereader() {
-                Some(read) => read(&original)?,
-                None => sgf,
-            };
-            extract(&source)
-        })
-        .await??;
-        insert_records(&mut tx, id, &records).await?;
-    }
-    tx.commit().await?;
-    Ok(true)
 }
 pub async fn match_summary(pool: &PgPool, id: Uuid) -> Result<Option<ImportedAnalysisSummary>> {
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
@@ -785,16 +743,12 @@ pub(crate) async fn load_match_summary(
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
     crate::play::require_review_available_on(&mut *tx, id).await?;
-    let row: Option<(String, bool)> =
-        sqlx::query_as("SELECT format,imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let (format, loaded) = row.ok_or_else(crate::domain_error::DomainError::missing)?;
-    if !loaded {
-        return Err(crate::browse_indexes::preparing(s, "Imported analysis").into());
-    }
+    let format: String = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(crate::domain_error::DomainError::missing)?;
     let summary = match_summary_on(&mut tx, id, format).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(summary)
@@ -816,18 +770,15 @@ pub(crate) async fn load_position_records(
         return sqlite::position_records(s, id).await;
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    let row: Option<(Uuid, bool)> = sqlx::query_as(
-        "SELECT m.id,m.imported_analysis_loaded FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
+    let match_id: Uuid = sqlx::query_scalar(
+        "SELECT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(anyhow::Error::from)?;
-    let (match_id, loaded) = row.ok_or_else(crate::domain_error::DomainError::missing)?;
+    .map_err(anyhow::Error::from)?
+    .ok_or_else(crate::domain_error::DomainError::missing)?;
     crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    if !loaded {
-        return Err(crate::browse_indexes::preparing(s, "Imported analysis").into());
-    }
     let records = records_where(&mut *tx, match_id, Some(id), None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(records)
@@ -849,19 +800,15 @@ pub(crate) async fn load_move_records(
         return sqlite::move_records(s, id).await;
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    let row: Option<(Uuid, i32, i32, bool)> = sqlx::query_as(
-        "SELECT mm.match_uuid,mm.game_no,mm.move_no,m.imported_analysis_loaded FROM match_moves mm JOIN matches m ON m.id=mm.match_uuid WHERE mm.id=$1",
+    let row: Option<(Uuid, i32, i32)> = sqlx::query_as(
+        "SELECT mm.match_uuid,mm.game_no,mm.move_no FROM match_moves mm WHERE mm.id=$1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let (match_id, game, mov, loaded) =
-        row.ok_or_else(crate::domain_error::DomainError::missing)?;
+    let (match_id, game, mov) = row.ok_or_else(crate::domain_error::DomainError::missing)?;
     crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    if !loaded {
-        return Err(crate::browse_indexes::preparing(s, "Imported analysis").into());
-    }
     let records = records_where(&mut *tx, match_id, None, Some((game, mov))).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(records)

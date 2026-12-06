@@ -68,7 +68,7 @@ async fn the_sqlite_schema_matches_the_postgresql_catalog(pool: PgPool) -> Resul
         &source_columns(&mut source).await?,
         &target_schema(&connect(&fixture.path)?)?,
     )?;
-    assert_eq!(tables.len(), 64);
+    assert_eq!(tables.len(), 63);
     let sequences: Vec<(String, bool)> = tables
         .iter()
         .flat_map(|table| {
@@ -220,15 +220,13 @@ async fn a_new_library_starts_with_the_rows_of_a_new_postgresql_database(
     let (created, transferred) = (fixture(), fixture());
     library::open(created.path.clone()).await?.close().await?;
     let report = transfer(&pool, &transferred.path, |_| {}).await?;
-    assert_eq!(report.tables.len(), 64);
-    assert_eq!(report.tables.iter().map(|table| table.rows).sum::<u64>(), 8);
+    assert_eq!(report.tables.len(), 63);
+    assert_eq!(report.tables.iter().map(|table| table.rows).sum::<u64>(), 9);
 
     let (created, transferred) = (connect(&created.path)?, connect(&transferred.path)?);
     for rows in [
         "SELECT concat_ws('|', hex(id), name, description, version, is_default, collection_only,
                 is_system) FROM databases ORDER BY id",
-        "SELECT concat_ws('|', engine_id, version, python_path, snapshot IS NULL)
-         FROM engine_installations",
         "SELECT concat_ws('|', id, new_cards_per_day) FROM learning_preferences",
         "SELECT concat_ws('|', name, value) FROM counters ORDER BY name",
         "SELECT concat_ws('|', type, name, tbl_name, sql) FROM sqlite_schema ORDER BY type, name",
@@ -264,8 +262,9 @@ async fn seed(pool: &PgPool) -> Result<Uuid> {
              gnubg_match_id
          FROM positions WHERE match_uuid = $1 ORDER BY ordinal LIMIT 1
          ON CONFLICT DO NOTHING",
-        "INSERT INTO jobs (id, position_uuid, kind, plies, status)
-         SELECT '00000000-0000-0000-0000-0000000000aa', id, 'analysis', 1, 'queued'
+        "INSERT INTO jobs (id, position_uuid, kind, plies, status, engine_config, engine_snapshot)
+         SELECT '00000000-0000-0000-0000-0000000000aa', id, 'analysis', 1, 'queued', 'transfer-gnubg',
+             '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}'::jsonb
          FROM positions WHERE match_uuid = $1 ORDER BY ordinal LIMIT 1",
     ] {
         sqlx::query(statement)
@@ -311,7 +310,7 @@ async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) ->
         let table = report.tables.iter().find(|table| table.name == name);
         table.map(|table| table.rows)
     };
-    assert_eq!(report.tables.len(), 64);
+    assert_eq!(report.tables.len(), 63);
     assert_eq!(rows("matches"), Some(1));
     assert_eq!(rows("positions"), Some(positions as u64));
     assert_eq!(rows("job_events"), Some(2));

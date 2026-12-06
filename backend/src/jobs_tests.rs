@@ -34,7 +34,7 @@ fn transient_error_matches_pool_timeout_and_io_only() {
     )));
 }
 
-async fn queued_position_job(pool: &PgPool) -> Uuid {
+async fn queued_position_job(pool: &PgPool, binary: &str) -> Uuid {
     let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
         pool,
@@ -52,11 +52,14 @@ async fn queued_position_job(pool: &PgPool) -> Uuid {
         .await
         .unwrap();
     let id = Uuid::new_v4();
+    let snapshot = crate::settings::EngineSnapshot::gnubg(binary);
     sqlx::query(
-        "INSERT INTO jobs(id,position_uuid,kind,plies,status) VALUES($1,$2,'analysis',1,'queued')",
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'analysis',1,'queued',$3,$4)",
     )
     .bind(id)
     .bind(position)
+    .bind(snapshot.fingerprint())
+    .bind(sqlx::types::Json(&snapshot))
     .execute(pool)
     .await
     .unwrap();
@@ -74,7 +77,7 @@ async fn status(pool: &PgPool, id: Uuid) -> (String, Option<String>, Option<Uuid
 #[sqlx::test(migrations = "./migrations")]
 async fn stopped_worker_leaves_queued_jobs_unclaimed(pool: PgPool) {
     let state = AppState::new(pool.clone(), crate::engine::Engine::new("/unused".into()));
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     state.shutdown.cancel();
     worker(state.clone(), state.shutdown.clone()).await;
 
@@ -87,7 +90,7 @@ async fn stopped_worker_leaves_queued_jobs_unclaimed(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn cancelling_a_queued_job_records_it_once(pool: PgPool) {
     let state = AppState::new(pool.clone(), crate::engine::Engine::new("/unused".into()));
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     let (changed, job) = cancel(&state, id).await.unwrap().unwrap();
     assert!(changed);
     assert_eq!(job.status, "failed");
@@ -116,7 +119,7 @@ async fn cancelling_a_queued_job_records_it_once(pool: PgPool) {
 async fn cancelling_between_claim_and_registration_never_starts_the_engine(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     let claimed = claim(&state).await.unwrap().unwrap();
     assert_eq!(claimed.job.id, id);
 
@@ -147,7 +150,7 @@ async fn cancelling_between_claim_and_registration_never_starts_the_engine(pool:
 async fn cancelling_a_running_job_stops_its_engine_process(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     let worker = tokio::spawn({
         let state = state.clone();
         async move { run_one(&state).await }
@@ -174,7 +177,7 @@ async fn cancelling_a_running_job_stops_its_engine_process(pool: PgPool) {
 async fn interrupting_running_jobs_records_the_restore_and_stops_the_engine(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     let worker = tokio::spawn({
         let state = state.clone();
         async move { run_one(&state).await }
@@ -247,7 +250,7 @@ async fn restore_stops_a_job_claimed_while_it_starts_draining(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine.engine())
         .with_restore_waits(Duration::from_millis(200), Duration::from_secs(10));
     let app = crate::api::router(state.clone());
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     let archive = app
         .clone()
         .oneshot(
@@ -334,7 +337,7 @@ async fn restore_stops_a_running_analysis_instead_of_reporting_busy(pool: PgPool
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
     let app = crate::api::router(state.clone());
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, state.engine.binary()).await;
     let archive = app
         .clone()
         .oneshot(
@@ -440,54 +443,6 @@ async fn terminated(pid: i32) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn claims_run_one_open_sage_job_at_a_time(pool: PgPool) {
-    let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
-    let imported = store::import_match(
-        &pool,
-        "claims.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        sgf,
-        &crate::import::parse_sgf(sgf).unwrap(),
-    )
-    .await
-    .unwrap();
-    let position: Uuid = sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 LIMIT 1")
-        .bind(imported.r#match.id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    // Two NeonGammon jobs are queued before one GNUbg job.
-    for (offset, plies, engine) in [(3, 1, "bgsage"), (2, 2, "bgsage"), (1, 3, "gnubg")] {
-        sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_snapshot,created_at) VALUES($1,$2,'analysis',$3,'queued',jsonb_build_object('engine_id',$4::text,'gnubg_path','gnubg'),now()-make_interval(secs=>$5))")
-            .bind(Uuid::new_v4())
-            .bind(position)
-            .bind(plies)
-            .bind(engine)
-            .bind(f64::from(offset))
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    let state = AppState::new(pool.clone(), crate::engine::Engine::new("gnubg".into()));
-    let first = claim(&state).await.unwrap().expect("first NeonGammon job");
-    assert_eq!(first.job.plies, 1);
-    let second = claim(&state)
-        .await
-        .unwrap()
-        .expect("GNUbg job passes the waiting Sage job");
-    assert_eq!(second.job.plies, 3);
-    assert!(claim(&state).await.unwrap().is_none());
-    sqlx::query("UPDATE jobs SET status='completed',lease_token=NULL,lease_until=NULL WHERE id=$1")
-        .bind(first.job.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let third = claim(&state).await.unwrap().expect("second NeonGammon job");
-    assert_eq!(third.job.plies, 2);
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn heartbeat_does_not_deadlock_a_checkpoint_holding_the_job_lock(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
@@ -500,9 +455,15 @@ async fn heartbeat_does_not_deadlock_a_checkpoint_holding_the_job_lock(pool: PgP
     )
     .await
     .unwrap();
-    let job = store::create_match_job(&pool, imported.r#match.id, 1, 1)
-        .await
-        .unwrap();
+    let job = store::create_match_job(
+        &pool,
+        imported.r#match.id,
+        1,
+        1,
+        &crate::settings::EngineSnapshot::gnubg("/unused"),
+    )
+    .await
+    .unwrap();
     let token = Uuid::new_v4();
     sqlx::query("UPDATE jobs SET status='running',lease_token=$2,lease_until=now()+make_interval(secs=>$3) WHERE id=$1")
         .bind(job.id)
@@ -552,7 +513,7 @@ fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn heartbeat_retries_a_busy_pool_but_stops_after_lease_loss(pool: PgPool) {
-    let id = queued_position_job(&pool).await;
+    let id = queued_position_job(&pool, "/unused").await;
     let token = Uuid::new_v4();
     sqlx::query("UPDATE jobs SET status='running',lease_token=$2,lease_until=now()+make_interval(secs=>$3) WHERE id=$1")
         .bind(id)
@@ -614,9 +575,9 @@ async fn event_names(pool: &PgPool, id: Uuid) -> Vec<String> {
 #[sqlx::test(migrations = "./migrations")]
 async fn finishing_a_job_prunes_only_its_progress_events(pool: PgPool) {
     let state = AppState::new(pool.clone(), crate::engine::Engine::new("/unused".into()));
-    let cancelled = queued_position_job(&pool).await;
+    let cancelled = queued_position_job(&pool, state.engine.binary()).await;
     let expiring = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,created_at) SELECT $1,position_uuid,'analysis',2,'queued',created_at+interval '1 second' FROM jobs WHERE id=$2")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,created_at) SELECT $1,position_uuid,'analysis',2,'queued',engine_config,engine_snapshot,created_at+interval '1 second' FROM jobs WHERE id=$2")
         .bind(expiring)
         .bind(cancelled)
         .execute(&pool)
@@ -670,12 +631,12 @@ async fn finishing_a_job_prunes_only_its_progress_events(pool: PgPool) {
 async fn shutdown_releases_owned_leases_without_touching_other_workers(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
-    let owned_id = queued_position_job(&pool).await;
+    let owned_id = queued_position_job(&pool, state.engine.binary()).await;
     let foreign_id = Uuid::new_v4();
     let foreign_token = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until)
-         SELECT $1,position_uuid,'analysis',2,'running',1,$3,now()+interval '120 seconds'
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until,engine_config,engine_snapshot)
+         SELECT $1,position_uuid,'analysis',2,'running',1,$3,now()+interval '120 seconds',engine_config,engine_snapshot
          FROM jobs WHERE id=$2",
     )
     .bind(foreign_id)
@@ -719,8 +680,8 @@ async fn shutdown_releases_owned_leases_without_touching_other_workers(pool: PgP
     // Startup recovery (`recover_expired`) recovers only expired leases, not active ones.
     let expired_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until)
-         SELECT $1,position_uuid,'analysis',3,'running',1,$3,now()-interval '5 seconds'
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until,engine_config,engine_snapshot)
+         SELECT $1,position_uuid,'analysis',3,'running',1,$3,now()-interval '5 seconds',engine_config,engine_snapshot
          FROM jobs WHERE id=$2",
     )
     .bind(expired_id)

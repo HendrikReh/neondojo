@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate 2-4 ply golden fixtures for the Rust NeonGammon port.
 
-Run with the NeonGammon 4.1.0 interpreter after `generate_fixtures.py`, for
+Run with the NeonGammon 4.1.1 interpreter after `generate_fixtures.py`, for
 example:
 
-    local-data/neongammon-4.1.0/venv/bin/python -I \
+    local-data/neongammon-4.1.1/venv/bin/python -I \
         tools/neongammon-rs/generate_nply_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
-        crates/neongammon-engine/tests/fixtures/nply-4.1.0.json
+        crates/neongammon-engine/tests/fixtures/core-4.1.1.json \
+        crates/neongammon-engine/tests/fixtures/nply-4.1.1.json
 
 Positions come from the core fixture (pre-roll boards with their dice, their
 post-move boards) plus a sample of its live bearoff boards; cube contexts
@@ -45,8 +45,8 @@ def main() -> int:
     args = parser.parse_args()
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.0":
-        print(f"expected NeonGammon 4.1.0, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "4.1.1":
+        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
         return 1
     import bgbot_cpp
     from neongammon.facade import BgBotAnalyzer
@@ -153,7 +153,7 @@ def main() -> int:
         print(f"{plies}-ply done", file=sys.stderr)
 
     json.dump({
-        "neongammon": "4.1.0",
+        "neongammon": "4.1.1",
         "checker_play": checker_play,
         "cubeless_play": cubeless_play,
         "cube_action": cube_action,

@@ -1,5 +1,5 @@
-use super::{NativeRequest, PlayPhase, open_sage, rules_process::RulesProcess};
-use crate::imported_analysis::sage::{RetainedChecker, retain};
+use super::{NativeRequest, PlayPhase, external, neongammon, rules_process::RulesProcess};
+use crate::imported_analysis::neongammon::{RetainedChecker, retain};
 use crate::{
     engine::Engine,
     engines::{AnalysisEngine, DuelWorkers, EngineCost},
@@ -178,8 +178,8 @@ pub(crate) async fn play(
     dice: impl Fn(i32) -> Result<GameDice>,
 ) -> Result<FinishedMatch> {
     let workers = DuelWorkers::new(bots.map(|bot| match bot {
-        AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
-        AnalysisEngine::Gnubg(_) => None,
+        AnalysisEngine::NeonGammon(bot) => Some(bot.snapshot()),
+        AnalysisEngine::Gnubg(_) | AnalysisEngine::TachiAi(_) | AnalysisEngine::PureTd(_) => None,
     }));
     let sides = std::array::from_fn(|side| (bots[side], depths[side]));
     let finished = play_with_workers(
@@ -314,22 +314,36 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                     return Ok((snapshot, sgf));
                 }
                 let side = usize::try_from(snapshot.player)?;
-                let Some((AnalysisEngine::OpenSage(bot), _)) = sides.get(side) else {
-                    anyhow::bail!("GNUbg did not yield to an external engine");
+                let chosen = match sides.get(side) {
+                    Some((AnalysisEngine::NeonGammon(bot), _)) => {
+                        let mut chosen = neongammon::choose(
+                            bot,
+                            &snapshot,
+                            false,
+                            Some(batches.for_side(side)?),
+                        )
+                        .await?;
+                        if let Some(candidates) = chosen.checker.take() {
+                            evaluations.push((
+                                snapshot.history.len(),
+                                RetainedChecker::new(
+                                    snapshot.native_id.clone(),
+                                    bot.snapshot(),
+                                    candidates,
+                                ),
+                            ));
+                        }
+                        chosen
+                    }
+                    Some((AnalysisEngine::TachiAi(bot), plies)) => {
+                        external::choose_tachiai(bot, *plies, &snapshot).await?
+                    }
+                    Some((AnalysisEngine::PureTd(bot), plies)) => {
+                        external::choose_puretd(bot, *plies, &snapshot).await?
+                    }
+                    _ => anyhow::bail!("GNUbg did not yield to an external engine"),
                 };
-                let chosen =
-                    open_sage::choose(bot, &snapshot, false, Some(batches.for_side(side)?)).await?;
                 meter.add(side, chosen.cost);
-                if let Some(candidates) = chosen.checker {
-                    evaluations.push((
-                        snapshot.history.len(),
-                        RetainedChecker::new(
-                            snapshot.native_id.clone(),
-                            bot.snapshot(),
-                            candidates,
-                        ),
-                    ));
-                }
                 choice = (chosen.action, chosen.notation);
             }
             anyhow::bail!("Match game action limit exceeded")

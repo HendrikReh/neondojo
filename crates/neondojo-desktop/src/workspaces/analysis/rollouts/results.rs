@@ -49,8 +49,47 @@ pub(super) fn source_line(locale: Locale, name: &str) -> String {
     }
 }
 
+/// The rules the trials were played under. `engine` is the rollout's heading
+/// key: BGBlitz and PureTD rollouts enforce no custom cube limit.
+fn rules(locale: Locale, engine: &str, result: &LocalRolloutResult) -> String {
+    let yn = |value: bool| label(locale, if value { "on" } else { "off" });
+    [
+        Some(field(locale, "bearoff", yn(result.bearoff_db))),
+        Some(field(locale, "cubeAvailable", yn(result.cube_enabled))),
+        (!matches!(engine, "tachiai" | "puretd"))
+            .then(|| field(locale, "cubeLimit", result.max_cube_value)),
+        Some(field(locale, "beaver", yn(result.beaver))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// The dice seeds of the lines; one seed when the plays share their dice.
+fn stream_seeds(locale: Locale, result: &LocalRolloutResult) -> String {
+    match result.stream_seeds.as_slice() {
+        [seed, other] if seed == other => format!(
+            "{} · {}",
+            field(locale, "streamSeeds", seed),
+            label(locale, "sharedDice")
+        ),
+        seeds => field(
+            locale,
+            "streamSeeds",
+            seeds
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ),
+    }
+}
+
+/// A finished rollout. `engine` is its heading key: `tachiai`, `puretd` or `neongammon`.
 pub(super) fn local(
     locale: Locale,
+    engine: &'static str,
     result: &LocalRolloutResult,
     pos: Option<&Position>,
     preview: Option<ActionCb<String>>,
@@ -72,7 +111,7 @@ pub(super) fn local(
     let mut body = div()
         .v_flex()
         .gap(px(7.))
-        .child(div().text_label().child(label(locale, "neongammon")))
+        .child(div().text_label().child(label(locale, engine)))
         .child(format!("{} · {side} · {}", label(locale, role), unit))
         .child(format!(
             "{} · {} · {}",
@@ -102,24 +141,12 @@ pub(super) fn local(
                 field(locale, "checkerPolicy", result.checker_plies),
                 field(locale, "cubePolicy", result.cube_plies)
             ),
-            format!(
-                "{} · {} · {} · {}",
-                field(locale, "bearoff", yn(result.bearoff_db)),
-                field(locale, "cubeAvailable", yn(result.cube_enabled)),
-                field(locale, "cubeLimit", result.max_cube_value),
-                field(locale, "beaver", yn(result.beaver))
-            ),
-            field(
-                locale,
-                "streamSeeds",
-                result
-                    .stream_seeds
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-            ),
+            rules(locale, engine, result),
+            stream_seeds(locale, result),
         ]));
+    if result.variance_reduction {
+        body = body.child(field(locale, "varianceReduction", yn(true)));
+    }
     if checker && result.lines.len() < result.choices.len() {
         for (i, choice) in result.choices.iter().enumerate() {
             let name = pos.map_or_else(
@@ -363,4 +390,59 @@ pub(super) fn local(
         }
     }
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tachiai_rollout_names_no_cube_limit() {
+        let id = uuid::Uuid::nil();
+        let result: LocalRolloutResult = serde_json::from_value(serde_json::json!({
+            "subject": "checker", "occurrence_id": id, "match_uuid": id,
+            "source_revision": 1, "game_no": 1, "source_action": "",
+            "gnubg_match_id": "", "evaluation_match_id": "", "before_board": [],
+            "choices": [], "player": 0, "responder": false, "trials": 36,
+            "truncation_plies": null, "seed": 1, "stream_seeds": [1, 1],
+            "checker_plies": 1, "cube_plies": 1, "bearoff_db": true,
+            "cube_enabled": false, "beaver": false, "max_cube_value": 32768,
+            "equity_unit": "cubeless_equity", "lines": [],
+            "pre_roll_probabilities": null, "gap": null, "gap_interval": null,
+        }))
+        .unwrap();
+        // The heading keys the dialog passes for a saved rollout's engine.
+        let engine = |id: &str| {
+            super::super::local::job_engine(&neondojo::settings::EngineSnapshot {
+                engine_id: id.into(),
+                gnubg_path: "gnubg".into(),
+                engine_version: None,
+                gnubg_threads: None,
+                gnubg_move_filter: None,
+                neongammon: None,
+                tachiai: None,
+                puretd: None,
+            })
+            .1
+        };
+        let limit = label(Locale::En, "cubeLimit");
+        let neongammon = rules(Locale::En, engine("neongammon"), &result);
+        assert!(
+            neongammon.contains(&format!("{limit} · 32768")),
+            "{neongammon}"
+        );
+        // BGBlitz and PureTD rollouts have none.
+        for id in ["tachiai", "puretd"] {
+            let line = rules(Locale::En, engine(id), &result);
+            assert!(!line.contains(limit) && !line.contains("32768"), "{line}");
+            assert_eq!(line.matches(" · ").count(), 5, "{line}");
+        }
+        // Each key is also the rollout's heading in the catalog.
+        assert_eq!(label(Locale::En, engine("tachiai")), "TachiAI rollout");
+        assert_eq!(label(Locale::En, engine("puretd")), "PureTD rollout");
+        assert_eq!(
+            label(Locale::En, engine("neongammon")),
+            "NeonGammon rollout"
+        );
+    }
 }

@@ -23,7 +23,7 @@ pub const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(20);
 
 /// Error of a job the user cancelled. Cancelling uses the existing `failed`
 /// state, as a database restore or an advancing match already do when they
-/// stop a job; the frontend recognizes this text and labels it as cancelled.
+/// stop a job; the desktop client recognizes this text and labels it as cancelled.
 pub const CANCELLED_ERROR: &str = "Cancelled by user";
 
 /// Error of a job that a database restore stopped or found unfinished.
@@ -354,8 +354,7 @@ struct Claimed {
 /// Requeue or fail the jobs whose worker lease expired.
 const RECOVER_EXPIRED: &str = "UPDATE jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, error=CASE WHEN attempts>=3 THEN 'Worker lease expired after 3 attempts' ELSE NULL END, lease_token=NULL, lease_until=NULL, progress=CASE WHEN kind='match' THEN progress WHEN kind='rollout' THEN CASE WHEN result->>'subject'='checker' THEN least(99,jsonb_array_length(result->'lines')*50) WHEN jsonb_array_length(result->'lines') IN (3,4) THEN 99 ELSE 0 END ELSE 0 END, updated_at=now() WHERE status='running' AND lease_until<now() RETURNING id";
 /// Claim the oldest queued job with lease token `$1` and lease seconds `$2`.
-/// NeonGammon analyses share one sidecar process and run one at a time.
-const CLAIM_NEXT: &str = "UPDATE jobs SET status='running',lease_token=$1,lease_until=now()+make_interval(secs=>$2),attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND (coalesce(engine_snapshot->>'engine_id','gnubg')<>'bgsage' OR NOT EXISTS(SELECT 1 FROM jobs WHERE status='running' AND engine_snapshot->>'engine_id'='bgsage')) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *";
+const CLAIM_NEXT: &str = "UPDATE jobs SET status='running',lease_token=$1,lease_until=now()+make_interval(secs=>$2),attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *";
 
 /// Support for the ignored large-library performance test: the plans of lease
 /// recovery and of the claim, executed in a transaction that is rolled back.
@@ -503,8 +502,6 @@ async fn claim_on_postgres(pool: &PgPool, token: Uuid) -> Result<(Vec<Uuid>, Opt
         .execute(&mut *tx)
         .await?;
     let expired = recover_expired_in_tx(&mut tx).await?;
-    // NeonGammon analyses share one sidecar process; run them one at a time
-    // and let GNUbg jobs use the remaining slots.
     let job = sqlx::query_as::<_, Job>(CLAIM_NEXT)
         .bind(token)
         .bind(LEASE.as_secs_f64())
@@ -696,11 +693,10 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let configured_engine = match state.library() {
-        Some(library) => match sqlite::claimed_engine_snapshot(library, job.id, token).await? {
-            Some(snapshot) => snapshot.engine()?,
-            None => crate::engines::AnalysisEngine::Gnubg(state.engine.clone()),
-        },
-        None => store::claimed_job_engine(&state.pool, job.id, token, &state.engine).await?,
+        Some(library) => sqlite::claimed_engine_snapshot(library, job.id, token)
+            .await?
+            .engine()?,
+        None => store::claimed_job_engine(&state.pool, job.id, token).await?,
     };
     if job.kind == "rollout" {
         return crate::position_rollouts::execute(state, job, token, configured_engine).await;

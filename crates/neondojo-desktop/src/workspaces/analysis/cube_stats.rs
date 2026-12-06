@@ -37,7 +37,7 @@ use gpui_kit::{
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
     analysis_statistics::{
-        ErrorSeverityCounts, PlayerErrorBreakdown,
+        PlayerErrorBreakdown,
         catalog::{CatalogGameStatistics, MatchAnalysisStatistics},
     },
     match_analysis::CubeEquityUnit as BackendCubeUnit,
@@ -1246,10 +1246,4 @@ fn render_match_analysis_comparison(
     }
 
     card.into_any_element()
-}
-
-/// Helper summing total errors in an `ErrorSeverityCounts`.
-#[allow(dead_code)]
-pub fn total_severity_errors(counts: &ErrorSeverityCounts) -> i32 {
-    counts.doubtful + counts.bad + counts.blunder + counts.very_bad
 }

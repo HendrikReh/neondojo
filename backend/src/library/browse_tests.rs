@@ -130,8 +130,9 @@ pub(super) async fn seed(pool: &PgPool) -> Seeded {
         // A rated GNU Backgammon whole-match analysis.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 result, engine_config, created_at)
+                 result, engine_config, engine_snapshot, created_at)
              SELECT '{}', m.id, 'match', 2, 'completed', g.n, g.n, {}, 'a1',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '2026-02-01 08:00:00+00' {}",
             job(1),
             rated_result(
@@ -148,7 +149,8 @@ pub(super) async fn seed(pool: &PgPool) -> Seeded {
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
                  result, engine_config, engine_snapshot, created_at)
              SELECT '{}', m.id, 'match', 3, 'completed', g.n, g.n, {}, 'a2',
-                 '{{\"engine_id\": \"bgsage\"}}', timestamptz '2026-02-01 09:00:00+00' {}",
+                 '{{\"engine_id\":\"neongammon\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-02-01 09:00:00+00' {}",
             job(2),
             rated_result(
                 "NeonGammon",
@@ -162,10 +164,12 @@ pub(super) async fn seed(pool: &PgPool) -> Seeded {
         // A game analysis and a queued whole-match job.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 game_no, engine_config, created_at)
+                 game_no, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {m}, 'match', 2, 'completed', 1, 1, 1, 'a3',
+                     '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                      timestamptz '2026-02-02 08:00:00+00'),
                     ('{}', {m}, 'match', 2, 'queued', 3, 0, NULL, 'a4',
+                     '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                      timestamptz '2026-02-02 09:00:00+00')",
             job(3),
             job(4),
@@ -174,10 +178,12 @@ pub(super) async fn seed(pool: &PgPool) -> Seeded {
         // A failed and a running whole-match job.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 engine_config, created_at)
+                 engine_config, engine_snapshot, created_at)
              VALUES ('{}', {m}, 'match', 1, 'failed', 1, 0, 'a6',
+                     '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                      timestamptz '2026-02-03 08:00:00+00'),
                     ('{}', {m}, 'match', 2, 'running', 1, 0, 'a7',
+                     '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                      timestamptz '2026-02-03 09:00:00+00')",
             job(6),
             job(7),
@@ -185,9 +191,11 @@ pub(super) async fn seed(pool: &PgPool) -> Seeded {
         ),
         // A position analysis.
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, result, created_at)
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, result, engine_config, engine_snapshot, created_at)
              SELECT '{}', id, 'analysis', 1, 'completed',
-                 '{{\"candidates\": [{{\"move\": \"8/5 6/5\"}}]}}', timestamptz '2026-02-04 08:00:00+00'
+                 '{{\"candidates\": [{{\"move\": \"8/5 6/5\"}}]}}', 'a5',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-02-04 08:00:00+00'
              FROM positions WHERE match_uuid = {} ORDER BY ordinal LIMIT 1",
             job(5),
             by_name("rollout-54.sgf"),

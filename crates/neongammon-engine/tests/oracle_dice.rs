@@ -23,7 +23,7 @@ struct Case {
 
 #[test]
 fn stratified_dice_match_the_wheel() {
-    let fixture: Fixture = read_fixture("dice-4.1.0.json");
+    let fixture: Fixture = read_fixture("dice-4.1.1.json");
     for case in fixture.cases {
         let dice = stratified_dice(case.trials, case.moves, case.seed);
         assert_eq!(dice.len(), case.lines.len());

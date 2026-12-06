@@ -30,44 +30,29 @@ pub(crate) fn sources(position: &str) -> String {
         LEFT JOIN match_games g ON g.match_uuid = p.match_uuid AND g.game_no = p.game_no
         LEFT JOIN match_moves e ON e.match_uuid = m.id AND e.game_no = ia.game_no
             AND e.move_no = ia.source_move_no AND e.position_uuid = p.id
-        WHERE saved.position_uuid = {position} AND m.moves_cataloged
-            AND m.imported_analysis_loaded AND cached.imported_analysis_id IS NULL
+        WHERE saved.position_uuid = {position} AND cached.imported_analysis_id IS NULL
         ORDER BY ia.id",
         crate::move_catalog::sqlite::columns("e")
     )
 }
 
-/// Whether a saved position, in collection `database` if given, belongs to
-/// a match without its move and analysis catalogs or has a primary checker
-/// record without a current projection.
+/// Whether a saved position, in collection `database` if given, has a primary
+/// checker record without a current projection.
 pub(crate) fn pending(db: &Connection, database: Option<Uuid>) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS (SELECT 1 FROM saved_positions saved
              CROSS JOIN positions p ON p.id = saved.position_uuid JOIN matches m ON m.id = p.match_uuid
              WHERE (?2 IS NULL OR coalesce(m.source_database_id, m.database_id) = ?2)
-                 AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded
-                     OR EXISTS (SELECT 1 FROM primary_imported_analyses ia
-                         WHERE ia.position_uuid = p.id AND +ia.match_uuid = m.id
-                             AND ia.kind = 'checker'
-                             AND NOT EXISTS (SELECT 1 FROM imported_analysis_projections cached
-                                 WHERE cached.imported_analysis_id = ia.id
-                                     AND cached.revision = ?1
-                                     AND cached.source_revision = m.source_revision))))",
+                 AND EXISTS (SELECT 1 FROM primary_imported_analyses ia
+                     WHERE ia.position_uuid = p.id AND +ia.match_uuid = m.id
+                         AND ia.kind = 'checker'
+                         AND NOT EXISTS (SELECT 1 FROM imported_analysis_projections cached
+                             WHERE cached.imported_analysis_id = ia.id
+                                 AND cached.revision = ?1
+                                 AND cached.source_revision = m.source_revision)))",
         params![REVISION, database.map(Id)],
         |row| row.get(0),
     )?)
-}
-
-/// The matches of saved positions that lack their move or analysis catalogs.
-pub(crate) fn legacy_sources(db: &Connection) -> Result<Vec<Uuid>> {
-    Ok(db
-        .prepare(
-            "SELECT DISTINCT m.id FROM saved_positions saved
-             CROSS JOIN positions p ON p.id = saved.position_uuid JOIN matches m ON m.id = p.match_uuid
-             WHERE NOT m.moves_cataloged OR NOT m.imported_analysis_loaded ORDER BY m.id",
-        )?
-        .query_map([], |row| row.get::<_, Id>(0).map(Uuid::from))?
-        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Project the imported checker analyses of the saved position `position`,

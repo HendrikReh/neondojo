@@ -20,7 +20,7 @@ use crate::{
         DeleteConfigurationProfile, ProfileSourceAction, RenameConfigurationProfile,
         SaveConfigurationProfile, ValidateConfigurationProfile,
     },
-    settings::{AppSettings, OpenSageInstallation},
+    settings::AppSettings,
     sqlite_store::{
         Store, WriteTx,
         codec::{Flag, Id, Json, Micros},
@@ -87,8 +87,8 @@ pub(crate) fn settings(db: &Connection) -> rusqlite::Result<(AppSettings, Option
                 gnubg_path: row.get("gnubg_path")?,
                 gnubg_threads: row.get("gnubg_threads")?,
                 gnubg_play_threads: row.get("gnubg_play_threads")?,
-                open_sage_threads: row.get("open_sage_threads")?,
-                open_sage_play_threads: row.get("open_sage_play_threads")?,
+                neongammon_threads: row.get("neongammon_threads")?,
+                neongammon_play_threads: row.get("neongammon_play_threads")?,
                 parallel_analysis_jobs: row.get("parallel_analysis_jobs")?,
                 bearoff_direction: row.get("bearoff_direction")?,
             };
@@ -106,17 +106,17 @@ pub(crate) fn save_host_settings(
 ) -> rusqlite::Result<()> {
     db.execute(
         "UPDATE app_settings SET version = ?1 + 1, gnubg_path = ?2, gnubg_version = ?3,
-             gnubg_threads = ?4, open_sage_threads = ?5, gnubg_play_threads = ?6,
-             open_sage_play_threads = ?7, parallel_analysis_jobs = ?8
+             gnubg_threads = ?4, neongammon_threads = ?5, gnubg_play_threads = ?6,
+             neongammon_play_threads = ?7, parallel_analysis_jobs = ?8
          WHERE singleton = 1",
         (
             settings.version,
             &settings.gnubg_path,
             gnubg_version,
             settings.gnubg_threads,
-            settings.open_sage_threads,
+            settings.neongammon_threads,
             settings.gnubg_play_threads,
-            settings.open_sage_play_threads,
+            settings.neongammon_play_threads,
             settings.parallel_analysis_jobs,
         ),
     )?;
@@ -145,41 +145,6 @@ pub(crate) fn raise_book_version(db: &Connection, expected: i64) -> rusqlite::Re
         [expected],
     )?;
     Ok(())
-}
-
-pub(crate) fn installation(db: &Connection) -> rusqlite::Result<OpenSageInstallation> {
-    db.query_row(
-        "SELECT version, python_path, snapshot FROM engine_installations
-         WHERE engine_id = 'bgsage'",
-        [],
-        |row| {
-            Ok(OpenSageInstallation {
-                version: row.get(0)?,
-                python_path: row.get(1)?,
-                snapshot: row
-                    .get::<_, Option<Json<_>>>(2)?
-                    .map(|Json(snapshot)| snapshot),
-            })
-        },
-    )
-}
-
-/// Record a verified NeonGammon installation over revision `expected`.
-/// `None` when the installation changed in the meantime.
-pub(crate) fn save_installation(
-    db: &Connection,
-    expected: i64,
-    snapshot: &crate::engines::SageSnapshot,
-) -> rusqlite::Result<Option<OpenSageInstallation>> {
-    let saved = db.execute(
-        "UPDATE engine_installations SET version = version + 1, python_path = ?2, snapshot = ?3
-         WHERE engine_id = 'bgsage' AND version = ?1",
-        (expected, &snapshot.python, Json(snapshot)),
-    )?;
-    if saved == 0 {
-        return Ok(None);
-    }
-    installation(db).map(Some)
 }
 
 pub(crate) fn error_thresholds(db: &Connection) -> rusqlite::Result<ErrorThresholds> {
@@ -256,30 +221,13 @@ fn profiles(db: &Connection) -> Result<Vec<ConfigurationProfile>> {
     rows.into_iter().map(decode_profile).collect()
 }
 
-fn initialized(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM configuration_state)",
-        [],
-        |row| Ok(row.get::<_, Flag>(0)?.0),
-    )
-}
-
 fn state(db: &Connection) -> Result<ConfigurationState> {
-    let row: Option<(i64, Id, Json<Value>)> = db
-        .query_row(
-            "SELECT revision, active_profile_id, current_configuration
-             FROM configuration_state WHERE singleton = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let (revision, Id(active), Json(current)) = row.ok_or_else(|| {
-        ConfigurationError::new(
-            StatusCode::CONFLICT,
-            "configuration_not_initialized",
-            "Configuration has not been initialized",
-        )
-    })?;
+    let (revision, Id(active), Json(current)): (i64, Id, Json<Value>) = db.query_row(
+        "SELECT revision, active_profile_id, current_configuration
+         FROM configuration_state WHERE singleton = 1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
     let active_profile = profile(db, active)?;
     let current_configuration = configuration(current)?;
     let differences = super::differences(&active_profile.configuration, &current_configuration);
@@ -290,7 +238,6 @@ fn state(db: &Connection) -> Result<ConfigurationState> {
         dirty: !differences.is_empty(),
         differences,
         profile: None,
-        initialization_warnings: vec![],
     })
 }
 
@@ -313,17 +260,6 @@ fn name(name: &str) -> Result<(String, String)> {
     }
     let key = fold(&display);
     Ok((display, key))
-}
-
-fn exists(db: &Connection, table: &str, id: &str) -> rusqlite::Result<bool> {
-    let Ok(id) = Uuid::parse_str(id) else {
-        return Ok(false);
-    };
-    db.query_row(
-        &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"),
-        [Id(id)],
-        |row| Ok(row.get::<_, Flag>(0)?.0),
-    )
 }
 
 /// The only statement that changes profile settings in `app_settings`.
@@ -422,22 +358,15 @@ fn edit_current_settings(
     write_state(tx, &config, state.active_profile.id)
 }
 
-/// Saves the profile settings of a settings save. Until the configuration is
-/// initialized, which imports them, the settings table is their only place.
+/// Saves the profile settings of a settings save.
 pub(crate) fn save_app(tx: &WriteTx<'_>, app: &AppSettings) -> Result<()> {
     let settings = ProfileSettings::from(app);
-    if !initialized(tx)? {
-        return Ok(project_profile_settings(tx, &settings)?);
-    }
     edit_current_settings(tx, |config| settings.apply(config))
 }
 
 /// Saves the book choice of an opening-book save, like [`save_app`].
 pub(crate) fn save_book(tx: &WriteTx<'_>, book: &BookConfig) -> Result<()> {
     let book = ConfigurationBook::from(book);
-    if !initialized(tx)? {
-        return Ok(project_book(tx, &book)?);
-    }
     edit_current_settings(tx, |config| config.opening_book = book)
 }
 
@@ -475,71 +404,6 @@ fn available(issues: Vec<ConfigurationIssue>) -> Result<()> {
 
 pub(crate) async fn read(library: &Store) -> Result<ConfigurationState> {
     library.read(state).await
-}
-
-pub(crate) async fn initialize_from_legacy(
-    library: &Store,
-    mut config: ProfileConfiguration,
-    expected_versions: Option<(i64, i64)>,
-) -> Result<ConfigurationState> {
-    library
-        .write(move |tx| {
-            if initialized(tx)? {
-                return state(tx);
-            }
-            let (app, _) = settings(tx)?;
-            let book = book(tx)?;
-            if let Some((settings_version, book_version)) = expected_versions {
-                revision(settings_version, app.version)?;
-                revision(book_version, book.version)?;
-            }
-            ProfileSettings::from(&app).apply(&mut config);
-            config.opening_book = ConfigurationBook::from(&book);
-            let mut warnings = vec![];
-            if !config.library.database_id.is_empty()
-                && !exists(tx, "databases", &config.library.database_id)?
-            {
-                config.library.database_id.clear();
-                warnings.push(ConfigurationIssue {
-                    path: "library.database_id".into(),
-                    code: "legacy_reference_missing".into(),
-                    engine: None,
-                    message:
-                        "The previously selected database no longer exists; all databases are shown"
-                            .into(),
-                });
-            }
-            if !config.learning.is_collection_scope()
-                && !exists(tx, "decks", &config.learning.deck_id)?
-            {
-                config.learning.deck_id = "__all__".into();
-                warnings.push(ConfigurationIssue {
-                    path: "learning.deck_id".into(),
-                    code: "legacy_reference_missing".into(),
-                    engine: None,
-                    message: "The previously selected deck no longer exists; all cards were selected during migration".into(),
-                });
-            }
-            let config = normalize(config)?;
-            let id = Uuid::new_v4();
-            let now = Micros(tx.now());
-            tx.execute(
-                "INSERT INTO configuration_profiles
-                     (id, name, name_key, configuration, created_at, updated_at)
-                 VALUES (?1, 'Standard', 'standard', ?2, ?3, ?3)",
-                (Id(id), Json(value(&config)), now),
-            )?;
-            tx.execute(
-                "INSERT INTO configuration_state
-                     (singleton, active_profile_id, current_configuration, updated_at)
-                 VALUES (1, ?1, ?2, ?3)",
-                (Id(id), Json(value(&config)), now),
-            )?;
-            let mut result = state(tx)?;
-            result.initialization_warnings = warnings;
-            Ok(result)
-        })
-        .await
 }
 
 pub(crate) async fn update(

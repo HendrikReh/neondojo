@@ -42,7 +42,7 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     let locale = Locale::parse(&state.locale);
     let palette_id = state.appearance.theme;
     let mode = state.appearance.mode;
-    let bootstrap = resolve_bootstrap_config(&state);
+    let bootstrap = resolve_bootstrap_config();
 
     init_locale(locale, cx);
     let mut app_ctx = DesktopAppContext::new(bootstrap);
@@ -1060,9 +1060,9 @@ mod tests {
                         kind: BannerKind::Error,
                         title: None,
                         message: AppError::with_params(
-                            "app",
-                            "error.request",
-                            [("status", 503.into())],
+                            "configuration-issue",
+                            "invalid_value",
+                            [("detail", "503".into())],
                         )
                         .into(),
                         dismissible: true,
@@ -1175,7 +1175,7 @@ mod tests {
             // Verify live re-translation of AppError notice & workspace labels
             assert_eq!(
                 shell.read(cx).notices()[0].message.resolve(cx).as_ref(),
-                "Anfrage fehlgeschlagen (HTTP 503)."
+                "Ungültiger Wert: 503"
             );
             assert_eq!(WorkspaceId::Play.localized_label(Locale::De), "Spielen");
 
@@ -1227,7 +1227,7 @@ mod tests {
             );
             assert_eq!(
                 shell.read(cx).notices()[0].message.resolve(cx).as_ref(),
-                "Request failed (HTTP 503)."
+                "Invalid value: 503"
             );
             window.click("settings-modal-done", cx);
 
@@ -1860,31 +1860,54 @@ mod tests {
             .filter_map(Result::ok)
             .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("rs"))
         {
-            let content = std::fs::read_to_string(entry.path()).expect("read source file");
-            // Strip test modules so intentional negative-lookup tests don't trigger false positives.
-            let scan = content.split("#[cfg(test)]").next().unwrap_or(&content);
             let rel = entry
                 .path()
                 .strip_prefix(&src_dir)
                 .unwrap_or(entry.path())
                 .display()
                 .to_string();
+            if is_test_source_path(&rel) {
+                continue;
+            }
+            let content = std::fs::read_to_string(entry.path()).expect("read source file");
+            let scan = strip_rust_comments(strip_inline_test_mod(&content));
 
             for marker in [
                 "I18n::t(",
+                "I18n::try_t(",
                 "I18n::format(",
+                "I18n::try_format(",
                 "UiText::localized(",
+                "UiText::formatted(",
+                "AppNoticeText::localized(",
+                "AppNoticeText::formatted(",
+                "localized_input(",
                 "crate::i18n::t(",
+                "crate::i18n::fmt(",
             ] {
                 let mut offset = 0usize;
                 while let Some(pos) = scan[offset..].find(marker) {
-                    let start = offset + pos + marker.len();
+                    let match_pos = offset + pos;
+                    let start = match_pos + marker.len();
                     offset = start;
+                    if match_pos > 0 {
+                        let prev = scan.as_bytes()[match_pos - 1];
+                        if prev.is_ascii_alphanumeric() || prev == b'_' {
+                            continue;
+                        }
+                    }
                     let Some(args) = extract_balanced_paren_args(&scan[start..]) else {
                         continue;
                     };
                     let parts = split_top_level_args(args);
-                    let (group_idx, key_idx) = if marker == "UiText::localized(" {
+                    let (group_idx, key_idx) = if matches!(
+                        marker,
+                        "UiText::localized("
+                            | "UiText::formatted("
+                            | "AppNoticeText::localized("
+                            | "AppNoticeText::formatted("
+                            | "localized_input("
+                    ) {
                         (0, 1)
                     } else {
                         (1, 2)
@@ -1905,8 +1928,8 @@ mod tests {
         }
 
         assert!(
-            checked > 200,
-            "expected >200 i18n calls checked, got {checked}"
+            checked > 1000,
+            "expected >1000 i18n calls checked, got {checked}"
         );
         assert!(
             missing.is_empty(),
@@ -1915,65 +1938,602 @@ mod tests {
         );
     }
 
-    fn extract_balanced_paren_args(input: &str) -> Option<&str> {
-        let mut depth = 0usize;
-        let mut in_str = false;
-        let mut escaped = false;
-        for (idx, ch) in input.char_indices() {
-            if in_str {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_str = false;
+    #[test]
+    fn all_i18n_catalog_keys_are_referenced() {
+        use std::collections::{BTreeMap, BTreeSet};
+        use std::path::{Path, PathBuf};
+
+        let catalog = neondojo_i18n::catalog(Locale::En);
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scan_roots = [
+            repo_root.join("crates/neondojo-desktop/src"),
+            repo_root.join("crates/neondojo-board/src"),
+            repo_root.join("crates/neondojo-i18n/src"),
+        ];
+
+        let mut used: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut file_lits: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut dir_lits: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+        let mut file_dynamic_groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+        // (marker, group_arg_idx, key_arg_idx, fixed_group)
+        let markers: &[(&str, Option<usize>, usize, Option<&str>)] = &[
+            ("I18n::t(", Some(1), 2, None),
+            ("I18n::try_t(", Some(1), 2, None),
+            ("I18n::format(", Some(1), 2, None),
+            ("I18n::try_format(", Some(1), 2, None),
+            ("Self::t(", Some(1), 2, None),
+            ("Self::format(", Some(1), 2, None),
+            ("UiText::localized(", Some(0), 1, None),
+            ("UiText::formatted(", Some(0), 1, None),
+            ("AppNoticeText::localized(", Some(0), 1, None),
+            ("AppNoticeText::formatted(", Some(0), 1, None),
+            ("localized_input(", Some(0), 1, None),
+            ("crate::i18n::t(", Some(1), 2, None),
+            ("crate::i18n::fmt(", Some(1), 2, None),
+            ("t(", Some(1), 2, None),
+            ("fmt(", Some(1), 2, None),
+            ("AppError::new(", Some(0), 1, None),
+            ("AppError::with_params(", Some(0), 1, None),
+            ("AppError::app(", None, 0, Some("app")),
+            ("lookup(", Some(1), 2, None),
+        ];
+
+        for root in &scan_roots {
+            for entry in walkdir::WalkDir::new(root)
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("rs"))
+            {
+                let rel = entry
+                    .path()
+                    .strip_prefix(&repo_root)
+                    .unwrap_or(entry.path())
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if is_test_source_path(&rel) {
+                    continue;
+                }
+                let content = std::fs::read_to_string(entry.path()).expect("read source file");
+                let scan = strip_rust_comments(strip_inline_test_mod(&content));
+                let lits: BTreeSet<String> =
+                    extract_rust_string_literals(&scan).into_iter().collect();
+                if let Some(parent) = Path::new(&rel).parent() {
+                    dir_lits
+                        .entry(parent.to_path_buf())
+                        .or_default()
+                        .extend(lits.iter().cloned());
+                }
+                file_lits.insert(rel.clone(), lits);
+
+                for &(marker, group_idx, key_idx, fixed_group) in markers {
+                    let mut offset = 0usize;
+                    while let Some(pos) = scan[offset..].find(marker) {
+                        let match_pos = offset + pos;
+                        let start = match_pos + marker.len();
+                        offset = start;
+                        if match_pos > 0 {
+                            let prev = scan.as_bytes()[match_pos - 1];
+                            if prev.is_ascii_alphanumeric() || prev == b'_' {
+                                continue;
+                            }
+                            if matches!(marker, "t(" | "fmt(" | "lookup(")
+                                && matches!(prev, b'.' | b':')
+                            {
+                                continue;
+                            }
+                        }
+                        let Some(args) = extract_balanced_paren_args(&scan[start..]) else {
+                            continue;
+                        };
+                        let parts = split_top_level_args(args);
+                        if (marker == "t(" && parts.len() != 3)
+                            || (marker == "fmt(" && parts.len() != 4)
+                        {
+                            continue;
+                        }
+                        let group = match fixed_group {
+                            Some(g) => Some(g.to_string()),
+                            None => group_idx
+                                .and_then(|idx| parts.get(idx))
+                                .and_then(|s| parse_string_literal(s)),
+                        };
+                        let Some(group) = group else {
+                            continue;
+                        };
+                        let Some(group_entries) = catalog.get(&group) else {
+                            continue;
+                        };
+                        let Some(key_expr) = parts.get(key_idx) else {
+                            continue;
+                        };
+                        if let Some(key) = parse_string_literal(key_expr) {
+                            used.insert((group, key));
+                        } else {
+                            for lit in extract_rust_string_literals(key_expr) {
+                                if group_entries.contains_key(&lit) {
+                                    used.insert((group.clone(), lit));
+                                }
+                            }
+                            file_dynamic_groups
+                                .entry(rel.clone())
+                                .or_default()
+                                .insert(group);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Resolve local helper closures and module-scoped lookup tables for files with
+        // non-literal key expressions for a fixed group.
+        for (rel, groups) in &file_dynamic_groups {
+            let dir = Path::new(rel).parent().map(Path::to_path_buf);
+            let f_lits = file_lits.get(rel);
+            let d_lits = dir.as_ref().and_then(|d| dir_lits.get(d));
+            for group in groups {
+                let Some(entries) = catalog.get(group) else {
+                    continue;
+                };
+                for key in entries.keys() {
+                    if f_lits.is_some_and(|s| s.contains(key))
+                        || d_lits.is_some_and(|s| s.contains(key))
+                    {
+                        used.insert((group.clone(), key.clone()));
+                    }
+                }
+            }
+        }
+
+        // Dynamic-group dialog helpers that forward `(group, key)` from file-local literals.
+        for (rel, groups) in [
+            (
+                "crates/neondojo-desktop/src/settings/board.rs",
+                &["settings", "profile"][..],
+            ),
+            (
+                "crates/neondojo-desktop/src/workspaces/play/dialogs.rs",
+                &[
+                    "play",
+                    "play-mode",
+                    "game-result",
+                    "play-resign",
+                    "learning",
+                ][..],
+            ),
+        ] {
+            if let Some(f_lits) = file_lits.get(rel) {
+                for &group in groups {
+                    if let Some(entries) = catalog.get(group) {
+                        for key in entries.keys() {
+                            if f_lits.contains(key) {
+                                used.insert((group.to_string(), key.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dynamic `format!("severity.{}", grade.as_str())` in decision_review/list.rs.
+        for suffix in [
+            "good",
+            "inaccuracy",
+            "mistake",
+            "blunder",
+            "veryBad",
+            "doubtful",
+            "bad",
+            "very_bad",
+        ] {
+            let key = format!("severity.{suffix}");
+            if catalog["app"].contains_key(&key) {
+                used.insert(("app".to_string(), key));
+            }
+        }
+
+        // Enum-driven dynamic lookups.
+        for palette in NeonPaletteId::ALL {
+            used.insert(("ui-appearance".to_string(), palette.as_str().to_string()));
+        }
+        for mode in ThemeMode::ALL {
+            used.insert(("ui-appearance".to_string(), mode.as_str().to_string()));
+        }
+        for cat in SettingsCategory::ALL {
+            used.insert(("settings".to_string(), cat.id().to_string()));
+        }
+        for ws in WorkspaceId::ALL {
+            used.insert(("workspace".to_string(), ws.i18n_key().to_string()));
+        }
+        for scope in ["match", "game", "position"] {
+            used.insert(("analysis-catalog".to_string(), scope.to_string()));
+        }
+        for kind in ["checker", "cube"] {
+            used.insert(("analysis-source".to_string(), kind.to_string()));
+        }
+        for unit in ["cubeful_equity", "cubeless_equity", "emg"] {
+            used.insert(("rollouts".to_string(), unit.to_string()));
+        }
+        if let Some(cols) =
+            file_lits.get("crates/neondojo-desktop/src/workspaces/positions/columns.rs")
+        {
+            for key in catalog["decision-search"].keys() {
+                if cols.contains(key) {
+                    used.insert(("decision-search".to_string(), key.clone()));
+                }
+            }
+        }
+        if let Some(modes) = file_lits.get("crates/neondojo-desktop/src/ui/play_mode.rs") {
+            for key in catalog["play-mode"].keys() {
+                if modes.contains(key) {
+                    used.insert(("play-mode".to_string(), key.clone()));
+                }
+            }
+        }
+
+        // Backend-emitted domain error/issue codes and Configuration diff segments/values.
+        let mut backend_lits: BTreeSet<String> = BTreeSet::new();
+        for entry in walkdir::WalkDir::new(repo_root.join("backend/src"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("rs"))
+        {
+            let rel = entry
+                .path()
+                .strip_prefix(&repo_root)
+                .unwrap_or(entry.path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_test_source_path(&rel) {
+                continue;
+            }
+            let content = std::fs::read_to_string(entry.path()).expect("read backend source");
+            let scan = strip_rust_comments(strip_inline_test_mod(&content));
+            backend_lits.extend(extract_rust_string_literals(&scan));
+        }
+        for group in ["configuration-error", "configuration-issue"] {
+            for key in catalog[group].keys() {
+                if backend_lits.contains(key) {
+                    used.insert((group.to_string(), key.clone()));
+                }
+            }
+        }
+
+        let mut profile_tokens = backend_lits;
+        for json_rel in [
+            "shared/configuration-options.json",
+            "tests/fixtures/configuration-normalization.json",
+        ] {
+            let raw = std::fs::read_to_string(repo_root.join(json_rel)).expect("read json");
+            let val: serde_json::Value = serde_json::from_str(&raw).expect("parse json");
+            collect_json_tokens(&val, &mut profile_tokens);
+        }
+        for cfg_rel in [
+            "backend/src/configuration.rs",
+            "backend/src/configuration/validation.rs",
+            "backend/src/position_browser.rs",
+            "backend/src/databases/browse.rs",
+            "backend/src/learning.rs",
+            "backend/src/annotations.rs",
+        ] {
+            let path = repo_root.join(cfg_rel);
+            if let Ok(content) = std::fs::read_to_string(path) {
+                collect_pub_struct_field_names(
+                    strip_inline_test_mod(&content),
+                    &mut profile_tokens,
+                );
+            }
+        }
+        for key in catalog["profile"].keys() {
+            if profile_tokens.contains(key)
+                || catalog["ui-appearance"].contains_key(key)
+                || catalog["play-mode"].contains_key(key)
+            {
+                used.insert(("profile".to_string(), key.clone()));
+            }
+        }
+
+        let mut unused = Vec::new();
+        for (group, entries) in catalog {
+            for key in entries.keys() {
+                if !used.contains(&(group.clone(), key.clone())) {
+                    unused.push(format!("{group}.{key}"));
+                }
+            }
+        }
+        assert!(
+            unused.is_empty(),
+            "unused i18n catalog keys ({}):\n{}",
+            unused.len(),
+            unused.join("\n")
+        );
+    }
+
+    fn is_test_source_path(rel: &str) -> bool {
+        rel.ends_with("/tests.rs") || rel.ends_with("_tests.rs") || rel.contains("/tests/")
+    }
+
+    /// Strips a trailing top-level `#[cfg(test)]\nmod ... {` block without truncating
+    /// production code that appears after inline `#[cfg(test)]` helper methods or `mod tests;`.
+    fn strip_inline_test_mod(content: &str) -> &str {
+        let mut offset = 0usize;
+        for line in content.split_inclusive('\n') {
+            if line.trim_end() == "#[cfg(test)]" {
+                let after = &content[offset + line.len()..];
+                let first_non_empty = after.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                let trimmed = first_non_empty.trim_start();
+                if trimmed.starts_with("mod ") && trimmed.contains('{') {
+                    return &content[..offset];
+                }
+            }
+            offset += line.len();
+        }
+        content
+    }
+
+    /// Replaces `//` and nested `/* ... */` comments with spaces while keeping string,
+    /// raw-string, and char literals intact.
+    fn strip_rust_comments(src: &str) -> String {
+        let bytes = src.as_bytes();
+        let n = bytes.len();
+        let mut out = String::with_capacity(n);
+        let mut i = 0usize;
+        while i < n {
+            if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+                while i < n && bytes[i] != b'\n' {
+                    out.push(' ');
+                    i += 1;
                 }
                 continue;
             }
+            if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+                let mut depth = 1usize;
+                out.push_str("  ");
+                i += 2;
+                while i < n && depth > 0 {
+                    if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+                        depth += 1;
+                        out.push_str("  ");
+                        i += 2;
+                    } else if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
+                        depth -= 1;
+                        out.push_str("  ");
+                        i += 2;
+                    } else {
+                        out.push(if bytes[i] == b'\n' { '\n' } else { ' ' });
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if let Some((end, _)) = scan_raw_string(src, i) {
+                out.push_str(&src[i..end]);
+                i = end;
+                continue;
+            }
+            if let Some(end) = scan_char_literal(src, i) {
+                out.push_str(&src[i..end]);
+                i = end;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                let end = scan_normal_string_end(src, i);
+                out.push_str(&src[i..end]);
+                i = end;
+                continue;
+            }
+            let ch = src[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    }
+
+    fn scan_raw_string(src: &str, start: usize) -> Option<(usize, &str)> {
+        let bytes = src.as_bytes();
+        let n = bytes.len();
+        let is_raw = bytes[start] == b'r'
+            || (bytes[start] == b'b' && start + 1 < n && bytes[start + 1] == b'r');
+        if !is_raw {
+            return None;
+        }
+        if start > 0 {
+            let prev = bytes[start - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'_' {
+                return None;
+            }
+        }
+        let mut j = start + if bytes[start] == b'b' { 2 } else { 1 };
+        let mut hashes = 0usize;
+        while j < n && bytes[j] == b'#' {
+            hashes += 1;
+            j += 1;
+        }
+        if j >= n || bytes[j] != b'"' {
+            return None;
+        }
+        let body_start = j + 1;
+        let end_marker = format!("\"{}", "#".repeat(hashes));
+        let rel_end = src[body_start..].find(&end_marker)?;
+        let body_end = body_start + rel_end;
+        Some((body_end + end_marker.len(), &src[body_start..body_end]))
+    }
+
+    fn scan_char_literal(src: &str, start: usize) -> Option<usize> {
+        let bytes = src.as_bytes();
+        let n = bytes.len();
+        if bytes[start] != b'\'' {
+            return None;
+        }
+        if start + 2 < n && bytes[start + 1] == b'\\' {
+            let mut k = start + 3;
+            while k < n && bytes[k] != b'\'' && k - start < 16 {
+                k += 1;
+            }
+            if k < n && bytes[k] == b'\'' {
+                return Some(k + 1);
+            }
+            return None;
+        }
+        let ch = src[start + 1..].chars().next()?;
+        let after = start + 1 + ch.len_utf8();
+        if after < n && bytes[after] == b'\'' {
+            Some(after + 1)
+        } else {
+            None
+        }
+    }
+
+    fn scan_normal_string_end(src: &str, start: usize) -> usize {
+        let bytes = src.as_bytes();
+        let n = bytes.len();
+        let mut i = start + 1;
+        while i < n {
+            if bytes[i] == b'\\' && i + 1 < n {
+                i += 2;
+            } else if bytes[i] == b'"' {
+                return i + 1;
+            } else {
+                i += 1;
+            }
+        }
+        n
+    }
+
+    fn extract_rust_string_literals(src: &str) -> Vec<String> {
+        let bytes = src.as_bytes();
+        let n = bytes.len();
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < n {
+            if let Some((end, body)) = scan_raw_string(src, i) {
+                out.push(body.to_string());
+                i = end;
+                continue;
+            }
+            if let Some(end) = scan_char_literal(src, i) {
+                i = end;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                let end = scan_normal_string_end(src, i);
+                if let Some(parsed) = parse_string_literal(&src[i..end]) {
+                    out.push(parsed);
+                }
+                i = end;
+                continue;
+            }
+            let ch = src[i..].chars().next().unwrap();
+            i += ch.len_utf8();
+        }
+        out
+    }
+
+    fn collect_json_tokens(val: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+        match val {
+            serde_json::Value::String(s) => {
+                out.insert(s.clone());
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    collect_json_tokens(item, out);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    out.insert(k.clone());
+                    collect_json_tokens(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_pub_struct_field_names(src: &str, out: &mut std::collections::BTreeSet<String>) {
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("pub ")
+                && let Some((ident, _)) = rest.split_once(':')
+            {
+                let ident = ident.trim();
+                if !ident.is_empty()
+                    && ident
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    out.insert(ident.to_string());
+                }
+            }
+        }
+    }
+
+    fn extract_balanced_paren_args(input: &str) -> Option<&str> {
+        let bytes = input.as_bytes();
+        let n = bytes.len();
+        let mut depth = 0usize;
+        let mut i = 0usize;
+        while i < n {
+            if let Some((end, _)) = scan_raw_string(input, i) {
+                i = end;
+                continue;
+            }
+            if let Some(end) = scan_char_literal(input, i) {
+                i = end;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                i = scan_normal_string_end(input, i);
+                continue;
+            }
+            let ch = input[i..].chars().next().unwrap();
             match ch {
-                '"' => in_str = true,
                 '(' => depth += 1,
                 ')' => {
                     if depth == 0 {
-                        return Some(&input[..idx]);
+                        return Some(&input[..i]);
                     }
                     depth -= 1;
                 }
                 _ => {}
             }
+            i += ch.len_utf8();
         }
         None
     }
 
     fn split_top_level_args(args: &str) -> Vec<&str> {
+        let bytes = args.as_bytes();
+        let n = bytes.len();
         let mut out = Vec::new();
         let mut depth = 0usize;
-        let mut in_str = false;
-        let mut escaped = false;
         let mut start = 0usize;
-        for (idx, ch) in args.char_indices() {
-            if in_str {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_str = false;
-                }
+        let mut i = 0usize;
+        while i < n {
+            if let Some((end, _)) = scan_raw_string(args, i) {
+                i = end;
                 continue;
             }
+            if let Some(end) = scan_char_literal(args, i) {
+                i = end;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                i = scan_normal_string_end(args, i);
+                continue;
+            }
+            let ch = args[i..].chars().next().unwrap();
             match ch {
-                '"' => in_str = true,
                 '(' | '[' | '{' => depth += 1,
                 ')' | ']' | '}' => depth = depth.saturating_sub(1),
                 ',' if depth == 0 => {
-                    out.push(args[start..idx].trim());
-                    start = idx + 1;
+                    out.push(args[start..i].trim());
+                    start = i + 1;
                 }
                 _ => {}
             }
+            i += ch.len_utf8();
         }
-        if start <= args.len() {
+        if start <= n {
             out.push(args[start..].trim());
         }
         out
@@ -1986,7 +2546,13 @@ mod tests {
         let mut chars = inner.chars();
         while let Some(ch) = chars.next() {
             if ch == '\\' {
-                out.push(chars.next()?);
+                let escaped = chars.next()?;
+                match escaped {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => out.push('\r'),
+                    other => out.push(other),
+                }
             } else if ch == '"' {
                 return None;
             } else {

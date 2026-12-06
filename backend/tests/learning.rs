@@ -592,6 +592,8 @@ async fn active_attempts_are_resumable_and_share_the_existing_review_transaction
         pool.clone(),
         Engine::new("unused".into()),
     ));
+    // An unplayable GNUbg leaves the checker evaluation unavailable.
+    crate::support::use_gnubg(&app, &pool).await;
     let (_, deck) = call(app.clone(), "POST", "/api/decks", json!({"name":"Active"})).await;
     let deck_id = Uuid::parse_str(deck["id"].as_str().unwrap()).unwrap();
     let sgf = "(;GM[6]MI[length:7];W[31hefe])";
@@ -1234,7 +1236,14 @@ async fn match_cards_include_cube_offers_responses_and_recover_original_boards(p
     )
     .await;
     let path = format!("/api/decks/{}/cards", deck["id"].as_str().unwrap());
-    let (status, added) = call(app.clone(), "POST", &path, json!({"job_id":job["id"]})).await;
+    let analysis_id = format!("job:{}", job["id"].as_str().unwrap());
+    let (status, added) = call(
+        app.clone(),
+        "POST",
+        &path,
+        json!({"match_id":imported.r#match.id,"analysis_id":analysis_id}),
+    )
+    .await;
     assert_eq!(status, 200, "{added}");
     let (_, page) = call(app.clone(), "GET", &path, Value::Null).await;
     let cards = page["items"].as_array().unwrap();
@@ -1295,7 +1304,7 @@ async fn match_cards_include_cube_offers_responses_and_recover_original_boards(p
         app.clone(),
         "POST",
         &filter_path,
-        json!({"job_id":job["id"],"player":1,"min_loss":0.04}),
+        json!({"match_id":imported.r#match.id,"analysis_id":analysis_id,"player":1,"min_loss":0.04}),
     )
     .await;
     assert_eq!(status, 200, "{added}");
@@ -1318,7 +1327,7 @@ async fn match_cards_include_cube_offers_responses_and_recover_original_boards(p
             app.clone(),
             "POST",
             &path,
-            json!({"job_id":job["id"],"position_id":Uuid::new_v4()})
+            json!({"analysis_id":analysis_id})
         )
         .await
         .0,
@@ -1939,9 +1948,15 @@ async fn nocube_statistics_and_cards_follow_source_rules(pool: PgPool) {
         Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into())),
     );
     let app = api::router(state.clone());
-    let job = store::create_match_job(&pool, imported.r#match.id, 1, 1)
-        .await
-        .unwrap();
+    let job = store::create_match_job(
+        &pool,
+        imported.r#match.id,
+        1,
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
     let stats_url = format!("/api/jobs/{}/statistics", job.id);
     let (_, statistics) = call(app.clone(), "GET", &stats_url, Value::Null).await;
@@ -1961,9 +1976,15 @@ async fn nocube_statistics_and_cards_follow_source_rules(pool: PgPool) {
         .unwrap()
         .items
         .remove(0);
-    let position_job = store::create_job(&pool, position.id, "analysis", 1)
-        .await
-        .unwrap();
+    let position_job = store::create_job(
+        &pool,
+        position.id,
+        "analysis",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
     for job_id in [job.id, position_job.id] {
         let path = format!(
@@ -2016,7 +2037,13 @@ async fn nocube_statistics_and_cards_follow_source_rules(pool: PgPool) {
     )
     .await;
     let cards = format!("/api/decks/{}/cards", deck["id"].as_str().unwrap());
-    let (status, added) = call(app.clone(), "POST", &cards, json!({"job_id":job.id})).await;
+    let (status, added) = call(
+        app.clone(),
+        "POST",
+        &cards,
+        json!({"match_id":imported.r#match.id,"analysis_id":format!("job:{}", job.id)}),
+    )
+    .await;
     assert_eq!(status, 200, "{added}");
     let (_, page) = call(app.clone(), "GET", &cards, Value::Null).await;
     let items = page["items"].as_array().unwrap();
@@ -2034,11 +2061,23 @@ async fn nocube_statistics_and_cards_follow_source_rules(pool: PgPool) {
     )
     .await
     .unwrap();
-    let second_job = store::create_match_job(&pool, second.r#match.id, 1, 1)
-        .await
-        .unwrap();
+    let second_job = store::create_match_job(
+        &pool,
+        second.r#match.id,
+        1,
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
-    let (status, added) = call(app.clone(), "POST", &cards, json!({"job_id":second_job.id})).await;
+    let (status, added) = call(
+        app.clone(),
+        "POST",
+        &cards,
+        json!({"match_id":second.r#match.id,"analysis_id":format!("job:{}", second_job.id)}),
+    )
+    .await;
     assert_eq!(status, 200, "{added}");
     let (_, page) = call(app, "GET", &cards, Value::Null).await;
     assert_eq!(

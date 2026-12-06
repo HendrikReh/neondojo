@@ -147,9 +147,6 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
             .await
             .unwrap();
     assert!(!positions.is_empty());
-    neondojo::move_catalog::ensure_catalog(&pool, match_id)
-        .await
-        .unwrap();
     let moves: Vec<(uuid::Uuid, i32)> =
         sqlx::query_as("SELECT id,move_no FROM match_moves WHERE match_uuid=$1 ORDER BY move_no")
             .bind(match_id)
@@ -159,17 +156,19 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
     assert!(!moves.is_empty());
     let first = positions[0].0;
     sqlx::query("INSERT INTO annotations(id,position_uuid,tags,comment,version) VALUES($1,$2,ARRAY['kept'],'my note',1)").bind(uuid::Uuid::new_v4()).bind(first).execute(&pool).await.unwrap();
-    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1)
-        .await
-        .unwrap();
+    let job =
+        neondojo::store::create_match_job(&pool, match_id, 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
         .await
         .unwrap();
-    let queued = neondojo::store::create_match_job(&pool, match_id, 1, 1)
-        .await
-        .unwrap();
+    let queued =
+        neondojo::store::create_match_job(&pool, match_id, 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     // Advance through a checker action so the source really grows.
     for _ in 0..3 {
         let action = if session["phase"] == "roll" {
@@ -198,9 +197,6 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
             break;
         }
     }
-    neondojo::move_catalog::ensure_catalog(&pool, match_id)
-        .await
-        .unwrap();
     let now: Vec<(uuid::Uuid, i32)> =
         sqlx::query_as("SELECT id,ordinal FROM positions WHERE match_uuid=$1 ORDER BY ordinal")
             .bind(match_id)
@@ -286,12 +282,6 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        neondojo::play::backfill_library_matches(&pool)
-            .await
-            .unwrap(),
-        0
-    );
     let (status, deleted) = call(
         app.clone(),
         "POST",
@@ -301,12 +291,6 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
     .await;
     assert_eq!(status, 200, "{deleted}");
     assert_eq!(deleted["results"][0]["status"], "deleted");
-    assert_eq!(
-        neondojo::play::backfill_library_matches(&pool)
-            .await
-            .unwrap(),
-        0
-    );
     let after: Value = sqlx::query_scalar("SELECT state FROM play_sessions WHERE id=$1")
         .bind(session_id)
         .fetch_one(&pool)
@@ -349,71 +333,6 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
             .await
             .unwrap(),
         0
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires PostgreSQL and native GNUbg"]
-async fn bot_library_backfill_keeps_native_checkpoint_and_revisions(pool: PgPool) {
-    let app = api::router(AppState::new(pool.clone(), engine()));
-    let (status, session) = call(
-        app.clone(),
-        "POST",
-        "/api/play/sessions",
-        json!({"play_mode":"competition","human_player":1,"match_length":5}),
-    )
-    .await;
-    assert_eq!(status, 201, "{session}");
-    let session = ready(app, session).await;
-    let id = uuid::Uuid::parse_str(session["id"].as_str().unwrap()).unwrap();
-    sqlx::query(
-        "DELETE FROM matches WHERE id=(SELECT library_match_id FROM play_sessions WHERE id=$1)",
-    )
-    .bind(id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE play_sessions SET library_archived=false WHERE id=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let before: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(s)-'library_match_id'-'library_archived' FROM play_sessions s WHERE id=$1",
-    )
-    .bind(id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        neondojo::play::backfill_library_matches(&pool)
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        neondojo::play::backfill_library_matches(&pool)
-            .await
-            .unwrap(),
-        0
-    );
-    let after: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(s)-'library_match_id'-'library_archived' FROM play_sessions s WHERE id=$1",
-    )
-    .bind(id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(before, after);
-    let count:i32=sqlx::query_scalar("SELECT position_count FROM matches WHERE id=(SELECT library_match_id FROM play_sessions WHERE id=$1)").bind(id).fetch_one(&pool).await.unwrap();
-    assert_eq!(
-        count as usize,
-        session["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|m| m["dice"].as_array().unwrap().len() == 2)
-            .count()
     );
 }
 
@@ -487,10 +406,16 @@ async fn bot_analysis_submission_uses_game_catalog_after_waiting_for_source_lock
     sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford) VALUES($1,2,0,1,0,false)").bind(match_id).execute(&mut *growth).await.unwrap();
     sqlx::query("UPDATE matches SET sgf=sgf||'(;GM[6]FF[4]PW[Human]PB[GNUbg]MI[length:5][game:1][ws:1][bs:0])',source_revision=source_revision+1 WHERE id=$1").bind(match_id).execute(&mut *growth).await.unwrap();
     let task_pool = pool.clone();
-    let submission =
-        tokio::spawn(
-            async move { neondojo::store::create_match_job(&task_pool, match_id, 1, 1).await },
-        );
+    let submission = tokio::spawn(async move {
+        neondojo::store::create_match_job(
+            &task_pool,
+            match_id,
+            1,
+            1,
+            &crate::support::gnubg_snapshot(),
+        )
+        .await
+    });
     tokio::task::yield_now().await;
     growth.commit().await.unwrap();
     let job = submission.await.unwrap().unwrap();
@@ -591,108 +516,6 @@ async fn native_play_history_snapshots_follow_checkpoint_and_survive_library_del
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn bot_library_archive_inserts_positions_in_batched_statements(pool: PgPool) {
-    let sgf = include_str!("../fixtures/WC2014.gnubg.sgf");
-    let session_id = uuid::Uuid::new_v4();
-    let session = json!({"id":session_id,"version":1,"human_player":0,"human_name":"Human",
-        "match_length":11,"bearoff_direction":"clockwise","engine":{"id":"gnubg","version":"fixture","plies":1},
-        "position":{"id":session_id,"match_uuid":session_id,"ordinal":0,"game_no":1,"ply":0,"player":0,"dice":[],"board":[],"position_id":"","gnubg_match_id":"","notation":""},
-        "phase":"match_over","can_double":false,"legal_moves":[],"history":[],"scores":[11,10],"game_no":1,"winner":0});
-    sqlx::query("INSERT INTO play_sessions(id,version,state,gnubg_path,sgf,native_id) VALUES($1,1,$2,'/missing/native',$3,'saved')")
-        .bind(session_id).bind(&session).bind(sgf).execute(&pool).await.unwrap();
-    // Record the size of every INSERT statement into positions.
-    sqlx::raw_sql(
-        "CREATE TABLE position_insert_statements(no serial, inserted bigint);
-         CREATE FUNCTION count_position_inserts() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN INSERT INTO position_insert_statements(inserted) SELECT count(*) FROM inserted; RETURN NULL; END $$;
-         CREATE TRIGGER count_position_inserts AFTER INSERT ON positions
-             REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION count_position_inserts();",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        neondojo::play::backfill_library_matches(&pool)
-            .await
-            .unwrap(),
-        1
-    );
-    let match_id: uuid::Uuid =
-        sqlx::query_scalar("SELECT library_match_id FROM play_sessions WHERE id=$1")
-            .bind(session_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    type Row = (
-        i32,
-        i32,
-        i32,
-        i32,
-        Vec<i32>,
-        Vec<i32>,
-        String,
-        String,
-        String,
-    );
-    let stored: Vec<Row> = sqlx::query_as(
-        "SELECT ordinal,game_no,ply,player,dice,board,position_id,gnubg_match_id,notation
-         FROM positions WHERE match_uuid=$1 ORDER BY ordinal",
-    )
-    .bind(match_id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    // The archived source, parsed independently, defines every row in order.
-    let archived: String = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
-        .bind(match_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let imported = neondojo::import::parse_sgf(&archived).unwrap();
-    assert!(imported.games.len() > 1);
-    let expected: Vec<Row> = imported
-        .positions
-        .iter()
-        .enumerate()
-        .map(|(ordinal, p)| {
-            (
-                ordinal as i32,
-                p.game_no,
-                p.ply,
-                p.player,
-                p.dice.to_vec(),
-                p.board.clone(),
-                p.position_id.clone(),
-                p.match_id.clone(),
-                p.notation.clone(),
-            )
-        })
-        .collect();
-    assert_eq!(stored, expected);
-    let (ids, fingerprint_current): (i64, bool) = sqlx::query_as(
-        "SELECT (SELECT count(DISTINCT id) FROM positions WHERE match_uuid=$1),
-                played_record_fingerprint IS NOT NULL
-                AND played_record_fingerprint=played_record_fingerprint(id)
-         FROM matches WHERE id=$1",
-    )
-    .bind(match_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(ids as usize, expected.len());
-    assert!(fingerprint_current);
-    // One statement per 500 positions, so the played-record trigger hashes
-    // the match once per batch instead of once per position.
-    let statements: Vec<i64> =
-        sqlx::query_scalar("SELECT inserted FROM position_insert_statements ORDER BY no")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    let batches: Vec<i64> = expected.chunks(500).map(|c| c.len() as i64).collect();
-    assert_eq!(statements, batches);
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn advancing_live_play_match_cancels_running_analysis_job_immediately(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
@@ -716,53 +539,54 @@ async fn advancing_live_play_match_cancels_running_analysis_job_immediately(pool
 
     let session_id = uuid::Uuid::new_v4();
     let sgf = "(;GM[6]FF[4]PW[Human]PB[GNUbg]MI[length:5][game:0][ws:0][bs:0];W[31hefe])";
-    let session_json = json!({
-        "id": session_id,
-        "version": 1,
-        "human_player": 0,
-        "human_name": "Human",
-        "match_length": 5,
-        "bearoff_direction": "right",
-        "play_mode": "tutor",
-        "engine": {"id": "gnubg", "version": "GNU Backgammon 1.08.003", "plies": 1},
-        "position": {
-            "id": session_id, "match_uuid": session_id, "ordinal": 0, "game_no": 1, "ply": 1,
-            "player": 0, "dice": [3, 1], "board": vec![0; 26],
-            "position_id": "4HPwATDgc/ABMA", "gnubg_match_id": "cIgAAAAAAAAA", "notation": ""
-        },
-        "phase": "move",
-        "can_double": false,
-        "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
-        "history": [],
-        "scores": [0, 0],
-        "game_no": 1,
-        "winner": null
-    });
+    let session_json = crate::support::play_session_json(
+        session_id,
+        json!({
+            "play_mode": "tutor",
+            "engine": {"id": "gnubg", "version": "GNU Backgammon 1.08.003", "plies": 1},
+            "position": {
+                "id": session_id, "match_uuid": session_id, "ordinal": 0, "game_no": 1, "ply": 1,
+                "player": 0, "dice": [3, 1], "board": vec![0; 26],
+                "position_id": "4HPwATDgc/ABMA", "gnubg_match_id": "cIgAAAAAAAAA", "notation": ""
+            },
+            "phase": "move",
+            "legal_moves": [{"notation": "8/5 6/5", "steps": []}]
+        }),
+    );
+    let imported = neondojo::store::import_match_in_database(
+        &pool,
+        &format!("Bot match {session_id}.sgf"),
+        "sgf",
+        sgf.as_bytes(),
+        sgf,
+        &neondojo::import::parse_sgf(sgf).unwrap(),
+        neondojo::play::BOT_DATABASE_ID,
+    )
+    .await
+    .unwrap();
+    let match_id = imported.r#match.id;
     sqlx::query(
-        "INSERT INTO play_sessions(id,version,state,gnubg_path,sgf,native_id,library_archived)
-         VALUES($1,1,$2,$3,$4,'',false)",
+        "UPDATE matches SET play_mode='tutor',play_assisted=true,play_human_side=0 WHERE id=$1",
+    )
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO play_sessions(id,version,state,gnubg_path,sgf,native_id,library_match_id,library_archived)
+         VALUES($1,1,$2,$3,$4,'',$5,true)",
     )
     .bind(session_id)
     .bind(&session_json)
     .bind(script.display().to_string())
     .bind(sgf)
+    .bind(match_id)
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        neondojo::play::backfill_library_matches(&pool)
-            .await
-            .unwrap(),
-        1
-    );
-    let match_id: uuid::Uuid =
-        sqlx::query_scalar("SELECT library_match_id FROM play_sessions WHERE id=$1")
-            .bind(session_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
 
-    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1)
+    let snapshot = neondojo::settings::EngineSnapshot::gnubg(script.display().to_string());
+    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1, &snapshot)
         .await
         .unwrap();
     let worker = tokio::spawn({

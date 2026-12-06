@@ -101,7 +101,7 @@ pub(super) fn sample_job(
     error: Option<&str>,
 ) -> Job {
     Job {
-        engine_snapshot: None,
+        engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
         id: Uuid::new_v4(),
         position_uuid: Some(position_id),
         match_uuid: None,
@@ -127,7 +127,7 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
     let pos_a = Uuid::new_v4();
     let pos_b = Uuid::new_v4();
     let gnubg = MatchAnalysisEngine::Gnubg;
-    let sage = MatchAnalysisEngine::Bgsage;
+    let sage = MatchAnalysisEngine::NeonGammonNative;
 
     let mut state = DiceTabState::Idle;
 
@@ -1489,7 +1489,6 @@ fn engine_info(id: &str, name: &str, plies: Vec<i32>) -> EngineInfo {
         plies,
         version: None,
         fork: None,
-        difficulty_presets: None,
         max_parallel_threads: None,
     }
 }
@@ -1539,7 +1538,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         jobs.update(cx, |jobs, cx| {
             jobs.engines = vec![
                 engine_info("gnubg", "GNUbg", vec![1, 2, 3, 4, 5]),
-                engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                engine_info("neongammon", "NeonGammon", vec![2, 4]),
             ];
             cx.notify();
         });
@@ -1680,13 +1679,12 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             jobs.update(cx, |jobs, cx| {
                 jobs.engines = vec![
                     engine_info("gnubg", "GNUbg", vec![1, 3, 4, 5]),
-                    engine_info("bgsage", "NeonGammon", vec![2, 4]),
-                    engine_info("neongammon", "NeonGammon (native)", vec![1, 2, 3, 4]),
+                    engine_info("neongammon", "NeonGammon", vec![2, 4]),
                 ];
                 jobs.open_recalculate_dialog(
                     position_id,
                     kind,
-                    MatchAnalysisEngine::Bgsage,
+                    MatchAnalysisEngine::NeonGammonNative,
                     window,
                     cx,
                 );
@@ -1726,12 +1724,14 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             });
             window.render_frame(cx);
             assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
+            // GNUbg, NeonGammon, TachiAI and PureTD; NeonGammon
+            // reports no depths.
             assert_eq!(
                 window
                     .within("recalc-dialog-body")
                     .find_all_by_role(Role::RadioButton)
                     .len(),
-                3
+                4
             );
             window.click("recalc-submit", cx);
             window.render_frame(cx);
@@ -2013,17 +2013,23 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         entity.update(cx, |ws, cx| {
             ws.catalog_selected = ws.catalog_items.pop();
             ws.job_controller.update(cx, |jobs, _| {
-                jobs.options.engine = MatchAnalysisEngine::Bgsage
+                jobs.options.engine = MatchAnalysisEngine::NeonGammonNative
             });
-            assert_eq!(ws.calculation_engine(cx), MatchAnalysisEngine::Bgsage);
+            assert_eq!(
+                ws.calculation_engine(cx),
+                MatchAnalysisEngine::NeonGammonNative
+            );
             assert_eq!(ws.position_result.as_ref().unwrap().engine, "GNUbg");
             let pending = DiceTabState::Submitting {
                 position_id: pos1_id,
-                engine: MatchAnalysisEngine::Bgsage,
+                engine: MatchAnalysisEngine::NeonGammonNative,
             };
             let previous = std::mem::replace(&mut ws.dice_state, pending);
             let controller = ws.job_controller.clone();
-            for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
+            for engine in [
+                MatchAnalysisEngine::Gnubg,
+                MatchAnalysisEngine::NeonGammonNative,
+            ] {
                 ws.on_job_event(
                     &controller,
                     &super::jobs::AnalysisJobEvent::DiceSubmissionFailed {
@@ -2036,7 +2042,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 );
                 assert_eq!(
                     matches!(ws.dice_state, DiceTabState::Failed { .. }),
-                    engine == MatchAnalysisEngine::Bgsage
+                    engine == MatchAnalysisEngine::NeonGammonNative
                 );
             }
             ws.dice_state = previous;
@@ -3063,7 +3069,6 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
                 match_id: mid,
                 game_no: 8,
                 analysis_id: None,
-                job_id: None,
                 items: vec![MoveAssessment {
                     position_id: pid,
                     severity: MoveSeverity::Blunder,
@@ -3229,7 +3234,7 @@ fn job_event_progress_patches_in_place_without_db_fetch() {
         completed_games: 0,
         plies: 3,
         attempts: 1,
-        engine_snapshot: None,
+        engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
         result: None,
         error: None,
         created_at: t0,
@@ -3300,7 +3305,7 @@ fn analysis_job_changed_emits_only_on_status_transitions(cx: &mut TestAppContext
                 completed_games: 0,
                 plies: 3,
                 attempts: 1,
-                engine_snapshot: None,
+                engine_snapshot: neondojo::settings::EngineSnapshot::gnubg("gnubg"),
                 result: None,
                 error: None,
                 created_at: Utc::now(),
@@ -3880,8 +3885,8 @@ fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext)
     err.body.code = Some("unavailable_resources".into());
     err.body.issues = Some(vec![ConfigurationIssue {
         path: "analysis.engine".into(),
-        code: "bgsage_unavailable".into(),
-        message: "The NeonGammon installation is unavailable".into(),
+        code: "engine_unavailable".into(),
+        message: "NeonGammon is unavailable at the requested depth".into(),
         engine: None,
     }]);
 
@@ -3896,7 +3901,7 @@ fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext)
         "expected German base message, got: {de}"
     );
     assert!(
-        de.contains("NeonGammon-Installation"),
+        de.contains("Die Engine ist nicht verfügbar."),
         "expected German issue message, got: {de}"
     );
     assert_ne!(de, en);
@@ -4340,4 +4345,90 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
         assert!(ws.match_load_failure.is_none());
     });
     cx.update(|cx| assert!(cx.global::<LocalUiState>().workspace_selection.is_none()));
+}
+
+/// A failed catalog write reports its error. A conflict or a missing entry also
+/// reloads the stale catalog; a result for a match no longer open is ignored.
+#[gpui_kit::test]
+fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestAppContext) {
+    use crate::events::WorkspaceEvent;
+    use neondojo::domain_error::ErrorKind;
+    use std::sync::{Arc, Mutex};
+
+    init_headless_test_env(cx);
+    let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&notices);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let ws = cx.new(|cx| AnalysisWorkspace::new(window, cx));
+            cx.subscribe(&ws, move |_, event: &WorkspaceEvent, _| {
+                // The workspace's own start-up reads can post other notices.
+                if let WorkspaceEvent::ShowNotice(notice) = event
+                    && notice.id == "delete-analysis-err"
+                {
+                    seen.lock().unwrap().push(notice.id.to_string());
+                }
+            })
+            .detach();
+            ws
+        })
+        .unwrap()
+    });
+    let failed_task = || {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let task = tokio::spawn(std::future::pending::<()>());
+                task.abort();
+                task.await.unwrap_err()
+            })
+    };
+    let open = Uuid::new_v4();
+    let cases = [
+        (
+            open,
+            Ok(DomainError::conflict("revision changed")),
+            true,
+            true,
+        ),
+        (
+            open,
+            Ok(DomainError::new(ErrorKind::NotFound, "gone")),
+            true,
+            true,
+        ),
+        (
+            open,
+            Ok(DomainError::new(ErrorKind::Internal, "db down")),
+            true,
+            false,
+        ),
+        (open, Err(failed_task()), true, false),
+        (
+            Uuid::new_v4(),
+            Ok(DomainError::conflict("other match")),
+            false,
+            false,
+        ),
+    ];
+    for (match_id, failure, reported, reloaded) in cases {
+        notices.lock().unwrap().clear();
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.match_id = Some(open);
+                let epoch = ws.catalog_epoch;
+                ws.catalog_write_failed(match_id, "delete-analysis-err", failure, window, cx);
+                assert_eq!(ws.catalog_epoch != epoch, reloaded, "catalog reload");
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let ids = notices.lock().unwrap().clone();
+        assert_eq!(
+            ids == ["delete-analysis-err"],
+            reported,
+            "error notice: {ids:?}"
+        );
+    }
 }

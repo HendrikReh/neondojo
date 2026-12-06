@@ -1,6 +1,4 @@
-//! Similar Positions & Practice sub-view (`SimilarPositions.tsx`,
-//! `SimilarPositionPractice.tsx`, `SimilarPracticeHistory.tsx`,
-//! `similar-practice-history-api.ts`).
+//! Similar Positions & Practice sub-view.
 //!
 //! Features:
 //! - Pip-distance search (up to 50 hits, 25/page pagination, 4 toggles: `same_dice`,
@@ -42,7 +40,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::domain_error::ErrorKind;
+use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
 use neondojo::model::Position;
 use neondojo::similar_positions::{
@@ -61,9 +59,6 @@ use uuid::Uuid;
 
 /// Similar-position results shown per page (backend returns up to 50 nearest hits).
 pub const SIMILAR_PAGE_SIZE: usize = 25;
-
-/// Key prefix matching web `localStorage` (`neondojo.similarPractice.pending.<uuid>`).
-pub const PENDING_SIMILAR_PREFIX: &str = "neondojo.similarPractice.pending.";
 
 /// Clones a [`SimilarHit`] without modifying the backend crate.
 pub fn clone_similar_hit(hit: &SimilarHit) -> SimilarHit {
@@ -103,10 +98,6 @@ pub struct PendingPracticeSummaryPayload {
 }
 
 impl PendingPracticeSummaryPayload {
-    pub fn storage_key(&self) -> String {
-        format!("{PENDING_SIMILAR_PREFIX}{}", self.id)
-    }
-
     pub fn to_backend(&self) -> SaveSimilarPracticeSummary {
         SaveSimilarPracticeSummary {
             id: self.id,
@@ -130,15 +121,12 @@ impl PendingSimilarPracticeQueue {
         let mut entries = Vec::new();
         let mut seen = HashSet::new();
         for raw in &state.study.pending_similar_practice {
-            let Some(expected_id) = raw.key.strip_prefix(PENDING_SIMILAR_PREFIX) else {
-                continue;
-            };
             let Ok(payload) =
                 serde_json::from_str::<PendingPracticeSummaryPayload>(&raw.payload_json)
             else {
                 continue;
             };
-            if payload.id.to_string() == expected_id && seen.insert(payload.id) {
+            if payload.id == raw.id && seen.insert(payload.id) {
                 entries.push(payload);
             }
         }
@@ -159,7 +147,7 @@ impl PendingSimilarPracticeQueue {
                 serde_json::to_string(entry)
                     .ok()
                     .map(|payload_json| PendingSimilarPractice {
-                        key: entry.storage_key(),
+                        id: entry.id,
                         payload_json,
                     })
             })
@@ -515,26 +503,38 @@ impl SimilarPositionsView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok((succeeded, first_error)) = task.await else {
-                return;
-            };
-            let _ = weak.update(cx, |v, cx| {
-                v.flushing_pending = false;
-                let any_saved = !succeeded.is_empty();
-                for id in succeeded {
-                    v.remove_pending_summary(id, cx);
-                }
-                if let Some(err) = first_error {
-                    v.pending_retry_error =
-                        Some(format_domain_error(current_locale(cx), &err).into());
-                }
-                if any_saved {
-                    v.load_history(None, cx);
-                }
-                cx.notify();
-            });
+            let result = task.await;
+            let _ = weak.update(cx, |v, cx| v.finish_flush(result, cx));
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Ends a pending-summary flush. A failed task keeps every summary queued
+    /// and shows its error, so **Retry** stays available.
+    fn finish_flush(
+        &mut self,
+        result: Result<(Vec<Uuid>, Option<DomainError>), tokio::task::JoinError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.flushing_pending = false;
+        let (succeeded, error) = match result {
+            Ok((succeeded, first_error)) => (
+                succeeded,
+                first_error.map(|err| format_domain_error(current_locale(cx), &err)),
+            ),
+            Err(err) => (Vec::new(), Some(err.to_string())),
+        };
+        let any_saved = !succeeded.is_empty();
+        for id in succeeded {
+            self.remove_pending_summary(id, cx);
+        }
+        if let Some(error) = error {
+            self.pending_retry_error = Some(error.into());
+        }
+        if any_saved {
+            self.load_history(None, cx);
+        }
         cx.notify();
     }
 
@@ -1568,30 +1568,42 @@ impl SimilarPracticeSessionView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = weak.update(cx, |v, cx| {
-                v.saving_summary = false;
-                v.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(_) => {
-                        v.summary_saved = true;
-                        v.summary_save_error = None;
-                        v.parent.update(cx, |parent, cx| {
-                            parent.remove_pending_summary(round_id, cx);
-                            parent.load_history(None, cx);
-                        });
-                    }
-                    Err(err) => {
-                        let msg = SharedString::from(format_domain_error(current_locale(cx), &err));
-                        v.summary_save_error = Some((payload, msg));
-                    }
-                }
-                cx.notify();
+                v.finish_summary_save(payload, round_id, result, cx)
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Ends a summary save. A failed task releases the dialog and offers the
+    /// save again; the summary stays queued for the next flush.
+    fn finish_summary_save<T>(
+        &mut self,
+        payload: PendingPracticeSummaryPayload,
+        round_id: Uuid,
+        result: Result<Result<T, DomainError>, tokio::task::JoinError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.saving_summary = false;
+        self.busy.set_busy_cx(false, cx);
+        let error = match result {
+            Ok(Ok(_)) => None,
+            Ok(Err(err)) => Some(format_domain_error(current_locale(cx), &err)),
+            Err(err) => Some(err.to_string()),
+        };
+        match error {
+            None => {
+                self.summary_saved = true;
+                self.summary_save_error = None;
+                self.parent.update(cx, |parent, cx| {
+                    parent.remove_pending_summary(round_id, cx);
+                    parent.load_history(None, cx);
+                });
+            }
+            Some(msg) => self.summary_save_error = Some((payload, msg.into())),
+        }
         cx.notify();
     }
 }
@@ -1932,6 +1944,86 @@ impl Render for SimilarPracticeSessionView {
 mod tests {
     use super::*;
     use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+    /// The error of a background task that ended without a result.
+    fn failed_task() -> tokio::task::JoinError {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let task = tokio::spawn(std::future::pending::<()>());
+                task.abort();
+                task.await.unwrap_err()
+            })
+    }
+
+    fn summary() -> PendingPracticeSummaryPayload {
+        PendingPracticeSummaryPayload {
+            id: Uuid::new_v4(),
+            completed_at: Utc::now(),
+            total_positions: 3,
+            losses: vec![0.0, 0.1, 0.0],
+            is_retry: false,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_flush_task_keeps_the_summaries_and_retry(cx: &mut gpui_kit::TestAppContext) {
+        let (_window, parent) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            let mut parent = None;
+            let window = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let view = cx.new(|cx| SimilarPositionsView::new(None, window, cx));
+                parent = Some(view.clone());
+                view
+            })
+            .unwrap();
+            (window, parent.unwrap())
+        });
+        cx.update(|cx| {
+            parent.update(cx, |view, cx| {
+                view.enqueue_pending_summary(summary(), cx);
+                view.flushing_pending = true;
+                view.finish_flush(Err(failed_task()), cx);
+                assert!(!view.flushing_pending, "Retry stays disabled");
+                assert!(view.pending_retry_error.is_some(), "the failure is hidden");
+                assert_eq!(view.pending_queue.entries.len(), 1);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_summary_save_task_releases_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let session = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            let mut session = None;
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let parent = cx.new(|cx| SimilarPositionsView::new(None, window, cx));
+                let busy = ModalBusyLock::new_entity(false, cx);
+                let view = cx.new(|cx| {
+                    SimilarPracticeSessionView::new(None, Vec::new(), parent, busy, window, cx)
+                });
+                session = Some(view.clone());
+                view
+            })
+            .unwrap();
+            session.unwrap()
+        });
+        cx.update(|cx| {
+            session.update(cx, |view, cx| {
+                let payload = summary();
+                view.saving_summary = true;
+                view.busy.set_busy_cx(true, cx);
+                view.finish_summary_save::<()>(payload.clone(), payload.id, Err(failed_task()), cx);
+                assert!(!view.saving_summary);
+                assert!(!view.busy.is_busy_cx(cx), "the dialog stays locked");
+                assert!(view.summary_save_error.is_some(), "the failure is hidden");
+                assert!(!view.summary_saved);
+            });
+        });
+    }
 
     #[gpui_kit::test]
     fn similar_move_preview_radios_follow_scored_feedback(cx: &mut gpui_kit::TestAppContext) {

@@ -1,0 +1,13 @@
+[package]
+name = "neondojo-tachiai"
+version = "0.2.0"
+edition = "2024"
+description = "Native port of BGBlitz's TachiAI evaluator, reading the weights of a local BGBlitz install"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+neondojo-rules = { path = "../neondojo-rules" }
+# Exact float parsing: the oracle tests compare values bit for bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -1,6 +1,6 @@
 //! Single-flight Play session command queue (`PlaySessionEntity`).
 //!
-//! Enforces strict concurrency invariants mirroring `usePlaySession.ts`:
+//! Enforces strict concurrency invariants:
 //! - **Abortable `InitialLoad`** via `TokioBridge::spawn_read` (`ReadTask`):
 //!   an explicit `open_session` or retry replaces/aborts an in-flight read.
 //! - **Non-abortable `Mutation`** via `TokioBridge::spawn_write`:

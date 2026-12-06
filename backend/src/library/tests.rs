@@ -54,8 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    // 64 PostgreSQL tables and the counters.
-    assert_eq!(tables.len(), 65);
+    // 63 PostgreSQL tables and the counters.
+    assert_eq!(tables.len(), 64);
     assert_eq!(
         collections,
         [
@@ -539,4 +539,82 @@ async fn notifications_leave_a_library_only_after_the_commit() -> Result<()> {
     assert!(restores.has_changed()?);
     on_library.close().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn settings_accept_tachiai_at_its_playing_depths() -> Result<()> {
+    let fixture = fixture();
+    let library = open(fixture.path.clone()).await?;
+    let accepted = library
+        .write(|tx| -> Result<Vec<bool>> {
+            tx.execute(
+                "INSERT INTO app_settings (singleton, gnubg_path) VALUES (1, '/opt/gnubg')",
+                [],
+            )?;
+            let set = |engine: &str, plies: i32| {
+                tx.execute(
+                    "UPDATE app_settings SET play_engine = ?1, play_plies = ?2",
+                    rusqlite::params![engine, plies],
+                )
+                .is_ok()
+            };
+            Ok(vec![
+                set("tachiai", 4),
+                set("tachiai", 1),
+                set("tachiai", 5),
+                set("tachiai", 0),
+                set("gnubg", 4),
+                set("bgsage", 3),
+            ])
+        })
+        .await?;
+    assert_eq!(accepted, [true, true, false, false, false, false]);
+    library.close().await
+}
+
+#[tokio::test]
+async fn settings_accept_puretd_at_its_analysis_depths() -> Result<()> {
+    let fixture = fixture();
+    let library = open(fixture.path.clone()).await?;
+    let accepted = library
+        .write(|tx| -> Result<Vec<bool>> {
+            tx.execute(
+                "INSERT INTO app_settings (singleton, gnubg_path) VALUES (1, '/opt/gnubg')",
+                [],
+            )?;
+            let set_analysis = |engine: &str, plies: i32| {
+                tx.execute(
+                    "UPDATE app_settings SET analysis_engine = ?1, analysis_plies = ?2",
+                    rusqlite::params![engine, plies],
+                )
+                .is_ok()
+            };
+            let set_play = |engine: &str, plies: i32| {
+                tx.execute(
+                    "UPDATE app_settings SET play_engine = ?1, play_plies = ?2",
+                    rusqlite::params![engine, plies],
+                )
+                .is_ok()
+            };
+            Ok(vec![
+                set_analysis("puretd", 1),
+                set_analysis("puretd", 2),
+                set_analysis("puretd", 3),
+                set_analysis("puretd", 4),
+                set_analysis("puretd", 0),
+                set_play("puretd", 1),
+                set_play("puretd", 2),
+                set_play("puretd", 3),
+                set_play("puretd", 4),
+                set_play("puretd", 0),
+            ])
+        })
+        .await?;
+    assert_eq!(
+        accepted,
+        [
+            true, true, true, false, false, true, true, true, false, false
+        ]
+    );
+    library.close().await
 }

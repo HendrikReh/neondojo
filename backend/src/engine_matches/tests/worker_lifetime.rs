@@ -1,14 +1,14 @@
 use super::{DuelUnit, GameDice, dice, engine_match};
 use crate::{
     engine::Engine,
-    engines::{AnalysisEngine, SageEngine},
+    engines::{AnalysisEngine, NeonGammonEngine},
 };
 use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Instant};
 use uuid::Uuid;
 
-/// Count native work separately from installation probes and delegate each
-/// invocation to the configured executable.
+/// Count GNUbg's native work separately from installation probes and
+/// delegate each invocation to the configured executable.
 fn counted_engine(directory: &Path, name: &str, program: &str) -> String {
     fs::File::create(directory.join(format!("{name}.starts"))).unwrap();
     let path = directory.join(name);
@@ -26,24 +26,20 @@ exec {program} "$@"
 }
 
 #[tokio::test]
-#[ignore = "requires GNUbg Python and locked NEONDOJO_SAGE_PYTHON"]
-async fn two_neongammon_depths_reuse_workers_and_one_rules_process_per_game() {
+#[ignore = "requires GNUbg Python and the NeonGammon assets"]
+async fn two_neongammon_depths_use_one_rules_process_per_game() {
     let dir = tempfile::tempdir().unwrap();
     let rules = Engine::new(counted_engine(
         dir.path(),
         "rules",
         r#""${GNUBG_BIN:-gnubg}""#,
     ));
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-    let bot = async |plies: i32, name: &str| {
-        let mut snapshot = SageEngine::probe_profile(python.clone(), plies, 4)
-            .await
-            .unwrap();
-        snapshot.python = counted_engine(dir.path(), name, r#""$NEONDOJO_SAGE_PYTHON""#);
-        AnalysisEngine::OpenSage(SageEngine::new(snapshot).unwrap())
+    let bot = async |plies: i32| {
+        let snapshot = NeonGammonEngine::probe(plies, 4).await.unwrap();
+        AnalysisEngine::NeonGammon(NeonGammonEngine::new(snapshot).unwrap())
     };
-    let first = bot(2, "two").await;
-    let second = bot(3, "three").await;
+    let first = bot(2).await;
+    let second = bot(3).await;
     let starts = |name: &str| {
         fs::read_to_string(dir.path().join(format!("{name}.starts")))
             .unwrap()
@@ -123,7 +119,6 @@ async fn two_neongammon_depths_reuse_workers_and_one_rules_process_per_game() {
         })
         .collect();
     let digest = |data: &[u8]| format!("{:x}", Sha256::digest(data));
-    let worker_starts = [starts("two"), starts("three")];
     let rules_starts = starts("rules");
     let mut boundaries = rules_at_game_open.into_inner();
     boundaries.push(rules_starts);
@@ -132,7 +127,7 @@ async fn two_neongammon_depths_reuse_workers_and_one_rules_process_per_game() {
         .map(|pair| pair[1] - pair[0])
         .collect();
     eprintln!(
-        "games={} scores={:?} turns={} retained={} workers={worker_starts:?} rules_per_game={per_game:?} elapsed={elapsed:.2?} transcript={} evaluations={}",
+        "games={} scores={:?} turns={} retained={} rules_per_game={per_game:?} elapsed={elapsed:.2?} transcript={} evaluations={}",
         finished.games,
         finished.scores,
         moves.len(),
@@ -140,7 +135,6 @@ async fn two_neongammon_depths_reuse_workers_and_one_rules_process_per_game() {
         digest(&serde_json::to_vec(&transcript).unwrap()),
         digest(&serde_json::to_vec(&records).unwrap())
     );
-    assert!(finished.games > 1, "exercise reuse across games");
-    assert_eq!(worker_starts, [1, 1]);
+    assert!(finished.games > 1, "exercise several games");
     assert_eq!(per_game, vec![1; finished.games as usize]);
 }

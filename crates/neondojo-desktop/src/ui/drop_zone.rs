@@ -1,4 +1,4 @@
-//! Drag-and-drop match file & folder collector (`MatchDropZone.tsx`).
+//! Drag-and-drop match file & folder collector.
 //!
 //! Uses `walkdir` for recursive directory traversal, skips hidden dotfiles and
 //! macOS AppleDouble (`._*`) entries, filters against the shared authoritative

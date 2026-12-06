@@ -1,8 +1,8 @@
 //! Shared helpers for the integration test targets. Each target that uses them
 //! declares `mod support;`; not every target needs every helper.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 mod historical_schema;
-pub use historical_schema::{insert_historical_match, insert_opening_checker, migrate_through};
+use historical_schema::insert_opening_checker;
 
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
@@ -16,10 +16,93 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+/// Default GNUbg engine snapshot for integration test job creation.
+pub fn gnubg_snapshot() -> neondojo::settings::EngineSnapshot {
+    neondojo::settings::EngineSnapshot::gnubg(
+        std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()),
+    )
+}
+
+/// Complete valid `PlaySession` JSON for raw `play_sessions` test fixtures,
+/// applying any top-level fields from `overrides`.
+pub fn play_session_json(id: Uuid, overrides: Value) -> Value {
+    let mut value = json!({
+        "opponent": "bot",
+        "manual_dice": false,
+        "can_take_back": false,
+        "take_back_count": 0,
+        "paused": false,
+        "engine_snapshots": {
+            "rules": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+            "bot": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+            "analysis": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null }
+        },
+        "library_match_id": null,
+        "learning_used": false,
+        "game_learning_used": false,
+        "money_session_ended": false,
+        "match_forfeited": false,
+        "review": null,
+        "play_mode": "competition",
+        "tutor_threshold": 0.04,
+        "error_thresholds": { "questionable": 0.005, "error": 0.02, "blunder": 0.08, "large_blunder": 0.12 },
+        "training_auto_analysis": false,
+        "analysis_plies": 1,
+        "pending_decision": null,
+        "decisions": [],
+        "id": id,
+        "version": 1,
+        "human_player": 0,
+        "human_name": "Human",
+        "match_length": 5,
+        "bearoff_direction": "right",
+        "engine": { "id": "gnubg", "version": "fixture", "plies": 1 },
+        "position": {
+            "id": id,
+            "match_uuid": id,
+            "ordinal": 0,
+            "game_no": 1,
+            "ply": 0,
+            "player": 0,
+            "dice": [],
+            "board": [],
+            "position_id": "",
+            "gnubg_match_id": "",
+            "notation": ""
+        },
+        "phase": "move",
+        "can_double": false,
+        "legal_moves": [],
+        "history": [],
+        "scores": [0, 0],
+        "game_no": 1,
+        "winner": null,
+        "opening": null
+    });
+    if let (Some(base), Some(extra)) = (value.as_object_mut(), overrides.as_object()) {
+        for (key, val) in extra {
+            base.insert(key.clone(), val.clone());
+        }
+    }
+    value
+}
+
 /// The API router with an engine path. Tests pass a path that cannot be
 /// launched when the behavior under test must not start GNUbg.
 pub fn app(pool: &PgPool, engine: &str) -> Router {
     api::router(AppState::new(pool.clone(), Engine::new(engine.into())))
+}
+
+/// Selects GNUbg for analysis and play. NeonGammon is the default
+/// engine of a new library (migration 0113); tests of GNUbg behavior select
+/// GNUbg first. Reading the settings creates them with the app's GNUbg path.
+pub async fn use_gnubg(app: &Router, pool: &PgPool) {
+    let (status, settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
+    assert_eq!(status, 200, "{settings}");
+    sqlx::query("UPDATE app_settings SET analysis_engine='gnubg',play_engine='gnubg'")
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 /// Sends `body` as JSON, including a literal `null`. A response body that is
@@ -106,7 +189,7 @@ pub async fn foreign_analysis(pool: &PgPool) -> (Uuid, Vec<Uuid>) {
 }
 
 pub async fn add_foreign_analysis(pool: &PgPool, id: Uuid) -> Vec<Uuid> {
-    sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET format='xg' WHERE id=$1")
         .bind(id)
         .execute(pool)
         .await

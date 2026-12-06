@@ -1,11 +1,12 @@
 //! Durable native GNUbg matches. Each action runs in a bounded isolated process;
 //! optimistic revisions fence concurrent requests without holding DB locks.
 pub(crate) mod engine_match;
+mod external;
 mod feedback;
 mod forfeit;
 mod library;
 mod native;
-mod open_sage;
+mod neongammon;
 mod pause;
 mod repo;
 mod reports;
@@ -17,15 +18,11 @@ pub use feedback::{
     FeedbackOperation, PlayAlternative, PlayAttempt, PlayDecision, PlayFeedbackRequest, PlayMode,
     PlayReview, PlayReviewRequest,
 };
-use feedback::{
-    analyze_decision, default_analysis_plies, present, should_pause_for_feedback, stage_choice,
-};
+use feedback::{analyze_decision, present, should_pause_for_feedback, stage_choice};
 pub(crate) use feedback::{default_auto_analysis, default_play_mode, default_threshold};
-pub use library::{
-    BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, backfill as backfill_library_matches,
-};
+pub use library::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID};
 use native::*;
-pub(crate) use native::{benchmark_checker_turn, benchmark_sage_checker_turn, probe_native};
+pub(crate) use native::{benchmark_checker_turn, benchmark_external_checker_turn, probe_native};
 use repo::*;
 pub(crate) use review_gate::ACTIVE_COMPETITION_SQLITE;
 pub(crate) use review_gate::{
@@ -64,6 +61,61 @@ use std::collections::HashMap;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
+#[cfg(test)]
+pub(crate) fn test_session_json(id: Uuid, overrides: serde_json::Value) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "opponent": "bot",
+        "manual_dice": false,
+        "can_take_back": false,
+        "take_back_count": 0,
+        "paused": false,
+        "engine_snapshots": {
+            "rules": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+            "bot": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+            "analysis": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null }
+        },
+        "library_match_id": null,
+        "learning_used": false,
+        "game_learning_used": false,
+        "money_session_ended": false,
+        "match_forfeited": false,
+        "review": null,
+        "play_mode": "competition",
+        "tutor_threshold": 0.04,
+        "error_thresholds": { "questionable": 0.005, "error": 0.02, "blunder": 0.08, "large_blunder": 0.12 },
+        "training_auto_analysis": false,
+        "analysis_plies": 1,
+        "pending_decision": null,
+        "decisions": [],
+        "id": id,
+        "version": 1,
+        "human_player": 0,
+        "human_name": "Human",
+        "match_length": 5,
+        "bearoff_direction": "right",
+        "engine": { "id": "gnubg", "version": "test", "plies": 1 },
+        "position": {
+            "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+            "player": 0, "dice": [], "board": vec![0; 26],
+            "position_id": "", "gnubg_match_id": "", "notation": ""
+        },
+        "phase": "move",
+        "can_double": false,
+        "legal_moves": [],
+        "history": [],
+        "scores": [0, 0],
+        "game_no": 1,
+        "winner": null,
+        "opening": null
+    });
+    if let (Some(base), Some(extra)) = (value.as_object_mut(), overrides.as_object()) {
+        for (key, val) in extra {
+            base.insert(key.clone(), val.clone());
+        }
+    }
+    value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlayEngine {
     pub id: String,
@@ -75,7 +127,7 @@ pub struct PlayEngine {
     pub top_two: bool,
     /// Named NeonGammon opponent policy pinned to the match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub difficulty: Option<crate::engines::SageDifficulty>,
+    pub difficulty: Option<crate::engines::NeonGammonDifficulty>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlayStep {
@@ -196,17 +248,11 @@ pub(super) struct PlayCheckpoint {
     pub(super) scores: [i32; 2],
     pub(super) game_no: i32,
     pub(super) winner: Option<i32>,
-    #[serde(default)]
     pub(super) opening: Option<OpeningRoll>,
-    #[serde(default)]
     pub(super) decisions_len: usize,
-    #[serde(default)]
     pub(super) learning_used: bool,
-    #[serde(default)]
     pub(super) game_learning_used: bool,
-    #[serde(default)]
     pub(super) money_session_ended: bool,
-    #[serde(default)]
     pub(super) match_forfeited: bool,
 }
 impl PlayCheckpoint {
@@ -265,39 +311,28 @@ pub(super) fn push_take_back_checkpoint(
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlaySession {
     /// Whether the opponent is an engine bot or a second human player.
-    #[serde(default)]
     pub opponent: PlayOpponent,
     /// Name of the second human player (side `1 - human_player`) in Human vs Human matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opponent_name: Option<String>,
     /// When true, dice are entered manually before each opening and regular roll.
-    #[serde(default)]
     pub manual_dice: bool,
     /// True when at least one committed turn can be undone via `take_back`.
-    #[serde(default)]
     pub can_take_back: bool,
     /// Number of committed turns currently available to undo via `take_back`.
-    #[serde(default)]
     pub take_back_count: usize,
     /// The saved checkpoint is available for explicit resumption.
-    #[serde(default)]
     pub paused: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine_snapshots: Option<PlayEngineSnapshots>,
+    pub engine_snapshots: PlayEngineSnapshots,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_results: Option<Vec<PlayGameResult>>,
     /// Current linked library entry; projected from the relational session link.
-    #[serde(default)]
     pub library_match_id: Option<Uuid>,
-    #[serde(default)]
     pub learning_used: bool,
-    #[serde(default)]
     pub game_learning_used: bool,
     /// An explicitly closed money session cannot start another game.
-    #[serde(default)]
     pub money_session_ended: bool,
     /// The human conceded the entire point match.
-    #[serde(default)]
     pub match_forfeited: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub study_report_id: Option<Uuid>,
@@ -305,21 +340,13 @@ pub struct PlaySession {
     pub study_report_version: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_game_no: Option<i32>,
-    #[serde(default)]
     pub review: Option<PlayReview>,
-    #[serde(default)]
     pub play_mode: PlayMode,
-    #[serde(default = "default_threshold")]
     pub tutor_threshold: f64,
-    #[serde(default)]
     pub error_thresholds: crate::configuration::ErrorThresholds,
-    #[serde(default = "default_auto_analysis")]
     pub training_auto_analysis: bool,
-    #[serde(default = "default_analysis_plies")]
     pub analysis_plies: i32,
-    #[serde(default)]
     pub pending_decision: Option<PlayDecision>,
-    #[serde(default)]
     pub decisions: Vec<PlayDecision>,
     pub id: Uuid,
     pub version: i64,
@@ -339,7 +366,6 @@ pub struct PlaySession {
     pub scores: [i32; 2],
     pub game_no: i32,
     pub winner: Option<i32>,
-    #[serde(default)]
     pub opening: Option<OpeningRoll>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -349,26 +375,21 @@ pub struct PlayEngineSnapshots {
     pub analysis: crate::settings::EngineSnapshot,
 }
 impl PlaySession {
-    fn rules_engine(&self, path: &str) -> anyhow::Result<Engine> {
-        match &self.engine_snapshots {
-            Some(snapshots) => snapshots.rules.engine()?.into_rules_engine(),
-            None => {
-                Ok(Engine::new(path.into())
-                    .with_expected_version(Some(self.engine.version.clone())))
-            }
-        }
-        .map(Engine::interactive)
+    fn rules_engine(&self) -> anyhow::Result<Engine> {
+        self.engine_snapshots
+            .rules
+            .engine()?
+            .into_rules_engine()
+            .map(Engine::interactive)
     }
-    fn analysis_engine(&self, path: &str) -> anyhow::Result<crate::engines::AnalysisEngine> {
-        match &self.engine_snapshots {
-            Some(snapshots) => snapshots.analysis.engine(),
-            None => Ok(self.rules_engine(path)?.into()),
-        }
+    fn analysis_engine(&self) -> anyhow::Result<crate::engines::AnalysisEngine> {
+        self.engine_snapshots.analysis.engine()
     }
     fn analysis_version(&self) -> &str {
         self.engine_snapshots
-            .as_ref()
-            .and_then(|snapshots| snapshots.analysis.engine_version.as_deref())
+            .analysis
+            .engine_version
+            .as_deref()
             .unwrap_or(&self.engine.version)
     }
     pub fn is_human_vs_human(&self) -> bool {
@@ -476,14 +497,14 @@ pub struct CreatePlaySession {
     /// Name of the second human side in Human vs Human matches; invalid for bot matches.
     #[schema(max_length = 120)]
     pub opponent_name: Option<String>,
-    /// Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine.
+    /// Bot engine for this match only (`gnubg` or `neongammon`); defaults to the saved play engine.
     pub play_engine: Option<String>,
     /// Bot checker depth for this match only. A named preset pins its own depth.
     pub play_plies: Option<i32>,
     /// Selective 3-ply for NeonGammon's two leading checker candidates.
     pub play_top_two: Option<bool>,
     /// Named NeonGammon opponent policy for this match only.
-    pub play_difficulty: Option<crate::engines::SageDifficulty>,
+    pub play_difficulty: Option<crate::engines::NeonGammonDifficulty>,
 }
 
 impl CreatePlaySession {

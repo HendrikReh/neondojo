@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 /// The source of a job's match and the job's checkpoints, each a game and
 /// its summary.
-type Source = (String, Vec<(i32, Option<Value>)>);
+type Source = (String, Vec<(i32, Value)>);
 
 /// What a job's statistics read: the job, its game rows (or, for a match
 /// without a game catalog, its source and checkpoints) and its totals.
@@ -84,7 +84,7 @@ fn game_rows(db: &Connection, id: Uuid, job: &Job) -> ApiResult<Vec<GameRow>> {
     Ok(db
         .prepare(
             "SELECT g.game_no, g.white_score, g.black_score, g.crawford, g.cube_enabled,
-                 g.position_count, c.job_id IS NOT NULL, c.summary
+                 c.job_id IS NOT NULL, c.summary
              FROM match_games g
              LEFT JOIN match_analysis_games c ON c.job_id = ?1 AND c.game_no = g.game_no
              WHERE g.match_uuid = ?2 AND (?3 IS NULL OR g.game_no = ?3)
@@ -99,9 +99,8 @@ fn game_rows(db: &Connection, id: Uuid, job: &Job) -> ApiResult<Vec<GameRow>> {
                     black_score: row.get(2)?,
                     crawford: row.get(3)?,
                     cube_enabled: row.get(4)?,
-                    position_count: row.get(5)?,
-                    analyzed: row.get(6)?,
-                    summary: row.get::<_, Option<Json<Value>>>(7)?.map(|s| s.0),
+                    analyzed: row.get(5)?,
+                    summary: row.get::<_, Option<Json<Value>>>(6)?.map(|s| s.0),
                 })
             },
         )?
@@ -118,10 +117,7 @@ fn source_and_checkpoints(db: &Connection, id: Uuid, job: &Job) -> ApiResult<Sou
     let checkpoints = db
         .prepare("SELECT game_no, summary FROM match_analysis_games WHERE job_id = ?1")?
         .query_map([Id(id)], |row| {
-            Ok((
-                row.get(0)?,
-                row.get::<_, Option<Json<Value>>>(1)?.map(|s| s.0),
-            ))
+            Ok((row.get(0)?, row.get::<_, Json<Value>>(1)?.0))
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok((sgf, checkpoints))
@@ -144,13 +140,8 @@ fn decision_totals(
     };
     // The grades of `ErrorThresholds::push_classification`, bound as ?3–?6.
     let sql = format!(
-        "SELECT game_no, player, kind, count(*),
-             count(*) FILTER (WHERE status = 'forced'),
-             count(*) FILTER (WHERE status = 'unavailable'),
-             sum(equity_loss), {saved}, {graded}
-         FROM (SELECT m.game_no, m.player, m.kind, m.equity_loss,
-                   m.data ->> 'evaluation_status' AS status,
-                   m.data ->> 'severity' AS saved_grade,
+        "SELECT game_no, player, kind, count(*), {graded}
+         FROM (SELECT m.game_no, m.player, m.kind,
                    CASE WHEN coalesce(m.data ->> 'evaluation_status', '')
                             NOT IN ('forced', 'unavailable') THEN
                        CASE WHEN m.equity_loss >= ?3 THEN '{very_bad_name}'
@@ -163,7 +154,6 @@ fn decision_totals(
                JOIN match_analysis_games c ON c.job_id = m.job_id AND c.game_no = m.game_no
                WHERE m.job_id = ?1 AND (?2 IS NULL OR m.game_no = ?2))
          GROUP BY game_no, player, kind",
-        saved = counts("saved_grade"),
         graded = counts("grade"),
         very_bad_name = very_bad.0.as_str(),
         blunder_name = blunder.0.as_str(),
@@ -175,34 +165,15 @@ fn decision_totals(
         .query_map(
             params![Id(id), game_no, very_bad.1, blunder.1, bad.1, doubtful.1],
             |row| {
-                // Columns 7–10 count saved grades and 11–14 current grades,
-                // in the order of `bands`.
-                let grade = |at: usize| -> rusqlite::Result<[i32; 4]> {
-                    Ok([
-                        row.get(at)?,
-                        row.get(at + 1)?,
-                        row.get(at + 2)?,
-                        row.get(at + 3)?,
-                    ])
-                };
-                let [saved_very_bad, saved_blunder, saved_bad, saved_doubtful] = grade(7)?;
-                let [errors_very_bad, errors_blunder, errors_bad, errors_doubtful] = grade(11)?;
                 Ok(DecisionTotals {
                     game_no: row.get(0)?,
                     player: row.get(1)?,
                     kind: row.get(2)?,
                     decisions: row.get(3)?,
-                    forced: row.get(4)?,
-                    unavailable: row.get(5)?,
-                    loss: row.get(6)?,
-                    very_bad: saved_very_bad,
-                    blunder: saved_blunder,
-                    bad: saved_bad,
-                    doubtful: saved_doubtful,
-                    errors_very_bad,
-                    errors_blunder,
-                    errors_bad,
-                    errors_doubtful,
+                    errors_very_bad: row.get(4)?,
+                    errors_blunder: row.get(5)?,
+                    errors_bad: row.get(6)?,
+                    errors_doubtful: row.get(7)?,
                 })
             },
         )?

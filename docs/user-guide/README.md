@@ -44,7 +44,7 @@ Open **NeonDojo.app** in Finder. On your first launch, **Home** offers match imp
 
 | # | Header item | What you do there |
 | --- | --- | --- |
-| 1 | **Playing** | Play a match or money session against GNUbg or NeonGammon, with optional feedback. |
+| 1 | **Playing** | Play a match or money session against GNUbg, NeonGammon or TachiAI, with optional feedback. |
 | 2 | **Analysis** | Review a match move by move, compare candidate moves, and study cube decisions and statistics. |
 | 3 | **Study** | Review flashcards, read learning reports, and practice your recurring mistakes. |
 | 4 | **Positions** | Browse saved positions and search every analyzed decision of a player. |
@@ -125,7 +125,7 @@ flowchart LR
 
 ## 2. Playing
 
-**Playing** pits you against GNU Backgammon (GNUbg) or NeonGammon. Depending on the play mode, NeonDojo stays silent, explains your errors afterwards, or stops you before you play a mistake.
+**Playing** pits you against GNU Backgammon (GNUbg), NeonGammon or TachiAI. Depending on the play mode, NeonDojo stays silent, explains your errors afterwards, or stops you before you play a mistake.
 
 ### Starting a match
 
@@ -134,7 +134,8 @@ flowchart LR
 The **New match** dialog opens over the board. Your current match stays visible behind it.
 
 1. Check **Your name** and choose the **Bot engine** and its **Playing strength**. These start from your settings and apply only to this match.
-   - With a verified NeonGammon installation that supports presets, **Playing strength** offers four **Difficulty presets** (**Beginner**, **Casual**, **Intermediate**, and **Full Strength**) alongside the verified fixed depths and **2-ply + Top-2 (10 mEq)**. For five-point matches, the presets show about 20.3, 15.8, 9.3, and 1.0 PR, respectively. Full Strength uses 3-ply for checker moves and 2-ply for cube decisions. In **2-ply + Top-2**, NeonGammon re-evaluates the two leading checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply, while other checker moves and all cube decisions stay at 2-ply. Switching **Bot engine** to NeonGammon for a match starts at `2-ply`.
+   - With NeonGammon as the bot engine, **Playing strength** offers four **Difficulty presets** (**Beginner**, **Casual**, **Intermediate**, and **Full Strength**) alongside 1-ply, 2-ply and **2-ply + Top-2 (10 mEq)**. For five-point matches, the presets show about 20.3, 15.8, 9.3, and 1.0 PR, respectively. Full Strength uses 3-ply for checker moves and 2-ply for cube decisions. In **2-ply + Top-2**, NeonGammon re-evaluates the two leading checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply, while other checker moves and all cube decisions stay at 2-ply. Switching **Bot engine** to NeonGammon for a match starts at `2-ply`.
+   - TachiAI, NeonDojo's port of BGBlitz's engine, plays at 1–4 ply and has no presets. It needs BGBlitz installed in `/Applications/BGBlitz`. [TachiAI](../reference/settings.md#tachiai)
 2. Choose **Your checkers**: **White** or **Black**. Your checkers are always shown at the bottom of the board.
 3. Choose the **Match length**: a **Money game** or a match of 1, 3, 5, 7, 9, 11, 15, 21 or 25 points.
 4. Choose a **Play mode**. The modes are described in the next section.
@@ -302,7 +303,7 @@ Use the saved path to simulate a missing BackgammonDB file. Keep the installed f
 
 #### Position rollouts
 
-When two checker plays look close, you can have NeonGammon simulate games from each resulting board. With a verified NeonGammon installation that supports rollouts, choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays, and choose **Start rollout**. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
+When two checker plays look close, you can have NeonGammon or TachiAI simulate games from each resulting board. TachiAI needs a BGBlitz install. Choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays and the **Engine**, and choose **Start rollout**. TachiAI rolls out as BGBlitz does: cubeless with variance reduction unless you turn **Cubeful trials** on. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
 
 For a cube offer or response, select the decision in **Cube** and choose **Roll out cube decision**. If an imported XG file already contains a rollout, **Rollout details** opens the recorded result directly. [Rollout settings and interpretation](../reference/analysis.md#position-rollouts)
 
@@ -330,7 +331,9 @@ Choose **Game rolls** to count the rolls recorded in the selected game, or **Mat
 - For a single decision, open **Checker → Candidate moves → Recalculate position**. For all possible rolls from that board, open **Checker → Dice equity → Recalculate dice equity**.
 - Analyses run as background jobs. They keep running when you switch tabs or close the dialog. Progress and remaining time appear in the header.
 
-NeonDojo numbers depths the same way for GNUbg and NeonGammon, like XG: 1-ply is the raw evaluation. GNUbg's own manual calls that level 0-ply, so NeonDojo's 3-ply is GNUbg's 2-ply.
+NeonDojo numbers depths the same way for GNUbg, NeonGammon and TachiAI, like XG: 1-ply is the raw evaluation. GNUbg's own manual calls that level 0-ply, so NeonDojo's 3-ply is GNUbg's 2-ply.
+
+With BGBlitz installed you can also choose TachiAI, NeonDojo's port of BGBlitz's engine, at 1–4 ply. Its evaluations, cube decisions and the equities of its checker plays are the ones BGBlitz itself calculates. [TachiAI](../reference/settings.md#tachiai)
 
 > **Pro:** Every job keeps the engine version, depth and move filter it started with, even if you change Settings while it is running.
 
@@ -353,6 +356,7 @@ flowchart TD
 - Positions that the chosen analysis does not cover stay **unavailable**. NeonDojo never fills the gaps with values from another analysis.
 - **Load more analyses** shows older results in the same list.
 - **Delete analysis** permanently removes the selected result after confirmation. Deleting imported values never changes the original match file.
+- If choosing or deleting an analysis fails, NeonDojo shows the error. If the list changed in the meantime, for example because the analysis was already deleted or a new result arrived, the list reloads so you can choose again.
 
 Details: [Imported analysis and opening books](../reference/analysis.md#imported-analysis-and-opening-books)
 
@@ -480,6 +484,8 @@ stateDiagram-v2
 
 A legal answer that loses less than 0.040 equity counts as **playable**.
 
+Drag the vertical divider between the board and the controls panel to make the board larger or smaller (double-click it or choose **View → Reset Pane Widths** to restore the default). NeonDojo saves the board size and reuses it across flashcard reviews, practice rounds, and recurring-mistake practice.
+
 > **Novice:** Be honest when you rate a card. *Again* only means you will see the card again soon. It is not a penalty.
 >
 > **Advanced:** Rate **after** you have read the explanation. The rating is for your memory, while the check grades your play. NeonDojo keeps the two separate.
@@ -513,7 +519,7 @@ Choose a **Player**, and optionally a **Database**, a **Game plan** and a **Mini
 | Earlier → recent | Error rate in the older half of the player's matches compared with the newer half. |
 | Equity loss per 100 decisions | The cost of the mistake group, a good guide for what to practice first. |
 
-**Practice** opens a shuffled round of up to 20 saved examples from this group, starting with the largest losses. Play the checker move, or choose the cube action, and compare your answer with the original decision. Rounds about missed doubles, wrong takes or wrong passes also include correct examples, so the answer cannot be guessed from the topic.
+**Practice** opens a shuffled round of up to 20 saved examples from this group, starting with the largest losses. Play the checker move, or choose the cube action, and compare your answer with the original decision. Drag the vertical divider between the board and the controls panel to resize the board (and dialog) to fit your screen; double-click the divider to reset, or press **Escape** mid-drag to cancel without closing the dialog. Rounds about missed doubles, wrong takes or wrong passes also include correct examples, so the answer cannot be guessed from the topic.
 
 **Only matches played without learning aids** limits the statistics to imported matches and Competition games played without hints.
 
@@ -665,7 +671,7 @@ Details: [Player database](../reference/library.md#player-database) · [Virtual 
 
 The benchmark measures how fast your computer runs the engines on a fixed reference match: WC2014, Yazawa against Mayfield, with 11 points, 10 games and 460 checker moves.
 
-1. Choose the **Benchmark engine**: GNUbg or NeonGammon.
+1. Choose the **Benchmark engine**: GNUbg, NeonGammon or TachiAI.
 2. Choose **Match analysis** or **Play-turn latency**.
 3. Tick one or more depths and select **Start benchmark** (or **Measure play-turn latency**). The depths run from lowest to highest in the background. **Cancel run** stops the run.
 
@@ -718,7 +724,7 @@ Details: [Database backup](../reference/extras.md#database-backup)
 
 ![Versions shows the NeonDojo build and the availability of GNUbg and NeonGammon](images/extras-versions.webp)
 
-Open **NeonDojo → About NeonDojo** in the macOS menu bar to view the NeonDojo release version and build commit, copyright and license notice, the versions of GNU Backgammon and NeonGammon, and whether they are available. **Technical details** shows the full commit, the engine version output, and the **NeonGammon source** commit for recognized releases. **Copy version information** copies a report you can attach to a bug report.
+Open **NeonDojo → About NeonDojo** in the macOS menu bar to view the NeonDojo release version and build commit, copyright and license notice, the versions of GNU Backgammon, NeonGammon and TachiAI, and whether they are available. For TachiAI the row names the BGBlitz version and weight set it reads. **Technical details** shows the full commit, the engine version output, and the **NeonGammon source** commit of the bundled NeonGammon release. **Copy version information** copies a report you can attach to a bug report.
 
 Details: [Version information](../reference/extras.md#version-information)
 
@@ -774,7 +780,7 @@ Each value is the lower bound of its grade. The four values must be greater than
 
 #### Engines (Engines on this computer)
 
-Open **Settings → Engines** to set the GNUbg executable and the NeonGammon Python environment, and the maximum number of threads per engine, separately for analysis (including engine duels) and for playing. Each thread selector displays its default count directly: **Default (1)** for GNUbg (both analysis and playing), **Default (4)** for NeonGammon analysis/duels, and **Default (2)** for NeonGammon playing; NeonGammon workers share one CPU thread budget so playing moves can run between analysis evaluations without oversubscribing the machine. **Simultaneous analysis jobs** (1–8, **Default (1)**) lets several analyses run at the same time; NeonGammon still runs one analysis at a time. **Check installation** and **Verify and save** run a real position evaluation before a setting is accepted. NeonDojo never falls back to another engine on its own. A missing engine is reported as unavailable. See also [Local NeonGammon setup](../open-sage-local.md).
+Open **Settings → Engines** to set the GNUbg executable and the maximum number of threads per engine, separately for analysis (including engine duels) and for playing. Each thread selector displays its default count directly: **Default (1)** for GNUbg (both analysis and playing), **Default (4)** for NeonGammon analysis/duels, and **Default (2)** for NeonGammon playing; NeonGammon workers share one CPU thread budget so playing moves can run between analysis evaluations without oversubscribing the machine. TachiAI has no thread selector: it uses 4 threads for analysis and duels and 2 for playing. **Simultaneous analysis jobs** (1–8, **Default (1)**) lets several analyses run at the same time; NeonGammon analyses take turns on one shared worker. **Check installation** runs a real GNUbg position evaluation before a path is accepted. NeonGammon is built into the app and needs no setup; its footer dot shows whether it is available. NeonDojo never falls back to another engine on its own. A missing engine is reported as unavailable. See also [NeonGammon](../neongammon-native.md).
 
 ---
 
@@ -867,7 +873,8 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | --- | --- |
 | NeonDojo cannot connect to the library | Start PostgreSQL. If you use the bundled database, run `docker compose up -d --wait db` from the checkout. In the connection banner choose **Try again**, check the database name and port in the URI, then choose **Try again** to reconnect. [Database setup](https://github.com/HendrikReh/neondojo/blob/main/README.md#database-and-engine) |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
-| NeonGammon is unavailable or a preset is disabled | In **Settings → Engines**, enter the full path to the Python executable in the NeonGammon environment and choose **Verify and save**. The install guide pins 4.1.0 for new installations. Named presets require a supported release with preset support (3.1.0 onward) and the checker depth for that preset. [Installation](../open-sage-local.md#reproducible-installation) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
+| NeonGammon is unavailable or a preset is disabled | NeonGammon runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source extract the NeonGammon 5.0.0 assets and rebuild. Presets need NeonGammon to be available. [NeonGammon](../neongammon-native.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
+| TachiAI is unavailable | TachiAI reads its weights from BGBlitz. Install BGBlitz in `/Applications/BGBlitz`, or set `NEONDOJO_BGBLITZ_HOME` to its folder before starting NeonDojo. [TachiAI](../reference/settings.md#tachiai) |
 | A move shows a dash instead of a loss | The displayed analysis does not cover this position. Analyze the numbered game under **Analysis options**, or choose a saved result that covers the decision under **Displayed analysis**. |
 | No PR is shown | PR needs a **complete** native GNUbg analysis of the match. Imported, NeonGammon and partial analyses don't supply PR. Bot matches played with learning aids show no PR. |
 | *My recurring mistakes* shows nothing | Choose a player, and check the database, minimum-loss and *Only matches played without learning aids* filters. The player's matches need an analysis; **Analyze in Player database** leads to **Analyze unrated matches …**. |

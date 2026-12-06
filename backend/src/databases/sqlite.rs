@@ -213,8 +213,7 @@ pub(super) async fn write_match_metadata(
             tx.execute(
                 "UPDATE matches SET display_name = ?2, played_on = ?3, tournament = ?4, round = ?5,
                      place = ?6, result_state = ?7, white_score = ?8, black_score = ?9,
-                     metadata_version = metadata_version + 1, source_metadata_loaded = 1,
-                     native_match_context_pending = 0
+                     metadata_version = metadata_version + 1
                  WHERE id = ?1",
                 params![
                     Id(id),

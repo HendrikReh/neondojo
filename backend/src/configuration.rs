@@ -28,14 +28,15 @@ macro_rules! string_enum {
     };
 }
 string_enum!(ConfigurationLocale { De=>"de", En=>"en" });
-string_enum!(ConfigurationEngine { Gnubg=>"gnubg", OpenSage=>"bgsage", NeonGammonNative=>"neongammon" });
+string_enum!(ConfigurationEngine { Gnubg=>"gnubg", NeonGammonNative=>"neongammon", TachiAi=>"tachiai", PureTd=>"puretd" });
 
 impl From<&ConfigurationEngine> for crate::engines::EngineId {
     fn from(engine: &ConfigurationEngine) -> Self {
         match engine {
             ConfigurationEngine::Gnubg => Self::Gnubg,
-            ConfigurationEngine::OpenSage => Self::NeonGammon,
             ConfigurationEngine::NeonGammonNative => Self::NeonGammonNative,
+            ConfigurationEngine::TachiAi => Self::TachiAi,
+            ConfigurationEngine::PureTd => Self::PureTd,
         }
     }
 }
@@ -43,8 +44,9 @@ impl From<crate::engines::EngineId> for ConfigurationEngine {
     fn from(engine: crate::engines::EngineId) -> Self {
         match engine {
             crate::engines::EngineId::Gnubg => Self::Gnubg,
-            crate::engines::EngineId::NeonGammon => Self::OpenSage,
             crate::engines::EngineId::NeonGammonNative => Self::NeonGammonNative,
+            crate::engines::EngineId::TachiAi => Self::TachiAi,
+            crate::engines::EngineId::PureTd => Self::PureTd,
         }
     }
 }
@@ -169,7 +171,6 @@ pub struct ConfigurationAnalysis {
     pub plies: i32,
     pub scope: ConfigurationScope,
     pub search_filter: ConfigurationSearchFilter,
-    #[serde(default)]
     pub error_thresholds: ErrorThresholds,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -177,7 +178,6 @@ pub struct ConfigurationAnalysis {
 pub struct ConfigurationPlay {
     pub engine: ConfigurationEngine,
     pub plies: i32,
-    #[serde(default)]
     pub top_two: bool,
     pub default_mode: crate::play::PlayMode,
     pub tutor_threshold: f64,
@@ -276,12 +276,7 @@ pub struct ConfigurationPositions {
     pub definition: crate::position_browser::PositionFilterDefinition,
     pub show_played: bool,
     pub column_widths: Option<BTreeMap<String, i32>>,
-    #[serde(default = "default_position_columns")]
     pub visible_columns: Vec<String>,
-}
-fn default_position_columns() -> Vec<String> {
-    serde_json::from_value(OPTIONS["default_position_columns"].clone())
-        .expect("valid embedded position column defaults")
 }
 fn serialize_position_definition<S: serde::Serializer>(
     definition: &crate::position_browser::PositionFilterDefinition,
@@ -373,8 +368,6 @@ pub struct ConfigurationState {
     pub differences: Vec<ConfigurationDifference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<ConfigurationProfile>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub initialization_warnings: Vec<ConfigurationIssue>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ConfigurationIssue {
@@ -513,13 +506,6 @@ pub(crate) fn payload<T>(value: std::result::Result<Json<T>, ApiError>) -> Resul
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct InitializeConfiguration {
-    pub expected_settings_version: i64,
-    pub expected_book_version: i64,
-    pub configuration: ProfileConfiguration,
-}
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
 pub struct UpdateConfiguration {
     pub expected_revision: i64,
     pub configuration: ProfileConfiguration,
@@ -542,10 +528,6 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/configuration",
             get(get_configuration).put(put_configuration),
-        )
-        .route(
-            "/api/configuration/initialize",
-            post(initialize_configuration),
         )
         .route(
             "/api/configuration/restore-profile",
@@ -581,13 +563,6 @@ async fn configuration_availability(
 #[utoipa::path(get,path="/api/configuration",responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody)),tag="Configuration")]
 async fn get_configuration(State(state): State<AppState>) -> Result<Json<ConfigurationState>> {
     Ok(Json(store::read(&state).await?))
-}
-#[utoipa::path(post,path="/api/configuration/initialize",request_body=InitializeConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
-async fn initialize_configuration(
-    State(state): State<AppState>,
-    input: std::result::Result<Json<InitializeConfiguration>, ApiError>,
-) -> Result<Json<ConfigurationState>> {
-    Ok(Json(store::initialize(&state, payload(input)?).await?))
 }
 #[utoipa::path(put,path="/api/configuration",request_body=UpdateConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
 async fn put_configuration(
@@ -645,7 +620,6 @@ pub fn differences(
 #[openapi(
     paths(
         get_configuration,
-        initialize_configuration,
         put_configuration,
         restore_configuration,
         configuration_availability
@@ -657,7 +631,6 @@ pub fn differences(
         ConfigurationProfile,
         ConfigurationDifference,
         ConfigurationIssue,
-        InitializeConfiguration,
         UpdateConfiguration,
         RestoreConfiguration,
         ConfigurationAvailability
@@ -841,7 +814,10 @@ mod tests {
         .unwrap();
         for area in ["analysis", "play"] {
             let mut value = fixture["base"].clone();
+            // The retired Python NeonGammon is no longer an engine.
             value[area]["engine"] = serde_json::json!("bgsage");
+            assert!(serde_json::from_value::<ProfileConfiguration>(value.clone()).is_err());
+            value[area]["engine"] = serde_json::json!("neongammon");
             value[area]["plies"] = serde_json::json!(2);
             let decoded = serde_json::from_value::<ProfileConfiguration>(value.clone());
             assert!(
@@ -871,7 +847,7 @@ mod tests {
                     serde_json::from_value::<ProfileConfiguration>(value.clone()).unwrap();
                 assert!(
                     validation::normalize(decoded).is_err(),
-                    "unverified Sage {unverified}-ply accepted in {area}"
+                    "unverified NeonGammon {unverified}-ply accepted in {area}"
                 );
             }
         }
@@ -966,6 +942,18 @@ mod tests {
         assert_eq!(
             err.1.issues.unwrap()[0].path,
             "learning.filters.position_id"
+        );
+    }
+
+    #[test]
+    fn seeded_standard_configuration_parses_and_normalizes() {
+        let value: serde_json::Value =
+            serde_json::from_str(crate::library::DEFAULT_STANDARD_CONFIGURATION).unwrap();
+        let parsed = store::configuration(value).unwrap();
+        let normalized = validation::normalize(parsed.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&normalized).unwrap(),
+            serde_json::to_value(&parsed).unwrap()
         );
     }
 }

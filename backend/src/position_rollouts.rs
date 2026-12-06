@@ -5,7 +5,7 @@ mod worker;
 use crate::{
     api::{ApiResult, AppState, ErrorBody},
     domain_error::DomainError,
-    engines::SageEngine,
+    engines::EngineId,
     json_errors::{Json, Query},
     model::Job,
 };
@@ -76,6 +76,26 @@ pub struct CreateRolloutRequest {
     #[schema(minimum = 1, maximum = 24)]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
+    /// The engine that rolls out: `neongammon` (NeonGammon, the default), `tachiai` or `puretd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// TachiAI checker rollouts only. True plays the trials with the cube,
+    /// which BGBlitz does without variance reduction. Otherwise the trials
+    /// are cubeless (at the match score) with variance reduction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cubeful: Option<bool>,
+}
+
+impl CreateRolloutRequest {
+    fn engine(&self) -> anyhow::Result<EngineId> {
+        match self.engine.as_deref().map(EngineId::parse) {
+            None => Ok(EngineId::NeonGammonNative),
+            Some(Some(
+                engine @ (EngineId::NeonGammonNative | EngineId::TachiAi | EngineId::PureTd),
+            )) => Ok(engine),
+            Some(_) => anyhow::bail!("Rollouts run on NeonGammon, TachiAI or PureTD"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -120,19 +140,27 @@ pub struct LocalRolloutResult {
     pub trials: i32,
     pub truncation_plies: Option<i32>,
     pub seed: u32,
+    /// The dice seed of each line. NeonGammon rolls out the two checker
+    /// plays on independent dice; TachiAI (BGBlitz) and PureTD on the same.
     pub stream_seeds: Vec<u32>,
     pub checker_plies: i32,
     pub cube_plies: i32,
     pub bearoff_db: bool,
+    /// The trials are played with the cube.
     pub cube_enabled: bool,
     pub beaver: bool,
     pub max_cube_value: i32,
+    /// Each roll's luck is taken out of the result (TachiAI's cubeless rollouts and PureTD).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub variance_reduction: bool,
     pub equity_unit: String,
     pub lines: Vec<RolloutLine>,
     /// Cubeless pre-roll probabilities supplied by the cube simulation.
     pub pre_roll_probabilities: Option<Vec<f64>>,
     pub gap: Option<f64>,
-    /// Approximate 95% normal interval for independent checker streams.
+    /// Approximate 95% normal interval of the checker gap: from the lines'
+    /// own errors for independently seeded plays, from the plays' difference
+    /// trial by trial for plays rolled out on the same dice.
     pub gap_interval: Option<[f64; 2]>,
 }
 
@@ -186,6 +214,7 @@ pub(crate) async fn submit(
             "Choose 36–{max_trials} trials per line and 1–24 half-moves, or a full game"
         )));
     }
+    let engine = request.engine().map_err(invalid)?;
     let query = RolloutTargetQuery {
         position_id: request.position_id,
         move_id: request.move_id,
@@ -200,50 +229,20 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    // Rollouts run on the NeonGammon runtime the analysis engine names,
-    // the wheel unless the native engine is selected.
-    let rollout_engine = match crate::settings::load(state).await?.analysis_engine.as_str() {
-        native @ "neongammon" => native.to_owned(),
-        _ => "bgsage".to_owned(),
-    };
+    // The probe of TachiAI's and PureTD's snapshots loads their weights and
+    // evaluates a position; PureTD rollouts use all physical cores.
     let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
         state,
         Some(result.checker_plies),
-        Some(&rollout_engine),
+        Some(engine.id()),
     )
     .await
     .map_err(invalid)?;
-    let sage = snapshot
-        .open_sage
-        .as_mut()
-        .ok_or_else(|| DomainError::invalid("Verify the NeonGammon installation in Settings"))?;
-    let min_threads =
-        u32::try_from(crate::engines::EngineId::NeonGammon.min_threads()).unwrap_or(2);
-    sage.threads = crate::engine::cpu::HostCpuBudget::host()
-        .await
-        .clamp_background_threads(sage.threads, min_threads);
-    let verified = if sage.native {
-        // The native profile carries its capabilities.
-        sage.rollouts
-    } else {
-        let installed = crate::settings::open_sage::load(state).await?.snapshot;
-        cached_rollout_capabilities(installed.as_ref(), sage)
-    };
-    let capabilities = match verified {
-        Some(known) => known,
-        None => SageEngine::rollout_capabilities(sage)
-            .await
-            .map_err(invalid)?,
-    };
-    if !match result.subject {
-        RolloutSubject::Checker => capabilities.checker,
-        RolloutSubject::Cube => capabilities.cube,
-    } {
-        return Err(DomainError::invalid(
-            "This rollout failed the installation probe. Verify the locked NeonGammon installation in Settings",
-        ));
+    if engine.is_neongammon() {
+        verify_neongammon_rollouts(&mut snapshot).await?;
+    } else if let Some(puretd) = snapshot.puretd.as_mut() {
+        puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
-    sage.rollouts = Some(capabilities);
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Engine verification runs outside the parent lock. Retake FOR SHARE on the
     // match and verify the target occurrence still exists so append-only live
@@ -270,34 +269,39 @@ pub(crate) async fn submit(
     Ok(job)
 }
 
+/// Clamps the NeonGammon profile to the background budget and ensures it uses
+/// the pinned assets required for rollouts.
+async fn verify_neongammon_rollouts(
+    snapshot: &mut crate::settings::EngineSnapshot,
+) -> Result<(), DomainError> {
+    let neongammon = snapshot
+        .neongammon
+        .as_mut()
+        .ok_or_else(|| DomainError::invalid("NeonGammon is not available"))?;
+    let min_threads = u32::try_from(EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
+    neongammon.threads = crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(neongammon.threads, min_threads);
+    if !neongammon.supports_rollouts() {
+        return Err(DomainError::invalid(
+            "Rollouts need the pinned NeonGammon assets",
+        ));
+    }
+    Ok(())
+}
+
 async fn enqueue_rollout(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     result: &LocalRolloutResult,
     snapshot: &crate::settings::EngineSnapshot,
 ) -> anyhow::Result<Job> {
-    // Pre-upgrade jobs hashed the submission using the match revision at that time.
-    // Rebuild their keys from the incoming request, since running jobs can already
-    // contain checkpoint output in jobs.result. Keep their snapshots and leases intact.
-    let revisions: Vec<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT source_revision FROM jobs
-         WHERE kind='rollout' AND status IN ('queued','running') AND match_uuid=$1
-         AND result->>'occurrence_id'=$2 AND source_revision<>0",
-    )
-    .bind(result.match_uuid)
-    .bind(result.occurrence_id.to_string())
-    .fetch_all(&mut **tx)
-    .await?;
     let canonical_key = rollout_fingerprint(result, snapshot, 0)?;
-    let mut keys = vec![canonical_key.clone()];
-    for revision in revisions {
-        keys.push(rollout_fingerprint(result, snapshot, revision)?);
-    }
     loop {
         if let Some(job) = sqlx::query_as(
             "SELECT * FROM jobs WHERE kind='rollout' AND status IN ('queued','running')
-             AND engine_config=ANY($1) ORDER BY created_at,id LIMIT 1",
+             AND engine_config=$1 ORDER BY created_at,id LIMIT 1",
         )
-        .bind(&keys)
+        .bind(&canonical_key)
         .fetch_optional(&mut **tx)
         .await?
         {
@@ -364,18 +368,6 @@ async fn create(
 )]
 pub struct RolloutDoc;
 
-fn cached_rollout_capabilities(
-    installed: Option<&crate::engines::SageSnapshot>,
-    sage: &crate::engines::SageSnapshot,
-) -> Option<crate::engines::RolloutCapabilities> {
-    installed
-        .filter(|s| {
-            s.package_version == sage.package_version
-                && s.artifact_fingerprint == sage.artifact_fingerprint
-        })
-        .and_then(|s| s.rollouts)
-}
-
 fn rollout_fingerprint(
     result: &LocalRolloutResult,
     snapshot: &crate::settings::EngineSnapshot,
@@ -392,73 +384,18 @@ fn rollout_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::{RolloutCapabilities, SageSnapshot};
-
-    fn sample_snapshot(
-        version: &str,
-        fingerprint: &str,
-        threads: u32,
-        rollouts: Option<RolloutCapabilities>,
-    ) -> SageSnapshot {
-        SageSnapshot {
-            python: "/usr/bin/python3".into(),
-            package_version: version.into(),
-            artifact_fingerprint: fingerprint.into(),
-            threads,
-            plies: 2,
-            adapter_version: 1,
-            one_ply_verified: true,
-            rollouts,
-            cubeless: false,
-            native: false,
-        }
-    }
-
-    #[tokio::test]
-    async fn cached_rollout_capabilities_ignores_thread_count_and_checks_identity() {
-        let caps = RolloutCapabilities {
-            checker: true,
-            cube: true,
-        };
-        let fp = "a".repeat(64);
-        let installed = sample_snapshot("4.0.0", &fp, 4, Some(caps));
-
-        // Different thread count with same (package_version, artifact_fingerprint) hits cache.
-        let non_default_threads = sample_snapshot("4.0.0", &fp, 7, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &non_default_threads),
-            Some(caps)
-        );
-
-        // Different package_version misses cache.
-        let other_version = sample_snapshot("4.1.0", &fp, 4, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &other_version),
-            None
-        );
-
-        // Different artifact_fingerprint misses cache.
-        let other_fp = sample_snapshot("4.0.0", &"b".repeat(64), 4, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &other_fp),
-            None
-        );
-
-        // Missing installation misses cache.
-        assert_eq!(
-            cached_rollout_capabilities(None, &non_default_threads),
-            None
-        );
-    }
+    use crate::engines::NeonGammonSnapshot;
 
     fn rollout_request_fixture() -> (LocalRolloutResult, crate::settings::EngineSnapshot) {
         let snapshot = crate::settings::EngineSnapshot {
-            engine_id: "bgsage".into(),
+            engine_id: "neongammon".into(),
             gnubg_path: "gnubg".into(),
-            engine_version: Some("4.0.0".into()),
+            engine_version: Some("4.1.0".into()),
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+            neongammon: Some(NeonGammonSnapshot::native(2, 4)),
+            tachiai: None,
+            puretd: None,
         };
         let result = LocalRolloutResult {
             subject: RolloutSubject::Cube,
@@ -483,6 +420,7 @@ mod tests {
             cube_enabled: true,
             beaver: false,
             max_cube_value: 64,
+            variance_reduction: false,
             equity_unit: "emg".into(),
             lines: Vec::new(),
             pre_roll_probabilities: None,
@@ -510,7 +448,9 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn resubmission_reuses_legacy_rollouts_and_preserves_checkpoints(pool: sqlx::PgPool) {
+    async fn resubmission_deduplicates_active_rollouts_and_preserves_checkpoints(
+        pool: sqlx::PgPool,
+    ) {
         let (mut request, snapshot) = rollout_request_fixture();
         let sgf = "(;GM[6]FF[4]PW[A]PB[B]MI[length:5][ws:0][bs:0];W[31hefe])";
         let saved = crate::store::import_match(
@@ -526,17 +466,6 @@ mod tests {
         request.match_uuid = saved.r#match.id;
         request.occurrence_id = Uuid::new_v4();
         request.source_revision = 7;
-        // The old submitter hashed its original typed request before any checkpoint.
-        let old_key = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&request, &snapshot)).unwrap())
-        );
-        let old_id = Uuid::new_v4();
-        sqlx::query("INSERT INTO jobs(id,kind,match_uuid,source_revision,plies,status,engine_config,engine_snapshot,result)
-                     VALUES ($1,'rollout',$2,$3,1,'queued',$4,$5,$6)")
-            .bind(old_id).bind(request.match_uuid).bind(request.source_revision).bind(&old_key)
-            .bind(sqlx::types::Json(&snapshot)).bind(sqlx::types::Json(&request)).execute(&pool).await.unwrap();
-        request.source_revision = 9;
         let submit = |request: LocalRolloutResult| {
             let pool = &pool;
             let snapshot = &snapshot;
@@ -547,30 +476,32 @@ mod tests {
                 job
             }
         };
-        assert_eq!(submit(request.clone()).await.id, old_id);
+        let initial = submit(request.clone()).await;
+        request.source_revision = 9;
+        assert_eq!(submit(request.clone()).await.id, initial.id);
         sqlx::query("UPDATE jobs SET status='running',progress=50,result=jsonb_set(result,'{lines}',$2) WHERE id=$1")
-            .bind(old_id).bind(serde_json::json!([{"label":"first checkpoint"}])).execute(&pool).await.unwrap();
+            .bind(initial.id).bind(serde_json::json!([{"label":"first checkpoint"}])).execute(&pool).await.unwrap();
         let (a, b) = tokio::join!(submit(request.clone()), submit(request.clone()));
-        assert_eq!((a.id, b.id), (old_id, old_id));
+        assert_eq!((a.id, b.id), (initial.id, initial.id));
         assert_eq!(a.progress, 50);
         assert_eq!(a.result.unwrap()["lines"][0]["label"], "first checkpoint");
         let event_count: i64 =
             sqlx::query_scalar("SELECT count(*) FROM job_events WHERE job_id=$1")
-                .bind(old_id)
+                .bind(initial.id)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(event_count, 0);
+        assert_eq!(event_count, 1);
         let mut other = request.clone();
         other.seed += 1;
-        assert_ne!(submit(other).await.id, old_id);
+        assert_ne!(submit(other).await.id, initial.id);
         sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
-            .bind(old_id)
+            .bind(initial.id)
             .execute(&pool)
             .await
             .unwrap();
         let (a, b) = tokio::join!(submit(request.clone()), submit(request));
-        assert_ne!(a.id, old_id);
+        assert_ne!(a.id, initial.id);
         assert_eq!(a.id, b.id);
     }
 }

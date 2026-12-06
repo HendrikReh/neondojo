@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate golden fixtures for the Rust NeonGammon port from the 4.1.0 wheel.
+"""Generate golden fixtures for the Rust NeonGammon port from the 4.1.1 wheel.
 
-Run with the NeonGammon 4.1.0 interpreter, for example:
+Run with the NeonGammon 4.1.1 interpreter, for example:
 
-    local-data/neongammon-4.1.0/venv/bin/python \
+    local-data/neongammon-4.1.1/venv/bin/python \
         tools/neongammon-rs/generate_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.0.json
+        crates/neongammon-engine/tests/fixtures/core-4.1.1.json
 
 Positions come from seeded games that mix random legal plays with the
 network's preferred play, and sampling continues until every one of the 24
@@ -42,8 +42,8 @@ def main() -> int:
     from neongammon.weights import WeightConfigPair, PRODUCTION_MODEL
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.0":
-        print(f"expected NeonGammon 4.1.0, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "4.1.1":
+        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
         return 1
     weights = WeightConfigPair.from_model(PRODUCTION_MODEL)
     routing = bgbot_cpp.RoutingManifest()
@@ -131,7 +131,7 @@ def main() -> int:
                             "probs": bits(db.lookup_probs(board, post_move))})
 
     payload = {
-        "source": "neongammon 4.1.0 bgbot_cpp",
+        "source": "neongammon 4.1.1 bgbot_cpp",
         "model": PRODUCTION_MODEL,
         "seed": args.seed,
         "slot_counts": {str(k): v for k, v in sorted(slots.items())},
