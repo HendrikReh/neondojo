@@ -2,10 +2,18 @@
 //! live progress and game checkpoints, and the worker's claim, lease fences
 //! and unit commits.
 //!
-//! The same states, fences and orders as on PostgreSQL. The library has one
+//! The same states and orders as on PostgreSQL. The library has one
 //! writer, so PostgreSQL's claim lock, `FOR UPDATE` row locks and
-//! `SKIP LOCKED` have no counterpart: every fenced write checks the lease
-//! inside its own write, at the write's time.
+//! `SKIP LOCKED` have no counterpart: every fenced write checks its fence
+//! inside its own write.
+//!
+//! A worker's writes are fenced by its lease token, the `running` status
+//! and the unit it plays, not by the lease's expiry ([`HELD`]). A library
+//! has one owner, and its worker plays one series at a time, so a write
+//! that waited behind a long write past the lease still belongs to it: see
+//! [`worker_lease::renew_library`](crate::worker_lease::renew_library). A
+//! claim still requeues a series whose lease expired, which is what a
+//! series whose task died leaves.
 
 use super::{
     ENGINE_DUELS_DATABASE_ID, LiveProgress, MatchResult, Series, SeriesConfig, SeriesEngines,
@@ -40,10 +48,11 @@ const SERIES: &str = "SELECT r.id, r.configuration, r.engines, r.dice_version, r
     r.error, r.created_at
     FROM engine_match_runs r";
 
-/// The fence of a worker's writes: `?1` the series, `?2` its lease token,
-/// `?3` the unit it plays and `?4` the write's time.
+/// The fence of a worker's writes: `?1` the series, `?2` its lease token and
+/// `?3` the unit it plays. Not the lease's expiry: see the module
+/// documentation.
 const HELD: &str = "id = ?1 AND lease_token = ?2 AND status = 'running'
-    AND completed_matches = ?3 AND lease_until > ?4";
+    AND completed_matches = ?3";
 
 fn series(row: &Row<'_>) -> rusqlite::Result<Series> {
     Ok(Series {
@@ -404,8 +413,8 @@ pub(super) async fn fail(library: &Store, id: Uuid, token: Uuid, message: String
             Ok(tx.execute(
                 "UPDATE engine_match_runs SET status = 'failed', error = ?3, lease_token = NULL,
                      lease_until = NULL
-                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?4",
-                params![Id(id), Id(token), message, Micros(tx.now())],
+                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
+                params![Id(id), Id(token), message],
             )? == 1)
         })
         .await
@@ -451,13 +460,12 @@ pub(super) async fn save_checkpoint(
                 &format!(
                     "INSERT INTO engine_match_game_checkpoints
                          (run_id, unit_index, game_number, sgf_prefix_bytes, sgf_suffix, state)
-                     SELECT id, ?3, ?5, ?6, ?7, ?8 FROM engine_match_runs WHERE {HELD}"
+                     SELECT id, ?3, ?4, ?5, ?6, ?7 FROM engine_match_runs WHERE {HELD}"
                 ),
                 params![
                     Id(id),
                     Id(token),
                     index,
-                    Micros(tx.now()),
                     checkpoint.game,
                     checkpoint.prefix,
                     checkpoint.suffix,
@@ -482,7 +490,7 @@ pub(super) async fn store_progress(
                     "INSERT INTO engine_match_progress
                          (run_id, lease_token, unit_number, game_number, completed_games,
                           score_a, score_b, estimated_remaining_seconds)
-                     SELECT id, ?2, ?3 + 1, ?5, ?6, ?7, ?8, ?9 FROM engine_match_runs
+                     SELECT id, ?2, ?3 + 1, ?4, ?5, ?6, ?7, ?8 FROM engine_match_runs
                      WHERE {HELD}
                      ON CONFLICT (run_id) DO UPDATE SET
                          lease_token = excluded.lease_token,
@@ -496,7 +504,6 @@ pub(super) async fn store_progress(
                     Id(id),
                     Id(token),
                     progress.unit_number - 1,
-                    Micros(tx.now()),
                     progress.game_number,
                     progress.completed_games,
                     progress.score_a,
@@ -533,7 +540,7 @@ pub(super) async fn commit_unit(
                              THEN NULL ELSE lease_until END
                      WHERE {HELD}"
                 ),
-                params![Id(id), Id(token), index, Micros(tx.now())],
+                params![Id(id), Id(token), index],
             )?;
             if updated != 1 {
                 return Ok(false);

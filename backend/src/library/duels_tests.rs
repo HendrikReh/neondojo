@@ -871,19 +871,17 @@ async fn worker_steps(facade: &BackendFacade, t: &mut Transcript) {
     .unwrap();
     let (postgres, library) = expire(RUNNING, "1");
     exec(state, postgres, library).await;
-    t.step(
-        "progress after expiry",
-        Ok(testing::store_progress(state, RUNNING, FIRST, shown(3)).await),
-    )
-    .unwrap();
+    // PostgreSQL refuses a worker's writes once its lease expired, since
+    // another backend may have taken the series. A library fences them by
+    // the claim alone, so they run on PostgreSQL only here;
+    // `a_library_duel_keeps_its_series_past_its_lease` covers the library.
+    if state.library().is_none() {
+        assert!(!testing::store_progress(state, RUNNING, FIRST, shown(3)).await);
+        assert!(!testing::fail(state, RUNNING, FIRST, "late").await);
+    }
     t.step(
         "details after expiry",
         facade.get_engine_match(RUNNING, 0).await,
-    )
-    .unwrap();
-    t.step(
-        "fail after expiry",
-        Ok(testing::fail(state, RUNNING, FIRST, "late").await),
     )
     .unwrap();
     t.step(
@@ -1120,6 +1118,82 @@ async fn opening_a_library_recovers_interrupted_duels() {
                 1
             ]),
         ]
+    );
+    library.close().await;
+}
+
+/// On a library a worker keeps its series after its lease ran out, as when
+/// its renewal waited behind a long write: it still saves, shows progress,
+/// commits and renews. A claim still requeues an expired series, as one
+/// whose task died leaves it, and the former worker then holds nothing.
+#[tokio::test]
+async fn a_library_duel_keeps_its_series_past_its_lease() {
+    use crate::worker_lease::{Owner, renew_library};
+    let library = parity::OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let state = library.facade.state();
+    seed_series(state, Seed::new(RUNNING, 0, "queued", 2, 0)).await;
+    assert_eq!(testing::claim(state, FIRST).await, Some(RUNNING));
+    let expire = async || {
+        exec(
+            state,
+            String::new(),
+            format!(
+                "UPDATE engine_match_runs SET lease_until = {} WHERE id = {}",
+                (chrono::Utc::now() - chrono::Duration::seconds(1)).timestamp_micros(),
+                lib(RUNNING)
+            ),
+        )
+        .await
+    };
+    let shown = LiveProgress {
+        unit_number: 1,
+        game_number: 1,
+        completed_games: 0,
+        score_a: 0,
+        score_b: 0,
+        estimated_remaining_seconds: None,
+    };
+    let result = || testing::result(Uuid::from_u128(0x6000), [3, 1], 3, [None, None], None);
+
+    expire().await;
+    testing::save_checkpoint(state, RUNNING, FIRST, 0, ("", first_game()), 1, [1, 0])
+        .await
+        .unwrap();
+    assert!(testing::store_progress(state, RUNNING, FIRST, shown).await);
+    testing::commit(state, RUNNING, FIRST, 0, first_game(), result())
+        .await
+        .unwrap();
+    assert!(
+        renew_library(Owner::EngineDuel, library.store(), RUNNING, FIRST)
+            .await
+            .unwrap()
+    );
+
+    expire().await;
+    assert_eq!(testing::claim(state, SECOND).await, Some(RUNNING));
+    let unit_two = LiveProgress {
+        unit_number: 2,
+        ..shown
+    };
+    assert!(!testing::store_progress(state, RUNNING, FIRST, unit_two).await);
+    assert!(
+        testing::commit(state, RUNNING, FIRST, 1, first_game(), result())
+            .await
+            .is_err()
+    );
+    assert!(!testing::fail(state, RUNNING, FIRST, "late").await);
+    assert!(
+        !renew_library(Owner::EngineDuel, library.store(), RUNNING, FIRST)
+            .await
+            .unwrap()
+    );
+    let series = crate::engine_matches::series_details(state, RUNNING, 0)
+        .await
+        .unwrap()
+        .series;
+    assert_eq!(
+        (series.status.as_str(), series.completed_matches),
+        ("running", 1)
     );
     library.close().await;
 }
