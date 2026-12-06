@@ -311,9 +311,10 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                 ))
             })
             .when_some(dec.move_id, |el, id| {
+                let doubler = if response { 1 - player_idx } else { player_idx };
                 el.child(super::rollouts::cube_button(
                     id,
-                    dec.review_position.as_ref(),
+                    dec.review_position.as_ref().map(|pos| (pos, doubler)),
                     locale,
                 ))
             })

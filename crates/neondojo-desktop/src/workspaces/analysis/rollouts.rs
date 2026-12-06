@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 use neondojo::{domain_error::DomainError, facade::BackendFacade, model::Position};
 use neondojo_i18n::{I18n, Locale};
+use neondojo_rules::backgammon::ids::MatchId;
 use uuid::Uuid;
 
 fn label(locale: Locale, key: &'static str) -> &'static str {
@@ -140,10 +141,32 @@ pub(super) fn checker_button(
         })
 }
 
-pub(super) fn cube_button(move_id: Uuid, pos: Option<&Position>, locale: Locale) -> ActionButton {
-    let pos = pos.cloned();
-    ActionButton::new("rollout-cube")
+/// Whether `doubler` can still turn the cube in the position's match
+/// context. The backend refuses a cube rollout where it cannot, as with a
+/// dead cube. A Match ID that does not decode is left for the backend to judge.
+pub(super) fn doubling_available(pos: &Position, doubler: usize) -> bool {
+    MatchId::decode(&pos.gnubg_match_id)
+        .is_none_or(|id| i32::try_from(doubler).is_ok_and(|doubler| id.can_double(doubler)))
+}
+
+/// The button that opens a cube rollout. `decision` is the decision's
+/// position and its doubler where the caller knows them; the button is
+/// disabled with a reason where that doubler cannot turn the cube.
+pub(super) fn cube_button(
+    move_id: Uuid,
+    decision: Option<(&Position, usize)>,
+    locale: Locale,
+) -> ActionButton {
+    let blocked = decision.is_some_and(|(pos, doubler)| !doubling_available(pos, doubler));
+    let pos = decision.map(|(pos, _)| pos.clone());
+    let button = ActionButton::new("rollout-cube")
         .label(label(locale, "cube"))
         .tab_stop()
-        .on_click(move |_, w, cx| local::open(pos.clone(), Some(move_id), vec![], None, w, cx))
+        .disabled(blocked)
+        .on_click(move |_, w, cx| local::open(pos.clone(), Some(move_id), vec![], None, w, cx));
+    if blocked {
+        button.tooltip(label(locale, "cubeUnavailable"))
+    } else {
+        button
+    }
 }

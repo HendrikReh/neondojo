@@ -62,6 +62,48 @@ pub(super) fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Positio
     }
 }
 
+/// The cube rollout button is blocked where the backend would refuse the
+/// rollout because the doubler cannot turn the cube.
+#[test]
+fn cube_rollout_needs_a_cube_the_doubler_can_turn() {
+    use super::rollouts::doubling_available;
+    use neondojo_rules::backgammon::ids::{Field, MatchId};
+
+    let position = |length: i32, score_0: i32, owner: i32| {
+        let mut id = MatchId::decode("cInlAAAAAAAE").expect("sample match ID");
+        for (field, value) in [
+            (Field::LENGTH, length),
+            (Field::SCORE_0, score_0),
+            (Field::SCORE_1, 0),
+            (Field::CUBE_LOG2, 1),
+            (Field::CUBE_OWNER, owner),
+            (Field::CRAWFORD, 0),
+        ] {
+            id.set(field, value);
+        }
+        Position {
+            gnubg_match_id: id.encode(),
+            ..sample_position(Uuid::new_v4(), 2, 4)
+        }
+    };
+
+    // A 3-point match at 1-0 with a 2-cube: the leader's 1 + 2 reaches the
+    // match, so the cube is dead for its owner, and the other side does not
+    // own it.
+    let dead = position(3, 1, 0);
+    assert!(!doubling_available(&dead, 0));
+    assert!(!doubling_available(&dead, 1));
+    // The same cube is live at 0-0 and in money play.
+    assert!(doubling_available(&position(3, 0, 0), 0));
+    assert!(doubling_available(&position(0, 0, 0), 0));
+    // A Match ID that does not decode is left for the backend to judge.
+    let unreadable = Position {
+        gnubg_match_id: "?".into(),
+        ..sample_position(Uuid::new_v4(), 2, 4)
+    };
+    assert!(doubling_available(&unreadable, 0));
+}
+
 fn sample_distribution(mean: f64) -> Distribution {
     let mut rolls = Vec::new();
     for d1 in 1..=6 {

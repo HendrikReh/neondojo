@@ -77,6 +77,7 @@
     "weights": "Gewichte",
     "checker": "Züge per Rollout vergleichen",
     "cube": "Rollout für Dopplerentscheidung",
+    "cubeUnavailable": "Bei dieser Entscheidung kann nicht gedoppelt werden, daher ist kein Rollout möglich.",
     "loading": "Rollout-Details werden geladen …",
     "offline": "Die Datenbank ist nicht erreichbar.",
     "refresh": "Erneut versuchen",
