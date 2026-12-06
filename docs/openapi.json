@@ -17048,7 +17048,7 @@
           },
           "evaluation_status": {
             "type": "string",
-            "description": "\"evaluated\", \"forced\" or \"unavailable\". A forced dance has null equities\nand zero loss. \"unavailable\" has null equities, an empty best action and\nzero loss, and marks the analysis as partial, for example TachiAI's for a\nrecorded double with a dead cube and its answer. Otherwise missing\nanalysis for any evaluable decision fails the game analysis."
+            "description": "\"evaluated\", \"forced\" or \"unavailable\". A forced dance has null equities\nand zero loss. \"unavailable\" has null equities, an empty best action and\nzero loss, and marks the analysis as partial, for example TachiAI's or\nPureTD's for a recorded double with a dead cube and its answer. Otherwise\nmissing analysis for any evaluable decision fails the game analysis."
           },
           "kind": {
             "type": "string",
