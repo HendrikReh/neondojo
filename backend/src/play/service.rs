@@ -20,7 +20,7 @@ pub fn compute_checker_turns(
 pub(crate) async fn list_sessions_service(
     state: &AppState,
 ) -> Result<Vec<PlaySession>, DomainError> {
-    let rows = recent_sessions(&state.pool).await?;
+    let rows = recent_sessions(state).await?;
     let mut sessions = Vec::with_capacity(rows.len());
     for (session, sgf) in rows {
         // Keep the list bounded: only one source replay is queued at a time.
@@ -331,7 +331,8 @@ pub(super) async fn start_session(
     request.apply_match_choices(&mut settings)?;
     let tutor_threshold =
         validate_tutor_threshold(request.tutor_threshold)?.unwrap_or(error_thresholds.error);
-    if crate::benchmarks::has_live_run(&state.pool).await? {
+    // Benchmarks still run on PostgreSQL only: a library has no live run.
+    if state.library().is_none() && crate::benchmarks::has_live_run(&state.pool).await? {
         return Err(benchmark_conflict());
     }
     let pinned_path = resolve_binary_async(&settings.gnubg_path)

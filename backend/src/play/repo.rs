@@ -22,6 +22,9 @@ pub(super) struct Saved {
 pub(super) const SAVED_STATE: &str = "state || jsonb_build_object('library_match_id', library_match_id, 'paused', paused_from_database_id IS NOT NULL)";
 
 pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainError> {
+    if let Some(library) = state.library() {
+        return super::sqlite::saved(library, id).await;
+    }
     let row: SavedRow = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE} AS state,gnubg_path,sgf,native_id,paused_from_database_id FROM play_sessions WHERE id=$1"
     ))
@@ -153,6 +156,65 @@ async fn persist_session_with_prepared(
     prepared: Option<(library::PreparedSync, library::SyncMode)>,
     completed_report: Option<&PlaySession>,
 ) -> Result<PlaySession, DomainError> {
+    let (current, linked, invalidated_jobs) = if let Some(library) = state.library() {
+        let persisted = super::sqlite::persist(
+            library,
+            session.clone(),
+            undo_stack.to_vec(),
+            sgf.to_owned(),
+            native_id.to_owned(),
+            version,
+            prepared,
+            completed_report.cloned(),
+        )
+        .await?;
+        (
+            persisted.session,
+            persisted.linked,
+            persisted.invalidated_jobs,
+        )
+    } else {
+        persist_on_postgres(
+            state,
+            session,
+            undo_stack,
+            sgf,
+            native_id,
+            version,
+            prepared,
+            completed_report,
+        )
+        .await?
+    };
+    if !invalidated_jobs.is_empty() {
+        for job_id in invalidated_jobs {
+            state
+                .running_jobs
+                .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
+            state.notify_job_status(job_id);
+        }
+        state.wake.notify_one();
+    }
+    if let Some(match_id) = linked {
+        state.wake_browse_match(match_id);
+    }
+    present_with_results(current, sgf.to_owned()).await
+}
+
+/// The session write of [`persist_session_with_prepared`] on PostgreSQL:
+/// the presented session before its results, its library match and the
+/// match jobs it failed.
+#[allow(clippy::too_many_arguments)]
+async fn persist_on_postgres(
+    state: &AppState,
+    session: &PlaySession,
+    undo_stack: &[PlayCheckpoint],
+    sgf: &str,
+    native_id: &str,
+    version: i64,
+    prepared: Option<(library::PreparedSync, library::SyncMode)>,
+    completed_report: Option<&PlaySession>,
+) -> Result<(PlaySession, Option<Uuid>, Vec<Uuid>), DomainError> {
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &[])
         .await?
@@ -208,24 +270,16 @@ async fn persist_session_with_prepared(
         }
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
-    if !invalidated_jobs.is_empty() {
-        for job_id in invalidated_jobs {
-            state
-                .running_jobs
-                .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
-            state.notify_job_status(job_id);
-        }
-        state.wake.notify_one();
-    }
-    if let Some(match_id) = linked {
-        state.wake_browse_match(match_id);
-    }
-    present_with_results(current, sgf.to_owned()).await
+    Ok((current, linked, invalidated_jobs))
 }
 
 pub(super) async fn recent_sessions(
-    pool: &sqlx::PgPool,
+    state: &AppState,
 ) -> Result<Vec<(PlaySession, String)>, DomainError> {
+    if let Some(library) = state.library() {
+        return super::sqlite::recent_sessions(library).await;
+    }
+    let pool = &state.pool;
     let rows: Vec<(sqlx::types::Json<StoredPlaySession>, String)> = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE},sgf FROM play_sessions ORDER BY updated_at DESC,id DESC LIMIT 100"
     ))
@@ -253,6 +307,18 @@ pub(super) async fn insert_saved_session(
     let sgf = "";
     let native_id = "";
     let prepared = library::PreparedSync::prepare(session, sgf).await?;
+    if let Some(library) = state.library() {
+        let match_id = super::sqlite::insert_saved_session(
+            library,
+            session.clone(),
+            pinned_path.to_owned(),
+            prepared,
+        )
+        .await?;
+        session.library_match_id = Some(match_id);
+        state.wake_browse_match(match_id);
+        return Ok(());
+    }
     let target_db = library::archive_database_id(&state.pool, session).await?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     library::lock_database(&mut tx, target_db).await?;

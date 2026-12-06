@@ -265,7 +265,7 @@ pub(crate) fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame])
     Ok(())
 }
 
-fn insert_moves(
+pub(crate) fn insert_moves(
     db: &Connection,
     match_id: Uuid,
     positions: &HashMap<(i32, i32), Uuid>,
@@ -337,6 +337,19 @@ fn insert_analyses(
         derived::mark_imported_analysis_rows(db, &[match_id])?;
     }
     Ok(())
+}
+
+/// The positions of a stored match, keyed by `(game_no, ply)`.
+pub(crate) fn stored_positions(
+    db: &Connection,
+    match_id: Uuid,
+) -> Result<HashMap<(i32, i32), Uuid>> {
+    Ok(db
+        .prepare("SELECT game_no, ply, id FROM positions WHERE match_uuid = ?1")?
+        .query_map([Id(match_id)], |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get::<_, Id>(2)?.0))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The columns [`position`] reads, from a `positions` row `p`.

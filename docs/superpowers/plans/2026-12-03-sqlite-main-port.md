@@ -680,7 +680,43 @@ The three left are equivalent:
 
 ### 6. Play and engine duels
 
-Play sessions, pause and feedback, play library, engine match series, progress and checkpoints. About 95 statements.
+Play sessions, pause and feedback, play library, engine match series, progress and checkpoints. About 95 statements. It lands in two slices, each a pull request:
+
+- [x] **Play sessions.** Sessions and their library matches: creation, every play action's write, take-backs and rewinds, the playing mode, pause and resume, forfeits, reviews and their report snapshots.
+- [ ] **Engine duels.** Engine match series in Engine Duels: their routes, runner, checkpoints, progress and worker (`engine_matches`, `play/engine_match.rs`).
+
+#### Play sessions as built
+
+**Sessions.** [`play::sqlite`](../../../backend/src/play/sqlite.rs) reads saved sessions and the recent list, and writes a session with its library match. Engine calls, the SGF's normalization, replay and hash (`PreparedSync::prepare`), reviews and the presentation run outside the store, as on PostgreSQL. One write then saves the session, archives its report snapshots, prunes those a rewind invalidates and syncs its library match. A session's link and pause are set on its state in Rust, as `SAVED_STATE` does in SQL on PostgreSQL. The library has one writer, so PostgreSQL's database and match locks and its "Library match moved" retry have no counterpart. `repo.rs` and `pause.rs` dispatch on the store; the work after the commit is shared: cancelling invalidated jobs, waking the browse index and presenting the session.
+
+**Library match sync.** `play::sqlite::sync` writes what PostgreSQL's `library::sync` writes, and what PostgreSQL's triggers derive from it:
+- A new match counts its `match_no`, takes its source platform and its players' catalog, and dates `played_on` from the session's creation in UTC. PostgreSQL's `created_at::date` uses the server's time zone, which is UTC on the local server.
+- A bot match whose playing mode changes gets its player catalog rebuilt. A new player name rebuilds it and drops the match's decision index rows.
+- A new source fails the match's queued and running match jobs with their `failed` event, drops their progress events, resets their active time and gives them new analysis revisions. Other jobs of the match stay.
+- A rewind deletes tail positions. Jobs that lose analysed decisions get new revisions. Imported analyses detached from a deleted position give the match a new imported revision and drop its review hits. Games deleted by a rewind give it a new imported revision and keep its review hits: PostgreSQL drops review hits only when imported analyses are updated, not deleted.
+- Every position change refreshes the played-record fingerprint.
+
+The pure checks and choices are shared: `check_stored`, `result_state`, `filename`, `play_side`, `assisted`, `reports::snapshot` and `reports::pruned`.
+
+**Pause and resume.** One write picks a resumed match's destination in priority order among collections that are not collection-only and hold no copy of it. It then updates the session, and moves the match or archives a detached one in Paused Matches. A moved match gets its player catalog rebuilt, as PostgreSQL's trigger on `database_id` does.
+
+**Starting a session.** A new session refuses a live benchmark on PostgreSQL only, since benchmarks run there until their slice. The benchmark port changes `has_live_run` to take the state; the two changes meet in `start_session`.
+
+**Legacy backfill.** `library::backfill` archives sessions saved before sessions kept library matches. It stays on PostgreSQL: a transferred library carries the archived matches.
+
+**Known differences.** None in answers or rows. `played_on` is the UTC date, as above.
+
+**Parity.** [`library/play_tests.rs`](../../../backend/src/library/play_tests.rs) runs one scenario on PostgreSQL and on a new library without an engine. It saves sessions, and the SGF their native engine would have written, at the store level, and calls the facade for everything that needs no engine. It covers:
+- a bot match that grows with a cube action, with a running, a completed and a queued analysis and a queued rollout; a new source that fails the first and third; the same source again; a stale version, a rewritten and a removed decision;
+- a rewind refused for adding decisions, a rewind to one event over an analysed decision, an imported analysis, review hits and decision index rows, and a new player name;
+- coaching mode, pause, a refused second pause, resume, a match deleted and archived again on pause, and a resume without its match;
+- a Human vs Human match moved to Bot Matches in tutor mode, paused from there and resumed there; a forfeit, a refused pause, the forfeited match's review and report, and a rewind out of the finished match that drops the report;
+- a money session's three game reports and a reviewed game whose report exists; rewinds to the end of game 2 and into game 2 over a second game with an imported analysis; a resume blocked by copies in every destination, and one into Bot Matches; a pause from Unsorted whose resume falls back to Bot Matches past a copy;
+- the list, exports and a missing session.
+
+It compares every answer; the session, match, position, game, move, player, job, event, timing, analysis, report, imported analysis, review hit and decision index rows after each phase; and which analysis revisions changed. An opt-in second scenario plays with GNU Backgammon on both stores (`GNUBG_BIN`, `--ignored`): with manual dice, a Human vs Human match moves, doubles, takes back, pauses, resigns and starts its next game, and a bot match plays, pauses, is forfeited and reviewed by the engine. Every answer and row is the same on both stores. Its sessions get random ids, so it orders each table's rows by their content without ids.
+
+**Mutations.** 78 mutations of [`play/sqlite.rs`](../../../backend/src/play/sqlite.rs) (the saved and recent sessions, the archive collection, insertion and its link, the version check, report archiving and its review, pruning after a rewind, mode metadata, failed jobs and their events and timing, the sync's new match, source change, stored check, tail positions and games, imported revisions, review hits, game upsert, match metadata, players and moves, and pause and resume with their destinations, copies and conflicts) were all caught by the parity test. The first run caught 70: the scenario then compared the session and match rows right after a Human vs Human insert, read a forfeited session back, reviewed a money game whose report exists, compared position and move ids, and resumed a bot match paused from Unsorted.
 
 ### 7. Desktop
 
