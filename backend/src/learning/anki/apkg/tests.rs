@@ -289,3 +289,195 @@ fn native_package_has_stable_notes_safe_html_and_self_contained_boards() {
         .unwrap();
     }
 }
+
+/// A checker decision of the SGF game `sgf`, played as `played`.
+fn checker_card(
+    sgf: &str,
+    played: &str,
+    tags: &[&str],
+    notes: &str,
+) -> (Uuid, CardContent, CardAnswer) {
+    let p = crate::import::parse_sgf(sgf).unwrap().positions.remove(0);
+    let id = Uuid::new_v4();
+    let content = CardContent {
+        kind: "checker".into(),
+        position: Position {
+            cube_enabled: None,
+            id,
+            match_uuid: id,
+            ordinal: 0,
+            game_no: 1,
+            ply: 1,
+            player: p.player,
+            dice: p.dice.to_vec(),
+            board: p.board,
+            position_id: p.position_id,
+            gnubg_match_id: p.match_id,
+            notation: String::new(),
+        },
+        players: ["White".into(), "Black".into()],
+        prompt: String::new(),
+        source: CardSource {
+            kind: "analysis".into(),
+            job_id: Some(id),
+            analysis_id: None,
+            imported_analysis_id: None,
+            match_id: id,
+            position_id: Some(id),
+            game_no: 1,
+            decision_no: None,
+        },
+        solution: CardSolution {
+            engine: "GNUbg".into(),
+            plies: Some(1),
+            imported: None,
+            candidates: vec![Candidate {
+                rank: 1,
+                notation: played.into(),
+                path: None,
+                equity: 0.2,
+                probabilities: vec![],
+                plies: Some(1),
+            }],
+            decision: None,
+        },
+        played: played.into(),
+    };
+    let answer = CardAnswer {
+        solution: Some(content.solution.clone()),
+        notes: notes.into(),
+        tags: tags.iter().map(|&tag| tag.into()).collect(),
+        played: played.into(),
+    };
+    (id, content, answer)
+}
+
+/// A note of a built package.
+struct Note {
+    id: i64,
+    guid: String,
+    tags: String,
+    fields: String,
+}
+
+/// The notes, cards (note id and new-card position), media index and
+/// archive entries of a built package.
+struct Package {
+    notes: Vec<Note>,
+    cards: Vec<(i64, i64)>,
+    media: serde_json::Value,
+    names: Vec<String>,
+}
+
+fn read_built(bytes: &[u8]) -> Package {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut db = Vec::new();
+    zip.by_name("collection.anki2")
+        .unwrap()
+        .read_to_end(&mut db)
+        .unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), db).unwrap();
+    let conn = rusqlite::Connection::open(file.path()).unwrap();
+    let notes = conn
+        .prepare("SELECT id, guid, tags, flds FROM notes ORDER BY id")
+        .unwrap()
+        .query_map([], |r| {
+            Ok(Note {
+                id: r.get(0)?,
+                guid: r.get(1)?,
+                tags: r.get(2)?,
+                fields: r.get(3)?,
+            })
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let cards = conn
+        .prepare("SELECT nid, due FROM cards ORDER BY due")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut media = String::new();
+    zip.by_name("media")
+        .unwrap()
+        .read_to_string(&mut media)
+        .unwrap();
+    Package {
+        notes,
+        cards,
+        media: serde_json::from_str(&media).unwrap(),
+        names: zip.file_names().map(str::to_owned).collect(),
+    }
+}
+
+#[test]
+fn a_decision_held_twice_exports_one_note() {
+    // Two cards of one decision, such as a legacy copy beside its card,
+    // derive the same note and card ids and the same GUID.
+    let first = checker_card("(;GM[6];W[31hefe])", "8/5 6/5", &["first"], "first copy");
+    let other = checker_card("(;GM[6];W[42hdfd])", "8/4 6/4", &[], "");
+    let mut copy = checker_card("(;GM[6];W[31hefe])", "8/5 6/5", &["copy"], "second copy");
+    copy.1.source.decision_no = Some(7);
+    assert_eq!(card_signature(&first.1), card_signature(&copy.1));
+    assert_ne!(card_signature(&first.1), card_signature(&other.1));
+    let deck = Uuid::new_v4();
+
+    let bytes = sample_build(
+        deck,
+        "Duplicates",
+        &[first.clone(), other.clone(), copy],
+        ConfigurationLocale::En,
+    )
+    .unwrap();
+    let package = read_built(&bytes);
+
+    // One note and one card for each decision; the first card in export
+    // order stands for its decision.
+    assert_eq!(package.notes.len(), 2);
+    assert_eq!(package.cards.len(), 2);
+    let note = |guid: &str| package.notes.iter().find(|note| note.guid == guid).unwrap();
+    let alone = |card: &(Uuid, CardContent, CardAnswer)| {
+        let bytes = sample_build(
+            deck,
+            "Alone",
+            std::slice::from_ref(card),
+            ConfigurationLocale::En,
+        )
+        .unwrap();
+        read_built(&bytes).notes.remove(0)
+    };
+    // Notes keep the ids and GUIDs a deck without the copy exports.
+    let (first_alone, other_alone) = (alone(&first), alone(&other));
+    let kept = note(&first_alone.guid);
+    assert_eq!(kept.id, first_alone.id);
+    assert_eq!(kept.tags, " first ");
+    assert!(kept.fields.contains("first copy"));
+    assert!(!kept.fields.contains("second copy"));
+    assert_eq!(note(&other_alone.guid).id, other_alone.id);
+    assert_eq!(
+        package.cards.iter().map(|card| card.1).collect::<Vec<_>>(),
+        [1, 2],
+        "new cards keep consecutive positions"
+    );
+    assert!(
+        package
+            .cards
+            .iter()
+            .all(|card| package.notes.iter().any(|note| note.id == card.0))
+    );
+
+    // Each note keeps its own board.
+    assert_eq!(package.media.as_object().unwrap().len(), 2);
+    assert_eq!(
+        package
+            .names
+            .iter()
+            .filter(|name| matches!(name.as_str(), "0" | "1" | "2"))
+            .count(),
+        2
+    );
+    assert_eq!(super::super::import::read_package(&bytes).unwrap().len(), 2);
+}
