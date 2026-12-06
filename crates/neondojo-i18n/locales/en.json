@@ -621,6 +621,8 @@
     "sortByXgDifference": "Sort {engine} by absolute equity difference to XG",
     "noCandidates": "No candidate values recorded.",
     "normalizedCubeful": "Normalized cubeful",
+    "cubefulUnit": "Cubeful",
+    "cubelessUnit": "Cubeless",
     "loss": "Loss",
     "gameWin": "Win",
     "status": "Status",
