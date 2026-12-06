@@ -54,12 +54,12 @@ pub(super) fn has_usable_checker_solution(solution: &CardSolution) -> bool {
 }
 
 pub(super) async fn write_match_cards(
-    pool: &PgPool,
+    state: &AppState,
     deck_id: Uuid,
     contents: BTreeMap<String, CardContent>,
     tags: &BTreeSet<String>,
 ) -> ApiResult<AddCardsResult> {
-    Ok(write_cards(pool, deck_id, contents, tags).await?.summary())
+    Ok(write_cards(state, deck_id, contents, tags).await?.summary())
 }
 
 pub(super) struct CardWrite {
@@ -91,7 +91,7 @@ pub(super) enum CardConflictPolicy {
 }
 
 pub(super) async fn write_cards(
-    pool: &PgPool,
+    state: &AppState,
     deck_id: Uuid,
     unique: BTreeMap<String, CardContent>,
     tags: &BTreeSet<String>,
@@ -100,16 +100,19 @@ pub(super) async fn write_cards(
         .into_iter()
         .map(|(signature, content)| (signature, (content, tags.clone())))
         .collect();
-    write_cards_with_policy(pool, deck_id, entries, CardConflictPolicy::UpdatePayload).await
+    write_cards_with_policy(state, deck_id, entries, CardConflictPolicy::UpdatePayload).await
 }
 
 pub(super) async fn write_cards_with_policy(
-    pool: &PgPool,
+    state: &AppState,
     deck_id: Uuid,
     unique: BTreeMap<String, (CardContent, BTreeSet<String>)>,
     policy: CardConflictPolicy,
 ) -> ApiResult<WrittenCards> {
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+    if let Some(library) = state.library() {
+        return super::sqlite::write_cards(library, deck_id, unique, policy).await;
+    }
+    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Serializing deck mutations keeps the size bound valid under concurrent requests.
     sqlx::query("SELECT id FROM decks WHERE id=$1 FOR UPDATE")
         .bind(deck_id)

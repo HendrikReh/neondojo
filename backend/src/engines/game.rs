@@ -1,5 +1,7 @@
 use super::{
-    SageEngine,
+    NeonGammonEngine,
+    neongammon::{CheckerScope, CubeScope},
+    process::CubeRequest,
     replay::{PreparedGame, PreparedMatch},
 };
 use crate::match_analysis::{
@@ -13,7 +15,7 @@ pub(crate) const GAME_TIMEOUT: Duration = Duration::from_secs(600);
 /// On an exact 0.0 equity-loss tie, promote the played candidate to rank 1 so
 /// `decision.best` and `checker_candidates[0]` agree with the player's tied move.
 fn promote_tied_played(
-    candidates: &mut [super::SageCheckerCandidate],
+    candidates: &mut [super::NeonGammonCheckerCandidate],
     after: [i32; 26],
 ) -> Result<(usize, usize)> {
     let best_equity = candidates
@@ -31,7 +33,7 @@ fn promote_tied_played(
     Ok((0, played_index))
 }
 
-impl SageEngine {
+impl NeonGammonEngine {
     pub async fn analyze_game(&self, sgf: &str, game_no: i32, plies: i32) -> Result<AnalyzedGame> {
         self.analyze_game_with_limit(sgf, game_no, plies, Some(GAME_TIMEOUT))
             .await
@@ -94,7 +96,7 @@ impl SageEngine {
         game: &PreparedGame,
         mut batch: Option<&mut super::process::VerifiedBatch<'_>>,
     ) -> Result<AnalyzedGame> {
-        use super::{CheckerScope, CubeScope, SageCubeEvaluation, context, cube_request};
+        use super::context;
         let cube_enabled = game.cube_rule.native_cube_enabled()?;
         // Record the SGF decision order while collecting independent engine rows.
         let mut order = Vec::new();
@@ -114,11 +116,12 @@ impl SageEngine {
             };
             if needs_cube {
                 let ctx = context::Context::decode(&event.match_id)?;
-                cubes.push(cube_request(
-                    &ctx.board(&event.position_id, &event.match_id)?,
-                    &ctx,
-                    CubeScope::Evaluation,
-                ));
+                let board = ctx.board(&event.position_id, &event.match_id)?;
+                cubes.push(CubeRequest {
+                    board,
+                    context: ctx,
+                    scope: CubeScope::Evaluation,
+                });
                 order.push((event, None));
             }
             if checker {
@@ -143,14 +146,11 @@ impl SageEngine {
             "Incomplete NeonGammon game coverage"
         );
         let mut checker_results = self
-            .evaluate_rows("checker_batch", &checkers, batch.as_deref_mut())
+            .evaluate_checker_rows(&checkers, batch.as_deref_mut())
             .await?
             .into_iter()
             .zip(checker_players);
-        let mut cube_results = self
-            .evaluate_rows("cube_batch_nply", &cubes, batch)
-            .await?
-            .into_iter();
+        let mut cube_results = self.evaluate_cube_rows(&cubes, batch).await?.into_iter();
         let mut decisions = Vec::with_capacity(order.len());
         for (event, checker) in order {
             if let Some(after) = checker {
@@ -176,9 +176,7 @@ impl SageEngine {
                 }
                 decisions.push(result);
             } else {
-                let cube: SageCubeEvaluation = serde_json::from_value(
-                    cube_results.next().context("Missing NeonGammon cube row")?,
-                )?;
+                let cube = cube_results.next().context("Missing NeonGammon cube row")?;
                 let played = if event.kind == "checker" {
                     "no double".into()
                 } else {
@@ -242,7 +240,7 @@ mod tests {
         bearoff[2] = 1;
         let mut weaker = [0; 26];
         weaker[3] = 1;
-        let make = |board, notation: &str, equity| super::super::SageCheckerCandidate {
+        let make = |board, notation: &str, equity| super::super::NeonGammonCheckerCandidate {
             board,
             notation: notation.into(),
             equity,
@@ -279,8 +277,8 @@ mod tests {
         // played move) at full depth and drops the 1-ply rest; deeper levels
         // search every legal move. Counts are for the pinned NeonGammon 3.0.0.
         for (plies, expected) in [(2, 5), (4, 14)] {
-            let profile = SageEngine::probe(plies, 4).await.unwrap();
-            let engine = SageEngine::new(profile).unwrap();
+            let profile = NeonGammonEngine::probe(plies, 4).await.unwrap();
+            let engine = NeonGammonEngine::new(profile).unwrap();
             let game = engine
                 .analyze_game("(;GM[6]MI[length:21];B[63lolr])", 1, plies)
                 .await
@@ -307,7 +305,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires locked native NeonGammon; compares all WC2014 decisions; no database"]
     async fn native_atomic_games_match_individual_requests() {
-        let engine = SageEngine::new(SageEngine::probe(2, 4).await.unwrap()).unwrap();
+        let engine = NeonGammonEngine::new(NeonGammonEngine::probe(2, 4).await.unwrap()).unwrap();
         let source = crate::benchmarks::REFERENCE_SGF;
         let replay = PreparedMatch::parse(source).unwrap();
         let mut checkers = 0;

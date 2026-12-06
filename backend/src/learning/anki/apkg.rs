@@ -5,7 +5,7 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{Cursor, Write as _},
 };
@@ -88,6 +88,14 @@ pub(super) fn prepare(
 
 pub(super) fn build(deck_id: Uuid, name: &str, cards: &[ExportCard]) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(cards.len() <= 1000, "Export exceeds 1000 cards");
+    // A note's id, card id and GUID follow its decision, and Anki keys notes
+    // by GUID. A deck holding one decision twice, such as a separately stored
+    // copy, exports it once: the first card in export order stands for it.
+    let mut decisions = BTreeSet::new();
+    let cards: Vec<&ExportCard> = cards
+        .iter()
+        .filter(|card| decisions.insert(card.signature.as_str()))
+        .collect();
     let timestamp = Utc::now().timestamp();
     let did = numeric_id(deck_id.as_bytes(), b"deck");
     let temp = tempfile::tempdir()?;

@@ -56,7 +56,7 @@ async fn native_analysis(pool: &PgPool, position: Uuid, plies: i32, notation: &s
     let result = json!({"engine":"GNU Backgammon native fixture", "plies":plies,"candidates":[
         {"rank":1,"notation":notation,"equity":0.123,"probabilities":[0.6,0.1,0.01,0.4,0.05,0.005]}
     ]});
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',$3,'completed',$4)")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',$3,'completed','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$4)")
         .bind(id).bind(position).bind(plies).bind(result).execute(pool).await.unwrap();
     id
 }
@@ -355,7 +355,7 @@ async fn bulk_keeps_dice_score_and_cube_contexts_as_distinct_questions(pool: PgP
 async fn bulk_reuses_one_selected_match_solution_without_individual_override(pool: PgPool) {
     let positions = positions(&pool, SOURCE).await;
     let match_job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,result,total_games,completed_games) VALUES($1,$2,'match',2,'completed',$3,1,1)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,total_games,completed_games) VALUES($1,$2,'match',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3,1,1)")
         .bind(match_job).bind(positions[0].match_uuid).bind(json!({"engine":"Native match engine"})).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(match_job)
@@ -433,7 +433,7 @@ async fn bulk_rejects_unprojectable_imported_analysis_and_empty_native_candidate
         assert_eq!(result["items"][0]["status"], "analysis_required");
         assert!(result["items"][0].get("card_id").is_none());
         assert_eq!(result["total"], 0);
-        sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',2,'completed',$3)")
+        sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
             .bind(Uuid::new_v4()).bind(position.id).bind(json!({"engine":"GNU Backgammon","plies":2,"candidates":[]})).execute(&pool).await.unwrap();
     }
     assert_eq!(
@@ -597,7 +597,7 @@ async fn bulk_requires_a_usable_selected_native_match_solution_and_accepts_force
 ) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let match_job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,result,total_games,completed_games) VALUES($1,$2,'match',2,'completed',$3,1,1)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,total_games,completed_games) VALUES($1,$2,'match',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3,1,1)")
         .bind(match_job).bind(position.match_uuid).bind(json!({"engine":"Native match engine"})).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(match_job)
@@ -889,8 +889,8 @@ async fn catalog_imported_readiness_filters_match_card_creation(pool: PgPool) {
 async fn catalog_batch_cards_reject_unavailable_selected_decisions(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result) VALUES($1,$2,'match',1,'completed',1,1,'{\"engine\":\"Test native engine\"}')").bind(job).bind(position.match_uuid).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result) VALUES($1,$2,'match',1,'completed',1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}','{\"engine\":\"Test native engine\"}')").bind(job).bind(position.match_uuid).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job)
         .execute(&pool)
         .await
@@ -917,12 +917,12 @@ async fn catalog_batch_cards_reject_unavailable_selected_decisions(pool: PgPool)
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn catalog_consumers_keep_open_sage_checkpoint_provenance_without_job_summary(pool: PgPool) {
+async fn catalog_consumers_keep_neongammon_checkpoint_provenance_without_job_summary(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_snapshot) VALUES($1,$2,'match',2,'completed',1,1,$3)")
-        .bind(job).bind(position.match_uuid).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"open_sage":null})).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot) VALUES($1,$2,'match',2,'completed',1,1,'neongammon:2',$3)")
+        .bind(job).bind(position.match_uuid).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"neongammon":null})).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job)
         .execute(&pool)
         .await
@@ -936,10 +936,7 @@ async fn catalog_consumers_keep_open_sage_checkpoint_provenance_without_job_summ
         .unwrap();
     let (status, page) = call(app.clone(), "GET", "/api/position-browser", Value::Null).await;
     assert_eq!(status, 200, "{page}");
-    assert_eq!(
-        page["items"][0]["native_error"]["engine"],
-        "NeonGammon (native)"
-    );
+    assert_eq!(page["items"][0]["native_error"]["engine"], "NeonGammon");
     for body in [
         json!({"position_id":position.id,"analysis_id":format!("job:{job}")}),
         json!({"match_id":position.match_uuid,"analysis_id":format!("job:{job}")}),
@@ -957,7 +954,7 @@ async fn catalog_consumers_keep_open_sage_checkpoint_provenance_without_job_summ
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(engine, "NeonGammon (native)");
+        assert_eq!(engine, "NeonGammon");
     }
     super::recurring_mistakes::prepare_decision_index(&pool).await;
     let (_, groups) = call(
@@ -969,5 +966,5 @@ async fn catalog_consumers_keep_open_sage_checkpoint_provenance_without_job_summ
     .await;
     let (status,practice)=call(app,"POST","/api/study/mistakes/practice",json!({"player":"Alice","min_loss":0.1,"mistake_kind":"checker","game_plan":groups["groups"][0]["game_plan"]})).await;
     assert_eq!(status, 200, "{practice}");
-    assert_eq!(practice["items"][0]["engine"], "NeonGammon (native)");
+    assert_eq!(practice["items"][0]["engine"], "NeonGammon");
 }

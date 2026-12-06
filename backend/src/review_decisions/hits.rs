@@ -40,8 +40,7 @@ impl HitRefreshQueue {
 }
 
 /// Saved data a hit set was built from: projection version, analysis, source
-/// revision and catalog state, 0089 analysis revision tokens, and per-game
-/// cube rules.
+/// revision, 0089 analysis revision tokens, and per-game cube rules.
 pub(super) async fn hits_fingerprint(
     connection: &mut sqlx::PgConnection,
     match_id: Uuid,
@@ -50,7 +49,6 @@ pub(super) async fn hits_fingerprint(
 ) -> ApiResult<String> {
     Ok(sqlx::query_scalar(
         "SELECT concat_ws('|', $3::text, m.source_revision::text, m.format,
-                m.moves_cataloged::text, m.imported_analysis_loaded::text,
                 coalesce(n.revision, '0:0'),
                 coalesce(i.revision, ''),
                 coalesce((SELECT string_agg(
@@ -71,26 +69,21 @@ pub(super) async fn hits_fingerprint(
 }
 
 /// Refresh one `(match_id, analysis_id)` review hit set outside a GET request.
-/// Returns `Ok(false)` when the match or analysis no longer exists or is uncataloged.
+/// Returns `Ok(false)` when the match or analysis no longer exists.
 pub async fn refresh_hits(
     pool: &sqlx::PgPool,
     match_id: Uuid,
     analysis_id: &str,
 ) -> ApiResult<bool> {
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
-    let row: Option<(MatchFormat, bool, bool)> = sqlx::query_as(
-        "SELECT format,moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1",
-    )
-    .bind(match_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let Some((format, moves_cataloged, imported_loaded)) = row else {
+    let format: Option<MatchFormat> = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
+        .bind(match_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let Some(format) = format else {
         return Ok(false);
     };
-    if !moves_cataloged || !imported_loaded {
-        return Ok(false);
-    }
     let selected =
         match crate::analysis_catalog::resolve_selection_on(&mut tx, match_id, Some(analysis_id))
             .await
@@ -142,6 +135,70 @@ pub(super) struct Hit {
     pub(super) player: i32,
     pub(super) evaluated: bool,
     pub(super) equity_loss: f64,
+}
+
+/// The hit a review row records, when it projects to a valid decision.
+pub(super) fn hit_of(
+    row: Row,
+    match_id: Uuid,
+    format: MatchFormat,
+    job: Option<&Job>,
+) -> Option<Hit> {
+    let (game_no, decision_no, checker, id, player) = (
+        row.game_no,
+        row.decision_no,
+        row.kind == "checker",
+        row.id.clone(),
+        row.player,
+    );
+    let decision = project(
+        row,
+        projection::MatchContext {
+            id: match_id,
+            format,
+            has_original: false,
+        },
+        job,
+    )?
+    .decision;
+    Some(Hit {
+        game_no,
+        decision_no,
+        checker,
+        id,
+        player,
+        evaluated: decision.evaluation_status == "evaluated",
+        equity_loss: decision.equity_loss,
+    })
+}
+
+/// The ids on a numbered page of the hit set's `rows` (id, evaluated, loss
+/// in review order) that the query's grades select, and how many it selects.
+pub(super) fn hit_page_ids(
+    rows: impl IntoIterator<Item = (String, bool, f64)>,
+    query: &ReviewQuery,
+    thresholds: ErrorThresholds,
+    offset: i64,
+    limit: i64,
+) -> ApiResult<(Vec<String>, i64)> {
+    let selected: Vec<String> = rows
+        .into_iter()
+        .filter(|(_, evaluated, equity_loss)| {
+            severity_selected(
+                review_severity(*evaluated, *equity_loss, thresholds),
+                query.errors_only,
+                query.severity,
+            )
+        })
+        .map(|(id, _, _)| id)
+        .collect();
+    let total = selected.len() as i64;
+    let page = selected
+        .into_iter()
+        .skip(usize::try_from(offset).map_err(anyhow::Error::from)?)
+        .take(usize::try_from(limit).map_err(anyhow::Error::from)?)
+        .collect();
+    Ok((page, total))
 }
 
 /// Project every decision of the analysis once and store the valid ones with
@@ -210,34 +267,7 @@ pub(super) async fn build_hits(
         let job = job.cloned();
         let batch = tokio::task::spawn_blocking(move || {
             rows.into_iter()
-                .filter_map(|row| {
-                    let (game_no, decision_no, checker, id, player) = (
-                        row.game_no,
-                        row.decision_no,
-                        row.kind == "checker",
-                        row.id.clone(),
-                        row.player,
-                    );
-                    let decision = project(
-                        row,
-                        projection::MatchContext {
-                            id: match_id,
-                            format,
-                            has_original: false,
-                        },
-                        job.as_ref(),
-                    )?
-                    .decision;
-                    Some(Hit {
-                        game_no,
-                        decision_no,
-                        checker,
-                        id,
-                        player,
-                        evaluated: decision.evaluation_status == "evaluated",
-                        equity_loss: decision.equity_loss,
-                    })
-                })
+                .filter_map(|row| hit_of(row, match_id, format, job.as_ref()))
                 .collect::<Vec<_>>()
         })
         .await
@@ -326,23 +356,14 @@ impl HitPage<'_> {
         .fetch_all(&mut *connection)
         .await
         .map_err(anyhow::Error::from)?;
-        let selected: Vec<String> = rows
-            .into_iter()
-            .filter(|row| {
-                severity_selected(
-                    review_severity(row.evaluated, row.equity_loss, self.thresholds),
-                    self.query.errors_only,
-                    self.query.severity,
-                )
-            })
-            .map(|row| row.id)
-            .collect();
-        let total = selected.len() as i64;
-        let page: Vec<String> = selected
-            .into_iter()
-            .skip(usize::try_from(self.offset).map_err(anyhow::Error::from)?)
-            .take(usize::try_from(self.limit).map_err(anyhow::Error::from)?)
-            .collect();
+        let (page, total) = hit_page_ids(
+            rows.into_iter()
+                .map(|row| (row.id, row.evaluated, row.equity_loss)),
+            self.query,
+            self.thresholds,
+            self.offset,
+            self.limit,
+        )?;
         let mut items = Vec::new();
         if !page.is_empty() {
             let rows = review_rows_query()

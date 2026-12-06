@@ -251,7 +251,7 @@ pub(super) async fn sync(
                 Some(i16::try_from(session.human_player)?),
             )
         };
-        sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,created_at,played_on,result_state,white_score,black_score,source_metadata_loaded,imported_analysis_loaded,play_mode,play_human_side) SELECT $1,$2,'sgf',$3,$4,$5,$6,0,$7,$8,$9,created_at,created_at::date,$10,$11,$12,true,true,$14,$15 FROM play_sessions WHERE id=$13")
+        sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,created_at,played_on,result_state,white_score,black_score,play_mode,play_human_side) SELECT $1,$2,'sgf',$3,$4,$5,$6,0,$7,$8,$9,created_at,created_at::date,$10,$11,$12,$14,$15 FROM play_sessions WHERE id=$13")
             .bind(id).bind(filename).bind(&hash).bind(&imported.players[0]).bind(&imported.players[1]).bind(session.match_length).bind(sgf.as_bytes()).bind(&sgf).bind(database).bind(result).bind(session.scores[0]).bind(session.scores[1]).bind(session.id).bind(play_mode).bind(play_human_side).execute(&mut **tx).await?;
     }
     update_mode_metadata(tx, session, id).await?;
@@ -380,7 +380,7 @@ pub(super) async fn sync(
         sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(match_uuid,game_no) DO UPDATE SET position_count=EXCLUDED.position_count,white_score=EXCLUDED.white_score,black_score=EXCLUDED.black_score,crawford=EXCLUDED.crawford,cube_enabled=EXCLUDED.cube_enabled")
             .bind(id).bind(game.game_no).bind(game.position_count).bind(game.white_score).bind(game.black_score).bind(game.crawford).bind(game.cube_enabled).execute(&mut **tx).await?;
     }
-    sqlx::query("UPDATE matches SET sha256=$2,original=$3,sgf=$4,white=$5,black=$6,position_count=$7,metadata_version=metadata_version+CASE WHEN result_state IS DISTINCT FROM $8 OR white_score IS DISTINCT FROM $9 OR black_score IS DISTINCT FROM $10 THEN 1 ELSE 0 END,result_state=$8,white_score=$9,black_score=$10,source_revision=source_revision+CASE WHEN sgf<>$4 THEN 1 ELSE 0 END,games_cataloged=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET sha256=$2,original=$3,sgf=$4,white=$5,black=$6,position_count=$7,metadata_version=metadata_version+CASE WHEN result_state IS DISTINCT FROM $8 OR white_score IS DISTINCT FROM $9 OR black_score IS DISTINCT FROM $10 THEN 1 ELSE 0 END,result_state=$8,white_score=$9,black_score=$10,source_revision=source_revision+CASE WHEN sgf<>$4 THEN 1 ELSE 0 END WHERE id=$1")
         .bind(id).bind(hash).bind(sgf.as_bytes()).bind(&sgf).bind(&imported.players[0]).bind(&imported.players[1]).bind(imported.positions.len() as i32).bind(result).bind(session.scores[0]).bind(session.scores[1]).execute(&mut **tx).await?;
     crate::move_catalog::insert_moves(tx, id, &source_moves).await?;
     if matches!(target, ArchiveTarget::NewIn(_)) {
@@ -396,61 +396,6 @@ pub(super) async fn sync(
         match_id: id,
         invalidated_jobs,
     })
-}
-
-/// One transaction per legacy session; no native replay and no checkpoint or
-/// revision changes. The archive marker also survives ON DELETE SET NULL.
-pub async fn backfill(pool: &PgPool) -> Result<usize> {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM play_sessions WHERE NOT library_archived AND library_match_id IS NULL ORDER BY id LIMIT 100").fetch_all(pool).await?;
-    let mut count = 0;
-    for id in ids {
-        loop {
-            let row: Option<(i64, sqlx::types::Json<PlaySession>, String)> = sqlx::query_as(
-                "SELECT version,state,sgf FROM play_sessions WHERE id=$1 AND NOT library_archived AND library_match_id IS NULL",
-            )
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
-            let Some((version, session, sgf)) = row else {
-                break;
-            };
-            let prepared = PreparedSync::prepare(&session, &sgf).await?;
-            let target_db = archive_database_id(pool, &session).await?;
-            let mut tx = pool.begin().await?;
-            lock_database(&mut tx, target_db).await?;
-            let locked: Option<(i64, String)> = sqlx::query_as(
-                "SELECT version,sgf FROM play_sessions WHERE id=$1 AND NOT library_archived AND library_match_id IS NULL FOR UPDATE",
-            )
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            match locked {
-                None => {
-                    tx.commit().await?;
-                    break;
-                }
-                Some((locked_version, locked_sgf))
-                    if locked_version == version && locked_sgf == sgf =>
-                {
-                    sync(
-                        &mut tx,
-                        &session,
-                        prepared,
-                        ArchiveTarget::NewIn(target_db),
-                        SyncMode::AppendOnly,
-                    )
-                    .await?;
-                    tx.commit().await?;
-                    count += 1;
-                    break;
-                }
-                Some(_) => {
-                    tx.rollback().await?;
-                }
-            }
-        }
-    }
-    Ok(count)
 }
 
 /// This context belongs to the match, including library copies and detachments.
@@ -493,10 +438,10 @@ mod tests {
         let sync_start = source
             .find("pub(super) async fn sync(")
             .expect("sync function must exist");
-        let backfill_start = source[sync_start..]
-            .find("pub async fn backfill(")
-            .expect("backfill function must follow sync");
-        let sync_body = &source[sync_start..sync_start + backfill_start];
+        let sync_end = source[sync_start..]
+            .find("pub(super) async fn update_mode_metadata(")
+            .expect("update_mode_metadata function must follow sync");
+        let sync_body = &source[sync_start..sync_start + sync_end];
         assert!(
             sync_body.contains("prepared: PreparedSync"),
             "library::sync must require PreparedSync computed before opening a transaction"
@@ -509,5 +454,114 @@ mod tests {
             !sync_body.contains("spawn_blocking"),
             "library::sync must not run spawn_blocking work inside an open transaction"
         );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn sync_inserts_positions_in_batched_statements(pool: sqlx::PgPool) {
+        use super::*;
+        use serde_json::json;
+
+        let sgf = include_str!("../../tests/fixtures/WC2014.gnubg.sgf");
+        let session_id = Uuid::new_v4();
+        let session: PlaySession = serde_json::from_value(json!({
+            "opponent": "bot",
+            "manual_dice": false,
+            "can_take_back": false,
+            "take_back_count": 0,
+            "paused": false,
+            "engine_snapshots": {
+                "rules": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+                "bot": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null },
+                "analysis": { "engine_id": "gnubg", "gnubg_path": "gnubg", "engine_version": null }
+            },
+            "library_match_id": null,
+            "learning_used": false,
+            "game_learning_used": false,
+            "money_session_ended": false,
+            "match_forfeited": false,
+            "review": null,
+            "play_mode": "competition",
+            "tutor_threshold": 0.04,
+            "error_thresholds": { "questionable": 0.005, "error": 0.02, "blunder": 0.08, "large_blunder": 0.12 },
+            "training_auto_analysis": false,
+            "analysis_plies": 1,
+            "pending_decision": null,
+            "decisions": [],
+            "id": session_id,
+            "version": 1,
+            "human_player": 0,
+            "human_name": "Human",
+            "match_length": 11,
+            "bearoff_direction": "clockwise",
+            "engine": {"id": "gnubg", "version": "fixture", "plies": 1},
+            "position": {
+                "id": session_id, "match_uuid": session_id, "ordinal": 0, "game_no": 1,
+                "ply": 0, "player": 0, "dice": [], "board": [], "position_id": "",
+                "gnubg_match_id": "", "notation": ""
+            },
+            "phase": "match_over",
+            "can_double": false,
+            "legal_moves": [],
+            "history": [],
+            "scores": [11, 10],
+            "game_no": 1,
+            "winner": 0,
+            "opening": null
+        }))
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO play_sessions(id,version,state,gnubg_path,sgf,native_id)
+             VALUES($1,1,$2,'/missing/native',$3,'saved')",
+        )
+        .bind(session_id)
+        .bind(sqlx::types::Json(&session))
+        .bind(sgf)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE position_insert_statements(no serial, inserted bigint);
+             CREATE FUNCTION count_position_inserts() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN INSERT INTO position_insert_statements(inserted) SELECT count(*) FROM inserted; RETURN NULL; END $$;
+             CREATE TRIGGER count_position_inserts AFTER INSERT ON positions
+                 REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION count_position_inserts();",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let prepared = PreparedSync::prepare(&session, sgf).await.unwrap();
+        let target_db = archive_database_id(&pool, &session).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        lock_database(&mut tx, target_db).await.unwrap();
+        let outcome = sync(
+            &mut tx,
+            &session,
+            prepared,
+            ArchiveTarget::NewIn(target_db),
+            SyncMode::AppendOnly,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let archived: String = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
+            .bind(outcome.match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let imported = crate::import::parse_sgf(&archived).unwrap();
+        assert!(imported.games.len() > 1);
+        let statements: Vec<i64> =
+            sqlx::query_scalar("SELECT inserted FROM position_insert_statements ORDER BY no")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let batches: Vec<i64> = imported
+            .positions
+            .chunks(500)
+            .map(|c| c.len() as i64)
+            .collect();
+        assert_eq!(statements, batches);
     }
 }

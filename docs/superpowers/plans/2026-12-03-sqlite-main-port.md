@@ -43,6 +43,7 @@ The standalone library and the main schema model matches differently. The main l
 | Sequences | 4 | `job_events.id` and `move_analyses.id` are `AUTOINCREMENT` rowids. `matches.match_no` and `benchmark_runs.queue_no` draw from the `counters` table inside the write closure. |
 | `LISTEN`/`NOTIFY` | 2 channels | `WriteTx::after_commit` publishing to in-process broadcast channels |
 | `COPY`, `pg_dump`-style archive | backup | `.neondojo-sqlite` snapshots and generations from `decision_library/sqlite/backup.rs` |
+| `concat_ws` | | PostgreSQL skips NULL arguments and keeps empty strings. The SQLite 3.46.0 that `libsqlite3-sys` 0.30 bundles, which the tests link, drops empty strings too; 3.53.1 keeps them. Where the joined text is stored or compared, select the parts and join them in Rust, as `review_decisions::sqlite::hits_fingerprint` does. |
 | `sum` of `double precision` | | SQLite's `sum` of `REAL` compensates for rounding, PostgreSQL's does not, and neither fixes the order it adds in. Where an answer shows a sum of values saved at fixed precision, round the sum to that precision in code both stores share, as `analysis_statistics::summed_loss` does. |
 
 `FILTER (WHERE …)`, window functions, `RETURNING`, `ON CONFLICT`, `UPDATE … FROM`, `IS DISTINCT FROM`, `NULLS FIRST|LAST` and row-value comparisons work unchanged.
@@ -79,7 +80,7 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 | System collections | `databases_protect_system`: two SQLite triggers (done) | 3 |
 | Note search text | `annotations_search_text`: Rust in `library::derived`, written by every note save and copy (done) | 3 |
 | Name and note search | 8 trigram indexes on `matches` and `annotations`: a `LIKE` scan (done; [timings](#notes-bookmarks-and-saved-filters-as-built)) | 3 |
-| Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags` | 3 and 5 |
+| Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags`: `json_each` over the card's tags (done for the tag suggestions; the card search's tag filter follows with it) | 3 and 5 |
 | Either-die filter | `positions_browser_dice_any`: none, the browse checks both dice of each saved row (done) | 3 |
 | Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update`: Rust in [`jobs::sqlite`](../../../backend/src/jobs/sqlite.rs), written by every job write (done) | 4 |
 | Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*` and `move_analyses_revision_*` (inserts done in [`match_jobs::sqlite`](../../../backend/src/match_jobs/sqlite.rs); deleting a job deletes its revision row with it; nothing updates them; the imported delete done in [`analysis_catalog::sqlite`](../../../backend/src/analysis_catalog/sqlite.rs)), `move_analyses_drop_review_hits` (none: nothing updates a saved decision) | 4 |
@@ -301,7 +302,7 @@ About 22 ms of each browse with 2,000 saved positions is the check for missing p
 
 **Virtual profiles.** [`player_directory/virtual_profiles/sqlite.rs`](../../../backend/src/player_directory/virtual_profiles/sqlite.rs) creates, renames, fills, empties and deletes virtual profiles and chooses "me", with the same version checks and refusals. A name another virtual profile has without regard to case is the same conflict, through the unique index on `nd_lower(name)`.
 
-**Player scope.** [`player_scope/sqlite.rs`](../../../backend/src/player_scope/sqlite.rs) holds the side SQL the ratings use and the name resolution: names, display names, choices and "me". Their callers, the mistake statistics, the decision search and transfer practice, move with steps 4 and 5. Until then only the parity test calls the name functions, and `expect(dead_code)` marks them, so the first caller has to remove the mark.
+**Player scope.** [`player_scope/sqlite.rs`](../../../backend/src/player_scope/sqlite.rs) holds the side SQL the ratings use and the name resolution: names, display names, choices and "me". The [recurring mistakes and the decision search](#recurring-mistakes-as-built) call them on a library; transfer practice moves with step 5.
 
 **Known differences.** Names sort by `nd_lower` and then by code point, aliases and platforms by code point; PostgreSQL uses its database collation.
 
@@ -333,8 +334,8 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 - [x] **Match analysis.** Match job submission with its game scope, checkpoints, move analyses and game summaries, timing, remaining time and estimates, the latest analysis and the comparison runs. The worker then claims match jobs.
 - [x] **Analysis catalog and imported analyses.** The catalog with its selection and deletion, the position jobs it lists, imported analysis reads and position analysis results.
 - [x] **Statistics and assessments.** Match and job statistics, move assessments, and the batch review of one analysis they read. The match assessment worker moves to [step 5](#5-study): it reports through `study::report_checkpoint`.
-- [ ] **Review decisions and browse indexes.** Numbered review pages and hits, the browse index worker and similar positions.
-- [ ] **Recurring mistakes.** The index and its search, with the player scope's names and choices.
+- [x] **Review decisions and similar positions.** Review pages by cursor and by number, their hit sets, similar positions and the similar-practice history. The browse index worker does not start on a library: hit sets are built by the page that finds them missing, and catalogs are filled in by their first read. Its recurring-mistake index moves with the next slice.
+- [x] **Recurring mistakes.** The decision index, the mistake groups, unanalyzed matches, practice questions with their reveal, attempts and history, and the decision search, with the player scope's names and choices. The index is kept current by the browse index worker on PostgreSQL; on a library each read rebuilds the stale entries of its scope, so the browse index worker has nothing left to do there.
 - [x] **Position rollouts.** Rollout targets, submission and execution. The worker then claims rollouts.
 - [x] **Benchmarks.** Benchmark runs and their worker, which takes priority over analysis jobs.
 
@@ -344,7 +345,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 
 **Triggers.** Submission reads the source revision of the position's match (`jobs_source_revision`). Every write that finishes a job deletes its progress events (`jobs_prune_finished_progress`). Every status change of a match job gives its saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`jobs_revision_update`).
 
-**Worker.** The runtime starts the job worker on a library; the other four workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice, match and [rollout](#position-rollouts-as-built) jobs. A queued [benchmark](#benchmarks-as-built) runs before them, as on PostgreSQL. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
+**Worker.** The runtime starts the job worker on a library, and since [reports and match assessments](#reports-and-match-assessments-as-built) the AI assessment worker, and since [Anki](#anki-as-built) the Anki sync worker; the browse index and engine match workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice, match and [rollout](#position-rollouts-as-built) jobs. A queued [benchmark](#benchmarks-as-built) runs before them, as on PostgreSQL. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
 
 **Known differences.** Claims break ties on the creation time by id; PostgreSQL leaves their order open. Lease recovery fails a checker rollout without lines at progress 99, as PostgreSQL's `least(99, NULL)` does. Event ids differ after a transfer, since PostgreSQL's sequence counts the pruned progress events.
 
@@ -386,7 +387,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 
 #### Statistics and assessments as built
 
-**Batch review.** [`review_decisions::sqlite`](../../../backend/src/review_decisions/sqlite.rs) reads every decision of one analysis, of a game or a kind, as statistics and move assessments read them: PostgreSQL's `load_all_review_on`. `REVIEW_SQL` keeps its shape; the source move and the position travel as columns and become the same JSON the projection reads, and the lateral next checker play becomes a correlated subquery. Both stores share the scope, the single-position review and the scan's projection, grading and filters in `review_decisions` (`SelectedScope`, `ScanSpec`, `scan_batch`, `finish_scan`), so the library port is the SQL and the reads. Numbered review pages and their hit sets stay on PostgreSQL until the review slice.
+**Batch review.** [`review_decisions::sqlite`](../../../backend/src/review_decisions/sqlite.rs) reads every decision of one analysis, of a game or a kind, as statistics and move assessments read them: PostgreSQL's `load_all_review_on`. `REVIEW_SQL` keeps its shape; the source move and the position travel as columns and become the same JSON the projection reads, and the lateral next checker play becomes a correlated subquery. Both stores share the scope, the single-position review and the scan's projection, grading and filters in `review_decisions` (`SelectedScope`, `ScanSpec`, `scan_batch`, `finish_scan`), so the library port is the SQL and the reads. Numbered review pages and their hit sets came with the [next slice](#review-pages-and-similar-positions-as-built).
 
 **Statistics.** [`analysis_statistics::sqlite`](../../../backend/src/analysis_statistics/sqlite.rs) reads a whole-match job's statistics: the job and its source checks, the game rows with their checkpoints, and the decision totals with the grades they were saved with and the grades the current thresholds give them, as one read. A match without a game catalog takes its games from its source, as on PostgreSQL. [`analysis_statistics::catalog::sqlite`](../../../backend/src/analysis_statistics/catalog/sqlite.rs) reads the statistics of a match's chosen analysis: a whole-match job's through the job statistics, imported ones from the batch review, the positions and the explicit cube actions. Both stores share the summaries in `analysis_statistics` (`assemble`, `summarize_imported_entry`). [`move_assessments::sqlite`](../../../backend/src/move_assessments/sqlite.rs) reads the checker marks of a game from the batch review; `checker_marks` is shared.
 
@@ -405,6 +406,66 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 - the marks' order of `analysis_id` and `job_id` follows the handler, which refuses the two when they differ.
 
 The tenth, the slice's `kind = 'checker'` order, changes an answer only when a scan batch ends between a cube and a checker record of the same imported move. That needs an imported analysis longer than one batch, and the corpus has none.
+
+#### Review pages and similar positions as built
+
+**Review pages.** [`review_decisions::sqlite`](../../../backend/src/review_decisions/sqlite.rs) answers `load_review` on a library: pages by cursor from the scan the [batch review](#statistics-and-assessments-as-built) already reads, and numbered pages of up to 100 decisions from the analysis's hit set. Both stores share the scope, the projection of a row into a hit (`hits::hit_of`) and the numbering of a page from the hits with the current thresholds (`hits::hit_page_ids`). A hit set is current while its fingerprint matches the one computed from the match's source revision, format, catalog flags, the analysis's native and imported revision tokens and every game's cube rule. A page reads its hits, then reads and projects its decisions by id; if they no longer project as the set recorded, the page is scanned.
+
+**Building hit sets.** PostgreSQL answers a numbered page whose hit set is missing or stale with a scan and queues the set for the browse index worker. A library answers with the same scan, then builds the set before returning: the analysis is projected in a read and stored in a write only if its fingerprint is unchanged, so a concurrent change leaves the set to the next numbered page. A failed build is logged and the page is still returned. The first numbered page of an analysis therefore takes as long as projecting all of it; later pages read the set. This is the one known difference.
+
+**Similar positions.** [`similar_positions::sqlite`](../../../backend/src/similar_positions/sqlite.rs) finds the target, refuses a position in an unfinished competition, and widens the pip band as PostgreSQL does, sharing `next_band` and `keep`. The band condition repeats the expressions of `positions_similar_pips_idx`, so the scan reads the band from the index; the parity test checks the plan. The 50 nearest positions are read in one statement from a JSON array of ids, with the native analysis of each match chosen once in a materialized CTE.
+
+**Practice history.** Saving a round inserts it unless its id exists and reads it back; a retry with the same summary returns it, and one with another summary is a conflict, as on PostgreSQL (`history::same_round`). The list pages by completion time and id, newest first. Answering and scoring a practice position read study data and move with [step 5](#5-study).
+
+**Parity.** [`library/review_tests.rs`](../../../backend/src/library/review_tests.rs) reuses the browse, catalog and statistics seeds. For similar positions it adds positions at distance 0 from a middle-game position, each differing in one filtered field: a copy in another library from a file with the same hash, a copy in a collection, its board with an owned cube beside candidates that are the same, mirrored for the other side, at Crawford and with a higher cube, and its board in two money games at different scores. It transfers the seeds and runs one scenario on both stores. Its steps:
+- cursor walks of seven analyses (every game, a long match past one scan batch, a failed job, a job missing a decision, imported rollouts, imported analyses and a position analysis), of the errors of the long match, of the automatic choice's cubes and of a game job;
+- 14 numbered pages of each before and after its hit set is built, with page, limit, errors, severity, player, kind and game filters;
+- every refusal;
+- a stale set that also misses a hit, which a page must not read; a hit whose id no longer projects; and a deleted hit in a current set, which a page read from it counts one fewer;
+- coarser thresholds;
+- similar positions of eight targets under six filter combinations, and their refusals;
+- 30 saved rounds with ties on the completion time, retries and refusals, and the history's pages.
+
+It then compares hit sets, hits and practice summaries row by row and checks that the scenario reached its cases, including which seeded positions each filter keeps. It also checks that the pip band reads `positions_similar_pips_idx`, and that on a library a numbered page rebuilds a deleted hit set.
+
+**Mutations.** 50 mutations of the SQLite code (the page limit, the rebuild after a stale page, the hit page's fingerprint, filters, order, slice and projection check, the build's selection, fingerprint checks, delete and inserts, the batches of the full review, the ids filter, every part of the fingerprint, the target's guards, the pip band, every similar-position filter, the native analysis and loss shown, the rank order, the match name, and the history's save, conflict, cursor and order) ran against the parity test; 39 were caught. The survivors showed that the stale-set step changed nothing a hit records and that the seeds had no positions on which seven similar-position filters or the match name decide anything; the seeded variants and the stale set's missing hit then caught all nine. A tenth, keeping NULL fingerprint parts, became impossible once the parts are read as non-null text. The last survivor is equivalent: building a hit set rechecks that the match is catalogued, but every caller on a library catalogues it first.
+
+#### Recurring mistakes as built
+
+**Index.** [`recurring_mistakes::sqlite`](../../../backend/src/recurring_mistakes/sqlite.rs) keeps PostgreSQL's `decision_index` and `decision_index_matches` with the same fingerprint and rows. Both stores read a match's selected analysis (native checkpoints and saved decisions, or imported records with the match's moves), project it with the same code (`source::SavedDecisions::project`) and build its rows with `index::index_rows`; the groups' rates and trends come from `index::assemble`. The fingerprint's parts are selected and joined in Rust, because the bundled SQLite's `concat_ws` drops empty strings. A rebuild catalogues a match's legacy imports, reads its candidate and decisions in one read, projects them outside the store, and stores the rows in a write that first checks the match still has the fingerprint they were read under, retrying as PostgreSQL does.
+
+**Rebuilding on read.** PostgreSQL answers 503 `index_preparing` while a match in a request's scope is stale, until its browse index worker has rebuilt it. A library runs no worker: the groups, unanalyzed matches and the decision search first rebuild the stale matches of their scope, then answer. The first read of a large scope therefore takes as long as projecting its stale matches; later reads find the index current. This is the one known difference. The browse index worker has nothing left to do on a library: hit sets, catalogs and this index are all built by their reads.
+
+**Practice.** Practice questions, their reveal and attempts read the player's projected decisions as on PostgreSQL, and share the question selection; an attempt records one row, and the history groups the rows by day. Practice cube rules are read from the library.
+
+**Search.** The decision search binds the same filters. With one match name it compares `player_name` with `=`, so a page in loss order is read from `decision_index_player_loss` without sorting; with several names the index is read for each, the page's keys are chosen from the covering index, and only the page's hits are read. Other orders read the hits they sort by. The parity test checks these plans.
+
+**Dates and sums.** Practice history days and the played date of a match without one are taken in UTC; PostgreSQL uses its session time zone. The groups' total losses are rounded to the six decimals the losses are saved with, on both stores, as the [statistics](#statistics-and-assessments-as-built) do.
+
+**Known differences.** Besides the rebuild on read, the search's text orders compare `nd_lower` by code point, the history's player order compares by code point, and of player names that differ only in case the choices list the first by code point; PostgreSQL uses its database collation.
+
+**Parity.** [`library/mistakes_tests.rs`](../../../backend/src/library/mistakes_tests.rs) reuses the browse, catalog and statistics seeds and chooses the analyses the index reads: a whole-match job of the results match, the imported XG analysis of the rollout match, and the imported analysis of the match in an unfinished competition, which the catalog leaves out until it ends. The seed also marks the GNU Backgammon match as assisted, gives it, the competition match and the 54-point rollout one date, makes Douglas Mayfield white in the rollout against an opponent whose name sorts against the match order, and adds a collection-only copy with a player of its own. It transfers them before either store has built its index, so the library builds every entry on read while PostgreSQL's backfill builds its own. One scenario runs on both stores:
+- the player choices, each resolved from its name in capitals, and the groups of every player by default, of every loss and of independent matches;
+- for the first three players with mistakes, groups with large errors, one collection and each game plan;
+- unanalyzed matches of every player by limit, collection and independence;
+- practice of each group, of independent matches for the first group, and the reveal and both answers of its first two questions, graded from the saved analysis or refused without an engine;
+- the history;
+- searches with every filter, page and direction for the first three players, and every sort in both directions for every player with mistakes;
+- every refusal;
+- then a failed job chosen, a deleted saved decision, the competition ended, a player renamed with spaces around the name, a cubeless game, an empty imported revision and a move catalog to rebuild, after which the unanalyzed matches are read first, then groups, practice, searches and the history;
+- last, the results match's first job chosen again, after which searches are read first.
+
+It compares the index entries (with each store's revision tokens named kept or new), the indexed decisions and the practice attempts row by row, and checks the search plans. It also checks that the scenario reached its cases, among them imported cube decisions, the competition match counted once it ended, the failed job's decisions left out, the assisted match left out of independent groups, and a trend.
+
+**Mutations.** 57 mutations of the library code: the first run caught 34. The two-match player, the shared date, the assisted match, the collection-only player, names in capitals, more away scores, sorts for every player with mistakes and reads that come first after a change then caught 12 more. Of the 11 left:
+- **Nine are equivalent.**
+  - Four selection filters repeat what the catalog views already require: no live competition, the match's source revision, the job's game and a catalog engine.
+  - The blocked flag in the fingerprint always changes with the selection, which the catalog drops during a competition.
+  - A pending catalog is cleared before every rebuild stores.
+  - The imported games' selection filter and the event order only matter past the size limit, which refuses.
+  - A reference to a position job finds no decision either way.
+- **One is a known difference:** case-variant player choices, above.
+- **One is not reached:** the Crawford key of the score order. No two of a player's decisions share an away score with and without Crawford.
 
 #### Position rollouts as built
 
@@ -437,6 +498,211 @@ The tenth, the slice's `kind = 'checker'` order, changes an answer only when a s
 ### 5. Study
 
 Cards, decks, FSRS schedules, rounds, queue, search, topics, transfer practice, reports, and Anki import, media and sync. About 175 statements in `learning` and `study`. The match assessment worker moves here from step 4, since it reports through `study::report_checkpoint`. Issue 448 builds the native flashcard system directly on this schema.
+
+Step 4's position rollouts and benchmarks wait for the open TachiAI pull requests, which rewrite the same files and add migrations; step 5 starts meanwhile. It lands in slices, each a pull request:
+
+- [x] **Decks and card writes.** Deck lists and changes; cards added from a position, a match, a job, saved positions and analysed decisions; memberships added, moved and removed; cards deleted; duplicates listed and merged; card tags, tag suggestions and saved topics.
+- [x] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
+- [x] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
+- [x] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
+- [x] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
+
+#### Decks and card writes as built
+
+**Writes.** [`learning::sqlite`](../../../backend/src/learning/sqlite.rs) holds the deck, membership, duplicate, tag and topic writes. Each runs in one write, whose lock from `BEGIN IMMEDIATE` replaces PostgreSQL's deck and card row locks, their lock order and the topic limit's advisory lock. Requests are validated by the shared handlers before they dispatch, and the refusals keep PostgreSQL's order and messages. A new card's due, creation and update times are the write's start time, as PostgreSQL's column defaults are. A card's payload is compared with the stored one as parsed JSON, as `jsonb IS DISTINCT FROM` does: a transferred payload keeps PostgreSQL's key order and spacing. The tag edit (`topics::next_tags`) and the duplicate identity check (`management::duplicate_identity`) are shared.
+
+**Card content.** The readers that build a card from a position, a match, a job or an analysed decision take the app state, and [`learning::content::sqlite`](../../../backend/src/learning/content/sqlite.rs) reads their rows from a library: a position's cards from a requested analysis or each match's selection (the saved-position query, now with the requested analysis and an option for unsaved positions), a match's primary imported records, a whole-match job's match and decisions, and the owners of imported records. The library's `primary_imported_analyses` view ranks without a window, so requested records filter it directly. A selection loads the match's imported catalog first, as PostgreSQL's does; the cards from imported records catalogue the match's moves first.
+
+**Duplicates.** The identity is the card signature built from the payload with `card_signature_sql!`. JSON's `false` is compared with `->`, since `->>` turns it into 0. A card in more than one deck needs `LIMIT -1 OFFSET 1`.
+
+**Known differences.** Tag suggestions, the duplicates' deck names and saved topic names compare by code point (topics and deck names lowercased with `nd_lower`); PostgreSQL uses its database collation, which may place a name such as `Ärger` before `Zug`; the library always places it after. Cards a store creates get new ids, so pages of duplicates that hold them list them in a different order on each store.
+
+**Parity.** [`library/cards_tests.rs`](../../../backend/src/library/cards_tests.rs) reuses the saved-positions seed, whose two decks hold the saved positions' cards. It adds dice to the GNU Backgammon match's checker decisions, a later copy of its whole-match analysis at one more ply, a copy of a card under a legacy signature with Anki reviews, a cubeless card with a legacy copy of its own, and a cubeless game to the rollout match, whose cards it puts in two more decks: more than a page of duplicates, with ids the transfer keeps. One scenario runs on PostgreSQL and on a library transferred from it:
+- decks created, renamed and refused;
+- cards from a position (again, with a high minimum loss, from each of the match's two analyses), from imported and native matches and jobs by game, player and minimum loss, from the rollout match's imported analysis by game and player, and every refusal;
+- saved positions and analysed decisions added, with missing, unanalysed and blocked ones and an imported record whose position is gone;
+- duplicates by cursor and by page with their peers;
+- tags added, kept and refused, and tag suggestions;
+- topics saved, refused, listed and deleted, then saved up to the limit of 200 and refused past it;
+- memberships added (once more with cards the deck already holds), moved and removed, and their refusals, among them a move from a missing deck to a stale one;
+- cards deleted, merges refused and done (the legacy copy taking the signature of the card it replaced, the cubeless card keeping its own), and a deck deleted.
+
+It compares every answer, with due times blanked, and the decks, memberships, cards (by signature, with payload, versions, tags and whether due and update times equal the creation time) and topics row by row. It also checks that the scenario reached a payload change, tags on cards, the cubeless signature and the legacy copy's merge.
+
+**Mutations.** 65 mutations of the library code: the first run caught 48. A change that adds nothing, a move from a missing deck, more than a page of duplicates, Anki reviews, the topic limit, the imported player filter, a cubeless imported game and a record whose position is gone then caught 9 more. Of the 8 left:
+- **Three are equivalent.**
+  - Every caller checks the deck before a card write does.
+  - The requested records' filter only matters past the size limit: cards of other records are dropped either way.
+  - A missing match is reported by the selection itself.
+- **Five are not reached.**
+  - The 1,000-card deck limit.
+  - The collection-only filter of imported records and of a whole-match job's match: the fixture has no analysed collection-only copy.
+  - A whole-match job's game catalog: every match's catalog equals its replay.
+  - The order of a whole-match job's decisions across games: a read of every game stops at the first game's unusable decisions in either order.
+
+#### Card search and reviews as built
+
+**Search.** [`learning::search::sqlite`](../../../backend/src/learning/search/sqlite.rs) holds the card filters, sorts and pages, the card view and card answers. The shared handler validates the query and assembles the page from the rows either store reads (`PageRows`, `CardRows`), so note excerpts, tags and the cursor are built once. A card's payload keeps its ids as text and the library stores ids as 16-byte BLOBs, so the note scope (`NOTE_SCOPE`: the notes of the card's match, position, game and move) converts them with `unhex`. Text filters lowercase with `nd_lower` where PostgreSQL uses `lower`, and match with the same `LIKE … ESCAPE` patterns; note text matches the stored `search_text`. A game-plan filter classifies the cards that have no plan first, in one write of up to 4,096 cards; PostgreSQL commits its batches one by one. Both stores refuse the search with the same message while cards are left.
+
+**Reviews.** [`learning::reviews::sqlite`](../../../backend/src/learning/reviews/sqlite.rs) holds the overview, the queue, previews, reveals, ratings and first attempts, and the daily allowance of new cards. A write holds the library's single write lock from `BEGIN IMMEDIATE`, so PostgreSQL's card row locks have no counterpart; a rating's time is the write's start time. A first attempt reads the card and its gate, evaluates the answer outside the store, then saves it in a write that checks the card's version and an existing attempt again. The FSRS step (`scheduler::rate`), the revealed and attempted cards (`attempts::revealed`, `attempts::attempted`) and the card answer (`content::answer`) are shared.
+
+**Suggestions.** The match scope and the existing cards read the library in [`learning::suggestions::sqlite`](../../../backend/src/learning/suggestions/sqlite.rs). A match's decisions and a player's history come from the recurring mistakes' loaders, which read a library too (`recurring_mistakes::sqlite::load_native_match`).
+
+**Known differences.** Sorts by question and by tags, and a card's deck names, compare by code point; PostgreSQL uses its database collation. Card ids a store creates differ, so a sort that ties on its key orders those cards by different ids.
+
+**Parity.** [`library/study_tests.rs`](../../../backend/src/library/study_tests.rs) reuses the cards seed and adds:
+- an Anki card with Anki reviews only, in Zeta and in a later deck `Übung` with the largest id;
+- a card of the match in an unfinished competition, in no deck, reviewed in Anki and due first, with non-ASCII players;
+- a copy of a whole-match job's card without its position, whose saved first attempt has outlived its session's day;
+- notes only one part of the note scope reaches: on the game of the blocked card's position, on the game of two cube cards without a position (with mixed-case tags) and on a position of that game, on the decision move of the card without a position, and on the move of the competition match the blocked card's decision counts to, which belongs to the other side;
+- prompts and players that sort differently trimmed, lowercased or with the players reversed; a new card due before the others and one not due yet; a new card whose first attempt belongs to its earlier version;
+- game plans of a retired classifier;
+- an earlier review of the cubeless card with its expired session, and a legal best play for the single-candidate card of a position, so its first attempt is graded from the saved analysis without an engine.
+
+One scenario runs on PostgreSQL and on a library transferred from it:
+- decks, the daily plan read, refused and changed, and the overview;
+- every card by cursor and by page; each filter (deck, without a deck, kind, status, game plan, position id, player, topics with descendants, note comments, card and note tags, free text over players, prompt, position id, match id, tags, notes and deck names, with non-ASCII capitals and literal `%` and `_`) and every refusal; sorts by question and tags in both directions on several pages;
+- the card view and previews of a noted card, a card with notes of two kinds, the Anki card, a cubeless and a cube card, a missing card and a blocked card;
+- suggestions of an analysed match by player and minimum loss, of a match without a native analysis, of a collection-only copy and every refusal, saved and listed again for the deck and for another deck;
+- the queue of each deck; reveals and ratings with stale versions, repeated and reused requests, a request and a session of another card, and an expired session; first attempts with stale versions, an Anki card, a blocked card, a reveal before and after, repeated and changed requests, the queue with the saved attempt, and a rating of it; the queue and the overview at the end.
+
+It compares every answer, with due times near now as passed or ahead, and the cards (by signature, with versions, review counts, rounded stability and difficulty, and whether due and update times follow creation), review sessions (with whether they have expired), reviews, game plans and preferences row by row.
+
+**Mutations.** 142 mutations of the library code. The first scenario caught 63 of the 100 that finished, one of them by never ending its cursor walk; that hang stopped 42 more. Notes on games and decision moves, non-ASCII capitals, Anki-only reviews, prompts and tags that sort differently, a retired classifier, cards outside decks and queue cases then brought the count to 134. Of the 8 left:
+- **Three are equivalent.**
+  - A first attempt's write checks again for a saved attempt and the competition gate, which its read already checked. They differ only when another request saves an attempt or a competition starts in between.
+  - A decision move's kind: a game numbers its moves once, so the move the decision counts to is the card's kind on consistent data.
+- **Five are not reached.**
+  - A whole-match job's cube card that was not doubled, and a "no double" analysis before a noted decision move: the fixture has neither.
+  - The game plan batches' limit of 4,096 cards, twice.
+  - The match players' history in suggestions: the players of the analysed match play no other analysed match, so both histories are empty.
+
+#### Rounds and exercises as built
+
+**Rounds.** [`learning::rounds::sqlite`](../../../backend/src/learning/rounds/sqlite.rs) starts, reads, answers, advances, marks and retries practice rounds. Each change runs in one write, whose lock from `BEGIN IMMEDIATE` replaces PostgreSQL's round row lock. Reading a round is a write too, since a transfer round's first pass completes when it is read at its end. A start picks its cards with the card search's filters (`search::sqlite::filters`), classifying unplanned cards first for a game-plan filter, in random order. An answer is checked in one write, evaluated outside the store, and saved in a second write that checks the round again, as PostgreSQL's two transactions do. The shared handler validates requests, and the round's snapshot, a question's card and answer, and an advance's diagnosis and lesson are built by helpers both stores use (`practice_round`, `question_card`, `question_answer`, `advance_notes`).
+
+**Transfer practice.** [`learning::transfer::sqlite`](../../../backend/src/learning/transfer/sqlite.rs) reads a player's decisions with the recurring mistakes' loader and the matches that already have cards. The questions (`questions`) and the unseen selection by group (`choose`) are shared. One write reads the seen signatures, records the chosen ones and starts the round, so its lock replaces PostgreSQL's selection lock. The history counts first-pass items with SQLite's aggregate `FILTER`; a confidence of JSON `false` is found with `json_type`, since `->>` turns it into 0.
+
+**Exercises.** Pip counts read the card from the library. Score variants keep their profile in [`learning::exercises::sqlite`](../../../backend/src/learning/exercises/sqlite.rs): saving one removes expired profiles and checks the card's version in the same write, and it expires a day after the write's start time. The competition gate reads the library (`play::require_review_available_in`).
+
+**Known differences.** None in answers or rows. Rounds draw their cards in random order on both stores, so the same request picks different cards when more match than its limit.
+
+**Behaviour kept from PostgreSQL.** A transfer round of cube offers cannot start from native analyses. It takes questions from two groups keyed `double` and `no double`, but a native analysis records a double's best action as `Double, take`, so the `double` group stays empty and the request is refused for too few questions.
+
+**Parity.** [`library/rounds_tests.rs`](../../../backend/src/library/rounds_tests.rs) runs two scenarios on PostgreSQL and on a library transferred from it.
+
+The first reuses the study seed. It adds an expired score profile, and makes two cube cards' played actions mistakes of 0.1 and 0.01, so the saved analysis grades them as an error and, below the default error threshold of 0.02, as playable without an engine. The scenario covers:
+- refusals of starts, reads, advances and retries;
+- a graded card answered, repeated, answered again under the same and another request, with stale rounds and cards, marked, unmarked, advanced with refused and trimmed notes, retried, and answered and advanced on the second pass, with every refusal at the end of each pass;
+- an error retried without a mark, a playable answer with nothing to retry, an Anki card revealed and retried, a blocked card, and a card deleted during its round;
+- a deck of eleven cards walked, marked and retried;
+- starts of twenty cards, by game plan and of due cube offers;
+- pip counts;
+- score variants with an expired profile, refusals, and a card changed by a review.
+
+The second reuses the recurring mistakes seed with PostgreSQL's decision index, and gives the rollout match to Zoe Black on both stores (the seed picks its player by random match ids). It adds a card with the signature of one of her opening questions. The scenario covers:
+- refusals of transfer starts;
+- one question answered with a stale card and unsure, then advanced, read and refused a retry;
+- the history before, during and after it, and a repeat refused as seen;
+- her opening questions walked and marked with lessons from their positions (some empty), then retried;
+- a card of her match added later, which leaves her attacking questions out as trained;
+- ten of Douglas Mayfield's racing questions, left open.
+
+It compares every answer (a round of several cards by the parts its order leaves the same) and the rounds, items, score profiles and seen positions row by row. Items are listed by round, pass and card. Rounds that picked some of more matching cards, the racing round and its seen positions are listed as `random`. Each store also checks that its history lists a round's lessons in the order its walk gave them.
+
+**Mutations.** 81 mutations of the library code. The first scenario caught 59. Then 13 more were caught by these additions:
+- a playable answer;
+- a history read while a round is open;
+- the same request with another answer, unmarking, and marking before an answer and on the second pass;
+- a card that has seen a question, and a trained match;
+- lessons from positions, some empty, checked in walk order;
+- an expired score profile.
+
+Of the 9 left:
+- **Six are equivalent.**
+  - A round's first-pass items are all advanced before its second pass exists.
+  - An answer's write checks the card's version again, and a score profile's write checks the card again, after a read that just checked them. They differ only when the card changes in between.
+  - A transfer question's answer built as a card's: a question's card is never stored, so it has no notes or tags.
+  - The player filter of the transfer candidates: the questions keep only the player's decisions anyway.
+  - Card rounds in the transfer history: only transfer rounds complete.
+- **Three are not reached.**
+  - A forced pass counted as correct: the fixture has no card without a legal play.
+  - Playable and error verdicts in the transfer history: a transfer question grades a play other than the best only from a native NeonGammon analysis, and the fixture's analyses come from GNU Backgammon.
+
+#### Reports and match assessments as built
+
+**Reports.** [`study::sqlite`](../../../backend/src/study/sqlite.rs) reads the learning reports: snapshots saved with completed sessions, and finished sessions with a review and no snapshot yet. A report page selects its groups from small keys, as on PostgreSQL. PostgreSQL then inlines its report sources into the page join; SQLite would materialize them, with every report's state and SGF, so each source joins the selected groups by its own index. The library's `study_report_snapshots_recent` index also covers the session and game, because a table scan would read through each snapshot's state and SGF to reach `updated_at`. A report read stamps the report's match and, for a snapshot, its id, version and game into the state in Rust, as PostgreSQL's `jsonb_set` chain does. Both stores share the validation, the cursors, the paging and the summaries (`report_rows` on PostgreSQL, `ReportRow::into_summary`). The history is built from the report by the shared `play::build_history_snapshots`.
+
+**Match assessments.** [`match_assessment::sqlite`](../../../backend/src/match_assessment/sqlite.rs) holds the queue: the job read, the start that queues a new job or a failed one again, the claim and the outcome. The library has one writer, so a claim needs no `FOR UPDATE SKIP LOCKED`: one write marks jobs whose lease ran out interrupted and claims the oldest queued job. Saving an outcome fences on the claim's token, so a result that arrives after its lease ran out is still saved until another claim acts on the job. The worker now starts on both stores. Its library loop (`run_one_on_library`) has no transient errors to wait out: a failed report read fails the job as `source_unavailable`, and a failed write ends the attempt with its error, where PostgreSQL requeues the job or retries the write for up to two minutes. Availability, the evidence, the provider call and the result's validation are shared.
+
+**Known differences.** None in answers or rows. Waiting out a database outage is PostgreSQL's alone, as above.
+
+**Parity.** [`library/reports_tests.rs`](../../../backend/src/library/reports_tests.rs) runs one scenario on PostgreSQL and on a library transferred from it. The seed holds two finished point matches saved at the same time, one with a named library match and a valid SGF, the other without analysed decisions, in a library match without a name and against a named NeonGammon opponent; a completed assessment of an earlier version of the first; a point session archived in a snapshot at an older version; an ended money session archived in three game snapshots; a running money session; and a session still being played and one without a review. The scenario covers:
+- every report, flat and by session, and every page of one, two and three reports and of one and two groups;
+- refusals of limits, groupings and cursors, including a cursor of the other grouping;
+- each report read, and the sessions that are no reports, including the archived session's own id;
+- the history of a report and a snapshot, and refusals of other versions, an invalid record and a missing report;
+- assessment availability: ready (without the earlier version's job), without analysed decisions, and a money game;
+- starts refused for an old version, missing analyses, a money game and a missing report;
+- a start, its repetition and a start in another language;
+- the worker failing a job whose provider changed its address, a failed job started again with the new provider, a job whose report was deleted before the worker read it, and a claim with nothing queued;
+- a job whose worker stopped, recovered as interrupted, and a completed job kept by a new start.
+
+The provider's address never matches a claimed job that still has its report, so the worker sends no request. The scenario compares every answer and the assessment rows. [`match_assessment::sqlite`](../../../backend/src/match_assessment/sqlite.rs) also tests on a library that a late result is saved while the claim holds, that a lost claim saves nothing, and that a running job is neither queued again nor expired by another claim.
+
+**Mutations.** 64 mutations of the library code. The scenario first caught 56. A library match without a name, an earlier version's assessment and a second claim while a job runs caught three more. The five left are equivalent:
+- The tie-break of the selected groups: it decides only which group is selected last, and that extra group is dropped; the page and its cursor follow the final order.
+- A live money report counted as a point report in the keys: its session is its own id, so it forms the same group.
+- In a grouped page, a money game snapshot joined by its own id, or a point snapshot by its session: neither id names a group. A money game's group is its session, and a session with a snapshot has no live report.
+- An assessment's outcome saved without checking that the job runs: every transition clears the claim's token, so a matching token means the job runs.
+
+#### Anki as built
+
+**Packages.** [`learning::anki::sqlite`](../../../backend/src/learning/anki/sqlite.rs) holds the library's side of exports, rendered packages, faces and media. An export reads the deck, its cards and their answers in one snapshot, builds the `.apkg` outside the store, and then records every card's fingerprint in one write. A note keeps its Anki modification time while its fingerprint is unchanged and otherwise moves past the stored one. A rendered package is read and checked in full by `flashcards::read_rendered_package`, in PostgreSQL's order and with its limits, and then saved in one write. The write covers the source decks, media, cards, faces and memberships, and then each deck's completeness and capacity checks and version. `PreparedCard` and `prepare_card` hold the card checks both stores share. The face reader and the media reader dispatch on the store. Media looks up the package as given and then in lower case, as on PostgreSQL. The `.apkg` builder, the renderer and the NeonDojo package import are shared.
+
+**Review sync.** [`review_sync::sqlite`](../../../backend/src/learning/anki/review_sync/sqlite.rs) reads a deck's cards, checks a link, counts sent reviews, and reconciles both review histories in one write. That write checks the deck, the link and the matched cards, reads the local reviews with their previous intervals, reserves Anki ids outside those already taken, and stores the received reviews and their counts. The pure `export_range` and `plan` decide what is sent and received on both stores. The library has one writer, so PostgreSQL's deck, card and link locks and its advisory lock on export ids have no counterpart.
+
+**Automatic sync.** [`auto_sync::sqlite`](../../../backend/src/learning/anki/auto_sync/sqlite.rs) holds the overview, the history, the settings, linking and unlinking, pauses and the worker's claims and finished attempts. A claim picks the next due deck of the collection and marks it running inside one write, with no `FOR UPDATE SKIP LOCKED`. A finished attempt fences on the claim's `running_until`, writes the history, resolves retried errors and prunes the history to its limit, as on PostgreSQL. The runtime now starts the Anki sync worker on both stores. The worker loop, the AnkiConnect client and the error mapping are shared.
+
+**Known differences.**
+- An export reads its deck in a snapshot instead of locking it. A card deleted between the read and the recorded fingerprint keeps the export's candidate modification time and records nothing.
+- A rendered package is held in memory before its write, within the package limits of up to 512 MiB of media and 512 MiB of card records. PostgreSQL streams it into its transaction.
+- Linked decks are listed by `nd_lower` of their names and then by id. PostgreSQL's `lower` follows its collation.
+
+**Parity.** [`library/anki_tests.rs`](../../../backend/src/library/anki_tests.rs) runs one package scenario on PostgreSQL and on a library transferred from it. A fake renderer copies a prepared folder, so no Anki installation is needed. The scenario covers:
+- exports of decision decks and copies, an Anki deck, a missing and an empty deck, a repeated export that keeps every modification time, and an export after a tag change that moves one note;
+- NeonDojo package imports into a deck with cards, an empty and a missing deck, and of a text file, a missing file and a folder;
+- rendered packages: a first import, faces and face documents, media by exact and upper-case package, and a missing name;
+- a second import with a changed prompt, a changed back, and new and changed media;
+- a second package that adds a card and moves another card to it unchanged, imported twice;
+- refusals of an unknown deck, an incomplete deck, a repeated card, an empty GUID, unsupported media, a deck listed twice, an empty deck, a long name, an invalid fingerprint and a deck over 1000 cards;
+- a deleted source deck that the next import creates again.
+
+[`library/anki_sync_tests.rs`](../../../backend/src/library/anki_sync_tests.rs) runs the sync scenario. It never contacts AnkiConnect: it hands the reconciliation the reviews Anki would list, and claims and finishes attempts itself. The seed adds:
+- three links: one deck failing with a conflict, one due after it, and a paused one in another collection;
+- a full history with open, resolved and synced entries;
+- reviews of two cards, one exported earlier under the id a new review would take.
+
+The scenario covers:
+- the overview, the history, settings and cards of linked, unlinked, empty and missing decks;
+- claims in due order, of another collection, of a paused deck, and retries of a synced attempt and of another deck's error;
+- a paused deck synced on request, failing, resumed, claimed at once and synced;
+- pauses and their refusals, link checks and sent counts;
+- reconciliations: nothing listed yet, an echo of an earlier export, a manual and a filtered review, a repeat, Anki listing what was sent, and a sync without a link that receives;
+- reconciliation refusals: an Anki id used for another review, an unrequested card, a card of another deck, another link and a missing deck;
+- finished attempts: a failure and the overview's status for it while the collection is open, a single error retried, all open errors retried, a stale claim, a resolved error, an attempt without matches, and a timeout with a long detail;
+- links to a new deck, to the same collection, to another collection, of a paused deck to another collection and to a missing deck, then unlinks.
+
+Both scenarios compare every answer and the rows they write.
+
+**Mutations.** 92 mutations of the library code; one of them does not compile.
+- **Packages.** The first run caught 33 of 37. A changed prompt and a card that moves to another package unchanged caught two more.
+- **Sync.** The first run caught 51 of 54. The overview of a failure with the collection open and a paused deck linked elsewhere caught two more.
+
+The three left are equivalent:
+- An export that skips its check for Anki cards: the next read refuses the first Anki card with the same error, and a deck never holds more than 1000 cards, so the size check cannot come first.
+- A rendered deck that reports its announced count: the completeness check just before it requires the same number.
+- A history read past its limit: every finished attempt prunes the history to that limit.
 
 ### 6. Play and engine duels
 

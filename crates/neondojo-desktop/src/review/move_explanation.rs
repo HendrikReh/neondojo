@@ -1,5 +1,4 @@
-//! Board-fact comparison and move explanation view (`MoveExplanation.tsx` &
-//! `move-explanation.ts`).
+//! Board-fact comparison and move explanation view.
 //!
 //! Calls `neondojo::move_explanation::explain` synchronously in-process (zero
 //! HTTP round-trip) and highlights what speaks for the best play versus the
@@ -248,7 +247,7 @@ impl MoveDifference {
     }
 }
 
-/// Exact Rust port of `moveDifferences()` from `web/src/shared/review/move-explanation.ts`.
+/// Computes the structural board differences between two candidate moves.
 pub fn compute_move_differences(
     explanation: &MoveExplanation,
     best_chances: Option<[f64; 6]>,

@@ -470,7 +470,7 @@ async fn a_library_keeps_earlier_rollouts_and_fences_their_checkpoints(pool: PgP
     let submitted = facade.create_rollout(checker()).await.unwrap();
     let result: LocalRolloutResult =
         serde_json::from_value(submitted.result.clone().unwrap()).unwrap();
-    let snapshot: EngineSnapshot = submitted.engine_snapshot.clone().unwrap();
+    let snapshot: EngineSnapshot = submitted.engine_snapshot.clone();
 
     // The job of an earlier submission at revision 7 of the match: its key
     // hashed that revision.

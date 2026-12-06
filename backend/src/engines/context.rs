@@ -1,7 +1,7 @@
-//! The only absolute/GNU-ID to mover-relative Sage context conversion.
+//! The only absolute/GNU-ID to mover-relative NeonGammon context conversion.
 use crate::backgammon::ids::{Field, MatchId};
 use anyhow::{Context as _, Result, ensure};
-use serde::Serialize;
+use neongammon_engine::cube::CubeOwner;
 
 /// The match equity tables in the supported NeonGammon wheels cover up to 25-away.
 pub(crate) const MAX_AWAY: i32 = 25;
@@ -27,19 +27,16 @@ pub(crate) fn validate_match_id_away(match_id: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct Context {
     pub cube_value: i32,
-    pub cube_owner: &'static str,
+    pub cube_owner: CubeOwner,
     pub away1: i32,
     pub away2: i32,
     pub is_crawford: bool,
     pub jacoby: bool,
-    #[serde(skip)]
     pub player: i32,
-    #[serde(skip)]
     pub dice: [i32; 2],
-    #[serde(skip)]
     pub pending_double: bool,
 }
 
@@ -78,17 +75,17 @@ impl Context {
         ensure!(dice.iter().all(|die| *die <= 6), "Invalid Match ID dice");
         let cube_value = 1 << id.get(Field::CUBE_LOG2);
         let cube_owner = if owner == 3 {
-            "centered"
+            CubeOwner::Centered
         } else if owner == player {
-            "player"
+            CubeOwner::Player
         } else {
-            "opponent"
+            CubeOwner::Opponent
         };
         let is_crawford = id.get(Field::CRAWFORD) == 1
             && length > 0
             && (away1 == 1 || away2 == 1)
             && cube_value == 1
-            && cube_owner == "centered";
+            && cube_owner == CubeOwner::Centered;
         Ok(Self {
             cube_value,
             cube_owner,
@@ -107,11 +104,11 @@ impl Context {
             .try_into()
             .ok()
             .context("Invalid board length")?;
-        Ok(to_sage(&absolute, self.player))
+        Ok(to_neongammon(&absolute, self.player))
     }
 }
 
-pub(crate) fn to_sage(absolute: &[i32; 26], player: i32) -> [i32; 26] {
+pub(crate) fn to_neongammon(absolute: &[i32; 26], player: i32) -> [i32; 26] {
     let mut board = [0; 26];
     for point in 1..25 {
         board[point] = if player == 0 {
@@ -133,8 +130,11 @@ pub(crate) fn to_sage(absolute: &[i32; 26], player: i32) -> [i32; 26] {
     board
 }
 
-pub(super) fn from_sage(board: &[i32; 26], player: i32) -> Result<[i32; 26]> {
-    ensure!(board[0] >= 0 && board[25] >= 0, "Invalid Sage bar signs");
+pub(super) fn from_neongammon(board: &[i32; 26], player: i32) -> Result<[i32; 26]> {
+    ensure!(
+        board[0] >= 0 && board[25] >= 0,
+        "Invalid NeonGammon bar signs"
+    );
     let mut absolute = [0; 26];
     for point in 1..25 {
         absolute[point] = if player == 0 {
@@ -142,7 +142,7 @@ pub(super) fn from_sage(board: &[i32; 26], player: i32) -> Result<[i32; 26]> {
         } else {
             board[25 - point]
                 .checked_neg()
-                .context("Invalid Sage checker count")?
+                .context("Invalid NeonGammon checker count")?
         };
     }
     absolute[25] = if player == 0 { board[25] } else { board[0] };
@@ -164,12 +164,12 @@ mod tests {
         absolute[25] = 1;
         absolute[6] = 14;
         absolute[24] = -13;
-        let white = to_sage(&absolute, 0);
+        let white = to_neongammon(&absolute, 0);
         assert_eq!((white[0], white[25], white[6], white[24]), (2, 1, 14, -13));
-        let black = to_sage(&absolute, 1);
+        let black = to_neongammon(&absolute, 1);
         assert_eq!((black[0], black[25], black[19], black[1]), (1, 2, -14, 13));
-        assert_eq!(from_sage(&white, 0).unwrap(), absolute);
-        assert_eq!(from_sage(&black, 1).unwrap(), absolute);
+        assert_eq!(from_neongammon(&white, 0).unwrap(), absolute);
+        assert_eq!(from_neongammon(&black, 1).unwrap(), absolute);
         for player in [0, 1] {
             let mid = ids::match_id(7, [2, 4], 2, 0, false, false, player, [3, 1]);
             let context = Context::decode(&mid).unwrap();
@@ -177,13 +177,17 @@ mod tests {
                 context
                     .board(&ids::position_id(&absolute, player), &mid)
                     .unwrap(),
-                to_sage(&absolute, player)
+                to_neongammon(&absolute, player)
             );
             assert_eq!(context.away1, if player == 0 { 5 } else { 3 });
             assert_eq!(context.away2, if player == 0 { 3 } else { 5 });
             assert_eq!(
                 context.cube_owner,
-                if player == 0 { "player" } else { "opponent" }
+                if player == 0 {
+                    CubeOwner::Player
+                } else {
+                    CubeOwner::Opponent
+                }
             );
         }
     }
@@ -197,7 +201,7 @@ mod tests {
         assert_eq!(context.player, 0);
         assert!(context.pending_double);
         assert_eq!(context.away1, 4);
-        assert_eq!(context.cube_owner, "player");
+        assert_eq!(context.cube_owner, CubeOwner::Player);
     }
 
     #[test]

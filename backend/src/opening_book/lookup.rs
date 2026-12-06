@@ -124,7 +124,6 @@ pub async fn lookup_with_rules(
 #[derive(Default)]
 pub(crate) struct LookupCache {
     pub(crate) xg: xg_book::Cache,
-    rules: std::sync::Mutex<std::collections::HashMap<(Uuid, String), Option<bool>>>,
 }
 
 impl LookupCache {
@@ -207,8 +206,8 @@ impl LookupCache {
         Ok(finish(result))
     }
 
-    /// Beaver rules are not encoded by a GNUbg Match ID. Resolve them once from
-    /// immutable source metadata rather than treating different money rules alike.
+    /// Beaver rules are not encoded by a GNUbg Match ID. Read the persisted
+    /// match rule rather than treating different money rules alike.
     pub(super) async fn source_beaver_rule(
         &self,
         pool: &sqlx::PgPool,
@@ -221,51 +220,17 @@ impl LookupCache {
         if length > 0 {
             return Ok(Some(false));
         }
-        let row: Option<(MatchFormat, String, i32)> =
-            sqlx::query_as("SELECT format,sha256,octet_length(original) FROM matches WHERE id=$1")
+        let row: Option<(MatchFormat, Option<bool>)> =
+            sqlx::query_as("SELECT format,beaver_enabled FROM matches WHERE id=$1")
                 .bind(position.match_uuid)
                 .fetch_optional(pool)
                 .await?;
-        let Some((format, sha, length)) = row else {
+        let Some((format, beaver_enabled)) = row else {
             return Ok(None);
         };
-        match format.beaver_rule() {
-            BeaverRule::Off => Ok(Some(false)),
-            BeaverRule::InOriginal(read) => {
-                let key = (position.match_uuid, sha);
-                if let Some(rule) = self
-                    .rules
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Book rule cache unavailable"))?
-                    .get(&key)
-                    .copied()
-                {
-                    return Ok(rule);
-                }
-                // Bound the legacy source read separately from the 64 MiB XG
-                // decompression limit. Larger sources miss without an assumption.
-                if length > 16 * 1024 * 1024 {
-                    return Ok(None);
-                }
-                let original: Vec<u8> =
-                    sqlx::query_scalar("SELECT original FROM matches WHERE id=$1")
-                        .bind(position.match_uuid)
-                        .fetch_one(pool)
-                        .await?;
-                let rule = tokio::task::spawn_blocking(move || read(&original))
-                    .await?
-                    .ok();
-                let mut cache = self
-                    .rules
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Book rule cache unavailable"))?;
-                if cache.len() >= 128 {
-                    cache.clear();
-                }
-                cache.insert(key, rule);
-                Ok(rule)
-            }
-            BeaverRule::Unknown => Ok(None),
-        }
+        Ok(beaver_enabled.or(match format.beaver_rule() {
+            BeaverRule::Off => Some(false),
+            BeaverRule::InOriginal | BeaverRule::Unknown => None,
+        }))
     }
 }

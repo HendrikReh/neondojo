@@ -1,4 +1,4 @@
-//! Compact `TextNav`-styled numbered pagination (`NumberedSearchPagination.tsx`).
+//! Compact `TextNav`-styled numbered pagination.
 //!
 //! Displays First, Previous (`‹`), up to 5 nearby page numbers with tabular
 //! numerals, Next (`›`), and Last controls.
@@ -39,7 +39,7 @@ pub fn visible_page_window(current_page: usize, last_page: usize) -> Vec<usize> 
     (start..=end).collect()
 }
 
-/// Compact underlined pagination bar matching `NumberedSearchPagination.tsx`.
+/// Compact underlined pagination bar.
 #[derive(IntoElement)]
 pub struct NumberedSearchPagination {
     id: ElementId,

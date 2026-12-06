@@ -1,4 +1,4 @@
-//! Settings → Appearance section (`AppearanceSettingsSection.tsx` & `UiAppearancePreview.tsx`).
+//! Settings → Appearance section.
 //!
 //! Renders Interface Theme (`Graphite`, `Club`, `Paper`) and Display Mode
 //! (`Light`, `Dark`, `System`) pickers alongside a scoped `&NeonPalette`
@@ -20,7 +20,7 @@ use std::rc::Rc;
 pub type SelectPaletteHandler = Rc<dyn Fn(NeonPaletteId, &mut Window, &mut App) + 'static>;
 pub type SelectModeHandler = Rc<dyn Fn(ThemeMode, &mut Window, &mut App) + 'static>;
 
-/// Scoped `&NeonPalette` live interface preview (`UiAppearancePreview.tsx`).
+/// Scoped `&NeonPalette` live interface preview.
 pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl IntoElement {
     let locale = current_locale(cx);
     let theme_label = I18n::t(locale, "ui-appearance", preview.id.as_str());

@@ -49,7 +49,7 @@ pub fn position_to_board_position_with_options(
 /// `"puretd"`) to canonical user-facing names.
 pub fn engine_display_name(engine_id: &str) -> &str {
     match engine_id {
-        "neongammon" => "NeonGammon (native)",
+        "neongammon" => "NeonGammon",
         "gnubg" => "GNUbg",
         "tachiai" => "TachiAI",
         "puretd" => "PureTD",

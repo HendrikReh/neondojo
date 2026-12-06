@@ -312,33 +312,3 @@ pub(super) fn insert(
     }
     Ok(())
 }
-
-pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(include_str!("error_search.sql"))?;
-    let mut matches =
-        tx.prepare("SELECT id,white,black,games,hash FROM matches WHERE collection_only=0")?;
-    let mut catalog = tx.prepare(
-        "SELECT a.data,e.data,json_extract(d.position,'$.ply')
-         FROM imported_analyses a JOIN match_moves e
-           ON (e.match_uuid,e.game_no,e.move_no)=(a.match_uuid,a.game_no,a.source_move_no)
-           AND a.position_uuid IS e.position_uuid
-         LEFT JOIN decisions d ON d.id=e.position_uuid
-         WHERE a.match_uuid=? ORDER BY a.source_ordinal",
-    )?;
-    let mut matches = matches.query([])?;
-    while let Some(row) = matches.next()? {
-        let id: [u8; 16] = row.get(0)?;
-        let players = [row.get(1)?, row.get(2)?];
-        let games: Vec<MatchGame> = serde_json::from_str(&row.get::<_, String>(3)?)?;
-        let hash: Vec<u8> = row.get(4)?;
-        let mut rows = catalog.query([id])?;
-        let mut errors = Vec::new();
-        while let Some(row) = rows.next()? {
-            let record = serde_json::from_str(&row.get::<_, String>(0)?)?;
-            let event = serde_json::from_str(&row.get::<_, String>(1)?)?;
-            errors.extend(project(&event, &record, row.get(2)?, &games));
-        }
-        insert(tx, &errors, &players, &hash)?;
-    }
-    Ok(())
-}

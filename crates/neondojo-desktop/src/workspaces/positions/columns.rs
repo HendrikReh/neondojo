@@ -1,9 +1,7 @@
 //! Table column definitions, width/visibility persistence, sorting helpers, and
 //! 200-item cross-page selection cap for the Positions workspace.
 //!
-//! Mirrors `position-table-columns.ts`, `decision-table-columns.ts`, and
-//! `position-browser-api.ts` while persisting preferences in
-//! [`crate::local_state::LocalUiState::positions`].
+//! Persists column preferences in [`crate::local_state::LocalUiState::positions`].
 
 use crate::local_state::{LocalUiState, PositionsUiPrefs};
 use neondojo::position_browser::{PositionBrowserDirection, PositionBrowserSort};
@@ -49,7 +47,7 @@ pub enum SavedPositionColumn {
 }
 
 /// The 12 user-pickable Saved Positions data columns (excluding `PlayedMove`,
-/// which is controlled by the dedicated `show_played` toggle, matching web parity).
+/// which is controlled by the dedicated `show_played` toggle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SavedDataColumn {
     Origin,
@@ -480,9 +478,7 @@ impl SavedTableLayout {
     }
 }
 
-/// Cross-page selection toggle enforcing [`POSITION_SELECTION_LIMIT`] (200 items).
-///
-/// Mirrors `togglePositionSelection` in `position-browser-api.ts`:
+/// Cross-page selection toggle enforcing [`POSITION_SELECTION_LIMIT`] (200 items):
 /// - When `checked` is `true`, appends each unseen ID in `ids` while total < 200.
 /// - When `checked` is `false`, removes every ID present in `ids`.
 pub fn toggle_position_selection(
@@ -515,7 +511,7 @@ pub fn toggle_position_selection(
 
 // ── All Analyzed Decisions Table Columns ─────────────────────────────────────
 
-/// Columns of the All Analyzed Decisions table (`decision-table-columns.ts`).
+/// Columns of the All Analyzed Decisions table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DecisionTableColumn {
     Match,

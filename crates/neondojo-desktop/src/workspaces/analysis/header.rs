@@ -266,7 +266,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             {
                 let engine = match launch_opts.engine {
                     MatchAnalysisEngine::Gnubg => "GNUbg",
-                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
+                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
                     MatchAnalysisEngine::Tachiai => "TachiAI",
                     MatchAnalysisEngine::Puretd => "PureTD",
                 };
@@ -989,17 +989,11 @@ fn render_active_jobs_strip(
         .border_color(p.border)
         .children(active_jobs.iter().map(|job| {
             let jid = job.id;
-            let engine_label = job
-                .engine_snapshot
-                .as_ref()
-                .map(|s| {
-                    if s.engine_id == "gnubg" {
-                        "GNUbg"
-                    } else {
-                        crate::review::engine_display_name(&s.engine_id)
-                    }
-                })
-                .unwrap_or("GNUbg");
+            let engine_label = if job.engine_snapshot.engine_id == "gnubg" {
+                "GNUbg"
+            } else {
+                crate::review::engine_display_name(&job.engine_snapshot.engine_id)
+            };
             let scope = job
                 .game_no
                 .map(|g| I18n::format(locale, "analysis-catalog", "game", &[("number", g.into())]))

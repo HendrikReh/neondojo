@@ -195,7 +195,6 @@ pub(crate) async fn search_saved_positions(
                 depth: row.get("depth"),
                 equity_loss: row.get("equity_loss"),
                 card_ready: row.get("card_ready"),
-                sort_name: row.get("sort_name"),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -222,9 +221,6 @@ fn anchor_missing() -> crate::domain_error::DomainError {
 /// stores.
 pub(super) struct BrowsePlan {
     scope: String,
-    /// The Match and Loss sorts in their default direction keep the cursors
-    /// of the first browser.
-    legacy_order: bool,
     pub(super) direction: &'static str,
     pub(super) anchor: Option<Uuid>,
 }
@@ -239,41 +235,24 @@ impl BrowsePlan {
             "{CURSOR_SCOPE}{:x}",
             Sha256::digest(serde_json::to_vec(filters).map_err(anyhow::Error::from)?)
         );
-        let legacy_order = filters.direction.is_none()
-            && matches!(
-                filters.sort,
-                PositionBrowserSort::Match | PositionBrowserSort::Loss
-            );
         let anchor = match after {
             Some(after) => {
-                let cursor: BrowserCursor = crate::cursor::decode(
+                let cursor: TableCursor = crate::cursor::decode(
                     &after,
                     crate::cursor::DEFAULT_MAX_LEN,
                     "Invalid position cursor",
                 )?;
-                let valid = match &cursor {
-                    BrowserCursor::Legacy(cursor) => {
-                        legacy_order
-                            && cursor.scope == scope
-                            && !cursor.loss.is_some_and(|n| !n.is_finite() || n < 0.0)
-                    }
-                    BrowserCursor::Table(cursor) => !legacy_order && cursor.scope == scope,
-                };
-                if !valid {
+                if cursor.scope != scope {
                     return Err(crate::domain_error::DomainError::invalid(
                         "Cursor does not match the position filters and sort",
                     ));
                 }
-                Some(match cursor {
-                    BrowserCursor::Legacy(cursor) => cursor.id,
-                    BrowserCursor::Table(cursor) => cursor.anchor,
-                })
+                Some(cursor.anchor)
             }
             None => None,
         };
         Ok(Self {
             scope,
-            legacy_order,
             direction: browse_direction(filters),
             anchor,
         })
@@ -294,20 +273,9 @@ impl BrowsePlan {
         for row in rows {
             let position = row.position;
             if more {
-                let cursor_payload = if self.legacy_order {
-                    BrowserCursor::Legacy(Cursor {
-                        scope: self.scope.clone(),
-                        name: row.sort_name,
-                        match_id: position.match_uuid,
-                        ordinal: position.ordinal,
-                        id: position.id,
-                        loss: row.equity_loss,
-                    })
-                } else {
-                    BrowserCursor::Table(TableCursor {
-                        scope: self.scope.clone(),
-                        anchor: position.id,
-                    })
+                let cursor_payload = TableCursor {
+                    scope: self.scope.clone(),
+                    anchor: position.id,
                 };
                 next_cursor = Some(crate::cursor::encode(&cursor_payload)?);
             }
@@ -373,7 +341,6 @@ pub(super) struct PageRow {
     pub(super) depth: Option<String>,
     pub(super) equity_loss: Option<f64>,
     pub(super) card_ready: bool,
-    pub(super) sort_name: String,
 }
 
 /// Collect each hit's tags from its notes, sorted and without repeats.

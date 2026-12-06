@@ -1,4 +1,4 @@
-//! Complete NeonDojo Settings & Profiles dialog (`SettingsDialog.tsx`).
+//! Complete NeonDojo Settings & Profiles dialog.
 //!
 //! Hosts the categories (`General`, `Appearance`, `Analysis`, `Playing`,
 //! `Board`, `Engines`, `AI provider`, `Profiles`) in a 164px vertical `TextNavBar` sidebar
@@ -1890,11 +1890,11 @@ impl Render for SettingsDialogView {
                                     HostConcurrencyField::GnubgPlay => {
                                         v.draft.draft_host.gnubg_play_threads = value;
                                     }
-                                    HostConcurrencyField::SageAnalysis => {
-                                        v.draft.draft_host.open_sage_threads = value;
+                                    HostConcurrencyField::NeonGammonAnalysis => {
+                                        v.draft.draft_host.neongammon_threads = value;
                                     }
-                                    HostConcurrencyField::SagePlay => {
-                                        v.draft.draft_host.open_sage_play_threads = value;
+                                    HostConcurrencyField::NeonGammonPlay => {
+                                        v.draft.draft_host.neongammon_play_threads = value;
                                     }
                                     HostConcurrencyField::ParallelJobs => {
                                         v.draft.draft_host.parallel_analysis_jobs = value;

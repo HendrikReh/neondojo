@@ -198,9 +198,13 @@ pub fn daily_doc() -> utoipa::openapi::OpenApi {
     daily::DailyDoc::openapi()
 }
 
+/// [`require_deck`] on the store `state` opens.
 pub(crate) async fn list_decks_service(
     state: &AppState,
 ) -> Result<Vec<Deck>, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(super::sqlite::list_decks(library).await?);
+    }
     Ok(list_decks(&state.pool).await?)
 }
 
@@ -214,6 +218,9 @@ pub(crate) async fn create_deck_service(
     body: CreateDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
+    if let Some(library) = state.library() {
+        return Ok(super::sqlite::insert_deck(library, name.to_owned()).await?);
+    }
     Ok(insert_deck(&state.pool, name).await?)
 }
 
@@ -234,6 +241,11 @@ pub(crate) async fn rename_deck_service(
     body: RenameDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
+    if let Some(library) = state.library() {
+        return Ok(
+            super::sqlite::update_deck(library, id, body.expected_version, name.to_owned()).await?,
+        );
+    }
     Ok(update_deck(&state.pool, id, body.expected_version, name).await?)
 }
 
@@ -252,6 +264,10 @@ pub(crate) async fn delete_deck_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<(), crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        super::sqlite::remove_deck(library, id, expected_version).await?;
+        return Ok(());
+    }
     remove_deck(&state.pool, id, expected_version).await?;
     Ok(())
 }
@@ -282,12 +298,10 @@ pub(crate) async fn add_cards_to_deck_service(
     id: Uuid,
     body: AddCards,
 ) -> Result<AddCardsResult, crate::domain_error::DomainError> {
-    require_deck(&state.pool, id).await?;
-    if body.position_id.is_some() && body.job_id.is_some()
-        || body.position_id.is_none() && body.job_id.is_none() && body.match_id.is_none()
-    {
+    require_deck_in(state, id).await?;
+    if body.position_id.is_none() && body.match_id.is_none() {
         return Err(crate::domain_error::DomainError::invalid(
-            "Supply position_id, or match_id / saved match-analysis job_id",
+            "Supply position_id or match_id",
         ));
     }
     if body.min_loss.is_some_and(|n| !n.is_finite() || n < 0.0)
@@ -302,7 +316,7 @@ pub(crate) async fn add_cards_to_deck_service(
             "game_no must be positive",
         ));
     }
-    let contents = content::from_source(&state.pool, &body).await?;
+    let contents = content::from_source(state, &body).await?;
     if contents.len() > MAX_CARDS as usize {
         return Err(crate::domain_error::DomainError::invalid(
             "Batch exceeds 1000 cards; narrow the player or minimum-loss filter",
@@ -314,7 +328,7 @@ pub(crate) async fn add_cards_to_deck_service(
         unique.insert(card_signature(&c), c);
     }
     let tags = topics::tags(body.tags)?;
-    Ok(write_match_cards(&state.pool, id, unique, &tags).await?)
+    Ok(write_match_cards(state, id, unique, &tags).await?)
 }
 
 #[utoipa::path(post,path="/api/decks/{id}/cards",params(("id"=Uuid,Path)),request_body=AddCards,responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
@@ -339,7 +353,7 @@ struct BatchAddOutcome<I> {
 }
 
 async fn batch_add_cards<'a, K, S, I>(
-    pool: &PgPool,
+    state: &AppState,
     deck_id: Uuid,
     keys: Vec<K>,
     mut resolve: impl FnMut(&K) -> BatchAddSource<'a>,
@@ -373,7 +387,7 @@ where
             }
         }
     }
-    let written = write_cards(pool, deck_id, unique, &BTreeSet::new()).await?;
+    let written = write_cards(state, deck_id, unique, &BTreeSet::new()).await?;
     let mut added = 0;
     let mut updated = 0;
     let mut items = Vec::with_capacity(pending.len());
@@ -405,11 +419,14 @@ pub(crate) async fn add_positions_to_deck_service(
     id: Uuid,
     body: AddPositions,
 ) -> Result<AddPositionsResult, crate::domain_error::DomainError> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     let ids = body.validated_ids()?;
-    let sources = saved_position_cards(&state.pool, &ids).await?;
+    let sources = match state.library() {
+        Some(library) => content::sqlite::saved_position_cards(library, &ids).await?,
+        None => saved_position_cards(&state.pool, &ids).await?,
+    };
     let outcome = batch_add_cards(
-        &state.pool,
+        state,
         id,
         ids,
         |position_id| match sources.get(position_id) {
@@ -462,11 +479,11 @@ pub(crate) async fn add_decisions_to_deck_service(
     id: Uuid,
     body: AddDecisions,
 ) -> Result<AddDecisionsResult, crate::domain_error::DomainError> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     let references = body.validated()?;
-    let sources = content::decision_cards(&state.pool, &references).await?;
+    let sources = content::decision_cards(state, &references).await?;
     let outcome = batch_add_cards(
-        &state.pool,
+        state,
         id,
         references,
         |reference| match sources.get(reference) {
@@ -515,6 +532,9 @@ pub(super) async fn add_decisions(
 pub(crate) async fn learning_summary_service(
     state: &AppState,
 ) -> Result<LearningSummary, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::summary(library).await?);
+    }
     Ok(queue::summary(&state.pool).await?)
 }
 
@@ -529,6 +549,9 @@ pub(crate) async fn next_card_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<NextCard, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::next(library, id).await?);
+    }
     Ok(queue::next(&state.pool, id).await?)
 }
 
@@ -545,6 +568,9 @@ pub(crate) async fn reveal_card_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<RevealedCard, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::reveal(library, id, expected_version).await?);
+    }
     Ok(reviews::reveal_card(&state.pool, id, expected_version).await?)
 }
 
@@ -581,6 +607,9 @@ pub(crate) async fn review_card_service(
     id: Uuid,
     body: ReviewCard,
 ) -> Result<ReviewResult, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::rate(library, id, body).await?);
+    }
     Ok(reviews::rate_card(&state.pool, id, body).await?)
 }
 

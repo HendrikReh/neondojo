@@ -1385,7 +1385,6 @@ impl AnalysisWorkspace {
                     match_id,
                     MoveAssessmentQuery {
                         game_no,
-                        job_id: None,
                         analysis_id,
                     },
                 )
@@ -1905,27 +1904,83 @@ impl AnalysisWorkspace {
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(sel)) = write.await else {
-                return;
-            };
+            let res = write.await;
             let _ = this.update_in(cx, |ws, window, cx| {
                 if ws.match_id != Some(match_id) {
                     return;
                 }
-                ws.catalog_selected_id = sel.analysis_id;
-                ws.refresh_catalog(match_id, None, window, cx);
-                if let Some(gno) = ws.current_game_no {
-                    let keep_pos = ws.active_checker_position_id();
-                    ws.load_game_data(match_id, gno, keep_pos, None, window, cx);
-                }
-                ws.load_cube_decisions(match_id, window, cx);
-                if ws.active_tab == AnalysisDetailTab::Statistics {
-                    ws.load_statistics(match_id, cx);
+                match res {
+                    Ok(Ok(sel)) => {
+                        ws.catalog_selected_id = sel.analysis_id;
+                        ws.reload_after_catalog_write(match_id, window, cx);
+                    }
+                    Ok(Err(err)) => ws.catalog_write_failed(
+                        match_id,
+                        "select-analysis-err",
+                        Ok(err),
+                        window,
+                        cx,
+                    ),
+                    Err(err) => ws.catalog_write_failed(
+                        match_id,
+                        "select-analysis-err",
+                        Err(err),
+                        window,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Reloads the catalog and the analysis shown from it after a catalog write.
+    fn reload_after_catalog_write(
+        &mut self,
+        match_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_catalog(match_id, None, window, cx);
+        if let Some(gno) = self.current_game_no {
+            let keep_pos = self.active_checker_position_id();
+            self.load_game_data(match_id, gno, keep_pos, None, window, cx);
+        }
+        self.load_cube_decisions(match_id, window, cx);
+        if self.active_tab == AnalysisDetailTab::Statistics {
+            self.load_statistics(match_id, cx);
+        }
+    }
+
+    /// Reports a failed catalog write of the open match. A conflict or a missing
+    /// entry means another change won, so the catalog is reloaded as well.
+    fn catalog_write_failed(
+        &mut self,
+        match_id: Uuid,
+        notice_id: &'static str,
+        failure: Result<neondojo::domain_error::DomainError, tokio::task::JoinError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.match_id != Some(match_id) {
+            return;
+        }
+        let (message, stale) = match failure {
+            Ok(err) => (
+                crate::i18n::format_domain_error(crate::i18n::current_locale(cx), &err),
+                matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound),
+            ),
+            Err(err) => (err.to_string(), false),
+        };
+        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+            notice_id,
+            BannerKind::Error,
+            message,
+        )));
+        if stale {
+            self.refresh_catalog(match_id, None, window, cx);
+        }
     }
 
     fn delete_catalog_entry(
@@ -1953,26 +2008,25 @@ impl AnalysisWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let res = write.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                if ws.match_id != Some(match_id) {
+                    return;
+                }
                 match res {
-                    Ok(Ok(())) => {
-                        ws.refresh_catalog(match_id, None, window, cx);
-                        if let Some(gno) = ws.current_game_no {
-                            let keep_pos = ws.active_checker_position_id();
-                            ws.load_game_data(match_id, gno, keep_pos, None, window, cx);
-                        }
-                        ws.load_cube_decisions(match_id, window, cx);
-                        if ws.active_tab == AnalysisDetailTab::Statistics {
-                            ws.load_statistics(match_id, cx);
-                        }
-                    }
-                    Ok(Err(err)) => {
-                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                            "delete-analysis-err",
-                            BannerKind::Error,
-                            err.to_string(),
-                        )));
-                    }
-                    Err(_) => {}
+                    Ok(Ok(())) => ws.reload_after_catalog_write(match_id, window, cx),
+                    Ok(Err(err)) => ws.catalog_write_failed(
+                        match_id,
+                        "delete-analysis-err",
+                        Ok(err),
+                        window,
+                        cx,
+                    ),
+                    Err(err) => ws.catalog_write_failed(
+                        match_id,
+                        "delete-analysis-err",
+                        Err(err),
+                        window,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -2002,7 +2056,6 @@ impl AnalysisWorkspace {
             self.cube_loading = true;
         }
         let mut query = ReviewQuery {
-            job_id: None,
             analysis_id: self.catalog_selected_id.clone(),
             game_no: self.cube_filter.game_no,
             player: self.cube_filter.player,
@@ -2706,7 +2759,6 @@ impl AnalysisWorkspace {
             match_id: self.match_id,
             game_no: self.current_game_no,
             position_id: Some(position_id),
-            job_id: None,
             min_loss: None,
             player: None,
             tags: Vec::new(),
@@ -2747,7 +2799,6 @@ impl AnalysisWorkspace {
                 match_id: self.match_id,
                 game_no: None,
                 position_id: None,
-                job_id: None,
                 min_loss: Some(0.04),
                 player: None,
                 tags: Vec::new(),

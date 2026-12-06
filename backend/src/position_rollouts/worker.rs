@@ -1,7 +1,7 @@
 use super::*;
 use crate::engines::{
-    AnalysisEngine, PureTdEngine, PureTdRollout, PureTdRolloutLine, PureTdRolloutLines,
-    TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
+    AnalysisEngine, NeonGammonRolloutRequest, PureTdEngine, PureTdRollout, PureTdRolloutLine,
+    PureTdRolloutLines, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
 };
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ pub(crate) async fn execute(
     let mut saved: LocalRolloutResult =
         serde_json::from_value(job.result.clone().context("Missing rollout snapshot")?)?;
     let engine = match engine {
-        AnalysisEngine::OpenSage(engine) => engine,
+        AnalysisEngine::NeonGammon(engine) => engine,
         AnalysisEngine::TachiAi(engine) => {
             return execute_tachiai(state, job, token, &engine, saved).await;
         }
@@ -106,14 +106,23 @@ pub(crate) async fn execute(
         } else {
             &saved.before_board
         };
-        let board = context::to_sage(
+        let board = context::to_neongammon(
             crate::backgammon::board::validate_slice(absolute)?,
             context.player,
         );
-        let request = json!({"operation": if checker {"rollout_checker"} else {"rollout_cube"}, "board":board,
-            "context":context,"cube_enabled":saved.cube_enabled,"beaver":saved.beaver,"max_cube_value":saved.max_cube_value,
-            "decision_plies": saved.checker_plies, "bearoff_db": saved.bearoff_db,
-            "trials":saved.trials,"truncation_plies":saved.truncation_plies.unwrap_or(0),"seed":saved.stream_seeds[index]});
+        let request = NeonGammonRolloutRequest {
+            checker,
+            board,
+            context: context.clone(),
+            cube_enabled: saved.cube_enabled,
+            beaver: saved.beaver,
+            max_cube_value: saved.max_cube_value,
+            decision_plies: saved.checker_plies,
+            bearoff_db: saved.bearoff_db,
+            trials: u32::try_from(saved.trials)?,
+            truncation_plies: saved.truncation_plies.unwrap_or(0),
+            seed: saved.stream_seeds[index],
+        };
         let trials = saved.trials;
         let output = engine
             .rollout(request, |n| {

@@ -1,6 +1,4 @@
-//! All Analyzed Decisions sub-view (`DecisionSearch.tsx`, `DecisionFilterBar.tsx`,
-//! `DecisionResultsTable.tsx`, `DecisionPreviewPane.tsx`, `DecisionDeckAction.tsx`,
-//! `RecurringMistakePractice.tsx`).
+//! All Analyzed Decisions sub-view.
 //!
 //! Features:
 //! - Auto-searches once on first visit for `My player profile` (via `list_recurring_mistakes`
@@ -641,13 +639,12 @@ impl DecisionSearchView {
                 })
                 .await?;
             let databases = facade.list_databases().await?;
-            let thresholds = match facade.get_configuration().await {
-                Ok(cfg) => cfg.current_configuration.analysis.error_thresholds,
-                Err(err) if err.body.code.as_deref() == Some("configuration_not_initialized") => {
-                    ErrorThresholds::default()
-                }
-                Err(err) => return Err(err),
-            };
+            let thresholds = facade
+                .get_configuration()
+                .await?
+                .current_configuration
+                .analysis
+                .error_thresholds;
             Ok((players, databases, thresholds))
         }) else {
             return;

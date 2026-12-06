@@ -78,7 +78,7 @@ mod sqlite {
         Ok(db
             .query_row(
                 "SELECT analysis_engine, analysis_plies, gnubg_path, gnubg_threads,
-                     open_sage_threads
+                     neongammon_threads
                  FROM app_settings WHERE singleton = 1",
                 [],
                 |row| {
@@ -99,16 +99,6 @@ mod sqlite {
             .prepare("SELECT game_no FROM match_games WHERE match_uuid = ?1")?
             .query_map([Id(match_id)], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub(super) fn source(db: &Connection, match_id: Uuid) -> Result<Option<String>> {
-        Ok(db
-            .query_row(
-                "SELECT sgf FROM matches WHERE id = ?1",
-                [Id(match_id)],
-                |row| row.get(0),
-            )
-            .optional()?)
     }
 
     pub(super) fn positions(db: &Connection, match_id: Uuid, game_no: Option<i32>) -> Result<i64> {
@@ -169,12 +159,6 @@ fn compatible_estimate(
     })
 }
 
-async fn legacy_game_in_scope(sgf: String, game_no: i32) -> anyhow::Result<bool> {
-    let count =
-        tokio::task::spawn_blocking(move || crate::match_analysis::game_count(&sgf)).await??;
-    Ok((1..=count).contains(&game_no))
-}
-
 pub(crate) async fn estimate_match_analysis(
     state: &AppState,
     id: Uuid,
@@ -194,13 +178,13 @@ pub(crate) async fn estimate_match_analysis(
     let saved: Option<SettingsRow> = match state.library() {
         Some(library) => library.read(sqlite::settings).await?,
         None => sqlx::query_as(
-            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,open_sage_threads FROM app_settings WHERE singleton=true",
+            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,neongammon_threads FROM app_settings WHERE singleton=true",
         )
         .fetch_optional(&state.pool)
         .await
         .map_err(anyhow::Error::from)?,
     };
-    let (default_engine, default_plies, binary, gnubg_threads, open_sage_threads) = saved
+    let (default_engine, default_plies, binary, gnubg_threads, neongammon_threads) = saved
         .unwrap_or_else(|| {
             (
                 EngineId::Gnubg.id().into(),
@@ -228,23 +212,7 @@ pub(crate) async fn estimate_match_analysis(
                 .await
                 .map_err(anyhow::Error::from)?,
         };
-        let in_scope = if games.is_empty() {
-            // Legacy matches may not have a catalog yet. Read their SGF tree
-            // count without invoking the metadata-backfilling store helper.
-            let sgf: Option<String> = match state.library() {
-                Some(library) => library.read(move |db| sqlite::source(db, id)).await?,
-                None => sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
-                    .bind(id)
-                    .fetch_optional(&state.pool)
-                    .await
-                    .map_err(anyhow::Error::from)?,
-            };
-            let sgf = sgf.ok_or_else(DomainError::missing)?;
-            legacy_game_in_scope(sgf, game_no).await?
-        } else {
-            games.contains(&game_no)
-        };
-        if !in_scope {
+        if !games.contains(&game_no) {
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
@@ -300,13 +268,15 @@ pub(crate) async fn estimate_match_analysis(
             // loads and checks the assets when the analysis starts.
             crate::engines::native_assets_available()
                 .then(|| {
-                    crate::engines::SageEngine::new(crate::engines::SageSnapshot::native(
-                        plies,
-                        crate::settings::sage_threads(
-                            open_sage_threads,
-                            crate::settings::sage_default_analysis_threads(),
+                    crate::engines::NeonGammonEngine::new(
+                        crate::engines::NeonGammonSnapshot::native(
+                            plies,
+                            crate::settings::neongammon_threads(
+                                neongammon_threads,
+                                crate::settings::neongammon_default_analysis_threads(),
+                            ),
                         ),
-                    ))
+                    )
                     .ok()
                 })
                 .flatten()
@@ -429,29 +399,9 @@ pub struct EstimateDoc;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::{SageEngine, SageSnapshot};
+    use crate::engines::{NeonGammonEngine, NeonGammonSnapshot};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-
-    #[test]
-    fn legacy_game_validation_yields_while_sgf_parsing_is_queued() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .max_blocking_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let (release, wait) = tokio::sync::oneshot::channel::<()>();
-            let blocker = tokio::task::spawn_blocking(move || wait.blocking_recv());
-            let scope = legacy_game_in_scope("(;GM[6])(;GM[6])".into(), 2);
-            tokio::pin!(scope);
-            assert!(futures_util::poll!(&mut scope).is_pending());
-            release.send(()).unwrap();
-            blocker.await.unwrap().unwrap();
-            assert!(scope.await.unwrap());
-            assert!(!legacy_game_in_scope("(;GM[6])".into(), 2).await.unwrap());
-        });
-    }
 
     async fn get_estimate(state: &AppState, id: Uuid) -> serde_json::Value {
         let response = crate::api::router(state.clone())
@@ -476,13 +426,13 @@ mod tests {
     async fn neongammon_estimate_uses_the_profile_identity_without_starting_a_worker(
         pool: sqlx::PgPool,
     ) {
-        let measured = SageEngine::new(SageSnapshot::native(
+        let measured = NeonGammonEngine::new(NeonGammonSnapshot::native(
             4,
-            crate::settings::sage_default_analysis_threads(),
+            crate::settings::neongammon_default_analysis_threads(),
         ))
         .unwrap();
         let reference = reference_for("neongammon", 4, None);
-        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'neongammon','NeonGammon (native)',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
+        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'neongammon','NeonGammon',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
             .bind(Uuid::new_v4())
             .bind(sqlx::types::Json(machine::snapshot(&pool).await.unwrap()))
             .bind(measured.saved_version().unwrap())

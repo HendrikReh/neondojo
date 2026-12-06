@@ -49,7 +49,7 @@ impl ReasoningEffort {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(super) fn parse(value: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|effort| effort.as_str().eq_ignore_ascii_case(value.trim()))

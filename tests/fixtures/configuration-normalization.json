@@ -10,11 +10,18 @@
       "engine": "gnubg",
       "plies": 3,
       "scope": "game",
-      "search_filter": "engine_default"
+      "search_filter": "engine_default",
+      "error_thresholds": {
+        "questionable": 0.005,
+        "error": 0.02,
+        "blunder": 0.08,
+        "large_blunder": 0.12
+      }
     },
     "play": {
       "engine": "gnubg",
       "plies": 1,
+      "top_two": false,
       "default_mode": "coach",
       "tutor_threshold": 0.04,
       "training_auto_analysis": true,
@@ -96,7 +103,16 @@
         "sort": "match"
       },
       "show_played": false,
-      "column_widths": null
+      "column_widths": null,
+      "visible_columns": [
+        "origin",
+        "game",
+        "ply",
+        "player",
+        "dice",
+        "score",
+        "loss"
+      ]
     },
     "learning": {
       "deck_id": "__all__",
@@ -177,7 +193,7 @@
       "expected_paths": []
     },
     {
-      "name": "legacy_position_columns_use_the_compact_default",
+      "name": "position_visible_columns_are_a_set",
       "changes": [
         {
           "path": "positions.visible_columns",

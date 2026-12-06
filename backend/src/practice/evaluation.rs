@@ -119,7 +119,8 @@ fn proven_checker_depth(solution: &SavedEvaluation<'_>) -> Option<i32> {
     // verifies each returned candidate depth.
     let plies = solution.plies?;
     if solution.native
-        && (plies == 1 || crate::engines::sage_version_has_cubeful_depth(solution.engine, plies))
+        && (plies == 1
+            || crate::engines::neongammon_version_has_cubeful_depth(solution.engine, plies))
     {
         Some(plies)
     } else {
@@ -506,7 +507,7 @@ async fn fresh_checker(
                 best.equity,
             )
         }
-        AnalysisEngine::OpenSage(engine) => {
+        AnalysisEngine::NeonGammon(engine) => {
             let candidates = engine
                 .checker_boards(
                     &position.position_id,
@@ -697,9 +698,13 @@ pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresho
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
-    crate::store::evaluation_cube_rule(&state.pool, position)
-        .await?
-        .native_cube_enabled()
+    let rule = match state.library() {
+        Some(library) => {
+            crate::store::matches_sqlite::evaluation_cube_rule(library, position).await?
+        }
+        None => crate::store::evaluation_cube_rule(&state.pool, position).await?,
+    };
+    rule.native_cube_enabled()
         .map_err(|error| ApiError::invalid(error.to_string()))
 }
 
@@ -826,7 +831,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{engine::Engine, engines::SageEngine, practice::tests::position};
+    use crate::{engine::Engine, engines::NeonGammonEngine, practice::tests::position};
     use std::time::Instant;
 
     #[test]
@@ -964,8 +969,11 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires a locked native NeonGammon installation"]
-    async fn native_open_sage_grades_checker_offer_and_response() {
-        let profile = SageEngine::probe(2, 2).await.unwrap();
-        native_checker_and_cube(AnalysisEngine::OpenSage(SageEngine::new(profile).unwrap())).await;
+    async fn native_neongammon_grades_checker_offer_and_response() {
+        let profile = NeonGammonEngine::probe(2, 2).await.unwrap();
+        native_checker_and_cube(AnalysisEngine::NeonGammon(
+            NeonGammonEngine::new(profile).unwrap(),
+        ))
+        .await;
     }
 }
