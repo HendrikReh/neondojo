@@ -157,9 +157,9 @@ mod tests {
         assert_eq!(engine_min_threads("tachiai"), 1);
         assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
         assert_eq!(engine_default_threads("tachiai", "play"), 2);
-        assert_eq!(engine_depths("puretd", "analysis"), vec![1, 2, 3]);
-        assert!(engine_depths("puretd", "play").is_empty());
-        assert!(engine_depths("puretd", "duel").is_empty());
+        assert_eq!(engine_depths("puretd", "analysis"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("puretd", "play"), vec![1, 2, 3]);
+        assert_eq!(engine_depths("puretd", "duel"), vec![1, 2, 3]);
         assert_eq!(engine_min_threads("puretd"), 1);
         assert_eq!(engine_default_threads("puretd", "analysis"), 4);
         assert_eq!(engine_default_threads("puretd", "play"), 2);
@@ -167,7 +167,13 @@ mod tests {
         assert_eq!(engine_default_threads("neongammon", "analysis"), 4);
         assert_eq!(engine_default_threads("neongammon", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
+        assert_eq!(board_themes().len(), 9);
         assert!(board_themes().contains(&"forest"));
+        assert!(board_themes().iter().all(|t| !t.starts_with("bgblitz:")));
+        assert!(valid_board_theme("forest"));
+        assert!(valid_board_theme("bgblitz:bg-earth"));
+        assert!(!valid_board_theme("bgblitz:"));
+        assert!(!valid_board_theme("unknown-theme"));
         assert_eq!(default_move_preview_arrow_color(), "orange");
         assert!(valid_move_preview_arrow_color("orange"));
         assert!(!valid_move_preview_arrow_color("magenta"));

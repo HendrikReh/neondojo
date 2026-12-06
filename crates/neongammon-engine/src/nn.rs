@@ -20,7 +20,6 @@ pub const NUM_OUTPUTS: usize = 5;
 pub type Probs = [f32; NUM_OUTPUTS];
 
 const INPUT_DELTA_LIMIT: usize = 64;
-const WEIGHT_MAGIC: &[u8; 4] = b"NGWT";
 
 pub struct NeuralNetwork {
     n_hidden: usize,
@@ -39,30 +38,10 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 impl NeuralNetwork {
-    /// Parse a legacy or versioned (`NGWT`) weight file of the expected shape.
+    /// Parse a NeonGammon 4.1.0 weight file of the expected shape.
     pub fn from_bytes(bytes: &[u8], n_hidden: usize, n_inputs: usize) -> Result<Self, EngineError> {
         let bad = |why: &str| EngineError::InvalidWeights(why.to_string());
-        let mut at = 0;
-        let versioned = bytes.starts_with(WEIGHT_MAGIC);
-        if versioned {
-            let schema = read_u32(bytes, 4).ok_or_else(|| bad("truncated header"))?;
-            let encoder = read_u32(bytes, 8).ok_or_else(|| bad("truncated header"))?;
-            let expected = match n_inputs {
-                196 => 1,
-                244 => 2,
-                214 => 3,
-                _ => 0,
-            };
-            if schema != 1 || encoder == 0 || encoder != expected {
-                return Err(bad("unsupported weight schema or encoder"));
-            }
-            at = 12;
-        }
-        let dims = [
-            read_u32(bytes, at),
-            read_u32(bytes, at + 4),
-            read_u32(bytes, at + 8),
-        ];
+        let dims = [read_u32(bytes, 0), read_u32(bytes, 4), read_u32(bytes, 8)];
         if dims
             != [
                 Some(n_hidden as u32),
@@ -72,11 +51,11 @@ impl NeuralNetwork {
         {
             return Err(bad("network dimensions do not match"));
         }
-        at += 12;
+        let at = 12;
         let hidden_len = n_hidden * (n_inputs + 1);
         let output_len = NUM_OUTPUTS * (n_hidden + 1);
         let end = at + 4 * (hidden_len + output_len);
-        if bytes.len() < end || (versioned && bytes.len() != end) {
+        if bytes.len() < end {
             return Err(bad("weight file has the wrong length"));
         }
         let floats: Vec<f32> = bytes[at..end]

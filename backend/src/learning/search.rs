@@ -3,6 +3,8 @@ use super::*;
 use crate::search::literal_pattern;
 
 use anyhow::Context;
+
+pub(super) mod sqlite;
 use sqlx::{Postgres, QueryBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -321,57 +323,82 @@ pub(crate) async fn get_card_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<CardBrowseItem, crate::domain_error::DomainError> {
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let row: CardRow = sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
+    let card = match state.library() {
+        Some(library) => sqlite::card(library, id).await?,
+        None => card(&state.pool, id).await?,
+    };
+    Ok(card
+        .ok_or_else(crate::domain_error::DomainError::missing)?
+        .assemble())
+}
+
+/// A card with its decks and the tags and comments of its notes.
+pub(super) struct CardRows {
+    row: CardRow,
+    decks: Vec<(Uuid, String)>,
+    notes: Vec<(Vec<String>, String)>,
+}
+
+impl CardRows {
+    fn assemble(self) -> CardBrowseItem {
+        let mut context = CardBrowseContext {
+            card_tags: self.row.tags.clone(),
+            tags_version: self.row.tags_version,
+            decks: self
+                .decks
+                .into_iter()
+                .map(|(id, name)| CardDeck { id, name })
+                .collect(),
+            ..CardBrowseContext::default()
+        };
+        let mut tags = BTreeSet::new();
+        for (values, comment) in self.notes {
+            tags.extend(values);
+            extend_excerpt(&mut context.comment_excerpt, &comment);
+        }
+        context.tags = tags.into_iter().collect();
+        CardBrowseItem {
+            card: self.row.question(),
+            browse: context,
+        }
+    }
+}
+
+/// Append a note's comment to a card's excerpt of at most 280 characters.
+fn extend_excerpt(excerpt: &mut String, comment: &str) {
+    if !comment.trim().is_empty() && excerpt.chars().count() < 280 {
+        let separator = if excerpt.is_empty() { "" } else { "\n\n" };
+        let remaining = 280 - excerpt.chars().count();
+        excerpt.extend(separator.chars().chain(comment.chars()).take(remaining));
+    }
+}
+
+async fn card(pool: &PgPool, id: Uuid) -> ApiResult<Option<CardRows>> {
+    let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+    let Some(row): Option<CardRow> = sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?
-        .ok_or_else(crate::domain_error::DomainError::missing)?;
-    let mut context = CardBrowseContext {
-        card_tags: row.tags.clone(),
-        tags_version: row.tags_version,
-        ..CardBrowseContext::default()
+    else {
+        return Ok(None);
     };
-    let memberships: Vec<(Uuid, String)> = sqlx::query_as(
+    let decks = sqlx::query_as(
         "SELECT d.id,d.name FROM deck_cards dc JOIN decks d ON d.id=dc.deck_id WHERE dc.card_id=$1 ORDER BY lower(d.name),d.id",
     )
     .bind(id)
     .fetch_all(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    context.decks = memberships
-        .into_iter()
-        .map(|(id, name)| CardDeck { id, name })
-        .collect();
-    let notes: Vec<(Vec<String>, String)> = sqlx::query_as(&format!(
+    let notes = sqlx::query_as(&format!(
         "SELECT a.tags,a.comment FROM learning_cards c JOIN annotations a ON {NOTE_SCOPE} WHERE c.id=$1 ORDER BY a.target_kind,a.id"
     ))
     .bind(id)
     .fetch_all(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let mut tags = BTreeSet::new();
-    for (values, comment) in notes {
-        tags.extend(values);
-        if !comment.trim().is_empty() && context.comment_excerpt.chars().count() < 280 {
-            let separator = if context.comment_excerpt.is_empty() {
-                ""
-            } else {
-                "\n\n"
-            };
-            let remaining = 280 - context.comment_excerpt.chars().count();
-            context
-                .comment_excerpt
-                .extend(separator.chars().chain(comment.chars()).take(remaining));
-        }
-    }
-    context.tags = tags.into_iter().collect();
     tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(CardBrowseItem {
-        card: row.question(),
-        browse: context,
-    })
+    Ok(Some(CardRows { row, decks, notes }))
 }
 
 #[utoipa::path(get,path="/api/cards",params(CardQuery),responses((status=200,body=CardPage),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
@@ -409,20 +436,115 @@ async fn load_sorted(
     let deck = path.or(q.deck_id);
     let limit = q.limit.unwrap_or(50);
     let offset = crate::search::page_offset(q.page, q.after.is_some(), limit)?;
-    prepare_game_plans(&state.pool, &q).await?;
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
+    let page = match state.library() {
+        Some(library) => {
+            sqlite::prepare_game_plans(library, &q).await?;
+            sqlite::page(library, q, deck, limit, offset, sort).await?
+        }
+        None => {
+            prepare_game_plans(&state.pool, &q).await?;
+            page(&state.pool, &q, deck, limit, offset, sort).await?
+        }
+    };
+    Ok(Json(page.assemble(sort)?))
+}
+
+/// A page of cards, at most one more than its limit, with the decks and
+/// notes of the cards within the limit.
+pub(super) struct PageRows {
+    total: i64,
+    rows: Vec<CardRow>,
+    /// Whether a card followed the page.
+    more: bool,
+    memberships: Vec<(Uuid, Uuid, String)>,
+    notes: Vec<(Uuid, Vec<String>, String)>,
+}
+
+impl PageRows {
+    /// Cut `rows`, read with one more than `limit`, to the page, and say
+    /// whether another page follows.
+    fn cut(rows: &mut Vec<CardRow>, limit: i64) -> bool {
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        more
+    }
+
+    fn assemble(self, sort: Option<(CardTableSort, bool)>) -> ApiResult<CardPage> {
+        let next_cursor = (self.more && sort.is_none())
+            .then(|| self.rows.last().map(|row| row.id))
+            .flatten();
+        let mut contexts: BTreeMap<Uuid, CardBrowseContext> = self
+            .rows
+            .iter()
+            .map(|row| {
+                (
+                    row.id,
+                    CardBrowseContext {
+                        card_tags: row.tags.clone(),
+                        tags_version: row.tags_version,
+                        ..CardBrowseContext::default()
+                    },
+                )
+            })
+            .collect();
+        for (card_id, id, name) in self.memberships {
+            contexts
+                .get_mut(&card_id)
+                .context("Deck membership returned for a card outside the page")?
+                .decks
+                .push(CardDeck { id, name });
+        }
+        let mut tags: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
+        for (id, values, comment) in self.notes {
+            let context = contexts
+                .get_mut(&id)
+                .context("Note returned for a card outside the page")?;
+            tags.entry(id).or_default().extend(values);
+            extend_excerpt(&mut context.comment_excerpt, &comment);
+        }
+        for (id, values) in tags {
+            contexts
+                .get_mut(&id)
+                .context("Note tags returned for a card outside the page")?
+                .tags = values.into_iter().collect();
+        }
+        let items = self
+            .rows
+            .iter()
+            .map(|row| CardBrowseItem {
+                card: row.question(),
+                browse: contexts.remove(&row.id).unwrap_or_default(),
+            })
+            .collect();
+        Ok(CardPage {
+            items,
+            next_cursor,
+            total: self.total,
+        })
+    }
+}
+
+async fn page(
+    pool: &PgPool,
+    q: &CardQuery,
+    deck: Option<Uuid>,
+    limit: i64,
+    offset: Option<i64>,
+    sort: Option<(CardTableSort, bool)>,
+) -> ApiResult<PageRows> {
+    let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     if let Some(id) = deck {
         require_deck(&mut *tx, id).await?;
     }
     let mut count = QueryBuilder::new("SELECT count(*) FROM learning_cards c");
-    filters(&mut count, &q, deck);
+    filters(&mut count, q, deck);
     let total: i64 = count
         .build_query_scalar()
         .fetch_one(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
     let mut sql = QueryBuilder::new("SELECT c.* FROM learning_cards c");
-    filters(&mut sql, &q, deck);
+    filters(&mut sql, q, deck);
     if let Some(after) = q.after {
         sql.push(" AND c.id>").push_bind(after);
     }
@@ -455,87 +577,33 @@ async fn load_sorted(
         .fetch_all(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-    let next_cursor = if rows.len() > limit as usize {
-        rows.truncate(limit as usize);
-        sort.is_none()
-            .then(|| rows.last().map(|row| row.id))
-            .flatten()
+    let more = PageRows::cut(&mut rows, limit);
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let (memberships, notes) = if ids.is_empty() {
+        (Vec::new(), Vec::new())
     } else {
-        None
-    };
-    let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-    let mut contexts: BTreeMap<Uuid, CardBrowseContext> = ids
-        .iter()
-        .zip(&rows)
-        .map(|(id, row)| {
-            (
-                *id,
-                CardBrowseContext {
-                    card_tags: row.tags.clone(),
-                    tags_version: row.tags_version,
-                    ..CardBrowseContext::default()
-                },
-            )
-        })
-        .collect();
-    if !ids.is_empty() {
-        let memberships: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        let memberships = sqlx::query_as(
             "SELECT dc.card_id,d.id,d.name FROM deck_cards dc JOIN decks d ON d.id=dc.deck_id WHERE dc.card_id=ANY($1) ORDER BY lower(d.name),d.id",
         )
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-        for (card_id, id, name) in memberships {
-            contexts
-                .get_mut(&card_id)
-                .context("Deck membership returned for a card outside the page")?
-                .decks
-                .push(CardDeck { id, name });
-        }
-        let notes: Vec<(Uuid, Vec<String>, String)> = sqlx::query_as(&format!(
+        let notes = sqlx::query_as(&format!(
             "SELECT c.id,a.tags,a.comment FROM learning_cards c JOIN annotations a ON {NOTE_SCOPE} WHERE c.id=ANY($1) ORDER BY a.target_kind,a.id"
         ))
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-        let mut tags: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
-        for (id, values, comment) in notes {
-            let context = contexts
-                .get_mut(&id)
-                .context("Note returned for a card outside the page")?;
-            tags.entry(id).or_default().extend(values);
-            if !comment.trim().is_empty() && context.comment_excerpt.chars().count() < 280 {
-                let separator = if context.comment_excerpt.is_empty() {
-                    ""
-                } else {
-                    "\n\n"
-                };
-                let remaining = 280 - context.comment_excerpt.chars().count();
-                context
-                    .comment_excerpt
-                    .extend(separator.chars().chain(comment.chars()).take(remaining));
-            }
-        }
-        for (id, values) in tags {
-            contexts
-                .get_mut(&id)
-                .context("Note tags returned for a card outside the page")?
-                .tags = values.into_iter().collect();
-        }
-    }
-    let items = rows
-        .iter()
-        .map(|row| CardBrowseItem {
-            card: row.question(),
-            browse: contexts.remove(&row.id).unwrap_or_default(),
-        })
-        .collect();
+        (memberships, notes)
+    };
     tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(Json(CardPage {
-        items,
-        next_cursor,
+    Ok(PageRows {
         total,
-    }))
+        rows,
+        more,
+        memberships,
+        notes,
+    })
 }

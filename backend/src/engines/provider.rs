@@ -12,7 +12,7 @@
 use anyhow::{Result, anyhow};
 
 /// One supported engine. `neongammon` is NeonDojo's Rust port of
-/// NeonGammon 4.1.0, run in process. The Python NeonGammon (`bgsage`) was
+/// NeonGammon 4.1.1, run in process. The Python NeonGammon (`bgsage`) was
 /// retired with its data (migration 0113); its ID no longer parses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum EngineId {
@@ -60,7 +60,7 @@ impl EngineId {
     pub(crate) const fn display_name(self) -> &'static str {
         match self {
             Self::Gnubg => "GNUbg",
-            Self::NeonGammonNative => "NeonGammon (native)",
+            Self::NeonGammonNative => "NeonGammon",
             Self::TachiAi => "TachiAI",
             Self::PureTd => "PureTD",
         }
@@ -70,7 +70,7 @@ impl EngineId {
     pub(crate) const fn product_name(self) -> &'static str {
         match self {
             Self::Gnubg => "GNU Backgammon",
-            Self::NeonGammonNative => "NeonGammon (native)",
+            Self::NeonGammonNative => "NeonGammon",
             Self::TachiAi => "TachiAI",
             Self::PureTd => "PureTD",
         }
@@ -103,8 +103,7 @@ impl EngineId {
     /// Whether the engine plays: bot play and engine duels.
     pub(crate) const fn plays(self) -> bool {
         match self {
-            Self::Gnubg | Self::NeonGammonNative | Self::TachiAi => true,
-            Self::PureTd => false,
+            Self::Gnubg | Self::NeonGammonNative | Self::TachiAi | Self::PureTd => true,
         }
     }
 
@@ -196,10 +195,7 @@ mod tests {
     fn names_stay_user_facing() {
         assert_eq!(super::display_name("gnubg"), Some("GNUbg"));
         assert_eq!(super::display_name("bgsage"), None);
-        assert_eq!(
-            super::display_name("neongammon"),
-            Some("NeonGammon (native)")
-        );
+        assert_eq!(super::display_name("neongammon"), Some("NeonGammon"));
         assert_eq!(super::display_name("tachiai"), Some("TachiAI"));
         assert_eq!(super::display_name("puretd"), Some("PureTD"));
         assert_eq!(super::display_name("xg"), None);
@@ -250,7 +246,7 @@ mod tests {
         assert!(!EngineId::TachiAi.is_rules_engine());
         assert!(!EngineId::TachiAi.requires_verified_profile());
         assert!(!EngineId::TachiAi.supports_top_two(2));
-        assert!(!EngineId::PureTd.plays());
+        assert!(EngineId::PureTd.plays());
         assert!(!EngineId::PureTd.is_rules_engine());
         assert!(!EngineId::PureTd.requires_verified_profile());
         assert!(!EngineId::PureTd.supports_top_two(2));

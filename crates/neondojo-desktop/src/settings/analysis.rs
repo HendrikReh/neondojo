@@ -1,5 +1,4 @@
-//! Settings → Analysis section & nested `OpeningBookDialog`
-//! (`AnalysisSettingsSection.tsx` & `OpeningBookDialog.tsx`).
+//! Settings → Analysis section & nested opening-book dialog.
 
 use crate::i18n::{current_locale, format_domain_error};
 use crate::settings::draft_guard::SettingsDraft;

@@ -46,12 +46,14 @@ const SAGE: &str =
 async fn seed_jobs(pool: &PgPool) {
     let expired = "now() - interval '1 minute'";
     let held = "now() + interval '1 day'";
+    let gnubg_snap =
+        r#"'{"engine_id":"gnubg","gnubg_path":"/missing/gnubg","engine_version":null}'::jsonb"#;
     let rollout = |n: u128, result: &str, minute: u32| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, attempts,
-                 lease_token, lease_until, engine_config, result, created_at)
+                 lease_token, lease_until, engine_config, engine_snapshot, result, created_at)
              VALUES ('{}', {MATCH}, 'rollout', 1, 'running', 12, 3, gen_random_uuid(), {expired},
-                 'rollout {n}', '{result}', timestamptz '2026-03-01 07:{minute:02}:00+00')",
+                 'rollout {n}', {gnubg_snap}, '{result}', timestamptz '2026-03-01 07:{minute:02}:00+00')",
             job(n)
         )
     };
@@ -67,18 +69,18 @@ async fn seed_jobs(pool: &PgPool) {
         // Expired after one attempt, with a progress event.
         format!(
             "INSERT INTO jobs (id, position_uuid, kind, plies, status, progress, attempts,
-                 lease_token, lease_until, created_at)
+                 lease_token, lease_until, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'analysis', 2, 'running', 40, 1, gen_random_uuid(), {expired},
-                 timestamptz '2026-03-01 08:00:00+00')",
+                 'j1', {gnubg_snap}, timestamptz '2026-03-01 08:00:00+00')",
             job(1),
             position(1)
         ),
         // Expired after three attempts, with progress events.
         format!(
             "INSERT INTO jobs (id, position_uuid, kind, plies, status, progress, attempts,
-                 lease_token, lease_until, created_at)
+                 lease_token, lease_until, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'dice', 2, 'running', 60, 3, gen_random_uuid(), {expired},
-                 timestamptz '2026-03-01 08:01:00+00')",
+                 'j2', {gnubg_snap}, timestamptz '2026-03-01 08:01:00+00')",
             job(2),
             position(2)
         ),
@@ -100,9 +102,9 @@ async fn seed_jobs(pool: &PgPool) {
         // An expired whole-match job with its timing and a saved revision.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, attempts,
-                 lease_token, lease_until, total_games, completed_games, engine_config, created_at)
+                 lease_token, lease_until, total_games, completed_games, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {MATCH}, 'match', 1, 'running', 30, 3, '{}', {expired}, 1, 0, 'm6',
-                 timestamptz '2026-03-01 07:04:00+00')",
+                 {gnubg_snap}, timestamptz '2026-03-01 07:04:00+00')",
             job(6),
             job(60)
         ),
@@ -120,9 +122,9 @@ async fn seed_jobs(pool: &PgPool) {
         // A running analysis whose lease still holds, and a NeonGammon one.
         format!(
             "INSERT INTO jobs (id, position_uuid, kind, plies, status, progress, attempts,
-                 lease_token, lease_until, created_at)
+                 lease_token, lease_until, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'analysis', 3, 'running', 0, 1, gen_random_uuid(), {held},
-                 timestamptz '2026-03-01 08:02:00+00')",
+                 'j7', {gnubg_snap}, timestamptz '2026-03-01 08:02:00+00')",
             job(7),
             position(3)
         ),
@@ -144,15 +146,15 @@ async fn seed_jobs(pool: &PgPool) {
             position(5)
         ),
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, created_at)
-             VALUES ('{}', {}, 'analysis', 1, 'queued', timestamptz '2026-03-03 08:00:00+00')",
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, engine_config, engine_snapshot, created_at)
+             VALUES ('{}', {}, 'analysis', 1, 'queued', 'j10', {gnubg_snap}, timestamptz '2026-03-03 08:00:00+00')",
             job(10),
             position(6)
         ),
         // A finished analysis of a position in an unfinished competition.
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, progress, result, created_at)
-             SELECT '{}', id, 'analysis', 1, 'completed', 100, '{{\"candidates\": []}}',
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, progress, engine_config, engine_snapshot, result, created_at)
+             SELECT '{}', id, 'analysis', 1, 'completed', 100, 'j11', {gnubg_snap}, '{{\"candidates\": []}}',
                  timestamptz '2026-03-04 08:00:00+00'
              FROM positions WHERE match_uuid = {COMPETITION} ORDER BY ordinal LIMIT 1",
             job(11)
@@ -621,8 +623,8 @@ fn covered(found: &Transcript) {
 async fn job_queue_matches_postgres(pool: PgPool) {
     let (library, _) = compare_jobs(pool, MISSING_GNUBG).await;
 
-    // A library claims only the kinds it runs: a queued rollout stays
-    // queued there.
+    // A library claims every kind a worker runs, rollouts included, the
+    // oldest first.
     let state = library.facade.state();
     let rollout = Uuid::from_u128(0xd0ff);
     library
@@ -635,8 +637,10 @@ async fn job_queue_matches_postgres(pool: PgPool) {
             )?;
             tx.execute(
                 "INSERT INTO jobs (id, match_uuid, kind, plies, status, engine_config,
-                     source_revision, created_at, updated_at)
-                 SELECT ?1, id, 'rollout', 1, 'queued', 'queued rollout', 0, 0, 0 FROM matches
+                     engine_snapshot, source_revision, created_at, updated_at)
+                 SELECT ?1, id, 'rollout', 1, 'queued', 'queued rollout',
+                     '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}',
+                     0, 0, 0 FROM matches
                  WHERE filename = 'analysis-game1.sgf'",
                 [crate::sqlite_store::codec::Id(rollout)],
             )?;
@@ -648,10 +652,10 @@ async fn job_queue_matches_postgres(pool: PgPool) {
     while let Some((job, _)) = crate::jobs::claim_for_test(state).await.unwrap() {
         claimed.push(job.kind);
     }
-    assert_eq!(claimed, ["analysis", "analysis"]);
+    assert_eq!(claimed, ["rollout", "analysis", "analysis"]);
     assert_eq!(
         library.facade.get_job(rollout).await.unwrap().status,
-        "queued"
+        "running"
     );
     library.close().await;
 }

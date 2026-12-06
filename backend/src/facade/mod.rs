@@ -147,7 +147,7 @@ mod tests {
         let facade = lazy_facade();
         let info = facade.version();
         assert_eq!(info.release, env!("CARGO_PKG_VERSION"));
-        assert_eq!(info.commit, info.version);
+        assert_eq!(info.commit, env!("NEONDOJO_GIT_COMMIT"));
     }
 
     #[tokio::test]

@@ -50,9 +50,15 @@ async fn queued_job(pool: &PgPool) -> Job {
         .fetch_one(pool)
         .await
         .unwrap();
-    neondojo::store::create_job(pool, position, "analysis", 1)
-        .await
-        .unwrap()
+    neondojo::store::create_job(
+        pool,
+        position,
+        "analysis",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap()
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -462,12 +468,14 @@ async fn imports_searches_analyzes_and_replays_sse(pool: PgPool) {
     assert_eq!(status, 422);
 
     // Duplicate active jobs converge; a stale worker lease is reclaimed exactly once.
-    let dice_job = neondojo::store::create_job(&pool, pos.id, "dice", 1)
-        .await
-        .unwrap();
-    let duplicate = neondojo::store::create_job(&pool, pos.id, "dice", 1)
-        .await
-        .unwrap();
+    let dice_job =
+        neondojo::store::create_job(&pool, pos.id, "dice", 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
+    let duplicate =
+        neondojo::store::create_job(&pool, pos.id, "dice", 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     assert_eq!(dice_job.id, duplicate.id);
     sqlx::query("UPDATE jobs SET status='running',attempts=1,lease_token=$2,lease_until=now()-interval '1 second' WHERE id=$1").bind(dice_job.id).bind(uuid::Uuid::new_v4()).execute(&pool).await.unwrap();
     let (one, two) = tokio::join!(jobs::run_one(&state), jobs::run_one(&state));
@@ -495,9 +503,10 @@ async fn imports_searches_analyzes_and_replays_sse(pool: PgPool) {
     );
 
     // Open SSE must end when the service stops, even while its job is queued.
-    let queued = neondojo::store::create_job(&pool, pos.id, "dice", 1)
-        .await
-        .unwrap();
+    let queued =
+        neondojo::store::create_job(&pool, pos.id, "dice", 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     let response = app
         .oneshot(
             Request::builder()

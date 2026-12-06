@@ -1,6 +1,5 @@
 //! Locale-aware number, duration, date/time, list, collation, decimal input,
-//! and backgammon decision formatters matching `web/src/shared/i18n/` and
-//! `web/src/shared/format/`.
+//! and backgammon decision formatters.
 
 use crate::catalog::{Locale, lookup};
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike, Utc};
@@ -142,8 +141,7 @@ pub fn format_percent(locale: Locale, ratio: f64, digits: usize) -> String {
     }
 }
 
-/// Formats a performance rating (PR) with one decimal place (`5.2` / `5,2`),
-/// matching `web/src/shared/format/pr-format.ts`.
+/// Formats a performance rating (PR) with one decimal place (`5.2` / `5,2`).
 #[must_use]
 pub fn format_pr(locale: Locale, value: f64) -> String {
     format_decimal(locale, value, 1, 1)
@@ -184,8 +182,7 @@ pub fn format_signed_decimal(
     }
 }
 
-/// Formats a ply depth label consistently across workspaces (`"2-ply"`),
-/// matching `web/src/shared/format/ply.ts`.
+/// Formats a ply depth label consistently across workspaces (`"2-ply"`).
 #[must_use]
 pub fn format_ply(locale: Locale, plies: u32) -> String {
     format!("{}-ply", format_uint(locale, u64::from(plies)))
@@ -212,8 +209,7 @@ pub struct DecomposedDuration {
     pub minor_unit: Option<DurationUnit>,
 }
 
-/// Decomposes a duration >= 1 second into at most two display units,
-/// matching `web/src/shared/format/duration.ts`.
+/// Decomposes a duration >= 1 second into at most two display units.
 #[must_use]
 pub fn decompose_duration(milliseconds: f64) -> DecomposedDuration {
     let clamped = if milliseconds.is_finite() && milliseconds > 0.0 {
@@ -248,7 +244,10 @@ pub fn decompose_duration(milliseconds: f64) -> DecomposedDuration {
 }
 
 fn format_narrow_unit(locale: Locale, value: f64, unit: DurationUnit, max_digits: usize) -> String {
-    let num = format_decimal(locale, value, 0, max_digits);
+    narrow_unit_text(locale, &format_decimal(locale, value, 0, max_digits), unit)
+}
+
+fn narrow_unit_text(locale: Locale, num: &str, unit: DurationUnit) -> String {
     match (locale, unit) {
         (Locale::En, DurationUnit::Second) => format!("{num}s"),
         (Locale::En, DurationUnit::Minute) => format!("{num}m"),
@@ -276,6 +275,39 @@ pub fn format_benchmark_duration(locale: Locale, milliseconds: f64) -> String {
             format!("{major} {minor}")
         }
         _ => major,
+    }
+}
+
+/// Formats a remaining-time estimate: `< 1s`, `42s`, `1m 05s`, `1h 5m` in English and
+/// `< 1 Sek.`, `42 Sek.`, `1 Min. 05 Sek.`, `1h 5 Min.` in German. Seconds round up, and a
+/// negative or non-finite estimate shows a dash.
+#[must_use]
+pub fn format_eta(locale: Locale, milliseconds: f64) -> String {
+    if !milliseconds.is_finite() || milliseconds < 0.0 {
+        return "—".to_string();
+    }
+    let total_secs = (milliseconds / 1_000.0).ceil() as u64;
+    let unit = |value: String, unit| narrow_unit_text(locale, &value, unit);
+    if total_secs == 0 {
+        return format!("< {}", unit("1".into(), DurationUnit::Second));
+    }
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!(
+            "{} {}",
+            unit(hours.to_string(), DurationUnit::Hour),
+            unit(mins.to_string(), DurationUnit::Minute)
+        )
+    } else if mins > 0 {
+        format!(
+            "{} {}",
+            unit(mins.to_string(), DurationUnit::Minute),
+            unit(format!("{secs:02}"), DurationUnit::Second)
+        )
+    } else {
+        unit(secs.to_string(), DurationUnit::Second)
     }
 }
 
@@ -562,8 +594,7 @@ pub fn compare_locale_base(locale: Locale, a: &str, b: &str) -> Ordering {
 // Localized Decimal Input Helpers
 // ---------------------------------------------------------------------------
 
-/// Converts typed decimal text into canonical dot-decimal storage form,
-/// matching `web/src/shared/format/decimal-input.ts`.
+/// Converts typed decimal text into canonical dot-decimal storage form.
 #[must_use]
 pub fn canonical_decimal(text: &str) -> String {
     text.trim().replace(',', ".")
@@ -649,8 +680,7 @@ fn format_canonical_number(value: f64, places: usize) -> String {
 }
 
 /// Steps a canonical dot-decimal string by `direction * step`, clamped to
-/// `[min, max]` without binary floating-point rounding noise, matching
-/// `steppedDecimal` in `web/src/shared/format/decimal-input.ts`.
+/// `[min, max]` without binary floating-point rounding noise.
 #[must_use]
 pub fn stepped_decimal(
     value: &str,
@@ -1039,8 +1069,7 @@ fn project_local_steps(position: CheckerPositionRef<'_>, runs: &[Run]) -> Option
 }
 
 /// Compacts chained checker notation (e.g. `"24/21 21/15"` → `"24/15"`,
-/// `"24/21* 21/15"` → `"24/21*/15"`, `"13/10(2) 10/7(2)"` → `"13/7(2)"`),
-/// matching `compactCheckerNotation` in `web/src/shared/board/move-preview.ts`.
+/// `"24/21* 21/15"` → `"24/21*/15"`, `"13/10(2) 10/7(2)"` → `"13/7(2)"`).
 #[must_use]
 pub fn compact_checker_notation(
     notation: &str,

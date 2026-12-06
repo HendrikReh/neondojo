@@ -10,9 +10,7 @@
 
 use super::AnalysisWorkspace;
 use super::jobs::MatchAnalysisJobEntity;
-use super::state::{
-    Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, format_eta_ms, is_cube_only_game,
-};
+use super::state::{Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, is_cube_only_game};
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
@@ -266,7 +264,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             {
                 let engine = match launch_opts.engine {
                     MatchAnalysisEngine::Gnubg => "GNUbg",
-                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
+                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
                     MatchAnalysisEngine::Tachiai => "TachiAI",
                     MatchAnalysisEngine::Puretd => "PureTD",
                 };
@@ -796,7 +794,7 @@ fn render_options_popover(
                 locale,
                 "analysis-time-estimate",
                 "estimate",
-                &[("duration", format_eta_ms(ms).into())],
+                &[("duration", neondojo_i18n::format_eta(locale, ms).into())],
             );
             let moves = I18n::format(
                 locale,
@@ -989,17 +987,11 @@ fn render_active_jobs_strip(
         .border_color(p.border)
         .children(active_jobs.iter().map(|job| {
             let jid = job.id;
-            let engine_label = job
-                .engine_snapshot
-                .as_ref()
-                .map(|s| {
-                    if s.engine_id == "gnubg" {
-                        "GNUbg"
-                    } else {
-                        crate::review::engine_display_name(&s.engine_id)
-                    }
-                })
-                .unwrap_or("GNUbg");
+            let engine_label = if job.engine_snapshot.engine_id == "gnubg" {
+                "GNUbg"
+            } else {
+                crate::review::engine_display_name(&job.engine_snapshot.engine_id)
+            };
             let scope = job
                 .game_no
                 .map(|g| I18n::format(locale, "analysis-catalog", "game", &[("number", g.into())]))

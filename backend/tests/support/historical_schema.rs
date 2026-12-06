@@ -19,8 +19,8 @@ pub async fn insert_historical_match(pool: &PgPool, filename: &str, sgf: &str) -
     let mut tx = pool.begin().await.unwrap();
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,
-                             original,sgf,source_metadata_loaded,imported_analysis_loaded)
-         VALUES(gen_random_uuid(),$1,'sgf',$2,$3,$4,$5,$6,$7,$8,true,true) RETURNING id",
+                             original,sgf)
+         VALUES(gen_random_uuid(),$1,'sgf',$2,$3,$4,$5,$6,$7,$8) RETURNING id",
     )
     .bind(filename)
     .bind(format!("{:x}", Sha256::digest(sgf.as_bytes())))

@@ -409,9 +409,9 @@ async fn enqueue(
             &settings.gnubg_path,
             None,
             if play.is_some() {
-                crate::settings::sage_default_play_threads()
+                crate::settings::neongammon_default_play_threads()
             } else {
-                crate::settings::sage_default_analysis_threads()
+                crate::settings::neongammon_default_analysis_threads()
             },
             depth,
         )
@@ -427,7 +427,11 @@ async fn enqueue(
             });
         }
         if let Some(puretd) = snapshot.puretd.as_mut() {
-            puretd.threads = crate::settings::puretd_default_threads("analysis");
+            puretd.threads = crate::settings::puretd_default_threads(if play.is_some() {
+                "play"
+            } else {
+                "analysis"
+            });
         }
         let engine = snapshot.engine()?;
         let path = engine
@@ -611,8 +615,8 @@ mod tests {
         sqlx::query(
             "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
                 engine_version,engine_path,plies,reference,protocol,reference_sgf,engine_snapshot)
-             VALUES($1,'running',now()+interval '1 hour','{}','neongammon','NeonGammon (native)',
-                'saved engine','NeonGammon (native)',1,'{}','{}','',$2)",
+             VALUES($1,'running',now()+interval '1 hour','{}','neongammon','NeonGammon',
+                'saved engine','NeonGammon',1,'{}','{}','',$2)",
         )
         .bind(Uuid::new_v4())
         .bind(serde_json::json!({"engine":{"gnubg_path":rules},"rules_version":"saved rules"}))
@@ -629,7 +633,7 @@ mod tests {
 
         std::fs::remove_file(&rules).unwrap();
         assert_eq!(
-            running_engine_version(&pool, "NeonGammon (native)")
+            running_engine_version(&pool, "NeonGammon")
                 .await
                 .unwrap()
                 .as_deref(),
@@ -730,6 +734,12 @@ mod tests {
                 .unwrap()
                 .protocol_id,
             "tachiai-checker-turn-v1-4ply-2threads-gnubg-rules"
+        );
+        assert_eq!(
+            play_latency::reference_for("puretd", 3)
+                .unwrap()
+                .protocol_id,
+            "puretd-checker-turn-v1-3ply-2threads-gnubg-rules"
         );
         // v1 play timings include the slower pinned-version check.
         assert_eq!(

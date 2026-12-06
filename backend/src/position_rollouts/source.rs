@@ -16,18 +16,25 @@ pub(super) struct Source {
     pub occurrence_id: Uuid,
     pub match_uuid: Uuid,
     pub source_revision: i64,
-    format: MatchFormat,
-    game_no: i32,
-    kind: String,
-    notation: String,
-    player: i32,
-    board: Vec<i32>,
-    dice: Vec<i32>,
-    gnubg_match_id: String,
-    cube_enabled: Option<bool>,
-    beaver_enabled: Option<bool>,
-    max_cube_value: Option<i32>,
+    pub(super) format: MatchFormat,
+    pub(super) game_no: i32,
+    pub(super) kind: String,
+    pub(super) notation: String,
+    pub(super) player: i32,
+    pub(super) board: Vec<i32>,
+    pub(super) dice: Vec<i32>,
+    pub(super) gnubg_match_id: String,
+    pub(super) cube_enabled: Option<bool>,
+    pub(super) beaver_enabled: Option<bool>,
+    pub(super) max_cube_value: Option<i32>,
 }
+
+/// The largest original file read for its rollout rules.
+pub(super) const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
+
+/// The beaver rule and cube limit a match records; `None` where only its
+/// original file can tell.
+pub(super) type RecordedRules = (Option<bool>, Option<i32>);
 
 pub(super) async fn resolve(
     tx: &mut Transaction<'_, Postgres>,
@@ -88,6 +95,23 @@ impl Source {
         &self,
         tx: &mut Transaction<'_, Postgres>,
     ) -> Result<(bool, i32), DomainError> {
+        let recorded = self.recorded_rules()?;
+        if let (Some(beaver), Some(max_cube)) = recorded {
+            return Ok((beaver, max_cube));
+        }
+        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=$2",
+        )
+        .bind(self.match_uuid)
+        .bind(MAX_RULES_SOURCE)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+        self.rules_from_original(recorded, bytes).await
+    }
+
+    /// The rules the match records, without its original file.
+    pub(super) fn recorded_rules(&self) -> Result<RecordedRules, DomainError> {
         let money = EngineContext::decode(&self.gnubg_match_id)
             .map_err(invalid)?
             .away1
@@ -103,22 +127,29 @@ impl Source {
         } else {
             self.beaver_enabled.or(match beaver_rule {
                 BeaverRule::Off => Some(false),
-                BeaverRule::InOriginal(_) | BeaverRule::Unknown => None,
+                BeaverRule::InOriginal | BeaverRule::Unknown => None,
             })
         };
         let persisted_max_cube = self
             .max_cube_value
             .or((self.format == MatchFormat::Mat).then_some(32768));
+        Ok((persisted_beaver, persisted_max_cube))
+    }
+
+    /// The rules of [`recorded_rules`](Self::recorded_rules) completed from
+    /// the match's original file, at most [`MAX_RULES_SOURCE`] bytes.
+    pub(super) async fn rules_from_original(
+        &self,
+        (persisted_beaver, persisted_max_cube): RecordedRules,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<(bool, i32), DomainError> {
+        let money = EngineContext::decode(&self.gnubg_match_id)
+            .map_err(invalid)?
+            .away1
+            == 0;
         if let (Some(beaver), Some(max_cube)) = (persisted_beaver, persisted_max_cube) {
             return Ok((beaver, max_cube));
         }
-        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
-        )
-        .bind(self.match_uuid)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?;
         if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
             let format = self.format;
             let (beaver, cap) =
@@ -206,7 +237,10 @@ impl Source {
             "Rollout decision depth must be between 1 and {} ply",
             settings.decision_plies
         );
-        let tachiai = request.engine()? == EngineId::TachiAi;
+        let engine = request.engine()?;
+        let tachiai = engine == EngineId::TachiAi;
+        let puretd = engine == EngineId::PureTd;
+        let shared_dice = tachiai || puretd;
         ensure!(
             request.cubeful.is_none() || (tachiai && request.subject == RolloutSubject::Checker),
             "Only TachiAI's checker rollouts choose between cubeful and cubeless trials"
@@ -298,16 +332,16 @@ impl Source {
         // selects distinct deterministic native dice streams for the two independent calls.
         let mut stream_seeds = Vec::new();
         for index in 0..choices.len().max(1) {
-            // BGBlitz rolls out every play on the same dice, and a trial whose
-            // seed (this one plus three per trial) is 0 would read the clock.
-            let stream = if tachiai { 0 } else { index };
+            // TachiAI (BGBlitz) and PureTD roll out every play on the same dice;
+            // a BGBlitz trial whose seed (this one plus three per trial) is 0 would read the clock.
+            let stream = if shared_dice { 0 } else { index };
             let mut hash = Sha256::new();
             hash.update(b"NeonDojo rollout dice v1");
             hash.update(request.seed.to_be_bytes());
             hash.update([stream as u8]);
             let bytes = hash.finalize();
             let seed = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & 0x3fff_ffff;
-            stream_seeds.push(if tachiai {
+            stream_seeds.push(if shared_dice {
                 seed.max(1)
             } else {
                 seed | ((index as u32) << 30)
@@ -332,13 +366,13 @@ impl Source {
             stream_seeds,
             checker_plies: decision_plies,
             cube_plies: decision_plies,
-            // TachiAI always reads BGBlitz's bearoff databases. BGBlitz's
-            // rollouts know no beaver and reduce variance only without the cube.
-            bearoff_db: tachiai || settings.bearoff_db,
+            // TachiAI and PureTD always read their bearoff databases and know no beaver.
+            // TachiAI reduces variance only without the cube; PureTD always reduces variance.
+            bearoff_db: shared_dice || settings.bearoff_db,
             cube_enabled,
-            beaver: !tachiai && beaver && cube_enabled && context.away1 == 0,
+            beaver: !shared_dice && beaver && cube_enabled && context.away1 == 0,
             max_cube_value,
-            variance_reduction: tachiai && !cube_enabled,
+            variance_reduction: puretd || (tachiai && !cube_enabled),
             equity_unit: if cube_enabled {
                 "cubeful_equity"
             } else {
@@ -486,7 +520,7 @@ mod tests {
         let ctx = EngineContext::decode(&accepted.evaluation_match_id).unwrap();
         assert_eq!(
             (ctx.away1, ctx.away2, ctx.cube_value, ctx.cube_owner),
-            (4, 1, 2, "player")
+            (4, 1, 2, neongammon_engine::cube::CubeOwner::Player)
         );
         for (src, limit) in [
             (redouble(true, 1, false), 8),
@@ -644,6 +678,47 @@ mod tests {
         assert_eq!(saved.stream_seeds.len(), 1);
         cube.cubeful = Some(true);
         assert!(redouble(false, 1, true).prepare(cube, true, 8).is_err());
+    }
+
+    #[test]
+    fn puretd_rolls_out_cubeful_and_cubeless_with_shared_dice_and_vr() {
+        let boards = |src: &Source| -> Vec<Vec<i32>> {
+            src.choices()
+                .unwrap()
+                .into_iter()
+                .take(2)
+                .map(|c| c.board)
+                .collect()
+        };
+        let mut req = request(RolloutSubject::Checker);
+        req.engine = Some("puretd".into());
+        req.boards = boards(&source(0));
+        // Cubeful by default when cube is enabled, on shared dice, with variance reduction.
+        let saved = source(0).prepare(req.clone(), true, 8).unwrap();
+        assert_eq!(saved.stream_seeds.len(), 2);
+        assert_eq!(saved.stream_seeds[0], saved.stream_seeds[1]);
+        assert!((1..=0x3fff_ffff).contains(&saved.stream_seeds[0]));
+        assert!(saved.bearoff_db && !saved.beaver);
+        assert!(saved.cube_enabled && saved.variance_reduction);
+        assert_eq!(saved.equity_unit, "cubeful_equity");
+        // Cubeless money without Jacoby also gets shared dice and variance reduction.
+        let mut cubeless = source(0);
+        cubeless.cube_enabled = Some(false);
+        cubeless.gnubg_match_id = ids::match_id(0, [0, 0], 1, 3, false, false, 0, [3, 1]);
+        let mut money = req.clone();
+        money.boards = boards(&cubeless);
+        let saved_cl = cubeless.prepare(money, true, 8).unwrap();
+        assert!(!saved_cl.cube_enabled && saved_cl.variance_reduction && !saved_cl.beaver);
+        assert_eq!(saved_cl.equity_unit, "cubeless_equity");
+        // `cubeful` flag stays exclusive to TachiAI.
+        req.cubeful = Some(false);
+        assert!(source(0).prepare(req, false, 8).is_err());
+        // Cube decision: cubeful with variance reduction, no beaver.
+        let mut cube = request(RolloutSubject::Cube);
+        cube.engine = Some("puretd".into());
+        let saved_cube = redouble(false, 1, true).prepare(cube, true, 8).unwrap();
+        assert!(saved_cube.cube_enabled && !saved_cube.beaver && saved_cube.variance_reduction);
+        assert_eq!(saved_cube.stream_seeds.len(), 1);
     }
 
     #[test]

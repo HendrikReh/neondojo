@@ -22,10 +22,21 @@ pub(super) async fn revealed_card(
     session_id: Uuid,
     now: DateTime<Utc>,
 ) -> ApiResult<RevealedCard> {
+    revealed(card, card.answer(connection).await?, session_id, now)
+}
+
+/// The card `card` revealed with its `answer` in the session `session_id`,
+/// with its rating intervals at `now`.
+pub(super) fn revealed(
+    card: &CardRow,
+    answer: CardAnswer,
+    session_id: Uuid,
+    now: DateTime<Utc>,
+) -> ApiResult<RevealedCard> {
     Ok(RevealedCard {
         card_id: card.id,
         version: card.version,
-        answer: card.answer(connection).await?,
+        answer,
         intervals: scheduler::previews(card, now)?,
         session_id,
     })
@@ -36,8 +47,17 @@ pub(super) async fn attempted_card(
     card: &CardRow,
     attempt: AttemptData,
 ) -> ApiResult<AttemptedCard> {
+    attempted(card, card.answer(connection).await?, attempt)
+}
+
+/// The card `card` with its `answer` after the first attempt `attempt`.
+pub(super) fn attempted(
+    card: &CardRow,
+    answer: CardAnswer,
+    attempt: AttemptData,
+) -> ApiResult<AttemptedCard> {
     Ok(AttemptedCard {
-        revealed: revealed_card(connection, card, attempt.session_id, Utc::now()).await?,
+        revealed: revealed(card, answer, attempt.session_id, Utc::now())?,
         submitted: attempt.submitted,
         evaluation: attempt.evaluation,
     })
@@ -92,6 +112,18 @@ pub(super) async fn submit_card_attempt(
     id: Uuid,
     body: CardAttemptRequest,
 ) -> ApiResult<AttemptedCard> {
+    if let Some(library) = state.library() {
+        use super::reviews::sqlite::{AttemptStart, finish_attempt, start_attempt};
+        let row = match start_attempt(library, id, body.clone()).await? {
+            AttemptStart::Done(attempted) => return Ok(*attempted),
+            AttemptStart::Evaluate(row) => row,
+        };
+        let card = row
+            .decision()
+            .expect("an attempt is evaluated for a decision");
+        let evaluation = evaluate_card(state, card, &body.answer).await?;
+        return finish_attempt(library, id, body, evaluation).await;
+    }
     let row = load_attempt_card(&state.pool, id, body.expected_version, false).await?;
     if let Some(previous) = active_attempt(&state.pool, &row).await? {
         // Recheck under the same lock used to finish a review. The card may

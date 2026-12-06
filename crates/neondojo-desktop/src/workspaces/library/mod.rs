@@ -1,4 +1,4 @@
-//! Complete native GPUI Match Library workspace (`MatchDatabase.tsx` parity).
+//! Complete native GPUI Match Library workspace.
 //!
 //! Includes:
 //! - [`sidebar`]: Database sidebar (`All databases`, user DBs, 4 protected system DBs, CRUD / Empty)

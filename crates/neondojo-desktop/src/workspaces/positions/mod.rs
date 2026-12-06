@@ -419,8 +419,7 @@ mod tests {
     };
     use super::saved_positions::{SavedFilterDraft, SavedSearchesState, clone_saved_filter};
     use super::similar_positions::{
-        PENDING_SIMILAR_PREFIX, PendingPracticeSummaryPayload, PendingSimilarPracticeQueue,
-        clone_practice_summary,
+        PendingPracticeSummaryPayload, PendingSimilarPracticeQueue, clone_practice_summary,
     };
     use super::*;
     use crate::configure_app;
@@ -946,12 +945,14 @@ mod tests {
             .enqueue(p1.clone(), &mut local, Some(&path))
             .expect("dedup p1");
         assert_eq!(queue.entries.len(), 2);
-        assert!(
+        assert_eq!(
             local
                 .study
                 .pending_similar_practice
                 .iter()
-                .all(|e| e.key.starts_with(PENDING_SIMILAR_PREFIX))
+                .map(|e| e.id)
+                .collect::<Vec<_>>(),
+            vec![id2, id1]
         );
 
         // Reload from disk and verify intact recovery

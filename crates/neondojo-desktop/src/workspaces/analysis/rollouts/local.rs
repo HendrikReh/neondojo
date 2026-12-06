@@ -121,8 +121,8 @@ struct LocalDialog {
     validation_error: Option<String>,
     load_task: Option<Task<()>>,
     watchers: HashMap<Uuid, Task<()>>,
-    /// NeonGammon or TachiAI: the user's pick, else the engine a rollout
-    /// starts on. `None` while the installed engines are being read.
+    /// NeonGammon, TachiAI or PureTD: the user's pick, else the engine a
+    /// rollout starts on. `None` while the installed engines are being read.
     engine: Option<MatchAnalysisEngine>,
     engines: Vec<EngineInfo>,
     /// TachiAI checker plays with the cube, which BGBlitz rolls out without
@@ -597,11 +597,11 @@ fn default_engine(engines: &[EngineInfo], analysis_engine: Option<&str>) -> Matc
 }
 
 /// The engine of a saved rollout and its rollout heading.
-pub(super) fn job_engine(snapshot: Option<&EngineSnapshot>) -> (&'static str, &'static str) {
-    if snapshot.is_some_and(|snapshot| snapshot.engine_id == "tachiai") {
-        ("TachiAI", "tachiai")
-    } else {
-        ("NeonGammon", "neongammon")
+pub(super) fn job_engine(snapshot: &EngineSnapshot) -> (&'static str, &'static str) {
+    match snapshot.engine_id.as_str() {
+        "tachiai" => ("TachiAI", "tachiai"),
+        "puretd" => ("PureTD", "puretd"),
+        _ => ("NeonGammon", "neongammon"),
     }
 }
 
@@ -677,6 +677,7 @@ impl Render for LocalDialog {
                 .child(Input::new(state).id(key))
         };
         let tachiai = self.engine == Some(MatchAnalysisEngine::Tachiai);
+        let puretd = self.engine == Some(MatchAnalysisEngine::Puretd);
         let weak = cx.entity().downgrade();
         body = body.child(
             div()
@@ -726,6 +727,18 @@ impl Render for LocalDialog {
                 "tachiaiCubeful"
             } else {
                 "tachiaiCubeless"
+            };
+            body = body.child(
+                div()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(label(locale, hint)),
+            );
+        } else if puretd {
+            let hint = if subject == RolloutSubject::Cube {
+                "puretdCube"
+            } else {
+                "puretdChecker"
             };
             body = body.child(
                 div()
@@ -801,16 +814,13 @@ impl Render for LocalDialog {
                         } else {
                             job.status.as_str()
                         };
-                        let mut caption = format!(
-                            "{} · {} · {}",
+                        let (engine, _) = job_engine(&job.engine_snapshot);
+                        let caption = format!(
+                            "{engine} · {} · {} · {}",
                             format_datetime_short_local(locale, job.created_at),
                             I18n::t(locale, "rollouts", status),
                             format_percent(locale, f64::from(job.progress) / 100., 0),
                         );
-                        if job.engine_snapshot.is_some() {
-                            let (engine, _) = job_engine(job.engine_snapshot.as_ref());
-                            caption = format!("{engine} · {caption}");
-                        }
                         (job.id, caption)
                     }),
                     self.selected_job,
@@ -836,11 +846,7 @@ impl Render for LocalDialog {
             {
                 body = body.child(div().text_color(p.danger_text).child(err.clone()));
             }
-            if let Some(engine) = j
-                .engine_snapshot
-                .as_ref()
-                .and_then(|s| s.open_sage.as_ref())
-            {
+            if let Some(engine) = j.engine_snapshot.neongammon.as_ref() {
                 let full_fp = engine.artifact_fingerprint.clone();
                 let short_fp: String = full_fp.chars().take(12).collect();
                 let short_display = if full_fp.chars().count() > 12 {
@@ -857,7 +863,7 @@ impl Render for LocalDialog {
                         .text_meta()
                         .text_color(p.muted)
                         .child(format!(
-                            "NeonGammon (native) {} · {}",
+                            "NeonGammon {} · {}",
                             engine.package_version,
                             field(locale, "threads", engine.threads),
                         ))
@@ -871,7 +877,7 @@ impl Render for LocalDialog {
                         ),
                 );
             }
-            if let Some(engine) = j.engine_snapshot.as_ref().and_then(|s| s.tachiai.as_ref()) {
+            if let Some(engine) = j.engine_snapshot.tachiai.as_ref() {
                 let full_fp = engine.weights_fingerprint.clone();
                 let short_fp: String = full_fp.chars().take(12).collect();
                 body = body.child(
@@ -897,13 +903,39 @@ impl Render for LocalDialog {
                         ),
                 );
             }
+            if let Some(engine) = j.engine_snapshot.puretd.as_ref() {
+                let full_fp = engine.weights_fingerprint.clone();
+                let short_fp: String = full_fp.chars().take(12).collect();
+                body = body.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{} · {}",
+                            engine.name(),
+                            field(locale, "threads", engine.threads),
+                        ))
+                        .child(
+                            div()
+                                .id("rollout-puretd-weights-fingerprint")
+                                .tab_index(0)
+                                .mono_font()
+                                .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
+                                .child(field(locale, "weights", format!("{short_fp}…"))),
+                        ),
+                );
+            }
             if let Some(v) = &j.result {
                 match serde_json::from_value(v.clone()) {
                     Ok(result) => {
                         let preview = self.preview.clone();
                         body = body.child(results::local(
                             locale,
-                            job_engine(j.engine_snapshot.as_ref()).1,
+                            job_engine(&j.engine_snapshot).1,
                             &result,
                             self.pos.as_ref(),
                             preview,
@@ -1019,7 +1051,7 @@ mod tests {
                 let other_id = other.id;
                 let cancelled = sample_job(position, "failed", None, Some("Cancelled by user"));
                 let cancelled_label = format!(
-                    "{} · Cancelled · 40%",
+                    "NeonGammon · {} · Cancelled · 40%",
                     format_datetime_short_local(current_locale(cx), cancelled.created_at)
                 );
                 dialog.update(cx, |dialog, cx| {
@@ -1188,12 +1220,9 @@ mod tests {
             let dialog = receiver.try_recv().unwrap();
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                // NeonGammon (native), as before, until TachiAI is picked.
+                // NeonGammon, as before, until TachiAI is picked.
                 assert_eq!(
-                    window
-                        .within(group)
-                        .find_by_label("NeonGammon (native)")
-                        .checked(),
+                    window.within(group).find_by_label("NeonGammon").checked(),
                     Some(true)
                 );
                 assert!(window.try_find(cubeful).is_none());
@@ -1222,11 +1251,24 @@ mod tests {
                     let request = dialog.read(cx).request(cx).unwrap();
                     assert_eq!(request.cubeful, Some(true));
                 }
+                // PureTD rolls out with variance reduction and needs no cubeful toggle.
+                window.within(group).click(2usize, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label("PureTD").checked(),
+                    Some(true)
+                );
+                assert!(window.try_find(cubeful).is_none());
+                let request = dialog.read(cx).request(cx).unwrap();
+                assert_eq!(
+                    (request.engine.as_deref(), request.cubeful),
+                    (Some("puretd"), None)
+                );
                 // The settings no longer move a choice the user made.
                 dialog.update(cx, |dialog, _| {
                     dialog.engines_read(Vec::new(), Some("neongammon"))
                 });
-                assert_eq!(dialog.read(cx).engine, Some(MatchAnalysisEngine::Tachiai));
+                assert_eq!(dialog.read(cx).engine, Some(MatchAnalysisEngine::Puretd));
                 // Until the installed engines are known no engine is shown
                 // as chosen and no rollout starts.
                 dialog.update(cx, |dialog, cx| {
@@ -1234,7 +1276,7 @@ mod tests {
                     cx.notify();
                 });
                 window.render_frame(cx);
-                for engine in ["NeonGammon (native)", "TachiAI"] {
+                for engine in ["NeonGammon", "TachiAI", "PureTD"] {
                     assert_ne!(
                         window.within(group).find_by_label(engine).checked(),
                         Some(true)
@@ -1269,56 +1311,75 @@ mod tests {
             version: None,
             fork: None,
             plies: vec![1, 2],
-            difficulty_presets: None,
             max_parallel_threads: None,
         };
-        let both = [
+        let all = [
             info("gnubg", true),
             info("neongammon", true),
             info("tachiai", true),
+            info("puretd", true),
         ];
-        let (native, tachi) = (
+        let (native, tachi, puretd) = (
             MatchAnalysisEngine::NeonGammonNative,
             MatchAnalysisEngine::Tachiai,
+            MatchAnalysisEngine::Puretd,
         );
-        assert_eq!(default_engine(&both, Some("tachiai")), tachi);
-        assert_eq!(default_engine(&both, Some("neongammon")), native);
+        assert_eq!(default_engine(&all, Some("tachiai")), tachi);
+        assert_eq!(default_engine(&all, Some("puretd")), puretd);
+        assert_eq!(default_engine(&all, Some("neongammon")), native);
         // GNUbg does not roll out: the first installed engine that does.
-        assert_eq!(default_engine(&both, Some("gnubg")), native);
-        assert_eq!(default_engine(&both, None), native);
-        let no_native = [info("neongammon", false), info("tachiai", true)];
+        assert_eq!(default_engine(&all, Some("gnubg")), native);
+        assert_eq!(default_engine(&all, None), native);
+        let no_native = [
+            info("neongammon", false),
+            info("tachiai", true),
+            info("puretd", true),
+        ];
         assert_eq!(default_engine(&no_native, Some("neongammon")), tachi);
-        let no_tachi = [info("neongammon", true), info("tachiai", false)];
+        let only_puretd = [
+            info("neongammon", false),
+            info("tachiai", false),
+            info("puretd", true),
+        ];
+        assert_eq!(default_engine(&only_puretd, Some("neongammon")), puretd);
+        let no_tachi = [
+            info("neongammon", true),
+            info("tachiai", false),
+            info("puretd", false),
+        ];
         assert_eq!(default_engine(&no_tachi, Some("tachiai")), native);
-        let none = [info("neongammon", false), info("tachiai", false)];
+        let none = [
+            info("neongammon", false),
+            info("tachiai", false),
+            info("puretd", false),
+        ];
         assert_eq!(default_engine(&none, Some("tachiai")), native);
         // Before the engines are known, nothing is ruled out.
         assert_eq!(default_engine(&[], Some("tachiai")), tachi);
-        assert!(rollout_engine_available(&both, native));
+        assert_eq!(default_engine(&[], Some("puretd")), puretd);
+        assert!(rollout_engine_available(&all, native));
+        assert!(rollout_engine_available(&all, puretd));
         assert!(!rollout_engine_available(&no_native, native));
     }
 
     #[test]
     fn saved_rollouts_name_their_engine() {
-        assert_eq!(job_engine(None), ("NeonGammon", "neongammon"));
         let snapshot = |id: &str| EngineSnapshot {
             engine_id: id.into(),
             gnubg_path: "gnubg".into(),
             engine_version: None,
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: None,
+            neongammon: None,
             tachiai: None,
             puretd: None,
         };
         assert_eq!(
-            job_engine(Some(&snapshot("neongammon"))),
+            job_engine(&snapshot("neongammon")),
             ("NeonGammon", "neongammon")
         );
-        assert_eq!(
-            job_engine(Some(&snapshot("tachiai"))),
-            ("TachiAI", "tachiai")
-        );
+        assert_eq!(job_engine(&snapshot("tachiai")), ("TachiAI", "tachiai"));
+        assert_eq!(job_engine(&snapshot("puretd")), ("PureTD", "puretd"));
     }
 
     #[test]

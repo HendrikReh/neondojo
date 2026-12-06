@@ -108,3 +108,111 @@ async fn merges_both_histories_and_retries_without_double_counting(pool: PgPool)
     assert_eq!(persisted.stability, Some(2.0));
     assert_eq!(persisted.difficulty, Some(5.0));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn unrated_card_takes_fsrs_memory_from_its_anki_reviews(pool: PgPool) {
+    let deck = Uuid::new_v4();
+    let card = Uuid::new_v4();
+    let created = DateTime::from_timestamp_millis(1_750_000_000_000).unwrap();
+    sqlx::query("INSERT INTO decks(id,name) VALUES($1,'Anki only')")
+        .bind(deck)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO learning_cards(id,signature,payload,due_at,version) VALUES($1,'unrated','{}',$2,3)",
+    )
+    .bind(card)
+    .bind(created)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO deck_cards VALUES($1,$2)")
+        .bind(deck)
+        .bind(card)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let first = 1_760_000_000_000_i64;
+    let later = first + 4 * 86_400_000;
+    let review = |id: i64, rating| RemoteReview {
+        id: id.to_string(),
+        card_id: "7".into(),
+        rating: Some(rating),
+        interval: Interval::from_seconds(86400).unwrap(),
+        previous_interval: Interval::from_seconds(0).unwrap(),
+        factor: Factor { value: 2500 },
+        elapsed_ms: 3000,
+        kind: Kind::Review,
+    };
+    let matched = HashMap::from([(card, "7".into())]);
+    type Schedule = (
+        Option<f64>,
+        Option<f64>,
+        Option<DateTime<Utc>>,
+        DateTime<Utc>,
+        i64,
+    );
+    let schedule = async || -> Schedule {
+        sqlx::query_as(
+            "SELECT stability,difficulty,last_review,due_at,version FROM learning_cards WHERE id=$1",
+        )
+        .bind(card)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+
+    let mut remote = HashMap::from([(first, review(first, Rating::Good))]);
+    reconcile(&pool, deck, &matched, &remote, None)
+        .await
+        .map_err(|e| (e.0, e.1))
+        .unwrap();
+    let (memory, last) = scheduler::replay_anki(&[(first, Rating::Good)])
+        .unwrap()
+        .unwrap();
+    let (stability, difficulty, last_review, due_at, version) = schedule().await;
+    assert_eq!(stability, Some(f64::from(memory.stability)));
+    assert_eq!(difficulty, Some(f64::from(memory.difficulty)));
+    assert_eq!(last_review, Some(last));
+    // Each app keeps its own due date, and open review sessions stay valid.
+    assert_eq!((due_at, version), (created, 3));
+
+    // A later Anki review replays the whole history.
+    remote.insert(later, review(later, Rating::Easy));
+    reconcile(&pool, deck, &matched, &remote, None)
+        .await
+        .map_err(|e| (e.0, e.1))
+        .unwrap();
+    let (memory, last) = scheduler::replay_anki(&[(first, Rating::Good), (later, Rating::Easy)])
+        .unwrap()
+        .unwrap();
+    let (stability, difficulty, last_review, due_at, version) = schedule().await;
+    assert_eq!(stability, Some(f64::from(memory.stability)));
+    assert_eq!(difficulty, Some(f64::from(memory.difficulty)));
+    assert_eq!(last_review, Some(last));
+    assert_eq!((due_at, version), (created, 3));
+
+    // Once NeonDojo has rated the card, its own schedule is kept.
+    sqlx::query(
+        "UPDATE learning_cards SET review_count=1,stability=9.0,difficulty=4.0,last_review=$2
+         WHERE id=$1",
+    )
+    .bind(card)
+    .bind(created)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let latest = later + 86_400_000;
+    remote.insert(latest, review(latest, Rating::Again));
+    reconcile(&pool, deck, &matched, &remote, None)
+        .await
+        .map_err(|e| (e.0, e.1))
+        .unwrap();
+    let (stability, difficulty, last_review, _, _) = schedule().await;
+    assert_eq!(
+        (stability, difficulty, last_review),
+        (Some(9.0), Some(4.0), Some(created))
+    );
+}

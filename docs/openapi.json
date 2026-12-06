@@ -1435,56 +1435,6 @@
         }
       }
     },
-    "/api/configuration/initialize": {
-      "post": {
-        "tags": [
-          "Configuration"
-        ],
-        "operationId": "initialize_configuration",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InitializeConfiguration"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConfigurationState"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/configuration/restore-profile": {
       "post": {
         "tags": [
@@ -6777,19 +6727,6 @@
             }
           },
           {
-            "name": "job_id",
-            "in": "query",
-            "description": "Legacy explicit job identity; use analysis_id for native and imported results.",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "uuid"
-            }
-          },
-          {
             "name": "analysis_id",
             "in": "query",
             "required": false,
@@ -6856,16 +6793,6 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "job_id",
-            "in": "query",
-            "description": "Legacy pinned job identity. Does not fall back to other evaluations.",
-            "required": false,
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -12706,13 +12633,6 @@
             "format": "int32",
             "description": "Restrict a match analysis source to this source game."
           },
-          "job_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
           "match_id": {
             "type": [
               "string",
@@ -13563,6 +13483,7 @@
           "analysis_plies",
           "play_engine",
           "play_plies",
+          "play_top_two",
           "gnubg_path"
         ],
         "properties": {
@@ -13592,7 +13513,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Host-local override for playing. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.",
+            "description": "Host-local override for playing. Null uses one GNUbg calculation thread.",
             "minimum": 1
           },
           "gnubg_threads": {
@@ -13601,25 +13522,25 @@
               "null"
             ],
             "format": "int32",
-            "description": "Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.",
+            "description": "Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread.",
             "minimum": 1
           },
-          "open_sage_play_threads": {
+          "neongammon_play_threads": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int32",
-            "description": "Host-local override for playing. Null uses two threads. Omit on PUT to keep the saved value.",
+            "description": "Host-local override for playing. Null uses two threads.",
             "minimum": 2
           },
-          "open_sage_threads": {
+          "neongammon_threads": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int32",
-            "description": "Host-local override for analyses and engine duels. Null uses four threads. Omit on PUT to keep the saved value.",
+            "description": "Host-local override for analyses and engine duels. Null uses four threads.",
             "minimum": 2
           },
           "parallel_analysis_jobs": {
@@ -13628,7 +13549,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Host-local limit for simultaneously running analysis jobs. Null runs one job at a time. Omit on PUT to keep the saved value.",
+            "description": "Host-local limit for simultaneously running analysis jobs. Null runs one job at a time.",
             "maximum": 8,
             "minimum": 1
           },
@@ -15505,7 +15426,8 @@
           "engine",
           "plies",
           "scope",
-          "search_filter"
+          "search_filter",
+          "error_thresholds"
         ],
         "properties": {
           "engine": {
@@ -16019,6 +15941,7 @@
         "required": [
           "engine",
           "plies",
+          "top_two",
           "default_mode",
           "tutor_threshold",
           "training_auto_analysis",
@@ -16061,7 +15984,8 @@
         "type": "object",
         "required": [
           "definition",
-          "show_played"
+          "show_played",
+          "visible_columns"
         ],
         "properties": {
           "column_widths": {
@@ -16196,12 +16120,6 @@
           "dirty": {
             "type": "boolean"
           },
-          "initialization_warnings": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ConfigurationIssue"
-            }
-          },
           "profile": {
             "oneOf": [
               {
@@ -16327,7 +16245,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SageDifficulty",
+                "$ref": "#/components/schemas/NeonGammonDifficulty",
                 "description": "Named NeonGammon opponent policy for this match only."
               }
             ]
@@ -16437,7 +16355,7 @@
               "string",
               "null"
             ],
-            "description": "The engine that rolls out: `neongammon` (NeonGammon (native), the default) or `tachiai`."
+            "description": "The engine that rolls out: `neongammon` (NeonGammon, the default), `tachiai` or `puretd`."
           },
           "move_id": {
             "type": [
@@ -17794,13 +17712,6 @@
           "available": {
             "type": "boolean"
           },
-          "difficulty_presets": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether the verified NeonGammon wheel provides named opponent presets."
-          },
           "fork": {
             "oneOf": [
               {
@@ -17880,13 +17791,13 @@
             "format": "int32",
             "minimum": 1
           },
-          "open_sage": {
+          "neongammon": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SageSnapshot"
+                "$ref": "#/components/schemas/NeonGammonSnapshot"
               }
             ]
           },
@@ -18134,7 +18045,7 @@
               },
               {
                 "$ref": "#/components/schemas/MatchAnalysisSummary",
-                "description": "Null before checkpointing. Legacy checkpoints provide decision totals but no native game PR."
+                "description": "Null before checkpointing."
               }
             ]
           },
@@ -18191,13 +18102,6 @@
             "items": {
               "$ref": "#/components/schemas/MoveAssessment"
             }
-          },
-          "job_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
           },
           "match_id": {
             "type": "string",
@@ -18725,31 +18629,10 @@
           "raw": {}
         }
       },
-      "InitializeConfiguration": {
-        "type": "object",
-        "required": [
-          "expected_settings_version",
-          "expected_book_version",
-          "configuration"
-        ],
-        "properties": {
-          "configuration": {
-            "$ref": "#/components/schemas/ProfileConfiguration"
-          },
-          "expected_book_version": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "expected_settings_version": {
-            "type": "integer",
-            "format": "int64"
-          }
-        },
-        "additionalProperties": false
-      },
       "Job": {
         "type": "object",
         "required": [
+          "engine_snapshot",
           "id",
           "total_games",
           "completed_games",
@@ -18775,15 +18658,8 @@
             "format": "date-time"
           },
           "engine_snapshot": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/EngineSnapshot",
-                "description": "Immutable provider, installation and model identity; absent for legacy GNUbg work."
-              }
-            ]
+            "$ref": "#/components/schemas/EngineSnapshot",
+            "description": "Immutable provider, installation and model identity captured at submission."
           },
           "error": {
             "type": [
@@ -19559,7 +19435,7 @@
               "format": "int32",
               "minimum": 0
             },
-            "description": "The dice seed of each line. NeonGammon rolls out the two checker\nplays on independent dice; TachiAI, as BGBlitz, on the same."
+            "description": "The dice seed of each line. NeonGammon rolls out the two checker\nplays on independent dice; TachiAI (BGBlitz) and PureTD on the same."
           },
           "subject": {
             "$ref": "#/components/schemas/RolloutSubject"
@@ -19577,7 +19453,7 @@
           },
           "variance_reduction": {
             "type": "boolean",
-            "description": "Each roll's luck is taken out of the result (TachiAI's cubeless rollouts)."
+            "description": "Each roll's luck is taken out of the result (TachiAI's cubeless rollouts and PureTD)."
           }
         }
       },
@@ -20158,7 +20034,7 @@
           "day": {
             "type": "string",
             "format": "date",
-            "description": "Day in the database server's time zone."
+            "description": "Day in the database server's time zone; on a library, in UTC."
           },
           "game_plan": {
             "$ref": "#/components/schemas/GamePlan"
@@ -20787,6 +20663,46 @@
           }
         }
       },
+      "NeonGammonDifficulty": {
+        "type": "string",
+        "description": "Named opponent presets backed by the calibrated NeonGammon policy.",
+        "enum": [
+          "beginner",
+          "casual",
+          "intermediate",
+          "full_strength"
+        ]
+      },
+      "NeonGammonSnapshot": {
+        "type": "object",
+        "required": [
+          "package_version",
+          "artifact_fingerprint",
+          "threads",
+          "plies"
+        ],
+        "properties": {
+          "artifact_fingerprint": {
+            "type": "string"
+          },
+          "cubeless": {
+            "type": "boolean",
+            "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
+          },
+          "package_version": {
+            "type": "string"
+          },
+          "plies": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "NextCard": {
         "type": "object",
         "required": [
@@ -21302,7 +21218,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SageDifficulty",
+                "$ref": "#/components/schemas/NeonGammonDifficulty",
                 "description": "Named NeonGammon opponent policy pinned to the match."
               }
             ]
@@ -21717,6 +21633,22 @@
       "PlaySession": {
         "type": "object",
         "required": [
+          "opponent",
+          "manual_dice",
+          "can_take_back",
+          "take_back_count",
+          "paused",
+          "engine_snapshots",
+          "learning_used",
+          "game_learning_used",
+          "money_session_ended",
+          "match_forfeited",
+          "play_mode",
+          "tutor_threshold",
+          "error_thresholds",
+          "training_auto_analysis",
+          "analysis_plies",
+          "decisions",
           "id",
           "version",
           "human_player",
@@ -21757,14 +21689,7 @@
             "$ref": "#/components/schemas/PlayEngine"
           },
           "engine_snapshots": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PlayEngineSnapshots"
-              }
-            ]
+            "$ref": "#/components/schemas/PlayEngineSnapshots"
           },
           "error_thresholds": {
             "$ref": "#/components/schemas/ErrorThresholds"
@@ -23806,21 +23731,6 @@
           }
         }
       },
-      "RolloutCapabilities": {
-        "type": "object",
-        "required": [
-          "checker",
-          "cube"
-        ],
-        "properties": {
-          "checker": {
-            "type": "boolean"
-          },
-          "cube": {
-            "type": "boolean"
-          }
-        }
-      },
       "RolloutChoice": {
         "type": "object",
         "required": [
@@ -24101,66 +24011,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "SageDifficulty": {
-        "type": "string",
-        "description": "Named opponent presets backed by the calibrated NeonGammon policy.",
-        "enum": [
-          "beginner",
-          "casual",
-          "intermediate",
-          "full_strength"
-        ]
-      },
-      "SageSnapshot": {
-        "type": "object",
-        "required": [
-          "package_version",
-          "artifact_fingerprint",
-          "threads",
-          "plies",
-          "adapter_version"
-        ],
-        "properties": {
-          "adapter_version": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "artifact_fingerprint": {
-            "type": "string"
-          },
-          "cubeless": {
-            "type": "boolean",
-            "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
-          },
-          "one_ply_verified": {
-            "type": "boolean",
-            "description": "Capability proven during installation verification; absent in legacy snapshots."
-          },
-          "package_version": {
-            "type": "string"
-          },
-          "plies": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "rollouts": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/RolloutCapabilities"
-              }
-            ]
-          },
-          "threads": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          }
-        }
       },
       "SaveCardTopic": {
         "type": "object",
@@ -24489,6 +24339,7 @@
         "required": [
           "a",
           "b",
+          "format",
           "match_length",
           "count",
           "mode",
@@ -24513,8 +24364,7 @@
             "format": "int32"
           },
           "format": {
-            "$ref": "#/components/schemas/DuelFormat",
-            "description": "Absent in series created before money blocks existed."
+            "$ref": "#/components/schemas/DuelFormat"
           },
           "match_length": {
             "type": "integer",
@@ -25553,8 +25403,7 @@
         "type": "object",
         "required": [
           "release",
-          "commit",
-          "version"
+          "commit"
         ],
         "properties": {
           "commit": {
@@ -25564,11 +25413,6 @@
           "release": {
             "type": "string",
             "description": "NeonDojo release version, for example `1.1.0`."
-          },
-          "version": {
-            "type": "string",
-            "description": "The build commit, as in `commit`; kept for earlier clients.",
-            "deprecated": true
           }
         }
       },

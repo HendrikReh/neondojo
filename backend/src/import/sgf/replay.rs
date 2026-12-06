@@ -130,6 +130,7 @@ pub(crate) struct SourceMove {
     pub after_match_id: String,
 }
 
+#[cfg(test)]
 pub(crate) fn parse_sgf_source_moves(input: &str) -> Result<(ImportedMatch, Vec<SourceMove>)> {
     let mut moves = Vec::new();
     let (imported, _) = parse_sgf_context(input, false, Some(&mut moves))?;

@@ -150,6 +150,6 @@ pub(super) async fn transition(
     session.paused = pausing;
     session.project_take_back(undo_depth);
     let session = present_with_results(session, saved.sgf).await?;
-    super::open_sage::schedule_warmup(&session, state);
+    super::neongammon::schedule_warmup(&session, state);
     Ok(session)
 }

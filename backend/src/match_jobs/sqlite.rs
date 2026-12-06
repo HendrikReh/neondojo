@@ -42,65 +42,25 @@ fn lease_until(now: DateTime<Utc>) -> Micros {
     Micros(now + chrono::Duration::from_std(LEASE).expect("the lease fits a duration"))
 }
 
-/// What a submission found: the job, or a match without a game catalog
-/// whose source has to be parsed first.
-enum Submitted {
-    Job(Box<Job>),
-    Uncataloged {
-        source_revision: i64,
-        sha256: String,
-        sgf: String,
-    },
-}
-
-/// [`create_match_job_scoped_with_snapshot`](crate::store::create_match_job_scoped_with_snapshot)
+/// [`create_match_job_scoped`](crate::store::create_match_job_scoped)
 /// on a library: the active job of the same match, game scope, depth and
-/// engine, or a new queued one. A match without a game catalog takes its
-/// games from its source, parsed outside the write.
+/// engine, or a new queued one.
 pub(crate) async fn create_match_job(
     library: &Store,
     match_id: Uuid,
     plies: i32,
     total_games: i32,
     game_no: Option<i32>,
-    snapshot: Option<EngineSnapshot>,
+    snapshot: EngineSnapshot,
 ) -> Result<Job> {
     ensure!(
         game_no.is_none_or(|n| n > 0 && total_games == 1),
         "Invalid game scope"
     );
-    let engine_config = snapshot
-        .as_ref()
-        .map_or_else(|| "legacy".into(), EngineSnapshot::fingerprint);
-    let mut parsed: Option<(i64, String, Vec<i32>)> = None;
-    loop {
-        let (engine_config, snapshot, fallback) =
-            (engine_config.clone(), snapshot.clone(), parsed.clone());
-        let submitted = library
-            .write(move |tx| {
-                submit(
-                    tx,
-                    match_id,
-                    plies,
-                    game_no,
-                    &engine_config,
-                    snapshot,
-                    fallback,
-                )
-            })
-            .await?;
-        match submitted {
-            Submitted::Job(job) => return Ok(*job),
-            Submitted::Uncataloged {
-                source_revision,
-                sha256,
-                sgf,
-            } => {
-                let games = crate::store::parse_fallback_match_games(sgf).await?;
-                parsed = Some((source_revision, sha256, games));
-            }
-        }
-    }
+    let engine_config = snapshot.fingerprint();
+    library
+        .write(move |tx| submit(tx, match_id, plies, game_no, &engine_config, snapshot))
+        .await
 }
 
 fn submit(
@@ -109,45 +69,23 @@ fn submit(
     plies: i32,
     game_no: Option<i32>,
     engine_config: &str,
-    snapshot: Option<EngineSnapshot>,
-    parsed: Option<(i64, String, Vec<i32>)>,
-) -> Result<Submitted> {
-    let source: Option<(bool, i64, String)> = tx
+    snapshot: EngineSnapshot,
+) -> Result<Job> {
+    let source: Option<(bool, i64)> = tx
         .query_row(
-            "SELECT NOT collection_only, source_revision, sha256 FROM matches WHERE id = ?1",
+            "SELECT NOT collection_only, source_revision FROM matches WHERE id = ?1",
             [Id(match_id)],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((available, source_revision, sha256)) = source else {
+    let Some((available, source_revision)) = source else {
         bail!(UNAVAILABLE);
     };
     ensure!(available, UNAVAILABLE);
-    let mut games: Vec<i32> = tx
+    let games: Vec<i32> = tx
         .prepare("SELECT game_no FROM match_games WHERE match_uuid = ?1 ORDER BY game_no")?
         .query_map([Id(match_id)], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    if games.is_empty() {
-        match parsed {
-            Some((revision, parsed_sha256, parsed_games))
-                if revision == source_revision && parsed_sha256 == sha256 =>
-            {
-                games = parsed_games;
-            }
-            _ => {
-                let sgf = tx.query_row(
-                    "SELECT sgf FROM matches WHERE id = ?1",
-                    [Id(match_id)],
-                    |row| row.get(0),
-                )?;
-                return Ok(Submitted::Uncataloged {
-                    source_revision,
-                    sha256,
-                    sgf,
-                });
-            }
-        }
-    }
     let total_games = if let Some(game_no) = game_no {
         ensure!(games.contains(&game_no), "Game not found");
         1
@@ -169,7 +107,7 @@ fn submit(
             total_games,
             game_no,
             engine_config,
-            snapshot.as_ref().map(Json),
+            Json(snapshot),
             source_revision,
             now
         ],
@@ -182,22 +120,18 @@ fn submit(
             &json!({"status": "queued", "progress": 0, "total_games": total_games,
                 "completed_games": 0}),
         )?;
-        return Ok(Submitted::Job(Box::new(
-            get_job(tx, id)?.context("The new job")?,
-        )));
+        return get_job(tx, id)?.context("The new job");
     }
-    Ok(Submitted::Job(Box::new(
-        tx.query_row(
-            &format!(
-                "SELECT {JOB} FROM jobs WHERE match_uuid = ?1 AND plies = ?2 AND game_no IS ?3
-                     AND engine_config = ?4 AND kind = 'match'
-                     AND status IN ('queued', 'running')"
-            ),
-            params![Id(match_id), plies, game_no, engine_config],
-            job,
-        )
-        .context("The active job")?,
-    )))
+    tx.query_row(
+        &format!(
+            "SELECT {JOB} FROM jobs WHERE match_uuid = ?1 AND plies = ?2 AND game_no IS ?3
+                 AND engine_config = ?4 AND kind = 'match'
+                 AND status IN ('queued', 'running')"
+        ),
+        params![Id(match_id), plies, game_no, engine_config],
+        job,
+    )
+    .context("The active job")
 }
 
 /// [`latest_match_job_scoped`](crate::store::latest_match_job_scoped) on a

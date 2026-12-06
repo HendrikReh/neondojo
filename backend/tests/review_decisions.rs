@@ -107,7 +107,9 @@ async fn imported_catalog_statistics_preserve_unknown_depth_and_do_not_invent_pr
 #[sqlx::test(migrations = "./migrations")]
 async fn catalog_selection_is_shared_by_review_and_marks_without_source_fallback(pool: PgPool) {
     let (id, _) = imported(&pool).await;
-    let job = store::create_match_job(&pool, id, 2, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
@@ -122,7 +124,7 @@ async fn catalog_selection_is_shared_by_review_and_marks_without_source_fallback
     let decision = json!({"decision_no":1,"checker_no":1,"player":0,"kind":"checker","played":"8/5 6/5","best":"6/3 6/5","played_equity":0.1,"best_equity":0.2,"equity_loss":0.1,"severity":"none","dice":[3,1],"evaluation_status":"evaluated"});
     sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,$2,1,1,0,'checker',0.1,$3)")
         .bind(job.id).bind(position).bind(decision).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
@@ -261,12 +263,17 @@ async fn paginated_imports_have_provenance_filtering_and_scope_bound_cursors(poo
 #[sqlx::test(migrations = "./migrations")]
 async fn pending_and_empty_jobs_do_not_fall_back_to_imports(pool: PgPool) {
     let (id, _) = imported(&pool).await;
-    let job = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     let router = app(&pool);
-    let uri = format!("/api/matches/{id}/review-decisions?job_id={}", job.id);
+    let uri = format!(
+        "/api/matches/{id}/review-decisions?analysis_id=job:{}",
+        job.id
+    );
     let (status, _) = call(&router, "GET", &uri, Value::Null).await;
     assert_eq!(status, 422, "a pending job is not an analysis result");
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
@@ -317,7 +324,9 @@ async fn imported_sgf_checker_analysis_remains_reviewable_without_jobs(pool: PgP
 #[sqlx::test(migrations = "./migrations")]
 async fn native_checkpoints_preserve_values_without_imported_fallback(pool: PgPool) {
     let (id, _) = imported(&pool).await;
-    let job = store::create_match_job(&pool, id, 2, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
@@ -331,13 +340,13 @@ async fn native_checkpoints_preserve_values_without_imported_fallback(pool: PgPo
             .unwrap();
     let decision = json!({"decision_no":2,"checker_no":1,"player":0,"kind":"checker","played":"8/5 6/5","best":"6/3 6/5","played_equity":0.1,"best_equity":0.2,"equity_loss":0.1,"severity":"none","dice":[3,1],"evaluation_status":"evaluated"});
     sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,$2,1,2,0,'checker',0.1,$3)").bind(job.id).bind(position).bind(decision).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
         .unwrap();
     let uri = format!(
-        "/api/matches/{id}/review-decisions?job_id={}&errors_only=true",
+        "/api/matches/{id}/review-decisions?analysis_id=job:{}&errors_only=true",
         job.id
     );
     let (status, page) = call(&app(&pool), "GET", &uri, Value::Null).await;
@@ -376,7 +385,9 @@ async fn native_cube_checkpoints_recover_exact_source_context(pool: PgPool) {
     .unwrap()
     .r#match
     .id;
-    let job = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
@@ -399,7 +410,7 @@ async fn native_cube_checkpoints_recover_exact_source_context(pool: PgPool) {
         sqlx::query("INSERT INTO move_analyses(job_id,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,1,$2,$3,$4,0.2,$5)")
             .bind(job.id).bind(no).bind(player).bind(kind).bind(decision).execute(&pool).await.unwrap();
     }
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
@@ -408,7 +419,7 @@ async fn native_cube_checkpoints_recover_exact_source_context(pool: PgPool) {
         &app(&pool),
         "GET",
         &format!(
-            "/api/matches/{id}/review-decisions?job_id={}&kind=cube&player=0&errors_only=true",
+            "/api/matches/{id}/review-decisions?analysis_id=job:{}&kind=cube&player=0&errors_only=true",
             job.id
         ),
         Value::Null,
@@ -511,7 +522,9 @@ async fn native_forced_and_unavailable_rows_keep_status_and_never_become_errors(
     .unwrap()
     .r#match
     .id;
-    let job = store::create_match_job(&pool, id, 1, 1).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 1, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
@@ -522,12 +535,15 @@ async fn native_forced_and_unavailable_rows_keep_status_and_never_become_errors(
         let d = json!({"decision_no":decision_no,"checker_no":ply,"player":player,"kind":"checker","played":"Cannot move","best":"Cannot move","played_equity":null,"best_equity":null,"equity_loss":0.0,"severity":"none","dice":null,"evaluation_status":status});
         sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,$2,1,$3,$4,'checker',0,$5)").bind(job.id).bind(position).bind(decision_no).bind(player).bind(d).execute(&pool).await.unwrap();
     }
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
         .unwrap();
-    let uri = format!("/api/matches/{id}/review-decisions?job_id={}", job.id);
+    let uri = format!(
+        "/api/matches/{id}/review-decisions?analysis_id=job:{}",
+        job.id
+    );
     let (_, page) = call(&app(&pool), "GET", &uri, Value::Null).await;
     assert_eq!(page["items"].as_array().unwrap().len(), 2, "{page}");
     assert_eq!(page["items"][0]["evaluation_status"], "forced");
@@ -716,7 +732,9 @@ async fn review_query_plans_use_the_current_page_parameters(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn numbered_pages_follow_native_checkpoints_and_in_place_updates(pool: PgPool) {
     let (id, _) = imported(&pool).await;
-    let job = store::create_match_job(&pool, id, 2, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
         .bind(job.id)
         .execute(&pool)
@@ -734,19 +752,22 @@ async fn numbered_pages_follow_native_checkpoints_and_in_place_updates(pool: PgP
         sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,$2,$3,2,0,'checker',0.1,$4)").bind(job.id).bind(position).bind(game).bind(decision).execute(&pool).await.unwrap();
     }
     // Only game 1 is checkpointed; the saved game 2 decision is incomplete.
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
         .unwrap();
     let app = app(&pool);
-    let base = format!("/api/matches/{id}/review-decisions?job_id={}", job.id);
+    let base = format!(
+        "/api/matches/{id}/review-decisions?analysis_id=job:{}",
+        job.id
+    );
     assert_eq!(assert_numbered_pages_match_cursor(&app, &base).await, 1);
     assert_eq!(
         assert_numbered_pages_match_cursor(&app, &format!("{base}&errors_only=true")).await,
         1
     );
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,2)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,2,'{}')")
         .bind(job.id)
         .execute(&pool)
         .await
@@ -879,71 +900,4 @@ async fn review_hit_sets_fingerprint_tracks_0089_revisions_and_game_cube_enabled
     .unwrap();
     assert_ne!(fp_before, fp_after);
     assert!(fp_after.contains("tx:synthetic"), "{fp_after}");
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn match_inspection_gets_are_read_only_for_uncataloged_legacy_matches(pool: PgPool) {
-    let bytes = include_bytes!("fixtures/WC2014.xg");
-    let sgf = import::xg_to_sgf(bytes).unwrap();
-    let id = store::import_match(
-        &pool,
-        "WC2014.xg",
-        "xg",
-        bytes,
-        &sgf,
-        &import::parse_sgf(&sgf).unwrap(),
-    )
-    .await
-    .unwrap()
-    .r#match
-    .id;
-    sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM match_moves WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE matches SET moves_cataloged=false,imported_analysis_loaded=false WHERE id=$1",
-    )
-    .bind(id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let router = app(&pool);
-    for path in [
-        format!("/api/matches/{id}/review-decisions?page=1&limit=10"),
-        format!("/api/matches/{id}/analysis-statistics"),
-        format!("/api/matches/{id}/analyses"),
-        format!("/api/matches/{id}/imported-analysis"),
-    ] {
-        let (status, body) = call(&router, "GET", &path, Value::Null).await;
-        assert_eq!(status, 503, "{path}: {body}");
-        assert_eq!(body["code"], "index_preparing", "{path}: {body}");
-    }
-    let flags: (bool, bool) =
-        sqlx::query_as("SELECT moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(flags, (false, false), "GETs must not backfill legacy rows");
-    let mut cursor = neondojo::browse_indexes::BackfillCursor::default();
-    while neondojo::browse_indexes::backfill_batch(&pool, &mut cursor)
-        .await
-        .unwrap_or_else(|e| panic!("backfill failed: {e:?}"))
-    {}
-    for path in [
-        format!("/api/matches/{id}/review-decisions?page=1&limit=10"),
-        format!("/api/matches/{id}/analysis-statistics"),
-        format!("/api/matches/{id}/analyses"),
-        format!("/api/matches/{id}/imported-analysis"),
-    ] {
-        let (status, body) = call(&router, "GET", &path, Value::Null).await;
-        assert_eq!(status, 200, "{path}: {body}");
-    }
 }

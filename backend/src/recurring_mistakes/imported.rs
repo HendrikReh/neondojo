@@ -1,7 +1,7 @@
 //! Bounded foreign catalogs; native checkpoint ownership is decided before projection.
 use super::{
     MistakePracticeQuestion, MistakeReference, MistakeSource, imported_projection,
-    source::{ELIGIBLE, MAX_DECISIONS, MAX_GAMES, MAX_SOURCE_BYTES, SourceDecision, TOO_BROAD},
+    source::{ELIGIBLE, MAX_DECISIONS, MAX_GAMES, SourceDecision, TOO_BROAD},
 };
 use crate::{
     api::{ApiError, ApiResult},
@@ -9,119 +9,45 @@ use crate::{
     import::{MatchFormat, supplies_decisions_sql},
     imported_analysis::ImportedAnalysisData,
 };
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, Postgres, Transaction};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-const MAX_LEGACY_SOURCES: usize = 16;
 const DECISION_FORMATS: &str = supplies_decisions_sql!("m");
 const FOREIGN: &str = concat!(
     "FROM eligible m JOIN match_games g ON g.match_uuid=m.id WHERE ",
     supplies_decisions_sql!("m"),
     " AND EXISTS(SELECT 1 FROM effective_analysis_selections selected WHERE selected.match_id=m.id AND selected.source='imported')"
 );
-/// Eligibility for legacy catalog backfill, within the caller's visible matches.
-macro_rules! pending_catalog {
-    () => {
-        concat!(
-            crate::import::supplies_decisions_sql!("m"),
-            " AND (NOT m.imported_analysis_loaded OR NOT m.moves_cataloged)"
-        )
-    };
-}
-pub(super) use pending_catalog;
-
-/// Older foreign imports whose catalogs are still missing. The pending filter
-/// matches the partial index `matches_pending_imported_catalog`, so a library
-/// without such imports answers from an empty index.
-const LEGACY_PENDING: &str = concat!(
-    "FROM eligible m LEFT JOIN match_games g ON g.match_uuid=m.id WHERE ",
-    pending_catalog!()
-);
-
-/// Pending games and the largest pending source; `$1` database, `$2` match, `$3` players.
-fn legacy_size_sql() -> String {
-    format!(
-        "{ELIGIBLE} SELECT count(*),coalesce(max(octet_length(m.original)::bigint+octet_length(m.sgf)::bigint),0)::bigint {LEGACY_PENDING}"
-    )
-}
-
-/// The first pending matches, one more than a request catalogs.
-fn legacy_ids_sql() -> String {
-    format!(
-        "{ELIGIBLE} SELECT DISTINCT m.id {LEGACY_PENDING} ORDER BY m.id LIMIT {}",
-        MAX_LEGACY_SOURCES + 1
-    )
-}
-
-/// Player choices use metadata only. Catalog legacy sources only once their
-/// participant/match is selected, and reject oversized requests before parsing.
-pub(super) async fn catalog_legacy(
-    pool: &PgPool,
-    database: Option<Uuid>,
-    match_id: Option<Uuid>,
-    player: Option<&[String]>,
-) -> ApiResult<()> {
-    let (games, bytes): (i64, i64) = sqlx::query_as(&legacy_size_sql())
-        .bind(database)
-        .bind(match_id)
-        .bind(player.map(<[String]>::to_vec))
-        .fetch_one(pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
-        return Err(ApiError::invalid(TOO_BROAD));
-    }
-    let ids: Vec<Uuid> = sqlx::query_scalar(&legacy_ids_sql())
-        .bind(database)
-        .bind(match_id)
-        .bind(player.map(<[String]>::to_vec))
-        .fetch_all(pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let more = ids.len() > MAX_LEGACY_SOURCES;
-    for id in ids.into_iter().take(MAX_LEGACY_SOURCES) {
-        // Failure is propagated: incomplete legacy coverage must not look complete.
-        // Imported decision rows reference the game catalog, which can also be absent.
-        crate::move_catalog::ensure_catalog(pool, id).await?;
-        crate::imported_analysis::ensure_catalog(pool, id).await?;
-    }
-    if more {
-        return Err(ApiError::invalid(
-            "Cataloged 16 legacy sources; retry this request to finish cataloging all selected sources",
-        ));
-    }
-    Ok(())
-}
 #[derive(FromRow)]
 pub(super) struct ImportedGame {
-    cube_enabled: Option<bool>,
-    match_id: Uuid,
-    game_no: i32,
-    format: MatchFormat,
-    white: String,
-    black: String,
+    pub(super) cube_enabled: Option<bool>,
+    pub(super) match_id: Uuid,
+    pub(super) game_no: i32,
+    pub(super) format: MatchFormat,
+    pub(super) white: String,
+    pub(super) black: String,
 }
 #[derive(FromRow)]
 pub(super) struct ImportedRow {
-    id: Uuid,
-    match_id: Uuid,
-    position_uuid: Option<Uuid>,
-    game_no: i32,
-    source_move_no: i32,
-    kind: String,
-    data: serde_json::Value,
+    pub(super) id: Uuid,
+    pub(super) match_id: Uuid,
+    pub(super) position_uuid: Option<Uuid>,
+    pub(super) game_no: i32,
+    pub(super) source_move_no: i32,
+    pub(super) kind: String,
+    pub(super) data: serde_json::Value,
 }
 #[derive(FromRow)]
-struct ImportedEvent {
+pub(super) struct ImportedEvent {
     #[sqlx(flatten)]
-    event: crate::move_catalog::StoredMove,
-    checker_ply: Option<i32>,
+    pub(super) event: crate::move_catalog::StoredMove,
+    pub(super) checker_ply: Option<i32>,
 }
 pub(super) struct Imported {
-    games: Vec<ImportedGame>,
-    rows: Vec<ImportedRow>,
-    events: Vec<ImportedEvent>,
+    pub(super) games: Vec<ImportedGame>,
+    pub(super) rows: Vec<ImportedRow>,
+    pub(super) events: Vec<ImportedEvent>,
 }
 pub(super) async fn load(
     tx: &mut Transaction<'_, Postgres>,

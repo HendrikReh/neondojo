@@ -73,7 +73,7 @@ enum SelectedDetails {
     Virtual(VirtualPlayerDetails),
 }
 
-/// Master-detail Players workspace (`PlayersWorkspace.tsx`).
+/// Master-detail Players workspace.
 pub struct PlayersWorkspace {
     visible: bool,
     initialized: bool,

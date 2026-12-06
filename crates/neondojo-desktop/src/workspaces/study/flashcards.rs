@@ -64,7 +64,7 @@ use neondojo_i18n::{
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
-/// Grouped deck hierarchy entry matching `web/src/workspaces/study/flashcards/deck-groups.ts`.
+/// Grouped deck hierarchy entry.
 #[derive(Debug, Clone)]
 pub struct DeckGroup<'a> {
     pub path: String,
@@ -511,6 +511,7 @@ pub struct FlashcardsCallbacks {
     pub on_start_preview_drag: UiCallback<f32>,
     pub on_reset_preview_width: UiAction,
     pub on_toggle_tools: UiAction,
+    pub on_retry_decks: UiAction,
 }
 
 /// Batch card library operations launched from selection toolbar.
@@ -1748,6 +1749,16 @@ pub fn render_flashcards_browser(
             .palette(palette),
         );
     }
+    if let Some(err) = &state.decks_error {
+        let on_retry = cb.on_retry_decks.clone();
+        root = root.child(
+            StatusBanner::new("flashcards-decks-err", BannerKind::Error, err.clone())
+                .palette(palette)
+                .on_retry(I18n::t(locale, "study", "retry"), move |_, window, cx| {
+                    on_retry(window, cx)
+                }),
+        );
+    }
     if let Some(err) = &state.transfer_error {
         root = root.child(
             StatusBanner::new("flashcards-transfer-err", BannerKind::Error, err.clone())
@@ -2192,8 +2203,34 @@ pub struct AnkiSyncOverviewModalState {
     pub expanded_history_deck: Option<Uuid>,
     pub history_rows: Vec<AnkiSyncHistoryEntry>,
     pub history_loading: bool,
+    pub history_error: Option<String>,
     pub history_open_only: bool,
     pub retry_progress: Option<(usize, usize)>,
+}
+
+impl AnkiSyncOverviewModalState {
+    /// Applies a finished history load. A result for a deck that is no longer expanded is
+    /// dropped; a failure ends the loading state and is shown instead of an empty history.
+    pub fn finish_history_load(
+        &mut self,
+        deck_id: Uuid,
+        result: Result<Vec<AnkiSyncHistoryEntry>, String>,
+    ) {
+        if self.expanded_history_deck != Some(deck_id) {
+            return;
+        }
+        self.history_loading = false;
+        match result {
+            Ok(rows) => {
+                self.history_rows = rows;
+                self.history_error = None;
+            }
+            Err(message) => {
+                self.history_rows.clear();
+                self.history_error = Some(message);
+            }
+        }
+    }
 }
 
 fn overview_status_label(locale: Locale, status: OverviewStatus) -> &'static str {
@@ -2489,7 +2526,24 @@ pub fn open_anki_sync_overview_modal(
                             })
                             .take(15)
                             .collect();
-                        if rows.is_empty() {
+                        if st.history_loading {
+                            hist_box = hist_box.child(
+                                div().text_meta().text_color(p.muted).child(I18n::t(
+                                    locale,
+                                    "card-practice",
+                                    "ankiHistoryLoading",
+                                )),
+                            );
+                        } else if let Some(err) = &st.history_error {
+                            hist_box = hist_box.child(
+                                StatusBanner::new(
+                                    "anki-history-err",
+                                    BannerKind::Error,
+                                    err.clone(),
+                                )
+                                .palette(p),
+                            );
+                        } else if rows.is_empty() {
                             hist_box = hist_box.child(
                                 div().text_meta().text_color(p.muted).child(I18n::t(
                                     locale,

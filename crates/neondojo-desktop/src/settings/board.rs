@@ -1,6 +1,6 @@
-//! Settings → Board section (`BoardSettingsSection.tsx`).
+//! Settings → Board section.
 //!
-//! Two-column desktop layout matching `BoardSettingsSection.tsx`:
+//! Two-column desktop layout:
 //! - Left: independently scrollable 2-column `BoardGalleryTile` grid covering
 //!   all 9 built-in miniature board previews and any discovered BGBlitz ZIPs.
 //! - Right (always visible, never scrolls out of view): selected theme header,
@@ -67,7 +67,7 @@ pub fn appearance_to_board_config(appearance: &ConfigurationAppearance) -> Board
     }
 }
 
-/// Fixed legal GNUbg preview position matching `BoardSettingsSection.tsx` with
+/// Fixed legal GNUbg preview position with
 /// checkers on points, on both bars, and borne off on both sides.
 pub fn preview_board_position() -> BoardPosition {
     BoardPosition {

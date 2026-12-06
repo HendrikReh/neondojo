@@ -52,7 +52,8 @@ async fn get(app: &axum::Router, uri: &str) -> (u16, Value) {
 fn uri(id: Uuid, game: i32, job: Option<Uuid>) -> String {
     format!(
         "/api/matches/{id}/move-assessments?game_no={game}{}",
-        job.map(|j| format!("&job_id={j}")).unwrap_or_default()
+        job.map(|j| format!("&analysis_id=job:{j}"))
+            .unwrap_or_default()
     )
 }
 
@@ -87,7 +88,7 @@ async fn native(pool: &PgPool, job: &Job, position: Uuid, game: i32, loss: f64, 
 
 async fn checkpoint(pool: &PgPool, job: &Job, game: i32) {
     sqlx::query("UPDATE jobs SET status=CASE WHEN status='queued' THEN 'running' ELSE status END WHERE id=$1").bind(job.id).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,$2)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,$2,'{}')")
         .bind(job.id)
         .bind(game)
         .execute(pool)
@@ -107,7 +108,7 @@ async fn hint(pool: &PgPool, position: Uuid, with_played: bool) -> Uuid {
         candidates.push(json!({"rank":2,"notation":notation,"equity":0.42,"probabilities":[]}));
     }
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',2,'completed',$3)")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',2,'completed','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)")
         .bind(id).bind(position).bind(json!({"engine":"GNUbg hint fixture","plies":2,"candidates":candidates})).execute(pool).await.unwrap();
     id
 }
@@ -119,9 +120,10 @@ async fn catalog_result_reuses_saved_analysis_independently_of_calculation_profi
         .execute(&pool)
         .await
         .unwrap();
-    let job = store::create_match_job_scoped(&pool, id, 2, 1, Some(1))
-        .await
-        .unwrap();
+    let job =
+        store::create_match_job_scoped(&pool, id, 2, 1, Some(1), &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     native(&pool, &job, p[0], 1, 0.08, "evaluated").await;
     sqlx::query("UPDATE jobs SET status='completed',result=$2 WHERE id=$1")
         .bind(job.id)
@@ -165,7 +167,6 @@ async fn imported_assessments_match_replayed_actual_moves_and_never_cross_games(
     assert_eq!(status, 200, "{data}");
     assert_eq!(data["match_id"], id.to_string());
     assert_eq!(data["game_no"], 1);
-    assert!(data["job_id"].is_null());
     assert_eq!(data["items"].as_array().unwrap().len(), 1, "{data}");
     assert_eq!(data["items"][0]["position_id"], p[0].to_string());
     assert_eq!(data["items"][0]["severity"], "very_bad");
@@ -183,7 +184,9 @@ async fn selected_native_checkpoint_wins_and_recomputes_documented_thresholds(po
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0], 1, 0.2, "cubeful").await;
     hint(&pool, p[0], true).await;
-    let job = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     native(&pool, &job, p[0], 1, 0.0, "evaluated").await;
     assert_eq!(
         get(&app, &uri(id, 1, Some(job.id))).await.0,
@@ -226,7 +229,9 @@ async fn absent_invalid_or_incomparable_equities_remain_unknown(pool: PgPool) {
     imported(&pool, id, p[0], 1, 0.2, "mwc").await;
     imported(&pool, id, p[1], 1, 0.2, "unknown").await;
     hint(&pool, p[0], false).await;
-    let job = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     native(&pool, &job, p[0], 1, 0.0, "unavailable").await;
     native(&pool, &job, p[1], 1, 0.0, "evaluated").await;
     checkpoint(&pool, &job, 1).await;
@@ -243,7 +248,9 @@ async fn absent_invalid_or_incomparable_equities_remain_unknown(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn invalid_best_answer_or_mismatched_actual_move_is_unknown(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
-    let job = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     native(&pool, &job, p[0], 1, 0.08, "evaluated").await;
     checkpoint(&pool, &job, 1).await;
     for patch in [
@@ -273,7 +280,9 @@ async fn invalid_best_answer_or_mismatched_actual_move_is_unknown(pool: PgPool) 
 #[sqlx::test(migrations = "./migrations")]
 async fn a_forced_label_on_a_playable_position_cannot_imply_zero_loss(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
-    let job = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     native(&pool, &job, p[0], 1, 0.0, "forced").await;
     checkpoint(&pool, &job, 1).await;
     let (_, data) = get(&app, &uri(id, 1, Some(job.id))).await;
@@ -289,7 +298,9 @@ async fn genuine_forced_native_decision_has_explicit_zero_loss(pool: PgPool) {
     let source = include_str!("fixtures/analysis-game1.sgf");
     let id = import_source(&pool, source).await;
     let position:Uuid=sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 AND notation='Cannot move' ORDER BY ordinal LIMIT 1").bind(id).fetch_one(&pool).await.unwrap();
-    let job = store::create_match_job(&pool, id, 1, 1).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 1, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     native(&pool, &job, position, 1, 0.0, "forced").await;
     sqlx::query("UPDATE move_analyses SET data=data || '{\"best\":\"Cannot move\",\"played_equity\":null,\"best_equity\":null}'::jsonb WHERE job_id=$1").bind(job.id).execute(&pool).await.unwrap();
     checkpoint(&pool, &job, 1).await;
@@ -308,68 +319,6 @@ async fn genuine_forced_native_decision_has_explicit_zero_loss(pool: PgPool) {
     assert_eq!(assessment["source"], "native");
     assert_eq!(assessment["severity"], "none");
     assert_eq!(assessment["equity_loss"], 0.0);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn legacy_source_catalog_is_loaded_without_changing_original_or_manual_metadata(
-    pool: PgPool,
-) {
-    let source = include_str!("fixtures/analysis-game1.sgf");
-    let id = import_source(&pool, source).await;
-    sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE matches SET imported_analysis_loaded=false,display_name='My review title',tournament='Manual tournament',round='Final' WHERE id=$1").bind(id).execute(&pool).await.unwrap();
-    let app = api::router(api::AppState::new(
-        pool.clone(),
-        Engine::new("gnubg".into()),
-    ));
-    let (status, preparing) = get(&app, &uri(id, 1, None)).await;
-    assert_eq!(status, 503, "{preparing}");
-    assert_eq!(preparing["code"], "index_preparing");
-    let mut cursor = neondojo::browse_indexes::BackfillCursor::default();
-    while neondojo::browse_indexes::backfill_batch(&pool, &mut cursor)
-        .await
-        .unwrap_or_else(|e| panic!("backfill failed: {e:?}"))
-    {}
-    let (status, data) = get(&app, &uri(id, 1, None)).await;
-    assert_eq!(status, 200, "{data}");
-    assert!(
-        !data["items"].as_array().unwrap().is_empty(),
-        "actual source candidate equities must be usable: {data}"
-    );
-    assert!(
-        data["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["source"] == "imported" && item["job_id"].is_null())
-    );
-    let saved: (Vec<u8>, String, String, String) =
-        sqlx::query_as("SELECT original,display_name,tournament,round FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        saved,
-        (
-            source.as_bytes().to_vec(),
-            "My review title".into(),
-            "Manual tournament".into(),
-            "Final".into()
-        )
-    );
-    let native_count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        native_count, 0,
-        "reading imported results must not create native work"
-    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -402,7 +351,9 @@ async fn actual_gnubg_game_results_assess_every_saved_checker_decision(pool: PgP
         pool.clone(),
         Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into())),
     );
-    let job = store::create_match_job(&pool, id, 1, 1).await.unwrap();
+    let job = store::create_match_job(&pool, id, 1, 1, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
     let saved: Job = sqlx::query_as("SELECT * FROM jobs WHERE id=$1")
         .bind(job.id)
@@ -435,9 +386,10 @@ async fn actual_gnubg_game_results_assess_every_saved_checker_decision(pool: PgP
 #[sqlx::test(migrations = "./migrations")]
 async fn automatic_selection_respects_scope_and_explicit_selection_never_borrows(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
-    let job = store::create_match_job_scoped(&pool, id, 1, 1, Some(1))
-        .await
-        .unwrap();
+    let job =
+        store::create_match_job_scoped(&pool, id, 1, 1, Some(1), &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     native(&pool, &job, p[0], 1, 0.08, "evaluated").await;
     checkpoint(&pool, &job, 1).await;
     sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
@@ -449,7 +401,9 @@ async fn automatic_selection_respects_scope_and_explicit_selection_never_borrows
     assert_eq!(data["items"][0]["job_id"], job.id.to_string(), "{data}");
     let (_, game2) = get(&app, &uri(id, 2, None)).await;
     assert_eq!(game2["items"], json!([]));
-    let selected = store::create_match_job(&pool, id, 1, 2).await.unwrap();
+    let selected = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     assert_eq!(
         get(&app, &uri(id, 1, Some(selected.id))).await.0,
         422,
@@ -462,7 +416,7 @@ async fn automatic_selection_respects_scope_and_explicit_selection_never_borrows
             .fetch_one(&pool)
             .await
             .unwrap();
-    let other = store::create_match_job(&pool, other_id, 2, 2)
+    let other = store::create_match_job(&pool, other_id, 2, 2, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     native(&pool, &other, other_position, 1, 0.2, "evaluated").await;
@@ -479,9 +433,10 @@ async fn automatic_selection_respects_scope_and_explicit_selection_never_borrows
 #[sqlx::test(migrations = "./migrations")]
 async fn invalid_game_job_identity_and_scope_are_rejected(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
-    let job = store::create_match_job_scoped(&pool, id, 1, 1, Some(1))
-        .await
-        .unwrap();
+    let job =
+        store::create_match_job_scoped(&pool, id, 1, 1, Some(1), &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     native(&pool, &job, p[0], 1, 0.08, "evaluated").await;
     checkpoint(&pool, &job, 1).await;
     let other_id = import_source(&pool, &SOURCE.replace("Alice", "Other")).await;
@@ -489,14 +444,16 @@ async fn invalid_game_job_identity_and_scope_are_rejected(pool: PgPool) {
     assert_eq!(get(&app, &uri(id, 3, None)).await.0, 404);
     assert_eq!(get(&app, &uri(Uuid::new_v4(), 1, None)).await.0, 404);
     assert_eq!(get(&app, &uri(id, 1, Some(Uuid::new_v4()))).await.0, 422);
-    assert_eq!(get(&app, &uri(id, 2, Some(job.id))).await.0, 422);
+    let (status, other_game) = get(&app, &uri(id, 2, Some(job.id))).await;
+    assert_eq!(status, 200, "{other_game}");
+    assert_eq!(other_game["items"], json!([]));
     assert_eq!(get(&app, &uri(other_id, 1, Some(job.id))).await.0, 422);
     let hint_id = hint(&pool, p[0], true).await;
     assert_eq!(get(&app, &uri(id, 1, Some(hint_id))).await.0, 200);
     assert!(
         get(
             &app,
-            &format!("/api/matches/{id}/move-assessments?game_no=1&job_id=invalid")
+            &format!("/api/matches/{id}/move-assessments?game_no=1&analysis_id=invalid")
         )
         .await
         .0 >= 400

@@ -1334,7 +1334,7 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
 
     let engine_name = match props.active_engine {
         MatchAnalysisEngine::Gnubg => "GNUbg",
-        MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
+        MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
         MatchAnalysisEngine::Tachiai => "TachiAI",
         MatchAnalysisEngine::Puretd => "PureTD",
     };
@@ -1431,7 +1431,10 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
 
         DiceTabState::Failed { error, .. } => {
             let retry_cb = on_retry.clone();
-            StatusBanner::new("dice-state-failed", BannerKind::Error, error.clone())
+            let message = error
+                .clone()
+                .unwrap_or_else(|| I18n::t(locale, "app", "analysis.diceFailed").to_string());
+            StatusBanner::new("dice-state-failed", BannerKind::Error, message)
                 .title(I18n::t(locale, "app", "analysis.failed"))
                 .palette(p)
                 .on_retry(

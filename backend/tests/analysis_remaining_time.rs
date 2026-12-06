@@ -22,9 +22,15 @@ async fn setup(pool: &PgPool) -> (axum::Router, Uuid) {
     )
     .await
     .unwrap();
-    let job = store::create_match_job(pool, imported.r#match.id, 1, 1)
-        .await
-        .unwrap();
+    let job = store::create_match_job(
+        pool,
+        imported.r#match.id,
+        1,
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     (
         api::router(AppState::new(
             pool.clone(),
@@ -203,7 +209,7 @@ async fn timing_endpoint_honors_source_and_competition_guards(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE matches SET collection_only=true,database_id='00000000-0000-0000-0000-000000000002',source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Original database',original=''::bytea,sgf='',moves_cataloged=true,imported_analysis_loaded=true,source_metadata_loaded=true WHERE id=$1").bind(match_id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE matches SET collection_only=true,database_id='00000000-0000-0000-0000-000000000002',source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Original database',original=''::bytea,sgf='' WHERE id=$1").bind(match_id).execute(&pool).await.unwrap();
     assert_eq!(read(&app, id).await.0, 422);
 }
 
@@ -243,17 +249,16 @@ async fn timing_calibration_uses_saved_job_installation_and_plies(pool: PgPool) 
     let snapshot = neondojo::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),
         gnubg_path: run["engine_path"].as_str().unwrap().into(),
         engine_version: Some(run["engine_version"].as_str().unwrap().into()),
     };
-    let job =
-        store::create_match_job_scoped_with_snapshot(&pool, match_id, 1, 1, None, Some(&snapshot))
-            .await
-            .unwrap();
+    let job = store::create_match_job_scoped(&pool, match_id, 1, 1, None, &snapshot)
+        .await
+        .unwrap();
     // The worker and GET must never derive a running job's basis from current settings.
     sqlx::query(
         "UPDATE app_settings SET gnubg_path='/wrong-engine',analysis_plies=4 WHERE singleton=true",

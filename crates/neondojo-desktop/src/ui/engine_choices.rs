@@ -86,19 +86,12 @@ pub(crate) enum EnginePurpose {
 impl EnginePurpose {
     /// The engines offered for this purpose, with their default names.
     pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
-        match self {
-            Self::Analysis => &[
-                (MatchAnalysisEngine::Gnubg, "GNUbg"),
-                (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
-                (MatchAnalysisEngine::Tachiai, "TachiAI"),
-                (MatchAnalysisEngine::Puretd, "PureTD"),
-            ],
-            Self::Play => &[
-                (MatchAnalysisEngine::Gnubg, "GNUbg"),
-                (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
-                (MatchAnalysisEngine::Tachiai, "TachiAI"),
-            ],
-        }
+        &[
+            (MatchAnalysisEngine::Gnubg, "GNUbg"),
+            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
+            (MatchAnalysisEngine::Tachiai, "TachiAI"),
+            (MatchAnalysisEngine::Puretd, "PureTD"),
+        ]
     }
 
     pub(crate) fn supported_depths(
@@ -155,8 +148,9 @@ pub(crate) fn engine_radios(
 
 /// The engines that roll out positions.
 pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
-    (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+    (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
     (MatchAnalysisEngine::Tachiai, "TachiAI"),
+    (MatchAnalysisEngine::Puretd, "PureTD"),
 ];
 
 /// Whether `engine` is installed, as far as `engines` knows.

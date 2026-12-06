@@ -1,5 +1,5 @@
-use super::{NativeRequest, PlayPhase, external, open_sage, rules_process::RulesProcess};
-use crate::imported_analysis::sage::{RetainedChecker, retain};
+use super::{NativeRequest, PlayPhase, external, neongammon, rules_process::RulesProcess};
+use crate::imported_analysis::neongammon::{RetainedChecker, retain};
 use crate::{
     engine::Engine,
     engines::{AnalysisEngine, DuelWorkers, EngineCost},
@@ -178,7 +178,7 @@ pub(crate) async fn play(
     dice: impl Fn(i32) -> Result<GameDice>,
 ) -> Result<FinishedMatch> {
     let workers = DuelWorkers::new(bots.map(|bot| match bot {
-        AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
+        AnalysisEngine::NeonGammon(bot) => Some(bot.snapshot()),
         AnalysisEngine::Gnubg(_) | AnalysisEngine::TachiAi(_) | AnalysisEngine::PureTd(_) => None,
     }));
     let sides = std::array::from_fn(|side| (bots[side], depths[side]));
@@ -315,10 +315,14 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                 }
                 let side = usize::try_from(snapshot.player)?;
                 let chosen = match sides.get(side) {
-                    Some((AnalysisEngine::OpenSage(bot), _)) => {
-                        let mut chosen =
-                            open_sage::choose(bot, &snapshot, false, Some(batches.for_side(side)?))
-                                .await?;
+                    Some((AnalysisEngine::NeonGammon(bot), _)) => {
+                        let mut chosen = neongammon::choose(
+                            bot,
+                            &snapshot,
+                            false,
+                            Some(batches.for_side(side)?),
+                        )
+                        .await?;
                         if let Some(candidates) = chosen.checker.take() {
                             evaluations.push((
                                 snapshot.history.len(),
@@ -333,6 +337,9 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                     }
                     Some((AnalysisEngine::TachiAi(bot), plies)) => {
                         external::choose_tachiai(bot, *plies, &snapshot).await?
+                    }
+                    Some((AnalysisEngine::PureTd(bot), plies)) => {
+                        external::choose_puretd(bot, *plies, &snapshot).await?
                     }
                     _ => anyhow::bail!("GNUbg did not yield to an external engine"),
                 };
