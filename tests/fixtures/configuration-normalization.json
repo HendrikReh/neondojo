@@ -323,6 +323,23 @@
       ]
     },
     {
+      "name": "PureTD analyses at 4-ply",
+      "changes": [
+        {
+          "path": "analysis.engine",
+          "value": "puretd"
+        },
+        {
+          "path": "analysis.plies",
+          "value": 4
+        }
+      ],
+      "expected_paths": [
+        "analysis.engine",
+        "analysis.plies"
+      ]
+    },
+    {
       "name": "independent NeonGammon playing engine",
       "changes": [
         {
