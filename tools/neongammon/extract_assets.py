@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the pinned NeonGammon 4.1.0 wheel SHA-256 and extract its assets."""
+"""Verify the pinned NeonGammon release wheel SHA-256 and extract its assets."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         type=Path,
         required=True,
-        help="Destination directory for extracted assets (e.g. local-data/neongammon-4.1.0/assets)",
+        help="Destination directory for extracted assets (e.g. local-data/neongammon-5.0.0/assets)",
     )
     args = parser.parse_args(argv)
     try:
