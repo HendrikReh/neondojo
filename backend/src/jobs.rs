@@ -321,7 +321,10 @@ async fn fill(
         let Some(access) = state.backup.try_job() else {
             break;
         };
-        let Some(claimed) = claim(state).await? else {
+        // A library keeps the leases of these tasks however long a renewal
+        // waits for its writer.
+        let owned = owned_claims.values().map(|&(_, token)| token).collect();
+        let Some(claimed) = claim_keeping(state, owned).await? else {
             break;
         };
         let claim_key = (claimed.job.id, claimed.token);
@@ -473,11 +476,19 @@ pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Re
     Ok(released)
 }
 
+/// Claim the oldest queued job, after recovering expired leases.
 async fn claim(state: &AppState) -> Result<Option<Claimed>> {
+    claim_keeping(state, Vec::new()).await
+}
+
+/// [`claim`], except that on a library the jobs whose lease token is in
+/// `owned`, held by live tasks of this worker, are not recovered even when
+/// their lease expired. PostgreSQL ignores `owned`.
+async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Claimed>> {
     let token = Uuid::new_v4();
     let (expired, job) = match state.library() {
         Some(library) => {
-            let claim = sqlite::claim(library, token).await?;
+            let claim = sqlite::claim(library, token, owned).await?;
             (claim.expired, claim.job)
         }
         None => claim_on_postgres(&state.pool, token).await?,
@@ -639,7 +650,7 @@ impl<'a> JobStore<'a> {
     }
 }
 
-async fn with_heartbeat<'a>(
+pub(crate) async fn with_heartbeat<'a>(
     leases: impl Into<JobStore<'a>>,
     id: Uuid,
     token: Uuid,
@@ -647,6 +658,9 @@ async fn with_heartbeat<'a>(
     interval: Duration,
 ) -> Result<Value> {
     let leases = leases.into();
+    // A library renewal waits for the writer without a deadline: the claim
+    // stays this task's while its token and status hold, however long another
+    // write keeps the writer (see `jobs::sqlite`).
     // Keep polling the work while renewal waits for its row lock. A checkpoint
     // can own that lock until its transaction commits; awaiting renewal inside
     // an execution-select branch would stop polling the commit and deadlock.
