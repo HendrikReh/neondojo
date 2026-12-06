@@ -106,7 +106,7 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     assert_eq!(status, 200, "{settings}");
     assert_eq!(
         settings,
-        json!({"version":0,"player_name":"","analysis_engine":"neongammon","analysis_plies":3,"play_engine":"neongammon","play_plies":1,"play_top_two":false,"gnubg_path":"/missing/injected-gnubg","gnubg_threads":null,"gnubg_play_threads":null,"open_sage_threads":null,"open_sage_play_threads":null,"parallel_analysis_jobs":null,"bearoff_direction":"right","default_play_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true})
+        json!({"version":0,"player_name":"","analysis_engine":"neongammon","analysis_plies":3,"play_engine":"neongammon","play_plies":1,"play_top_two":false,"gnubg_path":"/missing/injected-gnubg","gnubg_threads":null,"gnubg_play_threads":null,"neongammon_threads":null,"neongammon_play_threads":null,"parallel_analysis_jobs":null,"bearoff_direction":"right","default_play_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true})
     );
     let second = api::router(AppState::new(pool.clone(), Engine::new("different".into())));
     assert_eq!(
@@ -120,7 +120,7 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     assert_eq!(engines[0]["plies"], json!([1, 2, 3, 4, 5]));
     assert_eq!(engines.as_array().unwrap().len(), 4, "{engines}");
     assert_eq!(engines[1]["id"], "neongammon");
-    assert_eq!(engines[1]["name"], "NeonGammon (native)");
+    assert_eq!(engines[1]["name"], "NeonGammon");
     assert_eq!(engines[2]["id"], "tachiai");
     assert_eq!(engines[3]["id"], "puretd");
     // The bundled assets need no installation; a checkout may lack them.
@@ -202,13 +202,13 @@ async fn thread_settings_are_validated_and_pinned_in_new_jobs(pool: PgPool) {
     assert_eq!(engines[1]["max_parallel_threads"], json!(cpu_threads));
     let gnu_threads = gnu_max.min(3);
     let gnu_play_threads = 2;
-    let sage_threads = cpu_threads.min(6);
-    let sage_play_threads = cpu_threads.min(3);
+    let neongammon_threads = cpu_threads.min(6);
+    let neongammon_play_threads = cpu_threads.min(3);
     let configured = [
         ("gnubg_threads", gnu_threads),
         ("gnubg_play_threads", gnu_play_threads),
-        ("open_sage_threads", sage_threads),
-        ("open_sage_play_threads", sage_play_threads),
+        ("neongammon_threads", neongammon_threads),
+        ("neongammon_play_threads", neongammon_play_threads),
     ];
     for (field, threads) in configured {
         settings[field] = json!(cpu_threads + 1);
@@ -218,31 +218,17 @@ async fn thread_settings_are_validated_and_pinned_in_new_jobs(pool: PgPool) {
     }
     let (status, saved) = call(app.clone(), "PUT", "/api/settings", settings).await;
     assert_eq!(status, 200, "{saved}");
-    let mut legacy = saved.clone();
     for (field, threads) in configured {
         assert_eq!(saved[field], json!(threads), "{field}");
-        legacy.as_object_mut().unwrap().remove(field);
     }
-    let (status, updated) = call(app.clone(), "PUT", "/api/settings", legacy).await;
-    assert_eq!(status, 200, "{updated}");
-    for (field, threads) in configured {
-        assert_eq!(updated[field], json!(threads), "{field}");
-    }
-    let mut jobs = updated.clone();
+    let mut jobs = saved.clone();
     for invalid in [0, 9] {
         jobs["parallel_analysis_jobs"] = json!(invalid);
         let (status, rejected) = call(app.clone(), "PUT", "/api/settings", jobs.clone()).await;
         assert_eq!(status, 422, "{invalid}: {rejected}");
     }
     jobs["parallel_analysis_jobs"] = json!(3);
-    let (status, parallel) = call(app.clone(), "PUT", "/api/settings", jobs).await;
-    assert_eq!(status, 200, "{parallel}");
-    assert_eq!(parallel["parallel_analysis_jobs"], 3);
-    let mut kept = parallel.clone();
-    kept.as_object_mut()
-        .unwrap()
-        .remove("parallel_analysis_jobs");
-    let (status, updated) = call(app.clone(), "PUT", "/api/settings", kept).await;
+    let (status, updated) = call(app.clone(), "PUT", "/api/settings", jobs).await;
     assert_eq!(status, 200, "{updated}");
     assert_eq!(updated["parallel_analysis_jobs"], 3);
     let (status, after) = call(app.clone(), "POST", &endpoint, json!({})).await;
@@ -1094,7 +1080,7 @@ async fn snapshot_rejects_output_if_the_version_changes_during_evaluation() {
     let snapshot = neondojo::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),

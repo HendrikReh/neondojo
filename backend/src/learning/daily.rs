@@ -33,7 +33,7 @@ impl NewCardAllowance {
 }
 
 /// Start of the current day on the computer that runs NeonDojo.
-fn local_day_start() -> DateTime<Utc> {
+pub(super) fn local_day_start() -> DateTime<Utc> {
     let now = Local::now();
     now.with_time(NaiveTime::MIN)
         .earliest()
@@ -71,6 +71,10 @@ pub(super) fn routes() -> Router<AppState> {
 pub(crate) async fn read_preferences(
     state: &AppState,
 ) -> Result<LearningPreferences, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
+        return Ok(LearningPreferences { new_cards_per_day });
+    }
     let new_cards_per_day =
         sqlx::query_scalar("SELECT new_cards_per_day FROM learning_preferences")
             .fetch_one(&state.pool)
@@ -93,6 +97,10 @@ pub(crate) async fn write_preferences(
         return Err(crate::domain_error::DomainError::invalid(
             "new_cards_per_day must be between 0 and 1000",
         ));
+    }
+    if let Some(library) = state.library() {
+        super::reviews::sqlite::set_new_cards_per_day(library, body.new_cards_per_day).await?;
+        return Ok(body);
     }
     sqlx::query("UPDATE learning_preferences SET new_cards_per_day=$1, updated_at=now()")
         .bind(body.new_cards_per_day)

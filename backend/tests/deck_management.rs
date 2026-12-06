@@ -202,16 +202,22 @@ async fn positions(pool: &PgPool) -> Vec<Position> {
         .items;
     // All questions in this fixture share one completed match analysis, as the
     // saved catalog selection is per match rather than an implicit per-position fallback.
-    let job = store::create_match_job(pool, imported.r#match.id, 1, 1)
-        .await
-        .unwrap();
+    let job = store::create_match_job(
+        pool,
+        imported.r#match.id,
+        1,
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE jobs SET status='completed',completed_games=1,result=$2 WHERE id=$1")
         .bind(job.id)
         .bind(json!({"engine":"Native fixture"}))
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(job.id)
         .execute(pool)
         .await

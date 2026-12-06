@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of the 1-ply parts of NeonGammon 4.1.0 `cpp/src/cube.cpp` and
-// `cpp/include/bgbot/cube.h`.
+// Rust port of the 1-ply parts of NeonGammon 4.1.1 `cpp/src/cube.cpp`,
+// `cpp/include/bgbot/cube.h` and the cube validation of `cpp/src/neongammon_c.cpp`.
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Cube state, Janowski cubeless-to-cubeful conversion and the 1-ply cube
@@ -53,6 +53,41 @@ pub fn validate_cube_value(cube_value: i32) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// `max_cube_value` must be 0 (unlimited) or a power of two `>= cube_value`.
+pub fn validate_max_cube_value(cube_value: i32, max_cube_value: i32) -> Result<(), EngineError> {
+    if max_cube_value < 0 {
+        return Err(EngineError::InvalidCube(format!(
+            "max_cube_value must be >= 0, got {max_cube_value}"
+        )));
+    }
+    if max_cube_value > 0
+        && ((max_cube_value & (max_cube_value - 1)) != 0 || max_cube_value < cube_value)
+    {
+        return Err(EngineError::InvalidCube(format!(
+            "max_cube_value must be 0 or a power of 2 >= cube_value ({cube_value}), got {max_cube_value}"
+        )));
+    }
+    Ok(())
+}
+
+/// A Crawford game requires match play with one side 1-away and a centered 1-cube.
+pub fn validate_crawford(
+    match_info: MatchInfo,
+    cube_value: i32,
+    owner: CubeOwner,
+) -> Result<(), EngineError> {
+    if match_info.is_crawford
+        && (match_info.away1 <= 0
+            || match_info.away2 <= 0
+            || (match_info.away1 != 1 && match_info.away2 != 1)
+            || cube_value != 1
+            || owner != CubeOwner::Centered)
+    {
+        return Err(EngineError::InvalidCube("invalid Crawford context".into()));
+    }
+    Ok(())
+}
+
 /// The cube and the score from the perspective of the player on roll.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubeInfo {
@@ -90,11 +125,23 @@ impl Default for CubeInfo {
 }
 
 impl CubeInfo {
-    /// Checks the cube value and the away scores the C++ entry points validate.
+    /// Checks the cube value, away scores, cube cap, Crawford context and
+    /// finite cube-life parameters validated by the C++ entry points.
     pub fn validate(&self) -> Result<(), EngineError> {
         validate_cube_value(self.cube_value)?;
         let m = self.match_info;
-        validate_met_away_scores(m.away1, m.away2)
+        validate_met_away_scores(m.away1, m.away2)?;
+        validate_max_cube_value(self.cube_value, self.max_cube_value)?;
+        validate_crawford(m, self.cube_value, self.owner)?;
+        if !self.cube_x_override.is_finite()
+            || !self.contact_x.is_finite()
+            || !self.contact_x_pip_slope.is_finite()
+        {
+            return Err(EngineError::InvalidCube(
+                "cube_x_override, contact_x and contact_x_pip_slope must be finite".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn is_money(&self) -> bool {
@@ -582,7 +629,9 @@ pub struct CubeDecision {
 }
 
 /// The decision from No Double and Double/Take values in the cube's unit
-/// (`dt_raw` at the doubled cube unless `dt_is_basis_scaled`).
+/// (`dt_raw` at the doubled cube unless `dt_is_basis_scaled`). When
+/// `beaver_raw` is `Some` (capped dead-beaver `4*cv` branch), it follows the
+/// same convention: per `4*cv` cube unless `dt_is_basis_scaled`.
 pub fn decision_from_raw_equities(
     ci: &CubeInfo,
     nd_raw: f32,
@@ -602,12 +651,32 @@ pub fn decision_from_raw_equities(
         };
         d.equity_dt_unbeavered = actual_dt;
         d.equity_dp = 1.0;
-        if can_beaver_after_double(ci) && actual_dt < 0.0 {
-            let beavered = beaver_raw.map_or(actual_dt + actual_dt, |b| b * 4.0);
-            d.equity_dt = if -2.0 < beavered { beavered } else { -2.0 };
-            d.is_beaver = true;
+        if can_beaver_after_double(ci) {
+            let beaver_take_eq = match beaver_raw {
+                Some(b) => {
+                    if dt_is_basis_scaled {
+                        b
+                    } else {
+                        b * 4.0
+                    }
+                }
+                None => actual_dt + actual_dt,
+            };
+            let beaver_eq = if -2.0 < beaver_take_eq {
+                beaver_take_eq
+            } else {
+                -2.0
+            };
+            if beaver_eq < actual_dt {
+                d.equity_dt = beaver_eq;
+                d.is_beaver = true;
+            } else {
+                d.equity_dt = actual_dt;
+                d.is_beaver = false;
+            }
         } else {
             d.equity_dt = actual_dt;
+            d.is_beaver = false;
         }
     } else {
         let dp = dp_mwc(m.away1, m.away2, ci.cube_value, m.is_crawford);
@@ -696,4 +765,209 @@ pub fn cube_decision_1ply_for_board(
 ) -> CubeDecision {
     let (pp, op) = pip_counts(board);
     cube_decision_1ply(probs, ci, resolve_cube_x(ci, is_race, pp, op))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn money_beaver(cube_value: i32, max_cube_value: i32) -> CubeInfo {
+        CubeInfo {
+            cube_value,
+            owner: CubeOwner::Centered,
+            beaver: true,
+            max_cube_value,
+            ..CubeInfo::default()
+        }
+    }
+
+    #[test]
+    fn optimal_beaver_rule_prevents_suboptimal_and_too_good_beavers() {
+        let uncapped = money_beaver(1, 0);
+
+        // Normal beaverable take: -1.0 < actual_dt < 0.0 -> 2x equity, is_beaver = true.
+        let normal = decision_from_raw_equities(&uncapped, -0.1, -0.3, false, None);
+        assert!(normal.is_beaver);
+        assert_eq!(normal.equity_dt_unbeavered, -0.6);
+        assert_eq!(normal.equity_dt, -1.2);
+
+        // Dropped beaver: -2.0 < actual_dt < -1.0 -> clamped to -2.0, is_beaver = true.
+        let dropped = decision_from_raw_equities(&uncapped, -0.5, -0.7, false, None);
+        assert!(dropped.is_beaver);
+        assert_eq!(dropped.equity_dt_unbeavered, -1.4);
+        assert_eq!(dropped.equity_dt, -2.0);
+
+        // Too good to beaver: actual_dt <= -2.0 -> beavering would let doubler drop at -2.0.
+        let too_good = decision_from_raw_equities(&uncapped, -1.5, -1.25, false, None);
+        assert!(!too_good.is_beaver);
+        assert_eq!(too_good.equity_dt_unbeavered, -2.5);
+        assert_eq!(too_good.equity_dt, -2.5);
+    }
+
+    #[test]
+    fn dead_beaver_branch_uses_optimal_rule_and_respects_basis_scaling() {
+        let capped = money_beaver(1, 4);
+        assert!(beaver_cube_is_dead(&capped));
+
+        // Non-basis-scaled (N-ply / 1-ply): beaver_raw is per 4*cv cube (multiplied by 4).
+        // Here 4 * (-0.15) = -0.60 > actual_dt (-0.80), so taking live 2-cube beats dead 4-cube.
+        let no_beaver = decision_from_raw_equities(&capped, -0.2, -0.4, false, Some(-0.15));
+        assert!(!no_beaver.is_beaver);
+        assert_eq!(no_beaver.equity_dt_unbeavered, -0.8);
+        assert_eq!(no_beaver.equity_dt, -0.8);
+
+        // Here 4 * (-0.30) = -1.20 < actual_dt (-0.80), so dead 4-cube beaver is strictly better.
+        let do_beaver = decision_from_raw_equities(&capped, -0.2, -0.4, false, Some(-0.30));
+        assert!(do_beaver.is_beaver);
+        assert_eq!(do_beaver.equity_dt_unbeavered, -0.8);
+        assert_eq!(do_beaver.equity_dt, -1.2);
+
+        // Basis-scaled (rollout): beaver_raw is ALREADY in current-cube units (not multiplied by 4).
+        let rollout_beaver = decision_from_raw_equities(&capped, -0.2, -0.8, true, Some(-1.2));
+        assert!(rollout_beaver.is_beaver);
+        assert_eq!(rollout_beaver.equity_dt_unbeavered, -0.8);
+        assert_eq!(rollout_beaver.equity_dt, -1.2);
+
+        let rollout_no_beaver = decision_from_raw_equities(&capped, -0.2, -0.8, true, Some(-0.6));
+        assert!(!rollout_no_beaver.is_beaver);
+        assert_eq!(rollout_no_beaver.equity_dt, -0.8);
+
+        // Basis-scaled dead-beaver drop clamps to -2.0.
+        let rollout_drop = decision_from_raw_equities(&capped, -0.2, -1.3, true, Some(-2.4));
+        assert!(rollout_drop.is_beaver);
+        assert_eq!(rollout_drop.equity_dt, -2.0);
+    }
+
+    #[test]
+    fn cube_info_validation_matches_411_rules() {
+        assert!(CubeInfo::default().validate().is_ok());
+
+        // Invalid max_cube_value.
+        assert!(
+            CubeInfo {
+                max_cube_value: -2,
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                max_cube_value: 3,
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                cube_value: 4,
+                max_cube_value: 2,
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                cube_value: 4,
+                max_cube_value: 4,
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_ok()
+        );
+
+        // Invalid Crawford contexts.
+        assert!(
+            CubeInfo {
+                match_info: MatchInfo {
+                    away1: 0,
+                    away2: 0,
+                    is_crawford: true,
+                },
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                match_info: MatchInfo {
+                    away1: 3,
+                    away2: 3,
+                    is_crawford: true,
+                },
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                cube_value: 2,
+                match_info: MatchInfo {
+                    away1: 3,
+                    away2: 1,
+                    is_crawford: true,
+                },
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                owner: CubeOwner::Player,
+                match_info: MatchInfo {
+                    away1: 3,
+                    away2: 1,
+                    is_crawford: true,
+                },
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeInfo {
+                match_info: MatchInfo {
+                    away1: 3,
+                    away2: 1,
+                    is_crawford: true,
+                },
+                ..CubeInfo::default()
+            }
+            .validate()
+            .is_ok()
+        );
+
+        // Non-finite cube-life parameters.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(
+                CubeInfo {
+                    contact_x: bad,
+                    ..CubeInfo::default()
+                }
+                .validate()
+                .is_err()
+            );
+            assert!(
+                CubeInfo {
+                    contact_x_pip_slope: bad,
+                    ..CubeInfo::default()
+                }
+                .validate()
+                .is_err()
+            );
+            assert!(
+                CubeInfo {
+                    cube_x_override: bad,
+                    ..CubeInfo::default()
+                }
+                .validate()
+                .is_err()
+            );
+        }
+    }
 }

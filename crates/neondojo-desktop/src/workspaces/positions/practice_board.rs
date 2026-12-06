@@ -17,7 +17,7 @@ pub fn position_to_board_position(pos: &Position, hide_notation: bool) -> BoardP
     crate::review::position_to_board_position_with_options(pos, hide_notation)
 }
 
-/// Interactive checker move builder mirroring `CheckerPracticeBoard.tsx`.
+/// Interactive checker move builder for practice boards.
 #[derive(Debug, Clone)]
 pub struct CheckerPracticeDraft {
     pub initial_board: [i32; 26],

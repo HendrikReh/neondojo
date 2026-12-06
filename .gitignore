@@ -1,20 +1,17 @@
 /target/
-**/node_modules/
 .env
 *.log
 .DS_Store
 .worktrees/
 
 # Local third-party theme packages.
-/themes/*.zip
+/assets/themes/*.zip
 # Local third-party Anki decks used as the import reference corpus.
 /assets/anki decks/
-# Untracked leftovers of the removed React client in older checkouts.
-/web/
 /tools/__pycache__/
-/backend/src/engines/__pycache__/
 
 # Private test/demo matches and local data must never be committed.
+/assets/matches/
 /games/
 /local-data/
 /backups/

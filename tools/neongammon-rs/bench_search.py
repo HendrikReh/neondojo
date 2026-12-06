@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Time the NeonGammon 4.1.0 wheel's 2-4 ply search on the positions the
+"""Time the NeonGammon 4.1.1 wheel's 2-4 ply search on the positions the
 Rust port's `search_bench` example times, for a like-for-like comparison.
 
-Run with the 4.1.0 interpreter and single-threaded Accelerate, as NeonDojo's
+Run with the 4.1.1 interpreter and single-threaded Accelerate, as NeonDojo's
 sidecar runs it, for example:
 
-    VECLIB_MAXIMUM_THREADS=1 local-data/neongammon-4.1.0/venv/bin/python -I \
+    VECLIB_MAXIMUM_THREADS=1 local-data/neongammon-4.1.1/venv/bin/python -I \
         tools/neongammon-rs/bench_search.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.0.json 3 8 20
+        crates/neongammon-engine/tests/fixtures/core-4.1.1.json 3 8 20
 
 and compare with
 
     cargo run --release -p neongammon-engine --example search_bench -- \
-        "$PWD/local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets/models" 3 8 20
+        "$PWD/local-data/neongammon-4.1.1/venv/lib/python3.12/site-packages/neongammon/_assets/models" 3 8 20
 
 Both take every n-th pre-roll position of the core fixture, score its checker
 play cubeful at money and then its cube action, and report wall and CPU time.
@@ -33,7 +33,7 @@ def cpu_seconds() -> float:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("core", help="core-4.1.0.json fixture")
+    parser.add_argument("core", help="core-4.1.1.json fixture")
     parser.add_argument("plies", type=int, choices=[2, 3, 4])
     parser.add_argument("threads", type=int)
     parser.add_argument("count", type=int, nargs="?", default=20)

@@ -1,15 +1,10 @@
 //! Reads of the move catalog on the SQLite library.
-//!
-//! A match imported before the library kept move catalogs is catalogued from
-//! its stored source when its decisions are read. PostgreSQL answers 503
-//! until its browse-index worker has catalogued it; a library runs no such
-//! worker.
 
 use super::{GameDecisions, StoredMove};
 use crate::{
     api::AppState,
     domain_error::DomainError,
-    sqlite_store::codec::{Board, Flag, Id},
+    sqlite_store::codec::{Board, Id},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -78,26 +73,17 @@ pub(crate) async fn game_decisions(
     game_no: i32,
 ) -> Result<GameDecisions, DomainError> {
     let library = state.library().expect("a library");
-    let cataloged = library
-        .read(move |db| {
-            review_blocked(db, match_id)?;
-            Ok::<_, DomainError>(
-                db.query_row(
-                    "SELECT moves_cataloged FROM matches WHERE id = ?1",
-                    [Id(match_id)],
-                    |row| row.get::<_, Flag>(0).map(|flag| flag.0),
-                )
-                .optional()?,
-            )
-        })
-        .await?
-        .ok_or_else(DomainError::missing)?;
-    if !cataloged {
-        crate::store::matches_sqlite::ensure_source_catalogs(library, match_id).await?;
-    }
     library
         .read(move |db| {
             review_blocked(db, match_id)?;
+            let exists: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1)",
+                [Id(match_id)],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(DomainError::missing());
+            }
             let game_id = db
                 .query_row(
                     "SELECT id FROM match_games WHERE match_uuid = ?1 AND game_no = ?2",

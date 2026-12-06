@@ -224,16 +224,12 @@ pub(crate) async fn list_catalog(
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     crate::play::require_review_available_on(&mut *tx, id).await?;
-    let (revision, imported_loaded): (i64, bool) =
-        sqlx::query_as("SELECT source_revision,imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?
-            .ok_or_else(DomainError::missing)?;
-    if !imported_loaded {
-        return Err(crate::browse_indexes::preparing(state, "Imported analysis").into());
-    }
+    let revision: i64 = sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(DomainError::missing)?;
     if let Some(position) = query.position_id {
         let belongs: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1 AND match_uuid=$2)",
@@ -385,10 +381,6 @@ pub(crate) async fn select_analysis(
 ) -> Result<AnalysisSelection, DomainError> {
     if state.library().is_some() {
         return sqlite::select_analysis(state, id, request).await;
-    }
-    crate::play::require_review_available(&state.pool, id).await?;
-    if !crate::imported_analysis::ensure_catalog(&state.pool, id).await? {
-        return Err(DomainError::missing());
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR UPDATE")

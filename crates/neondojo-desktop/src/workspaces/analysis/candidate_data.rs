@@ -334,11 +334,11 @@ pub fn comparison_options<'a>(
             if entry.source != "native" {
                 return false;
             }
-            if let Some(snapshot) = entry.job.as_ref().and_then(|j| j.engine_snapshot.as_ref()) {
+            if let Some(job) = entry.job.as_ref() {
                 return if slot == CompareEngineSlot::Gnubg {
-                    snapshot.engine_id == "gnubg"
+                    job.engine_snapshot.engine_id == "gnubg"
                 } else {
-                    snapshot.engine_id == "neongammon"
+                    job.engine_snapshot.engine_id == "neongammon"
                 };
             }
             let engine = entry.engine.to_ascii_lowercase();

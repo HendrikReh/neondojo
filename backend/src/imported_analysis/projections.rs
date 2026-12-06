@@ -5,16 +5,13 @@ use crate::{
     recurring_mistakes::imported_projection,
 };
 use serde_json::Value;
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 pub(crate) mod sqlite;
 
 pub(crate) const REVISION: i32 = 3;
 const BATCH: usize = 2_000;
-
-const LEGACY: &str = "FROM saved_positions saved JOIN positions p ON p.id=saved.position_uuid
-    JOIN matches m ON m.id=p.match_uuid WHERE (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)";
 
 // OFFSET 0 keeps the primary-record lookup local to each saved position.
 const SOURCES: &str = "FROM saved_positions saved JOIN positions p ON p.id=saved.position_uuid
@@ -27,8 +24,7 @@ const IN_DATABASE: &str = "($2::uuid IS NULL OR coalesce(m.source_database_id,m.
 
 pub(crate) fn pending_sql() -> String {
     format!(
-        "SELECT EXISTS(SELECT 1 {LEGACY} AND {IN_DATABASE})
-        OR EXISTS(SELECT 1 {SOURCES} WHERE cached.imported_analysis_id IS NULL AND {IN_DATABASE})"
+        "SELECT EXISTS(SELECT 1 {SOURCES} WHERE cached.imported_analysis_id IS NULL AND {IN_DATABASE})"
     )
 }
 
@@ -38,51 +34,6 @@ pub(crate) async fn pending(conn: &mut PgConnection, database: Option<Uuid>) -> 
         .bind(database)
         .fetch_one(conn)
         .await
-}
-
-/// Keep bookmark membership available even when an old source cannot be parsed.
-async fn catalog_source(pool: &PgPool, id: Uuid) {
-    let catalog = async {
-        crate::move_catalog::ensure_catalog(pool, id).await?;
-        crate::imported_analysis::ensure_catalog(pool, id).await
-    };
-    if let Err(error) = catalog.await {
-        tracing::warn!(%id, %error, "Failed to catalog a saved position source");
-    }
-}
-
-pub(crate) async fn prepare_bookmark_source(pool: &PgPool, position: Uuid) -> sqlx::Result<()> {
-    let source = sqlx::query_scalar(
-        "SELECT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid
-         WHERE p.id=$1 AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)",
-    )
-    .bind(position)
-    .fetch_optional(pool)
-    .await?;
-    if let Some(id) = source {
-        catalog_source(pool, id).await;
-    }
-    Ok(())
-}
-
-pub(crate) async fn backfill_legacy(
-    pool: &PgPool,
-    after: &mut Option<Uuid>,
-) -> anyhow::Result<bool> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT DISTINCT m.id {LEGACY}
-        AND ($1::uuid IS NULL OR m.id>$1) ORDER BY m.id LIMIT 16"
-    ))
-    .bind(*after)
-    .fetch_all(pool)
-    .await?;
-    let full = ids.len() == 16;
-    *after = if full { ids.last().copied() } else { None };
-    for id in ids {
-        // A corrupt legacy source must not keep other matches from being cataloged.
-        catalog_source(pool, id).await;
-    }
-    Ok(full)
 }
 
 pub(crate) async fn refresh(
@@ -104,7 +55,7 @@ pub(crate) async fn refresh(
          {SOURCES}
          LEFT JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no
          LEFT JOIN match_moves e ON e.match_uuid=m.id AND e.game_no=ia.game_no AND e.move_no=ia.source_move_no AND e.position_uuid=p.id
-         WHERE m.moves_cataloged AND m.imported_analysis_loaded AND cached.imported_analysis_id IS NULL AND ($2::uuid IS NULL OR p.id=$2)
+         WHERE cached.imported_analysis_id IS NULL AND ($2::uuid IS NULL OR p.id=$2)
          ORDER BY ia.id LIMIT $3"))
         .bind(REVISION).bind(position).bind(BATCH as i64).fetch_all(&mut *conn).await?;
     if rows.is_empty() {

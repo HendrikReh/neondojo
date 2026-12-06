@@ -9,10 +9,10 @@ use crate::{
 use axum::extract::State;
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
 use utoipa::ToSchema;
 
-const MAX_ROWS: i64 = 500;
+pub(super) const MAX_ROWS: i64 = 500;
 
 pub(super) fn kind_name(kind: MistakeKind) -> &'static str {
     match kind {
@@ -25,28 +25,53 @@ pub(super) fn kind_name(kind: MistakeKind) -> &'static str {
     }
 }
 
+/// The columns of one checked answer.
+pub(super) struct Attempt {
+    pub(super) player: String,
+    pub(super) game_plan: &'static str,
+    pub(super) mistake_kind: &'static str,
+    pub(super) verdict: &'static str,
+    pub(super) equity_loss: f64,
+}
+
+impl Attempt {
+    pub(super) fn of(row: &SourceDecision, verdict: &'static str, loss: f64) -> Self {
+        Self {
+            player: usize::try_from(row.decision.player)
+                .ok()
+                .and_then(|index| row.question.players.get(index))
+                .map(|name| name.trim())
+                .unwrap_or_default()
+                .to_owned(),
+            game_plan: crate::position_game_plans::label(row.plan),
+            mistake_kind: kind_name(kind(&row.decision)),
+            verdict,
+            equity_loss: loss.max(0.0),
+        }
+    }
+}
+
 /// Keep one row per checked answer. Reveals are not attempts.
 pub(super) async fn record(
-    pool: &PgPool,
+    state: &AppState,
     row: &SourceDecision,
     evaluation: &PracticeEvaluation,
 ) -> ApiResult<()> {
+    if let Some(library) = state.library() {
+        return super::sqlite::record_attempt(library, row, evaluation).await;
+    }
     let (verdict, loss) = evaluation.outcome();
-    let player = usize::try_from(row.decision.player)
-        .ok()
-        .and_then(|index| row.question.players.get(index))
-        .map(|name| name.trim())
-        .unwrap_or_default();
+    let attempt = Attempt::of(row, verdict, loss);
     sqlx::query(
         "INSERT INTO mistake_practice_attempts(player,game_plan,mistake_kind,verdict,equity_loss)
          VALUES($1,$2,$3,$4,$5)",
     )
-    .bind(player)
-    .bind(crate::position_game_plans::label(row.plan))
-    .bind(kind_name(kind(&row.decision)))
-    .bind(verdict)
-    .bind(loss.max(0.0))
-    .execute(pool)
+    .bind(attempt.player)
+    .bind(attempt.game_plan)
+    .bind(attempt.mistake_kind)
+    .bind(attempt.verdict)
+    .bind(attempt.equity_loss)
+    .execute(&state.pool)
     .await
     .map_err(anyhow::Error::from)?;
     Ok(())
@@ -54,7 +79,7 @@ pub(super) async fn record(
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct MistakePracticeDay {
-    /// Day in the database server's time zone.
+    /// Day in the database server's time zone; on a library, in UTC.
     pub day: NaiveDate,
     pub player: String,
     #[schema(value_type = GamePlan)]
@@ -76,6 +101,9 @@ pub struct MistakePracticeHistory {
 pub(crate) async fn list_history_service(
     s: &AppState,
 ) -> Result<MistakePracticeHistory, crate::domain_error::DomainError> {
+    if let Some(library) = s.library() {
+        return Ok(super::sqlite::history(library).await?);
+    }
     let items = sqlx::query_as(
         "SELECT attempted_at::date AS day,player,game_plan,mistake_kind,
                 count(*) AS attempts,

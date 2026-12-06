@@ -43,10 +43,10 @@ async fn job(
     decisions: &[(i32, Value)],
 ) -> Uuid {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,result,game_no,total_games,completed_games) VALUES($1,$2,'match',$3,'completed',$4,$5,1,1)").bind(id).bind(match_id).bind(plies).bind(json!({"engine":"saved GNUbg"})).bind(scope).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,game_no,total_games,completed_games) VALUES($1,$2,'match',$3,'completed','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$4,$5,1,1)").bind(id).bind(match_id).bind(plies).bind(json!({"engine":"saved GNUbg"})).bind(scope).execute(pool).await.unwrap();
     for (game, d) in decisions {
         sqlx::query(
-            "INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,$2) ON CONFLICT DO NOTHING",
+            "INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,$2,'{}') ON CONFLICT DO NOTHING",
         )
         .bind(id)
         .bind(game)
@@ -505,7 +505,7 @@ async fn excludes_uncheckpointed_stale_incomplete_and_competition_sources(pool: 
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(j)
         .execute(&pool)
         .await
@@ -1773,21 +1773,6 @@ async fn decision_search_follows_new_imports_reanalyses_legacy_catalogs_and_data
     assert_eq!(page["items"][0]["equity_loss"], 0.3);
     assert_eq!(page["items"][0]["reference"]["job_id"], json!(reanalysis));
 
-    // An older import whose catalogs are missing is cataloged again first.
-    sqlx::query("UPDATE matches SET moves_cataloged=false WHERE id=$1")
-        .bind(first)
-        .execute(&pool)
-        .await
-        .unwrap();
-    prepare_decision_index(&pool).await;
-    assert_eq!(search(String::new()).await, page);
-    let cataloged: bool = sqlx::query_scalar("SELECT moves_cataloged FROM matches WHERE id=$1")
-        .bind(first)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(cataloged);
-
     // The database filter keeps the order; another database has no results.
     let database: Uuid = sqlx::query_scalar("SELECT database_id FROM matches WHERE id=$1")
         .bind(first)
@@ -1940,7 +1925,7 @@ async fn decision_search_hits_become_cards_in_one_request(pool: PgPool) {
         &router,
         "POST",
         &format!("/api/decks/{}/cards", deck["id"].as_str().unwrap()),
-        json!({"job_id": job_id, "player": 0}),
+        json!({"match_id": match_id, "analysis_id": format!("job:{job_id}"), "player": 0}),
     )
     .await;
     assert_eq!(status, 200, "{again}");
@@ -2091,36 +2076,32 @@ async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets
         .await
         .unwrap();
     let session_id = Uuid::new_v4();
-    let play_state = json!({
-        "id": session_id,
-        "version": 4,
-        "human_player": 0,
-        "human_name": "Alice",
-        "match_length": 7,
-        "bearoff_direction": "right",
-        "engine": {"id": "gnubg", "version": "test", "plies": 1},
-        "position": {
-            "id": session_id,
-            "match_uuid": session_id,
-            "ordinal": 0,
-            "game_no": 1,
-            "ply": 1,
-            "player": 0,
-            "dice": [3, 1],
-            "board": vec![0; 26],
-            "position_id": "",
-            "gnubg_match_id": "",
-            "notation": ""
-        },
-        "phase": "move",
-        "can_double": false,
-        "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
-        "history": [{"player": 0, "dice": [3, 1], "notation": "8/5 6/5"}],
-        "scores": [0, 0],
-        "game_no": 1,
-        "winner": null,
-        "library_match_id": play_match_id
-    });
+    let play_state = crate::support::play_session_json(
+        session_id,
+        json!({
+            "version": 4,
+            "human_name": "Alice",
+            "match_length": 7,
+            "engine": {"id": "gnubg", "version": "test", "plies": 1},
+            "position": {
+                "id": session_id,
+                "match_uuid": session_id,
+                "ordinal": 0,
+                "game_no": 1,
+                "ply": 1,
+                "player": 0,
+                "dice": [3, 1],
+                "board": vec![0; 26],
+                "position_id": "",
+                "gnubg_match_id": "",
+                "notation": ""
+            },
+            "phase": "move",
+            "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
+            "history": [{"player": 0, "dice": [3, 1], "notation": "8/5 6/5"}],
+            "library_match_id": play_match_id
+        }),
+    );
     sqlx::query(
         "INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,version,library_match_id,library_archived)
          VALUES($1,$2,'/unavailable',$3,'',4,$4,true)",

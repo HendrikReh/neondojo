@@ -316,27 +316,17 @@ mod tests {
     ) -> anyhow::Result<()> {
         let state = AppState::new(pool.clone(), Engine::new("/unused".into()));
         let id = Uuid::new_v4();
-        let mut session: PlaySession = serde_json::from_value(json!({
-            "id": id,
-            "version": 0,
-            "human_player": 0,
-            "human_name": "Human",
-            "match_length": 5,
-            "bearoff_direction": "right",
-            "engine": {"id": "gnubg", "version": "test", "plies": 1},
-            "position": {
-                "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
-                "player": 0, "dice": [3, 1], "board": vec![0; 26],
-                "position_id": "", "gnubg_match_id": "", "notation": ""
-            },
-            "phase": "move",
-            "can_double": false,
-            "legal_moves": [],
-            "history": [],
-            "scores": [0, 0],
-            "game_no": 1,
-            "winner": null
-        }))?;
+        let mut session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+            id,
+            json!({
+                "version": 0,
+                "position": {
+                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+                    "player": 0, "dice": [3, 1], "board": vec![0; 26],
+                    "position_id": "", "gnubg_match_id": "", "notation": ""
+                }
+            }),
+        ))?;
         insert_saved_session(&state, &mut session, "/unused")
             .await
             .expect("insert saved session");

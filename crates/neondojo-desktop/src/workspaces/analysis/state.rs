@@ -40,7 +40,7 @@ pub const STATS_TWO_COLUMN_MIN_WIDTH: f32 = 1050.0;
 /// Left move-history pane fixed width in pixels.
 pub const MOVE_LIST_PANE_WIDTH: f32 = 272.0;
 pub const BOARD_SPLITTER_WIDTH: f32 = 6.0;
-// React's Analysis grid also reserves 400 logical pixels for the inspector.
+// Reserve 400 logical pixels for the inspector pane in the Analysis grid.
 const INSPECTOR_RESERVED_WIDTH: f32 = 400.0;
 
 /// Top-level right-pane inspector tabs matching NeonDojo's 5 Analysis sub-tabs.

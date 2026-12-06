@@ -1,4 +1,4 @@
-//! Settings → Profiles panel (`ProfileSettingsPanel.tsx`).
+//! Settings → Profiles panel.
 //!
 //! Supports listing, creating, renaming, overwriting, activating, deleting, and
 //! restoring named configuration profiles, displaying live field diffs against

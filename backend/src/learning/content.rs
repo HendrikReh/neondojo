@@ -17,42 +17,39 @@ use crate::{
 use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
 
-pub(super) async fn from_source(pool: &PgPool, request: &AddCards) -> ApiResult<Vec<CardContent>> {
+/// [`store::get_job`] on the store `state` opens.
+async fn get_job(state: &AppState, id: Uuid) -> ApiResult<Option<crate::model::Job>> {
+    match state.library() {
+        Some(library) => sqlite::job(library, id).await,
+        None => Ok(store::get_job(&state.pool, id).await?),
+    }
+}
+
+/// [`analysis_catalog::resolve_selection`] on the store `state` opens.
+async fn resolve_selection(
+    state: &AppState,
+    match_id: Uuid,
+    requested: Option<&str>,
+) -> ApiResult<Option<SelectedAnalysis>> {
+    match state.library() {
+        Some(library) => sqlite::selection(library, match_id, requested.map(str::to_owned)).await,
+        None => analysis_catalog::resolve_selection(&state.pool, match_id, requested).await,
+    }
+}
+
+pub(super) async fn from_source(
+    state: &AppState,
+    request: &AddCards,
+) -> ApiResult<Vec<CardContent>> {
     if let Some(id) = request.position_id {
-        return from_position(pool, id, request).await;
+        return from_position(state, id, request).await;
     }
-    let match_id = if let Some(id) = request.match_id {
-        id
-    } else if let Some(id) = request.job_id {
-        store::get_job(pool, id)
-            .await?
-            .and_then(|job| job.match_uuid)
-            .ok_or_else(|| ApiError::invalid("job_id must refer to a match analysis"))?
-    } else {
-        return Err(ApiError::invalid(
-            "Supply a position_id, match_id, or job_id",
-        ));
+    let Some(match_id) = request.match_id else {
+        return Err(ApiError::invalid("Supply a position_id or match_id"));
     };
-    let legacy_id = request.job_id.map(|id| format!("job:{id}"));
-    if request
-        .analysis_id
-        .as_ref()
-        .zip(legacy_id.as_ref())
-        .is_some_and(|(a, b)| a != b)
-    {
-        return Err(ApiError::invalid(
-            "job_id and analysis_id must identify the same analysis",
-        ));
-    }
-    match analysis_catalog::resolve_selection(
-        pool,
-        match_id,
-        request.analysis_id.as_deref().or(legacy_id.as_deref()),
-    )
-    .await?
-    {
-        Some(SelectedAnalysis::Job(job)) => from_match(pool, job.id, request).await,
-        Some(SelectedAnalysis::Imported { .. }) => imported_match(pool, match_id, request).await,
+    match resolve_selection(state, match_id, request.analysis_id.as_deref()).await? {
+        Some(SelectedAnalysis::Job(job)) => from_match(state, job.id, request).await,
+        Some(SelectedAnalysis::Imported { .. }) => imported_match(state, match_id, request).await,
         None => Err(ApiError::invalid(
             "The selected analysis has no saved solution",
         )),
@@ -61,10 +58,10 @@ pub(super) async fn from_source(pool: &PgPool, request: &AddCards) -> ApiResult<
 
 /// The selected catalog entry owns this position, including an absent answer.
 pub(crate) async fn saved_checker_move(
-    pool: &PgPool,
+    state: &AppState,
     position: &Position,
 ) -> anyhow::Result<Option<(String, String, Option<String>)>> {
-    let mut cards = position_cards(pool, &[position.id], None, false)
+    let mut cards = position_cards(state, &[position.id], None, false)
         .await
         .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
     let Some(card) = cards.remove(&position.id).flatten() else {
@@ -93,10 +90,16 @@ pub(crate) async fn saved_checker_move(
         .map(|best| (best, card.solution.engine, depth)))
 }
 
-async fn from_position(pool: &PgPool, id: Uuid, request: &AddCards) -> ApiResult<Vec<CardContent>> {
-    let position = store::get_position(pool, id)
-        .await?
-        .ok_or_else(ApiError::missing)?;
+async fn from_position(
+    state: &AppState,
+    id: Uuid,
+    request: &AddCards,
+) -> ApiResult<Vec<CardContent>> {
+    let position = match state.library() {
+        Some(library) => sqlite::position(library, id).await?,
+        None => store::get_position(&state.pool, id).await?,
+    }
+    .ok_or_else(ApiError::missing)?;
     if request.match_id.is_some_and(|m| m != position.match_uuid) {
         return Err(ApiError::invalid("match_id does not match this position"));
     }
@@ -106,14 +109,10 @@ async fn from_position(pool: &PgPool, id: Uuid, request: &AddCards) -> ApiResult
     if request.player.is_some_and(|p| p != position.player) {
         return Ok(vec![]);
     }
-    let selection = analysis_catalog::resolve_selection(
-        pool,
-        position.match_uuid,
-        request.analysis_id.as_deref(),
-    )
-    .await?
-    .ok_or_else(|| ApiError::invalid("The selected analysis has no saved solution"))?;
-    let mut cards = position_cards(pool, &[id], Some(&selection.id()), false).await?;
+    let selection = resolve_selection(state, position.match_uuid, request.analysis_id.as_deref())
+        .await?
+        .ok_or_else(|| ApiError::invalid("The selected analysis has no saved solution"))?;
+    let mut cards = position_cards(state, &[id], Some(&selection.id()), false).await?;
     let card = cards.remove(&id).flatten().ok_or_else(|| {
         ApiError::invalid("The selected analysis has no supported solution for this position")
     })?;
@@ -132,7 +131,7 @@ pub(crate) async fn saved_position_cards(
     pool: &PgPool,
     ids: &[Uuid],
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    position_cards(pool, ids, None, true).await
+    pooled_position_cards(pool, ids, None, true).await
 }
 
 /// Card content of the occurrences `$1` from analysis `$2`, or from each
@@ -157,18 +156,28 @@ pub(crate) fn position_cards_sql() -> String {
 }
 
 async fn position_cards(
+    state: &AppState,
+    ids: &[Uuid],
+    requested: Option<&str>,
+    saved_only: bool,
+) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
+    match state.library() {
+        Some(library) => {
+            Ok(
+                sqlite::position_cards(library, ids, requested.map(str::to_owned), saved_only)
+                    .await?,
+            )
+        }
+        None => pooled_position_cards(&state.pool, ids, requested, saved_only).await,
+    }
+}
+
+async fn pooled_position_cards(
     pool: &PgPool,
     ids: &[Uuid],
     requested: Option<&str>,
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    // Catalog only legacy hosts touched by this bounded occurrence selection.
-    let legacy: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=ANY($1) AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)")
-        .bind(ids).fetch_all(pool).await.map_err(anyhow::Error::from)?;
-    for match_id in legacy {
-        crate::move_catalog::ensure_catalog(pool, match_id).await?;
-        crate::imported_analysis::ensure_catalog(pool, match_id).await?;
-    }
     #[derive(FromRow)]
     struct PgRow {
         position: sqlx::types::Json<Position>,
@@ -355,12 +364,12 @@ fn imported_card(
 }
 
 async fn imported_match(
-    pool: &PgPool,
+    state: &AppState,
     match_id: Uuid,
     request: &AddCards,
 ) -> ApiResult<Vec<CardContent>> {
     let cards =
-        imported_decision_cards(pool, match_id, request.game_no, request.player, None).await?;
+        imported_decision_cards(state, match_id, request.game_no, request.player, None).await?;
     let mut output = Vec::new();
     for (_, card) in cards {
         let card = card.map_err(ApiError::invalid)?;
@@ -391,13 +400,62 @@ async fn imported_match(
 /// by imported analysis row. A row without a supported card has an error
 /// message instead.
 async fn imported_decision_cards(
-    pool: &PgPool,
+    state: &AppState,
     match_id: Uuid,
     game_no: Option<i32>,
     player: Option<i32>,
     ids: Option<&[Uuid]>,
 ) -> ApiResult<Vec<(Uuid, Result<CardContent, String>)>> {
-    crate::move_catalog::ensure_catalog(pool, match_id).await?;
+    let rows = match state.library() {
+        Some(library) => {
+            sqlite::imported_decision_rows(
+                library,
+                match_id,
+                game_no,
+                player,
+                ids.map(<[Uuid]>::to_vec),
+            )
+            .await?
+        }
+        None => imported_decision_rows(&state.pool, match_id, game_no, player, ids).await?,
+    };
+    if rows.len() > 200000 {
+        return Err(ApiError::invalid(
+            "Analysis exceeds supported decision count",
+        ));
+    }
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let card = match row.event {
+                None => Err("The selected imported analysis lacks its original decision context".to_owned()),
+                Some(event) => imported_card(row.id, row.data, event, row.checker_ply, [row.white, row.black], row.format, row.cube_enabled)
+                    .ok_or_else(|| "The selected imported analysis contains an unsupported solution; select supported positions individually".to_owned()),
+            };
+            (row.id, card)
+        })
+        .collect())
+}
+
+/// One row of a match's primary imported analysis, as either store reads it.
+pub(super) struct ImportedDecisionRow {
+    pub(super) cube_enabled: Option<bool>,
+    pub(super) id: Uuid,
+    pub(super) data: serde_json::Value,
+    pub(super) event: Option<crate::move_catalog::StoredMove>,
+    pub(super) checker_ply: Option<i32>,
+    pub(super) white: String,
+    pub(super) black: String,
+    pub(super) format: MatchFormat,
+}
+
+async fn imported_decision_rows(
+    pool: &PgPool,
+    match_id: Uuid,
+    game_no: Option<i32>,
+    player: Option<i32>,
+    ids: Option<&[Uuid]>,
+) -> ApiResult<Vec<ImportedDecisionRow>> {
     #[derive(FromRow)]
     struct Row {
         cube_enabled: Option<bool>,
@@ -443,30 +501,27 @@ async fn imported_decision_cards(
     .fetch_all(pool)
     .await
     .map_err(anyhow::Error::from)?;
-    if rows.len() > 200000 {
-        return Err(ApiError::invalid(
-            "Analysis exceeds supported decision count",
-        ));
-    }
     Ok(rows
         .into_iter()
-        .map(|row| {
-            let card = match row.event {
-                None => Err("The selected imported analysis lacks its original decision context".to_owned()),
-                Some(event) => imported_card(row.id, row.data, event.0, row.checker_ply, [row.white, row.black], row.format, row.cube_enabled)
-                    .ok_or_else(|| "The selected imported analysis contains an unsupported solution; select supported positions individually".to_owned()),
-            };
-            (row.id, card)
+        .map(|row| ImportedDecisionRow {
+            cube_enabled: row.cube_enabled,
+            id: row.id,
+            data: row.data,
+            event: row.event.map(|event| event.0),
+            checker_ply: row.checker_ply,
+            white: row.white,
+            black: row.black,
+            format: row.format,
         })
         .collect())
 }
 
-async fn from_match(pool: &PgPool, id: Uuid, request: &AddCards) -> ApiResult<Vec<CardContent>> {
+async fn from_match(state: &AppState, id: Uuid, request: &AddCards) -> ApiResult<Vec<CardContent>> {
     let player = request.player;
     let min_loss = request.min_loss.unwrap_or(0.0);
-    let source = MatchCardSource::load(pool, id).await?;
+    let source = MatchCardSource::load(state, id).await?;
     let cards = source
-        .cards(pool, request.game_no, move |d| {
+        .cards(state, request.game_no, move |d| {
             player.is_none_or(|p| p == d.player) && d.equity_loss >= min_loss
         })
         .await?;
@@ -591,6 +646,12 @@ pub(super) async fn answer_on_connection(
     .bind(id)
     .fetch_all(connection)
     .await?;
+    Ok(answer(c, annotations))
+}
+
+/// The answer to the card `c`, with the tags and comments of its notes and
+/// the card's own tags in `annotations`.
+pub(super) fn answer(c: &CardContent, annotations: Vec<(Vec<String>, String)>) -> CardAnswer {
     let mut tags = BTreeSet::new();
     let mut notes = Vec::new();
     for (annotation_tags, comment) in annotations {
@@ -599,12 +660,12 @@ pub(super) async fn answer_on_connection(
             notes.push(comment);
         }
     }
-    Ok(CardAnswer {
+    CardAnswer {
         solution: Some(c.solution.clone()),
         notes: notes.join("\n\n"),
         tags: tags.into_iter().collect(),
         played: c.played.clone(),
-    })
+    }
 }
 
 #[cfg(test)]

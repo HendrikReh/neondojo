@@ -1057,7 +1057,7 @@ pub fn render_practice_evaluation_card(
 
 // ── Non-FSRS Card Practice Round & Transfer Practice ─────────────────────────
 
-/// Reflection diagnosis categories for practice rounds (`CardPracticeRound.tsx`).
+/// Reflection diagnosis categories for practice rounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoundDiagnosis {
     Pattern,

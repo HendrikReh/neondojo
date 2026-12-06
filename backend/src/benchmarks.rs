@@ -409,9 +409,9 @@ async fn enqueue(
             &settings.gnubg_path,
             None,
             if play.is_some() {
-                crate::settings::sage_default_play_threads()
+                crate::settings::neongammon_default_play_threads()
             } else {
-                crate::settings::sage_default_analysis_threads()
+                crate::settings::neongammon_default_analysis_threads()
             },
             depth,
         )
@@ -615,8 +615,8 @@ mod tests {
         sqlx::query(
             "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
                 engine_version,engine_path,plies,reference,protocol,reference_sgf,engine_snapshot)
-             VALUES($1,'running',now()+interval '1 hour','{}','neongammon','NeonGammon (native)',
-                'saved engine','NeonGammon (native)',1,'{}','{}','',$2)",
+             VALUES($1,'running',now()+interval '1 hour','{}','neongammon','NeonGammon',
+                'saved engine','NeonGammon',1,'{}','{}','',$2)",
         )
         .bind(Uuid::new_v4())
         .bind(serde_json::json!({"engine":{"gnubg_path":rules},"rules_version":"saved rules"}))
@@ -633,7 +633,7 @@ mod tests {
 
         std::fs::remove_file(&rules).unwrap();
         assert_eq!(
-            running_engine_version(&pool, "NeonGammon (native)")
+            running_engine_version(&pool, "NeonGammon")
                 .await
                 .unwrap()
                 .as_deref(),

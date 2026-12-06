@@ -7,7 +7,7 @@ use uuid::Uuid;
 pub(super) fn money_finished(session: &PlaySession) -> bool {
     session.match_length == 0 && matches!(session.phase, PlayPhase::GameOver | PlayPhase::MatchOver)
 }
-pub(super) async fn build(session: &mut PlaySession, sgf: &str, path: &str) -> Result<()> {
+pub(super) async fn build(session: &mut PlaySession, sgf: &str, _path: &str) -> Result<()> {
     if session.match_forfeited && sgf.is_empty() {
         session.review = Some(feedback::build_review(session, Vec::new()));
         return Ok(());
@@ -32,7 +32,7 @@ pub(super) async fn build(session: &mut PlaySession, sgf: &str, path: &str) -> R
     })
     .await
     .context("Play report SGF preparation worker failed")??;
-    let engine = session.analysis_engine(path)?;
+    let engine = session.analysis_engine()?;
     let mut games = Vec::new();
     for game in report_games {
         if money_game.is_some() && game.position_count == 0 {

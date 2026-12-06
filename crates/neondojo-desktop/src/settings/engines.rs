@@ -1,7 +1,7 @@
-//! Settings → Engines section (`EngineSettingsSection.tsx`).
+//! Settings → Engines section.
 //!
 //! Covers host-local GNUbg executable path & check (`check_gnubg`), 4 thread
-//! limits, and parallel analysis jobs (`1..=8`). NeonGammon (native) runs in
+//! limits, and parallel analysis jobs (`1..=8`). NeonGammon runs in
 //! process and needs no installation.
 
 use crate::i18n::current_locale;
@@ -30,8 +30,8 @@ use std::rc::Rc;
 pub enum HostConcurrencyField {
     GnubgAnalysis,
     GnubgPlay,
-    SageAnalysis,
-    SagePlay,
+    NeonGammonAnalysis,
+    NeonGammonPlay,
     ParallelJobs,
 }
 
@@ -208,28 +208,28 @@ pub fn render_engines_section(
                     cx,
                 ))
                 .child(render_thread_selector(
-                    "sage-analysis-threads",
-                    I18n::t(locale, "settings", "sageAnalysisThreads"),
-                    draft.draft_host.open_sage_threads,
-                    draft.saved_host.open_sage_threads,
+                    "neongammon-analysis-threads",
+                    I18n::t(locale, "settings", "neongammonAnalysisThreads"),
+                    draft.draft_host.neongammon_threads,
+                    draft.saved_host.neongammon_threads,
                     engine_min_threads("neongammon"),
                     max_threads,
                     engine_default_threads("neongammon", "analysis"),
-                    HostConcurrencyField::SageAnalysis,
+                    HostConcurrencyField::NeonGammonAnalysis,
                     disabled,
                     palette,
                     cb.on_concurrency.clone(),
                     cx,
                 ))
                 .child(render_thread_selector(
-                    "sage-play-threads",
-                    I18n::t(locale, "settings", "sagePlayThreads"),
-                    draft.draft_host.open_sage_play_threads,
-                    draft.saved_host.open_sage_play_threads,
+                    "neongammon-play-threads",
+                    I18n::t(locale, "settings", "neongammonPlayThreads"),
+                    draft.draft_host.neongammon_play_threads,
+                    draft.saved_host.neongammon_play_threads,
                     engine_min_threads("neongammon"),
                     max_threads,
                     engine_default_threads("neongammon", "play"),
-                    HostConcurrencyField::SagePlay,
+                    HostConcurrencyField::NeonGammonPlay,
                     disabled,
                     palette,
                     cb.on_concurrency.clone(),
