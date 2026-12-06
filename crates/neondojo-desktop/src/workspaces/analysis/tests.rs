@@ -385,6 +385,33 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         }
         other => panic!("expected CubeAction, got {other:?}"),
     }
+
+    // A double the analysis left unevaluated (a dead cube under TachiAI or
+    // PureTD) keeps its review but is no zero-loss decision.
+    cube_review.decision = Decision {
+        best: String::new(),
+        played_equity: None,
+        best_equity: None,
+        equity_loss: 0.0,
+        severity: "none".to_string(),
+        evaluation_status: "unavailable".to_string(),
+        cube_evaluation: None,
+        ..cube_review.decision
+    };
+    assert!(super::state::review_unavailable(&cube_review));
+    let rows = build_rows(&[&cube_review]);
+    assert!(matches!(
+        &rows[0],
+        InterleavedMoveRow::CubeAction {
+            evaluated: false,
+            review_id: Some(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        rows[0].board_target(),
+        Some(ActiveBoardTarget::Cube { .. })
+    ));
 }
 
 // ── 4. Notes Draft Preservation Across Navigation & 409 Conflict ─────────────
@@ -3906,6 +3933,79 @@ fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext)
     );
     assert_ne!(de, en);
     assert_ne!(de, err.to_string());
+}
+
+#[gpui_kit::test]
+fn statistics_marks_an_analysis_with_unevaluated_decisions_as_partial(cx: &mut TestAppContext) {
+    use neondojo::analysis_statistics::catalog::{CatalogAnalysisSummary, MatchAnalysisStatistics};
+    use neondojo::model::PlayerAnalysisSummary;
+    use neondojo_i18n::Locale;
+
+    init_headless_test_env(cx);
+    let (window, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+
+    // Every game and checker move is analysed; a dead-cube double and its
+    // answer are not, one decision per player.
+    let statistics = |unavailable: i32| MatchAnalysisStatistics {
+        needs_cube_rule_reanalysis: false,
+        analysis_id: Some("job:1".into()),
+        error_breakdown: None,
+        summary: Some(CatalogAnalysisSummary {
+            engine: "TachiAI (BGBlitz 3.4.2, v6_192_nf)".into(),
+            plies: Some(3),
+            recorded_depth: Some("3-ply".into()),
+            total_games: 2,
+            completed_games: 2,
+            total_moves: 7,
+            analyzed_moves: 7,
+            players: [0, 1].map(|player| PlayerAnalysisSummary {
+                player,
+                cube_decisions: 3,
+                unavailable,
+                ..Default::default()
+            }),
+            performance_rating: None,
+        }),
+        games: vec![],
+    };
+
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(Uuid::new_v4());
+            ws.select_detail_tab(AnalysisDetailTab::Statistics, window, cx);
+            ws.statistics = Some(statistics(0));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("analysis-stats-partial-coverage").is_none());
+
+        entity.update(cx, |ws, cx| {
+            ws.statistics = Some(statistics(1));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let badge = window.find("analysis-stats-partial-coverage");
+        assert!(badge.visible());
+        assert_eq!(
+            badge.label(),
+            Some("Partial coverage · 2 decisions not evaluated")
+        );
+
+        crate::i18n::set_locale(Locale::De, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("analysis-stats-partial-coverage").label(),
+            Some("Teilweise Abdeckung · 2 Entscheidungen nicht bewertet")
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

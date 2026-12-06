@@ -350,7 +350,7 @@ pub fn build_interleaved_move_rows(
                         decision_no: review.map(|r| r.decision.decision_no),
                         severity: sev,
                         equity_loss: review.map(|r| r.decision.equity_loss),
-                        evaluated: review.is_some(),
+                        evaluated: review.is_some_and(|r| !review_unavailable(r)),
                         return_position_id: last_checker_id,
                     });
                 }
@@ -374,7 +374,7 @@ pub fn build_interleaved_move_rows(
                     decision_no: Some(review.decision.decision_no),
                     severity: sev,
                     equity_loss: Some(review.decision.equity_loss),
-                    evaluated: true,
+                    evaluated: !review_unavailable(review),
                     return_position_id: None,
                 });
             }
@@ -393,6 +393,13 @@ pub fn build_interleaved_move_rows(
         }
     }
     rows
+}
+
+/// Whether the analysis left this decision without an evaluation, as TachiAI
+/// and PureTD do for a double with a dead cube and its answer. Its zero loss
+/// and empty best action are placeholders.
+pub fn review_unavailable(review: &ReviewDecision) -> bool {
+    review.decision.evaluation_status == "unavailable"
 }
 
 /// Parses a serialized severity string into `MoveSeverity`.
