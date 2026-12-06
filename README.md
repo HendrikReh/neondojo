@@ -74,7 +74,7 @@ The standalone library lives at `~/Library/Application Support/NeonDojo Standalo
 - **Match library, editing & saved positions:** Search matches by filename or player (3+ characters), edit display name, played date (`YYYY-MM-DD`), and event via **Edit match details**, bookmark decisions in **Saved Positions**, and delete source matches while retaining saved positions and their notes. [Match edit verification](docs/reviews/sqlite-gpui-match-details.md) · [Match deletion comparison](docs/reviews/sqlite-gpui-match-deletion.md)
 - **Online backup & restore:** Choose **Back up…** to write a portable `.neondojo-sqlite` snapshot (even while a folder import is running), **Restore…** to validate and switch to a backup while keeping the prior library on disk, and **Switch to previous library** to toggle back. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
 
-To test the main-app areas already ported to the main SQLite store (settings, profiles, NeonGammon installation, opening-book settings), launch the main app against a library file with `tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- --main-library <path>`; unported areas report that the PostgreSQL store is closed.
+To test the main-app areas already ported to the main SQLite store (settings, profiles, NeonGammon installation, opening-book settings), launch the main app against a library file with `tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- --main-library <path>`, or name the file as `library_path` in `~/Library/Application Support/NeonDojo/bootstrap.json`; unported areas report that the PostgreSQL store is closed. `--main-library` takes precedence over `library_path`.
 
 ## Analyze your first match
 

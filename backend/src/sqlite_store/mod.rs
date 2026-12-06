@@ -13,7 +13,7 @@ pub mod functions;
 pub(crate) mod lock;
 pub(crate) mod sql;
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, InterruptHandle, OpenFlags, Transaction, TransactionBehavior};
 use std::{
@@ -149,6 +149,60 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Why a library file could not be opened, for callers that explain it in
+/// the user's language. The English text is the error's display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// Another window or process holds the library's lock.
+    AlreadyOpen { path: PathBuf },
+    /// The library's folder is on a network volume.
+    NetworkVolume { folder: PathBuf },
+    /// The file belongs to another application.
+    NotALibrary,
+    /// A newer NeonDojo wrote the file.
+    Newer { found: i32, supported: i32 },
+    /// The file carries NeonDojo's id but no schema version.
+    Unsupported,
+    /// Another development build created the file with a different draft of
+    /// the unreleased schema.
+    OtherDraft { differences: String },
+    /// The volume cannot hold a write-ahead log.
+    NoWal,
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyOpen { path } => write!(
+                f,
+                "The library {} is already open in another NeonDojo window or process",
+                path.display()
+            ),
+            Self::NetworkVolume { folder } => write!(
+                f,
+                "{} is on a network volume. Keep the library on a local disk.",
+                folder.display()
+            ),
+            Self::NotALibrary => f.write_str("This file is not a NeonDojo library"),
+            Self::Newer { found, supported } => write!(
+                f,
+                "This library was written by a newer NeonDojo (schema {found}, supported up to \
+                 {supported})"
+            ),
+            Self::Unsupported => f.write_str("Unsupported NeonDojo library"),
+            Self::OtherDraft { differences } => write!(
+                f,
+                "This library was created by another development build of NeonDojo, and its \
+                 schema differs from this build's ({differences}). Transfer the PostgreSQL \
+                 library again or create a new library file."
+            ),
+            Self::NoWal => f.write_str("The library volume does not support SQLite WAL"),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
 pub fn sqlite_version() -> &'static str {
     rusqlite::version()
 }
@@ -182,26 +236,28 @@ fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
     // Decide before any pragma that would rewrite a foreign or newer file.
     let found = identity(&db)?;
     if found != (0, 0, 0) {
-        ensure!(
-            found.0 == schema.application_id,
-            "This file is not a NeonDojo library"
-        );
-        ensure!(
-            found.1 <= latest,
-            "This library was written by a newer NeonDojo (schema {}, supported up to {latest})",
-            found.1
-        );
-        ensure!(found.1 >= 1, "Unsupported NeonDojo library");
+        if found.0 != schema.application_id {
+            return Err(OpenError::NotALibrary.into());
+        }
+        if found.1 > latest {
+            return Err(OpenError::Newer {
+                found: found.1,
+                supported: latest,
+            }
+            .into());
+        }
+        if found.1 < 1 {
+            return Err(OpenError::Unsupported.into());
+        }
         if schema.latest_unreleased && found.1 == latest {
             ensure_current_draft(&db, schema)?;
         }
     }
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-    ensure!(
-        mode == "wal",
-        "The library volume does not support SQLite WAL"
-    );
+    if mode != "wal" {
+        return Err(OpenError::NoWal.into());
+    }
     db.execute_batch(&format!(
         "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; \
          PRAGMA temp_store=MEMORY; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES};"
@@ -277,12 +333,10 @@ fn ensure_current_draft(db: &Connection, schema: &Schema) -> Result<()> {
     } else {
         String::new()
     };
-    bail!(
-        "This library was created by another development build of NeonDojo, and its schema \
-         differs from this build's ({}{more}). Transfer the PostgreSQL library again or \
-         create a new library file.",
-        differences.join(", ")
-    )
+    Err(OpenError::OtherDraft {
+        differences: format!("{}{more}", differences.join(", ")),
+    }
+    .into())
 }
 
 fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {

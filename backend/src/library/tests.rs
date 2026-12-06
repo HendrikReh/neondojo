@@ -178,6 +178,12 @@ async fn one_owner_holds_a_library_until_it_closes_it() -> Result<()> {
     for path in [fixture.path.clone(), respelled] {
         let refused = Library::open(path).await.err().expect("a second owner");
         assert!(refused.to_string().contains("already open"), "{refused:#}");
+        assert_eq!(
+            refused.downcast_ref(),
+            Some(&super::OpenError::AlreadyOpen {
+                path: fixture.path.canonicalize()?
+            })
+        );
     }
     // A refused owner must not have closed or unlocked the library.
     owner

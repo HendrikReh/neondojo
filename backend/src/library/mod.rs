@@ -51,8 +51,9 @@ mod study_tests;
 #[cfg(test)]
 mod tests;
 
+pub use crate::sqlite_store::OpenError;
 use crate::sqlite_store::{Schema, Store, lock::FileLock};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chrono::Utc;
 use rusqlite::Transaction;
 use std::{
@@ -177,11 +178,9 @@ fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
     let path = folder.join(name);
     let mut lock_name = name.to_owned();
     lock_name.push(".lock");
-    let already_open = format!(
-        "The library {} is already open in another NeonDojo window or process",
-        path.display()
-    );
-    let lock = FileLock::acquire(folder.join(lock_name), &already_open)?;
+    let lock = FileLock::acquire_or(folder.join(lock_name), || OpenError::AlreadyOpen {
+        path: path.clone(),
+    })?;
     Ok((path, lock))
 }
 
@@ -202,10 +201,10 @@ fn ensure_local_volume(folder: &Path) -> Result<()> {
         volume.assume_init()
     };
     if volume.f_flags & libc::MNT_LOCAL as u32 == 0 {
-        bail!(
-            "{} is on a network volume. Keep the library on a local disk.",
-            folder.display()
-        );
+        return Err(OpenError::NetworkVolume {
+            folder: folder.to_owned(),
+        }
+        .into());
     }
     Ok(())
 }

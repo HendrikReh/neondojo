@@ -2236,5 +2236,16 @@
     "gateway_timeout": "Eine Engine oder ein Dienst hat nicht rechtzeitig geantwortet.",
     "internal": "Ein interner Fehler ist aufgetreten.",
     "withDetail": "{summary} Details (englisch): {detail}"
+  },
+  "library-file": {
+    "title": "Die Bibliothek konnte nicht geöffnet werden.",
+    "label": "Bibliothek",
+    "alreadyOpen": "Die Bibliothek {path} ist bereits in einem anderen NeonDojo-Fenster oder -Prozess geöffnet.",
+    "networkVolume": "{folder} liegt auf einem Netzwerkvolume. Lege die Bibliothek auf einem lokalen Laufwerk ab.",
+    "notALibrary": "Diese Datei ist keine NeonDojo-Bibliothek.",
+    "newer": "Eine neuere NeonDojo-Version hat diese Bibliothek geschrieben (Schema {found}; diese Version liest bis {supported}). Aktualisiere NeonDojo, um sie zu öffnen.",
+    "unsupported": "Diese NeonDojo-Bibliothek hat keine Schemaversion und kann nicht geöffnet werden.",
+    "otherDraft": "Ein anderer Entwicklungsbuild von NeonDojo hat diese Bibliothek erstellt, und ihr Schema weicht von dem dieses Builds ab ({differences}). Übertrage die PostgreSQL-Bibliothek erneut oder lege eine neue Bibliotheksdatei an.",
+    "noWal": "Das Volume der Bibliothek unterstützt das Write-Ahead-Log von SQLite nicht. Lege die Bibliothek auf einem lokalen Laufwerk ab."
   }
 }

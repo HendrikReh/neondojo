@@ -282,19 +282,19 @@ impl VersionInfoView {
         let storage = match cx.try_global::<DesktopAppContext>() {
             Some(ctx) => match &ctx.connection {
                 BackendConnectionState::Idle => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Idle".into(),
                     target_redacted: Some(ctx.bootstrap.redacted_database_url()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Connecting => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Connecting".into(),
                     target_redacted: Some(ctx.bootstrap.redacted_database_url()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Connected { .. } => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Connected".into(),
                     target_redacted: Some(ctx.bootstrap.redacted_database_url()),
                     error_redacted: None,
@@ -302,8 +302,9 @@ impl VersionInfoView {
                 BackendConnectionState::Failed {
                     database_url_redacted,
                     message,
+                    ..
                 } => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Failed".into(),
                     target_redacted: Some(redact_postgres_uri(database_url_redacted)),
                     error_redacted: Some(redact_postgres_uri(message)),

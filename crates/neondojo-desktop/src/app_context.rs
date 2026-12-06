@@ -9,6 +9,7 @@ use crate::i18n::{LocaleGlobal, current_locale};
 use crate::local_state::LocalUiState;
 use gpui_kit::{Context, Global};
 use neondojo::facade::BackendFacade;
+use neondojo::library::OpenError;
 use neondojo::runtime::{CoreConfig, CoreRuntime};
 use neondojo_board::themes::{BoardThemeConfig, ThemeAtlasCache};
 use neondojo_board::{BoardLabels, BoardView};
@@ -36,6 +37,9 @@ pub const STANDARD_MACOS_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/
 /// `~/Library/Application Support/NeonDojo/bootstrap.json`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BootstrapConfig {
+    /// The main SQLite library file the app opens instead of PostgreSQL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,7 +106,8 @@ pub fn open_main_library(path: PathBuf) {
 /// Resolved concrete startup settings ready for [`CoreRuntime::start`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedBootstrap {
-    /// The SQLite library chosen with `--main-library`. `database_url` is unused then.
+    /// The SQLite library chosen with `--main-library`, or else the one
+    /// `bootstrap.json` names. `database_url` is unused then.
     pub library: Option<PathBuf>,
     pub database_url: String,
     pub gnubg_binary: String,
@@ -132,6 +137,14 @@ impl ResolvedBootstrap {
             config = config.with_max_connections(&max_conns.to_string())?;
         }
         Ok(config)
+    }
+
+    /// The store this bootstrap opens, as diagnostics name it.
+    pub fn storage_mode(&self) -> &'static str {
+        match self.library {
+            Some(_) => "SQLite library",
+            None => "PostgreSQL",
+        }
     }
 
     /// Returns the library path, or a display-safe URL with any password
@@ -227,6 +240,44 @@ fn assessment_dotenv_paths_from(
 /// Redacts any password segment in a PostgreSQL URI before surfacing it in UI banners.
 pub fn redact_database_url(url: &str) -> String {
     crate::diagnostics::redact_postgres_uri(url)
+}
+
+/// Why a library file could not be opened, in `locale`.
+pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
+    use neondojo_i18n::Param;
+    let path = |path: &Path| Param::from(path.display().to_string());
+    match error {
+        OpenError::AlreadyOpen { path: library } => I18n::format(
+            locale,
+            "library-file",
+            "alreadyOpen",
+            &[("path", path(library))],
+        ),
+        OpenError::NetworkVolume { folder } => I18n::format(
+            locale,
+            "library-file",
+            "networkVolume",
+            &[("folder", path(folder))],
+        ),
+        OpenError::NotALibrary => I18n::t(locale, "library-file", "notALibrary").to_owned(),
+        OpenError::Newer { found, supported } => I18n::format(
+            locale,
+            "library-file",
+            "newer",
+            &[
+                ("found", Param::from(*found)),
+                ("supported", Param::from(*supported)),
+            ],
+        ),
+        OpenError::Unsupported => I18n::t(locale, "library-file", "unsupported").to_owned(),
+        OpenError::OtherDraft { differences } => I18n::format(
+            locale,
+            "library-file",
+            "otherDraft",
+            &[("differences", Param::from(differences.as_str()))],
+        ),
+        OpenError::NoWal => I18n::t(locale, "library-file", "noWal").to_owned(),
+    }
 }
 
 /// Parses a single `KEY=VALUE` entry from `.env` content via `dotenvy`.
@@ -379,7 +430,12 @@ fn resolve_bootstrap_with_lookups(
         .or_else(|| bootstrap_file.parent().map(|dir| dir.join("themes")));
 
     ResolvedBootstrap {
-        library: MAIN_LIBRARY.get().cloned(),
+        library: MAIN_LIBRARY.get().cloned().or_else(|| {
+            file_cfg
+                .library_path
+                .clone()
+                .filter(|path| !path.as_os_str().is_empty())
+        }),
         database_url,
         gnubg_binary,
         custom_themes_dir,
@@ -406,6 +462,8 @@ pub enum BackendConnectionState {
     Failed {
         database_url_redacted: String,
         message: String,
+        /// Why the library file could not be opened, when that was the cause.
+        library_error: Option<OpenError>,
     },
 }
 
@@ -430,6 +488,7 @@ impl BackendConnectionState {
             Self::Failed {
                 database_url_redacted,
                 message,
+                ..
             } => Some((database_url_redacted.as_str(), message.as_str())),
             _ => None,
         }
@@ -623,6 +682,16 @@ impl DesktopAppContext {
         self.connection = BackendConnectionState::Failed {
             database_url_redacted: self.bootstrap.redacted_database_url(),
             message: message.into(),
+            library_error: None,
+        };
+    }
+
+    /// Record a failed start, keeping why a library file could not be opened.
+    pub fn set_failed_error(&mut self, error: &anyhow::Error) {
+        self.connection = BackendConnectionState::Failed {
+            database_url_redacted: self.bootstrap.redacted_database_url(),
+            message: error.to_string(),
+            library_error: error.downcast_ref::<OpenError>().cloned(),
         };
     }
 
@@ -855,6 +924,7 @@ mod tests {
 
         let cfg_path = dir.path().join("bootstrap.json");
         let cfg = BootstrapConfig {
+            library_path: None,
             database_url: Some("postgres://u:p@127.0.0.1:54329/custom".into()),
             gnubg_binary: Some("/opt/homebrew/bin/gnubg".into()),
             custom_themes_dir: Some(dir.path().join("themes")),
@@ -872,6 +942,105 @@ mod tests {
                 mode, 0o600,
                 "bootstrap.json must be written with mode 0600, got {mode:o}"
             );
+        }
+    }
+
+    #[test]
+    fn bootstrap_opens_the_library_it_names() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("bootstrap.json");
+        let postgres = resolve_bootstrap_from_path(&cfg_path, &[]);
+        assert_eq!(postgres.library, None);
+        assert_eq!(postgres.storage_mode(), "PostgreSQL");
+
+        let library = dir.path().join("library.sqlite3");
+        let mut cfg = BootstrapConfig {
+            library_path: Some(library.clone()),
+            database_url: Some("postgres://u:p@127.0.0.1:54329/custom".into()),
+            ..BootstrapConfig::default()
+        };
+        cfg.save_atomic(&cfg_path).unwrap();
+        let resolved = resolve_bootstrap_from_path(&cfg_path, &[]);
+        assert_eq!(resolved.library.as_deref(), Some(library.as_path()));
+        assert_eq!(resolved.storage_mode(), "SQLite library");
+        assert_eq!(
+            resolved.redacted_database_url(),
+            library.display().to_string()
+        );
+        assert!(matches!(
+            resolved.to_core_config().unwrap().storage,
+            neondojo::runtime::Storage::Library(path) if path == library
+        ));
+
+        // An empty path leaves the app on PostgreSQL.
+        cfg.library_path = Some(PathBuf::new());
+        cfg.save_atomic(&cfg_path).unwrap();
+        assert_eq!(resolve_bootstrap_from_path(&cfg_path, &[]).library, None);
+    }
+
+    #[test]
+    fn library_errors_read_in_each_language() {
+        let path = PathBuf::from("/Volumes/Share/library.sqlite3");
+        let cases = [
+            (
+                OpenError::AlreadyOpen { path: path.clone() },
+                "The library /Volumes/Share/library.sqlite3 is already open in another NeonDojo \
+                 window or process.",
+                "Die Bibliothek /Volumes/Share/library.sqlite3 ist bereits in einem anderen \
+                 NeonDojo-Fenster oder -Prozess geöffnet.",
+            ),
+            (
+                OpenError::NetworkVolume {
+                    folder: PathBuf::from("/Volumes/Share"),
+                },
+                "/Volumes/Share is on a network volume. Keep the library on a local disk.",
+                "/Volumes/Share liegt auf einem Netzwerkvolume. Lege die Bibliothek auf einem \
+                 lokalen Laufwerk ab.",
+            ),
+            (
+                OpenError::Newer {
+                    found: 3,
+                    supported: 1,
+                },
+                "A newer NeonDojo wrote this library (schema 3; this version reads up to 1). \
+                 Update NeonDojo to open it.",
+                "Eine neuere NeonDojo-Version hat diese Bibliothek geschrieben (Schema 3; diese \
+                 Version liest bis 1). Aktualisiere NeonDojo, um sie zu öffnen.",
+            ),
+            (
+                OpenError::OtherDraft {
+                    differences: "index notes_body is missing".into(),
+                },
+                "Another development build of NeonDojo created this library, and its schema \
+                 differs from this build's (index notes_body is missing). Transfer the \
+                 PostgreSQL library again or create a new library file.",
+                "Ein anderer Entwicklungsbuild von NeonDojo hat diese Bibliothek erstellt, und \
+                 ihr Schema weicht von dem dieses Builds ab (index notes_body is missing). \
+                 Übertrage die PostgreSQL-Bibliothek erneut oder lege eine neue \
+                 Bibliotheksdatei an.",
+            ),
+            (
+                OpenError::NotALibrary,
+                "This file is not a NeonDojo library.",
+                "Diese Datei ist keine NeonDojo-Bibliothek.",
+            ),
+            (
+                OpenError::Unsupported,
+                "This NeonDojo library has no schema version and cannot be opened.",
+                "Diese NeonDojo-Bibliothek hat keine Schemaversion und kann nicht geöffnet \
+                 werden.",
+            ),
+            (
+                OpenError::NoWal,
+                "The library's volume does not support SQLite's write-ahead log. Keep the \
+                 library on a local disk.",
+                "Das Volume der Bibliothek unterstützt das Write-Ahead-Log von SQLite nicht. \
+                 Lege die Bibliothek auf einem lokalen Laufwerk ab.",
+            ),
+        ];
+        for (error, english, german) in cases {
+            assert_eq!(library_error_message(Locale::En, &error), english);
+            assert_eq!(library_error_message(Locale::De, &error), german);
         }
     }
 

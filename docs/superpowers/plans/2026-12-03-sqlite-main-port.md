@@ -686,6 +686,16 @@ Play sessions, pause and feedback, play library, engine match series, progress a
 
 Replace the PostgreSQL URL in `app_context.rs` with the library path, move the desktop's `sqlx` tests onto a library, and localize library file and upgrade errors.
 
+- [x] **Library path, tests and errors.** Built as described below. Choosing or creating the library from the app belongs to [first launch](#8-backup-standalone-libraries-and-first-launch); the default switches at [cutover](#9-cutover).
+
+#### Desktop as built
+
+**Library path.** `bootstrap.json` names the main library as `library_path`. `--main-library` takes precedence, and without either the app starts on PostgreSQL as before, so the packaged app keeps its store until cutover. `ResolvedBootstrap::storage_mode` names the store in the diagnostics report.
+
+**Errors.** [`sqlite_store::OpenError`](../../../backend/src/sqlite_store/mod.rs), re-exported as `library::OpenError`, says why a library could not be opened: it is open in another window or process, it lies on a network volume, the file is not a NeonDojo library, a newer NeonDojo wrote it, it has no schema version, another development build created it from a different draft of the unreleased schema, or its volume cannot hold a write-ahead log. Its English display is the text these errors had before. The desktop keeps it with a failed start (`DesktopAppContext::set_failed_error`), and the startup banner names the library file and explains the error from the `library-file` messages in English or German. Retrying on a library opens it again; on PostgreSQL it still asks for the connection first.
+
+**Tests.** `configuration_startup.rs` starts a new library twice and finds the Standard profile at the same revision. The first-run language test runs on a library only. One PostgreSQL test stays until cutover: PostgreSQL creates the Standard profile on its first read and must not create one when that read fails for another reason, which a library, starting with the profile, cannot reach. The desktop's offline test facades still use a lazy pool that never connects; they move when `AppState.pool` is deleted. `a_library_open_elsewhere_is_explained_in_each_language` opens a library, starts a runtime on it, and checks the banner in both languages; the store and library tests check each error's variant.
+
 ### 8. Backup, standalone libraries and first launch
 
 - [ ] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.

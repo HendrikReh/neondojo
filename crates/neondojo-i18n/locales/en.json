@@ -2236,5 +2236,16 @@
     "gateway_timeout": "An engine or service did not respond in time.",
     "internal": "An internal error occurred.",
     "withDetail": "{summary} Details: {detail}"
+  },
+  "library-file": {
+    "title": "The library could not be opened.",
+    "label": "Library",
+    "alreadyOpen": "The library {path} is already open in another NeonDojo window or process.",
+    "networkVolume": "{folder} is on a network volume. Keep the library on a local disk.",
+    "notALibrary": "This file is not a NeonDojo library.",
+    "newer": "A newer NeonDojo wrote this library (schema {found}; this version reads up to {supported}). Update NeonDojo to open it.",
+    "unsupported": "This NeonDojo library has no schema version and cannot be opened.",
+    "otherDraft": "Another development build of NeonDojo created this library, and its schema differs from this build's ({differences}). Transfer the PostgreSQL library again or create a new library file.",
+    "noWal": "The library's volume does not support SQLite's write-ahead log. Keep the library on a local disk."
   }
 }
