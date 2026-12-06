@@ -513,7 +513,7 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
     }
 }
 
-/// End-to-end reference for neongammon#54. New jobs use NeonGammon (native)
+/// End-to-end reference for neongammon#54. New jobs use NeonGammon
 /// 4.1.0 and NeonDojo's independent dice streams, so compare equity gaps with the published 3.2.2
 /// reference intervals rather than requiring identical Monte Carlo estimates.
 #[sqlx::test(migrations = "./migrations")]

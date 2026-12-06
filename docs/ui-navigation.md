@@ -441,7 +441,7 @@ Coach pauses for checker errors and missed doubles, and sets the initial Tutor
 warning threshold.
 
 **Engines** (**Engines on this computer**) is a dedicated category showing
-availability for GNUbg and NeonGammon (native), the GNUbg executable path and
+availability for GNUbg and NeonGammon, the GNUbg executable path and
 **Check installation**, the per-engine thread limits with explicit default counts
 (**Default (1)**, **Default (4)**, **Default (2)**), and **Simultaneous analysis
 jobs**.
@@ -526,7 +526,7 @@ minus sign, and zero uses the regular text color.
 After **Replace database**, the backend checks the archive again and validates
 the rows during the restore transaction. Reload NeonDojo after success.
 
-**NeonDojo → About NeonDojo** shows the build, copyright and license, and the four engines: GNU Backgammon, NeonGammon (native), TachiAI and PureTD. **Technical details** gives access
+**NeonDojo → About NeonDojo** shows the build, copyright and license, and the four engines: GNU Backgammon, NeonGammon, TachiAI and PureTD. **Technical details** gives access
 to the full commit, the engine version output, and the source commit of the
 bundled NeonGammon release. **Copy version information** copies the report.
 

@@ -1539,7 +1539,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         jobs.update(cx, |jobs, cx| {
             jobs.engines = vec![
                 engine_info("gnubg", "GNUbg", vec![1, 2, 3, 4, 5]),
-                engine_info("neongammon", "NeonGammon (native)", vec![2, 4]),
+                engine_info("neongammon", "NeonGammon", vec![2, 4]),
             ];
             cx.notify();
         });
@@ -1597,10 +1597,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         assert!(jobs.read(cx).estimate.is_none());
         window.render_frame(cx);
         assert_eq!(
-            window
-                .within(engines)
-                .find_by_label("NeonGammon (native)")
-                .checked(),
+            window.within(engines).find_by_label("NeonGammon").checked(),
             Some(true)
         );
         assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
@@ -1611,7 +1608,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         assert!(jobs.read(cx).options.scope_current_game);
         assert_eq!(
             window.find("analysis-start-btn").label(),
-            Some("Analyze (NeonGammon (native) 2-ply)")
+            Some("Analyze (NeonGammon 2-ply)")
         );
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);
@@ -1683,7 +1680,7 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             jobs.update(cx, |jobs, cx| {
                 jobs.engines = vec![
                     engine_info("gnubg", "GNUbg", vec![1, 3, 4, 5]),
-                    engine_info("neongammon", "NeonGammon (native)", vec![2, 4]),
+                    engine_info("neongammon", "NeonGammon", vec![2, 4]),
                 ];
                 jobs.open_recalculate_dialog(
                     position_id,
@@ -1694,12 +1691,9 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
                 );
             });
             window.render_frame(cx);
-            // The match default is GNUbg at 3-ply, but this position opens on NeonGammon (native).
+            // The match default is GNUbg at 3-ply, but this position opens on NeonGammon.
             assert_eq!(
-                window
-                    .within(engines)
-                    .find_by_label("NeonGammon (native)")
-                    .checked(),
+                window.within(engines).find_by_label("NeonGammon").checked(),
                 Some(true)
             );
             assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
@@ -1731,7 +1725,7 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             });
             window.render_frame(cx);
             assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
-            // GNUbg, NeonGammon (native), TachiAI and PureTD; NeonGammon (native)
+            // GNUbg, NeonGammon, TachiAI and PureTD; NeonGammon
             // reports no depths.
             assert_eq!(
                 window
@@ -3894,7 +3888,7 @@ fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext)
     err.body.issues = Some(vec![ConfigurationIssue {
         path: "analysis.engine".into(),
         code: "engine_unavailable".into(),
-        message: "NeonGammon (native) is unavailable at the requested depth".into(),
+        message: "NeonGammon is unavailable at the requested depth".into(),
         engine: None,
     }]);
 

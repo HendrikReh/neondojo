@@ -487,7 +487,7 @@ mod tests {
         ))
         .unwrap();
         let reference = reference_for("neongammon", 4, None);
-        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'neongammon','NeonGammon (native)',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
+        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'neongammon','NeonGammon',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
             .bind(Uuid::new_v4())
             .bind(sqlx::types::Json(machine::snapshot(&pool).await.unwrap()))
             .bind(measured.saved_version().unwrap())

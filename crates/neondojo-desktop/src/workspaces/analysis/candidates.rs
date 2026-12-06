@@ -1334,7 +1334,7 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
 
     let engine_name = match props.active_engine {
         MatchAnalysisEngine::Gnubg => "GNUbg",
-        MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
+        MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
         MatchAnalysisEngine::Tachiai => "TachiAI",
         MatchAnalysisEngine::Puretd => "PureTD",
     };

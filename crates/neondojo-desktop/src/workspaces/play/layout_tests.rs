@@ -53,7 +53,7 @@ fn open_play(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<PlayWorkspace>
 fn neongammon_with_presets() -> EngineInfo {
     EngineInfo {
         id: "neongammon".into(),
-        name: "NeonGammon (native)".into(),
+        name: "NeonGammon".into(),
         plies: vec![1, 2, 3, 4],
         difficulty_presets: Some(true),
         available: true,
@@ -726,7 +726,7 @@ async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
                     ws.setup_choices.bot_engine = MatchAnalysisEngine::NeonGammonNative;
                     ws.engines = vec![EngineInfo {
                         id: "neongammon".into(),
-                        name: "NeonGammon (native)".into(),
+                        name: "NeonGammon".into(),
                         available,
                         version: None,
                         fork: None,

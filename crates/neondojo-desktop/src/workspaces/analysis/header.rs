@@ -266,7 +266,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             {
                 let engine = match launch_opts.engine {
                     MatchAnalysisEngine::Gnubg => "GNUbg",
-                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
+                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon",
                     MatchAnalysisEngine::Tachiai => "TachiAI",
                     MatchAnalysisEngine::Puretd => "PureTD",
                 };

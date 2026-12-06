@@ -697,7 +697,7 @@ mod tests {
             neongammon: EngineDiagnostics {
                 available: true,
                 status: "Ready".into(),
-                version: Some("NeonGammon (native) 4.1.0; model abcd".into()),
+                version: Some("NeonGammon 4.1.0; model abcd".into()),
                 fork_url: Some("https://github.com/HendrikReh/neongammon/commit/81aec61".into()),
             },
             tachiai: EngineDiagnostics {
@@ -723,7 +723,7 @@ mod tests {
         assert!(report.contains("2.0.0"));
         assert!(report.contains("abc1234"));
         assert!(report.contains("GNU Backgammon 1.08.003"));
-        assert!(report.contains("NeonGammon: NeonGammon (native) 4.1.0; model abcd"));
+        assert!(report.contains("NeonGammon: NeonGammon 4.1.0; model abcd"));
         assert!(report.contains("TachiAI: Unavailable"));
         assert!(report.contains("PureTD: 0.1.0"));
         assert!(report.contains(&job_id.to_string()));
