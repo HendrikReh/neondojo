@@ -53,6 +53,7 @@ pub struct PracticeHistoryState {
     pub transfer_rounds: Vec<TransferSummary>,
     pub loading: bool,
     pub loading_more_similar: bool,
+    pub similar_more_error: Option<String>,
     pub error: Option<String>,
     pub selected: Option<SelectedHistoryEntry>,
 }
@@ -66,6 +67,7 @@ impl PracticeHistoryState {
             transfer_rounds: Vec::new(),
             loading: false,
             loading_more_similar: false,
+            similar_more_error: None,
             error: None,
             selected: None,
         }
@@ -80,6 +82,25 @@ impl PracticeHistoryState {
                 chart.set_items(page.items, cx);
             }
         });
+    }
+}
+
+impl PracticeHistoryState {
+    /// Ends a **More** request. A failure keeps the rows and cursor already shown so **More**
+    /// can try the same page again.
+    pub fn finish_more_similar(
+        &mut self,
+        result: Result<SimilarPracticeHistory, String>,
+        cx: &mut App,
+    ) {
+        self.loading_more_similar = false;
+        match result {
+            Ok(page) => {
+                self.similar_more_error = None;
+                self.apply_similar_page(page, true, cx);
+            }
+            Err(message) => self.similar_more_error = Some(message),
+        }
     }
 }
 
@@ -467,6 +488,12 @@ pub fn render_practice_history(
         let table = table.child(rows_list);
 
         left_col = left_col.child(table::scroll("history-similar-scroll", table));
+        if let Some(err) = &state.similar_more_error {
+            left_col = left_col.child(
+                StatusBanner::new("history-similar-more-err", BannerKind::Error, err.clone())
+                    .palette(palette),
+            );
+        }
         if state.similar_next_cursor.is_some() {
             let on_more = cb.on_load_more_similar.clone();
             left_col = left_col.child(

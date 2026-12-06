@@ -77,7 +77,7 @@ use gpui_kit::{
     base::StyledExt, component::WindowExt, component::input::InputState, div, px,
 };
 use neondojo::configuration::ConfigurationLocale;
-use neondojo::domain_error::ErrorKind;
+use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
 use neondojo::game_plan::GamePlan;
 use neondojo::learning::{
@@ -991,9 +991,9 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let read = TokioBridge::read(cx, move || async move {
             let decks = facade.list_decks().await;
-            let topics = facade.list_card_topics().await.unwrap_or_default();
-            let tags = facade.suggest_card_tags().await.unwrap_or_default();
-            let transfer_hist = facade.transfer_practice_history().await.unwrap_or_default();
+            let topics = facade.list_card_topics().await;
+            let tags = facade.suggest_card_tags().await;
+            let transfer_hist = facade.transfer_practice_history().await;
             (decks, topics, tags, transfer_hist)
         });
 
@@ -1009,23 +1009,32 @@ impl StudyWorkspace {
                         return;
                     }
                 };
-                match decks {
-                    Ok(list) => {
-                        let mut flashcards = ws.flashcards.as_mut(cx);
-                        flashcards.decks = list;
-                        flashcards.decks_error = None;
-                    }
-                    Err(err) => {
-                        ws.flashcards.as_mut(cx).decks_error =
-                            Some(format_domain_error(locale, &err));
-                    }
-                }
+                // A failed list keeps what was loaded before and reports the first failure,
+                // instead of showing an empty list as if nothing existed.
+                let mut first_error = None;
+                let mut keep = |err: DomainError| {
+                    first_error.get_or_insert_with(|| format_domain_error(locale, &err));
+                };
                 {
                     let mut flashcards = ws.flashcards.as_mut(cx);
-                    flashcards.saved_topics = topics;
-                    flashcards.suggested_tags = tags;
+                    match decks {
+                        Ok(list) => flashcards.decks = list,
+                        Err(err) => keep(err),
+                    }
+                    match topics {
+                        Ok(list) => flashcards.saved_topics = list,
+                        Err(err) => keep(err),
+                    }
+                    match tags {
+                        Ok(list) => flashcards.suggested_tags = list,
+                        Err(err) => keep(err),
+                    }
                 }
-                ws.practice_round.as_mut(cx).transfer_history = transfer_hist;
+                match transfer_hist {
+                    Ok(list) => ws.practice_round.as_mut(cx).transfer_history = list,
+                    Err(err) => keep(err),
+                }
+                ws.flashcards.as_mut(cx).decks_error = first_error;
                 cx.notify();
             });
         }));
@@ -1191,29 +1200,143 @@ impl StudyWorkspace {
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |ws, window, cx| {
-                match res {
-                    Ok(round) => {
-                        ws.practice_round.update(cx, |state, cx| {
-                            state.apply_round(round, Some(&facade_turns), window, cx)
-                        });
-                        ws.sync_anki_webview_visibility(cx);
-                    }
-                    Err(err) => {
-                        ws.practice_round.as_mut(cx).loading = false;
-                        ws.resumable_round_id = None;
-                        update_local_ui_state(cx, |s| s.study.practice_round_id = None);
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
+            let res = read.await;
+            let _ = this.update_in(cx, |ws, window, cx| match res {
+                Ok(Ok(round)) => {
+                    ws.practice_round.update(cx, |state, cx| {
+                        state.apply_round(round, Some(&facade_turns), window, cx)
+                    });
+                    ws.sync_anki_webview_visibility(cx);
+                    cx.notify();
                 }
-                cx.notify();
+                Ok(Err(err)) => ws.resume_failed(Ok(err), locale, cx),
+                Err(err) => ws.resume_failed(Err(err), locale, cx),
             });
         })
         .detach();
+    }
+
+    /// Asks before a saved topic is deleted, because the deletion cannot be undone.
+    fn confirm_delete_topic(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self
+            .flashcards
+            .read(cx)
+            .saved_topics
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.name.clone())
+        else {
+            return;
+        };
+        let locale = current_locale(cx);
+        let workspace = cx.entity();
+        let busy = crate::ui::modal::ModalBusyLock::new_entity(false, cx);
+        let details = I18n::format(
+            locale,
+            "card-practice",
+            "deleteTopicDetails",
+            &[("name", Param::from(name))],
+        );
+        crate::ui::modal::open_library_dialog(
+            window,
+            cx,
+            I18n::t(locale, "card-practice", "deleteTopic"),
+            busy,
+            move |_: &mut Window, cx: &mut App| {
+                div()
+                    .text_body()
+                    .text_color(NeonTheme::current_palette(cx).text)
+                    .child(details.clone())
+                    .into_any_element()
+            },
+            Some(move |_: &mut Window, cx: &mut App| {
+                use crate::ui::icons::ActionIconName;
+                let palette = NeonTheme::current_palette(cx);
+                let workspace = workspace.clone();
+                div()
+                    .h_flex()
+                    .gap(px(8.0))
+                    .child(
+                        ActionButton::new("keep-topic")
+                            .icon(ActionIconName::Cancel)
+                            .label(I18n::t(locale, "card-practice", "keepTopic"))
+                            .palette(palette)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        ActionButton::new("confirm-delete-topic")
+                            .icon(ActionIconName::Delete)
+                            .label(I18n::t(locale, "card-practice", "deleteTopic"))
+                            .danger()
+                            .palette(palette)
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                workspace.update(cx, |ws, cx| ws.delete_topic(id, cx));
+                            }),
+                    )
+                    .into_any_element()
+            }),
+        );
+    }
+
+    fn delete_topic(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        let locale = current_locale(cx);
+        self.flashcards.as_mut(cx).transfer_error = None;
+        let task = TokioBridge::write(
+            cx,
+            move || async move { facade.delete_card_topic(id).await },
+        );
+        cx.spawn(async move |this, cx| {
+            let result = match task.await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(err)) => Err(format_domain_error(locale, &err)),
+                Err(err) => Err(err.to_string()),
+            };
+            let _ = this.update(cx, |ws, cx| ws.finish_delete_topic(id, result, cx));
+        })
+        .detach();
+    }
+
+    /// Removes the topic chip only after the backend deleted it; a failure keeps it and is shown.
+    fn finish_delete_topic(
+        &mut self,
+        id: Uuid,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut flashcards = self.flashcards.as_mut(cx);
+        match result {
+            Ok(()) => flashcards.saved_topics.retain(|t| t.id != id),
+            Err(message) => flashcards.transfer_error = Some(message),
+        }
+        drop(flashcards);
+        cx.notify();
+    }
+
+    /// A failed resume keeps the saved round unless the backend says it no longer exists, so a
+    /// temporary failure can be retried with **Resume**.
+    fn resume_failed(
+        &mut self,
+        failure: Result<DomainError, tokio::task::JoinError>,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) {
+        self.practice_round.as_mut(cx).loading = false;
+        let message = match failure {
+            Ok(err) => {
+                if err.kind == ErrorKind::NotFound {
+                    self.resumable_round_id = None;
+                    update_local_ui_state(cx, |s| s.study.practice_round_id = None);
+                }
+                format_domain_error(locale, &err)
+            }
+            Err(err) => err.to_string(),
+        };
+        self.flashcards.as_mut(cx).transfer_error = Some(message);
+        cx.notify();
     }
 
     fn handle_round_board_click(&mut self, point: i32, cx: &mut Context<Self>) {
@@ -1781,6 +1904,7 @@ impl StudyWorkspace {
             expanded_history_deck: None,
             history_rows: Vec::new(),
             history_loading: false,
+            history_error: None,
             history_open_only: false,
             retry_progress: None,
         });
@@ -1881,6 +2005,8 @@ impl StudyWorkspace {
                     if closing {
                         ms.update(cx, |s, cx| {
                             s.expanded_history_deck = None;
+                            s.history_loading = false;
+                            s.history_error = None;
                             s.history_rows.clear();
                             cx.notify();
                         });
@@ -1889,26 +2015,30 @@ impl StudyWorkspace {
                     ms.update(cx, |s, cx| {
                         s.expanded_history_deck = Some(deck_id);
                         s.history_loading = true;
+                        s.history_error = None;
                         s.history_rows.clear();
                         cx.notify();
                     });
                     let Some(facade) = Self::facade(cx) else {
                         return;
                     };
+                    let locale = current_locale(cx);
                     let read = TokioBridge::read(cx, move || async move {
                         facade.anki_sync_history(deck_id).await
                     });
                     let ms2 = ms.clone();
                     cx.spawn(async move |cx| {
-                        if let Ok(Ok(rows)) = read.await {
-                            cx.update(|cx| {
-                                ms2.update(cx, |s, cx| {
-                                    s.history_loading = false;
-                                    s.history_rows = rows;
-                                    cx.notify();
-                                });
+                        let result = match read.await {
+                            Ok(Ok(rows)) => Ok(rows),
+                            Ok(Err(err)) => Err(format_domain_error(locale, &err)),
+                            Err(err) => Err(err.to_string()),
+                        };
+                        cx.update(|cx| {
+                            ms2.update(cx, |s, cx| {
+                                s.finish_history_load(deck_id, result);
+                                cx.notify();
                             });
-                        }
+                        });
                     })
                     .detach();
                 }
@@ -2229,18 +2359,29 @@ impl StudyWorkspace {
                 let locale = current_locale(cx);
                 let read = TokioBridge::read(cx, move || async move { facade.list_decks().await });
                 cx.spawn(async move |cx| {
-                    if let Ok(Ok(decks)) = read.await {
-                        cx.update(|cx| {
-                            st.update(cx, |s, cx| {
-                                s.decks = decks;
-                                s.error = None;
-                                s.notice = Some(
-                                    I18n::t(locale, "deck-management", "refreshed").to_string(),
-                                );
-                                cx.notify();
-                            });
+                    let res = read.await;
+                    cx.update(|cx| {
+                        st.update(cx, |s, cx| {
+                            match res {
+                                Ok(Ok(decks)) => {
+                                    s.decks = decks;
+                                    s.error = None;
+                                    s.notice = Some(
+                                        I18n::t(locale, "deck-management", "refreshed").to_string(),
+                                    );
+                                }
+                                Ok(Err(err)) => {
+                                    s.notice = None;
+                                    s.error = Some(format_domain_error(locale, &err));
+                                }
+                                Err(err) => {
+                                    s.notice = None;
+                                    s.error = Some(err.to_string());
+                                }
+                            }
+                            cx.notify();
                         });
-                    }
+                    });
                 })
                 .detach();
             },
@@ -3266,6 +3407,7 @@ impl StudyWorkspace {
         self.unanalyzed_read = None;
         self.mistakes.as_mut(cx).unanalyzed.clear();
         self.mistakes.as_mut(cx).unanalyzed_loading = false;
+        self.mistakes.as_mut(cx).unanalyzed_error = None;
         if self.selected_player.trim().is_empty() {
             return;
         }
@@ -3276,6 +3418,7 @@ impl StudyWorkspace {
         let db = self.mistakes.read(cx).database_id;
         let indep = self.independent_only;
         self.mistakes.as_mut(cx).unanalyzed_loading = true;
+        let locale = current_locale(cx);
 
         let read = TokioBridge::read(cx, move || async move {
             facade
@@ -3283,12 +3426,14 @@ impl StudyWorkspace {
                 .await
         });
         self.unanalyzed_read = Some(cx.spawn(async move |this, cx| {
-            let items = read.await;
+            let result = match read.await {
+                Ok(Ok(items)) => Ok(items),
+                Ok(Err(err)) => Err(format_domain_error(locale, &err)),
+                Err(err) => Err(err.to_string()),
+            };
             let _ = this.update(cx, |ws, cx| {
-                ws.mistakes.as_mut(cx).unanalyzed_loading = false;
-                if let Ok(Ok(items)) = items {
-                    ws.mistakes.as_mut(cx).unanalyzed = items;
-                }
+                ws.mistakes
+                    .update(cx, |state, _| state.finish_unanalyzed(result));
                 cx.notify();
             });
         }));
@@ -3555,6 +3700,8 @@ impl StudyWorkspace {
             let mut history = self.history.as_mut(cx);
             history.loading = true;
             history.error = None;
+            history.loading_more_similar = false;
+            history.similar_more_error = None;
         }
         self.history_load_gen = self.history_load_gen.wrapping_add(1);
         let seq = self.history_load_gen;
@@ -3567,27 +3714,40 @@ impl StudyWorkspace {
             (mistakes, similar, transfer)
         });
         self.history_load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((mistakes, similar, transfer)) = read.await else {
-                return;
-            };
+            let result = read.await;
             let _ = this.update(cx, |ws, cx| {
                 if ws.history_load_gen != seq {
                     return;
                 }
                 ws.history.as_mut(cx).loading = false;
+                let (mistakes, similar, transfer) = match result {
+                    Ok(lists) => lists,
+                    Err(err) => {
+                        ws.history.as_mut(cx).error = Some(err.to_string());
+                        cx.notify();
+                        return;
+                    }
+                };
+                // Each failed list keeps what was shown before; the first failure is reported.
+                let mut first_error = None;
+                let mut keep = |err: DomainError| {
+                    first_error.get_or_insert_with(|| format_domain_error(locale, &err));
+                };
                 match mistakes {
                     Ok(h) => ws.history.as_mut(cx).mistake_days = h.items,
-                    Err(err) => {
-                        ws.history.as_mut(cx).error = Some(format_domain_error(locale, &err))
-                    }
+                    Err(err) => keep(err),
                 }
-                if let Ok(sim) = similar {
-                    ws.history
-                        .update(cx, |state, cx| state.apply_similar_page(sim, false, cx));
+                match similar {
+                    Ok(sim) => ws
+                        .history
+                        .update(cx, |state, cx| state.apply_similar_page(sim, false, cx)),
+                    Err(err) => keep(err),
                 }
-                if let Ok(tr) = transfer {
-                    ws.history.as_mut(cx).transfer_rounds = tr;
+                match transfer {
+                    Ok(tr) => ws.history.as_mut(cx).transfer_rounds = tr,
+                    Err(err) => keep(err),
                 }
+                ws.history.as_mut(cx).error = first_error;
                 cx.notify();
             });
         }));
@@ -3600,19 +3760,31 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
-        self.history.as_mut(cx).loading_more_similar = true;
+        {
+            let mut history = self.history.as_mut(cx);
+            history.loading_more_similar = true;
+            history.similar_more_error = None;
+        }
+        let seq = self.history_load_gen;
+        let locale = current_locale(cx);
         let read = TokioBridge::read(cx, move || async move {
             facade.list_similar_practice_history(Some(cursor)).await
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(page)) = read.await {
-                let _ = this.update(cx, |ws, cx| {
-                    ws.history.as_mut(cx).loading_more_similar = false;
-                    ws.history
-                        .update(cx, |state, cx| state.apply_similar_page(page, true, cx));
-                    cx.notify();
-                });
-            }
+            let result = match read.await {
+                Ok(Ok(page)) => Ok(page),
+                Ok(Err(err)) => Err(format_domain_error(locale, &err)),
+                Err(err) => Err(err.to_string()),
+            };
+            let _ = this.update(cx, |ws, cx| {
+                // A full refresh since the request replaced the list this page would extend.
+                if ws.history_load_gen != seq {
+                    return;
+                }
+                ws.history
+                    .update(cx, |state, cx| state.finish_more_similar(result, cx));
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -6659,5 +6831,170 @@ mod tests {
             );
         })
         .expect("recurring mistake practice modal resize test");
+    }
+
+    fn join_error() -> tokio::task::JoinError {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let task = tokio::spawn(std::future::pending::<()>());
+                task.abort();
+                task.await.unwrap_err()
+            })
+    }
+
+    fn saved_topic(name: &str) -> neondojo::learning::CardTopic {
+        neondojo::learning::CardTopic {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            filter: Default::default(),
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn failed_study_loads_report_errors_and_keep_what_was_shown(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let pool = cx.update(|cx| {
+            let handle = TokioBridge::handle(cx);
+            let _guard = handle.enter();
+            sqlx::PgPool::connect_lazy_with(
+                sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-study-test-socket"),
+            )
+        });
+        cx.update(|cx| TokioBridge::handle(cx).block_on(pool.close()));
+        let topic = saved_topic("Prime vs prime");
+        let (decks, history) = cx
+            .update_window(window, |_, window, cx| {
+                cx.set_global(TestStudyBackend(BackendFacade::new(
+                    neondojo::api::AppState::new(
+                        pool,
+                        neondojo::engine::Engine::new("unused".into()),
+                    ),
+                )));
+                study.update(cx, |ws, cx| {
+                    ws.initialized_backend = true;
+                    ws.select_tab(StudyTab::Flashcards, window, cx);
+                    {
+                        let mut cards = ws.flashcards.as_mut(cx);
+                        cards.saved_topics = vec![saved_topic("Prime vs prime")];
+                        cards.saved_topics[0].id = topic.id;
+                        cards.suggested_tags = vec!["blitz".into()];
+                    }
+                    ws.load_decks_and_cards(cx);
+                    let decks = ws.decks_load_task.take().unwrap();
+                    ws.load_history(cx);
+                    (decks, ws.history_load_task.take().unwrap())
+                })
+            })
+            .unwrap();
+        decks.await;
+        history.await;
+        cx.update(|cx| {
+            let ws = study.read(cx);
+            let cards = ws.flashcards.read(cx);
+            // Saved topics and tags that fail to reload stay visible instead of vanishing.
+            assert!(cards.decks_error.is_some());
+            assert_eq!(cards.saved_topics.len(), 1);
+            assert_eq!(cards.suggested_tags, vec!["blitz".to_string()]);
+            let history = ws.history.read(cx);
+            assert!(!history.loading && history.error.is_some());
+        });
+
+        cx.update(|cx| {
+            study.update(cx, |ws, cx| {
+                let locale = current_locale(cx);
+                let round = Uuid::new_v4();
+                ws.resumable_round_id = Some(round);
+
+                // Only a round the backend no longer has is forgotten.
+                for failure in [
+                    Ok(DomainError::unavailable("database is busy")),
+                    Ok(DomainError::new(ErrorKind::Internal, "boom")),
+                    Err(join_error()),
+                ] {
+                    ws.practice_round.as_mut(cx).loading = true;
+                    ws.flashcards.as_mut(cx).transfer_error = None;
+                    ws.resume_failed(failure, locale, cx);
+                    assert!(!ws.practice_round.read(cx).loading);
+                    assert!(ws.flashcards.read(cx).transfer_error.is_some());
+                    assert_eq!(ws.resumable_round_id, Some(round));
+                }
+                ws.resume_failed(Ok(DomainError::missing()), locale, cx);
+                assert_eq!(ws.resumable_round_id, None);
+
+                // A failed "More" frees the button and keeps the cursor for another try.
+                let cursor = Uuid::new_v4();
+                {
+                    let mut history = ws.history.as_mut(cx);
+                    history.similar_next_cursor = Some(cursor);
+                    history.loading_more_similar = true;
+                }
+                ws.history.update(cx, |history, cx| {
+                    history.finish_more_similar(Err("offline".into()), cx)
+                });
+                let history = ws.history.read(cx);
+                assert!(!history.loading_more_similar);
+                assert_eq!(history.similar_more_error.as_deref(), Some("offline"));
+                assert_eq!(history.similar_next_cursor, Some(cursor));
+
+                // Unanalyzed matches report their failure instead of an empty list.
+                ws.mistakes.update(cx, |mistakes, _| {
+                    mistakes.unanalyzed_loading = true;
+                    mistakes.finish_unanalyzed(Err("offline".into()));
+                });
+                let mistakes = ws.mistakes.read(cx);
+                assert!(!mistakes.unanalyzed_loading);
+                assert_eq!(mistakes.unanalyzed_error.as_deref(), Some("offline"));
+
+                // A failed topic deletion keeps the chip; a successful one removes it.
+                ws.finish_delete_topic(topic.id, Err("locked".into()), cx);
+                assert_eq!(ws.flashcards.read(cx).saved_topics.len(), 1);
+                assert_eq!(
+                    ws.flashcards.read(cx).transfer_error.as_deref(),
+                    Some("locked")
+                );
+                ws.finish_delete_topic(topic.id, Ok(()), cx);
+                assert!(ws.flashcards.read(cx).saved_topics.is_empty());
+            });
+        });
+    }
+
+    #[test]
+    fn anki_history_failures_end_loading_and_ignore_other_decks() {
+        let deck = Uuid::new_v4();
+        let mut state = AnkiSyncOverviewModalState {
+            decks: Vec::new(),
+            loading: false,
+            busy: false,
+            error: None,
+            status_notice: None,
+            only_open_errors: false,
+            expanded_history_deck: Some(deck),
+            history_rows: Vec::new(),
+            history_loading: true,
+            history_error: None,
+            history_open_only: false,
+            retry_progress: None,
+        };
+        state.finish_history_load(Uuid::new_v4(), Err("stale".into()));
+        assert!(state.history_loading && state.history_error.is_none());
+        state.finish_history_load(deck, Err("offline".into()));
+        assert!(!state.history_loading);
+        assert_eq!(state.history_error.as_deref(), Some("offline"));
+        state.history_loading = true;
+        state.finish_history_load(deck, Ok(Vec::new()));
+        assert!(!state.history_loading && state.history_error.is_none());
     }
 }
