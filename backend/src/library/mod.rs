@@ -6,8 +6,10 @@
 //! The backend areas move onto this schema one by one; see
 //! `docs/superpowers/plans/2026-12-03-sqlite-main-port.md`.
 
+pub(crate) mod backup;
 pub(crate) mod derived;
 pub mod functions;
+pub mod standalone_import;
 pub mod transfer;
 
 #[cfg(test)]
@@ -16,6 +18,8 @@ mod actions_tests;
 mod anki_sync_tests;
 #[cfg(test)]
 mod anki_tests;
+#[cfg(test)]
+mod backup_tests;
 #[cfg(test)]
 mod benchmarks_tests;
 #[cfg(test)]
@@ -53,14 +57,20 @@ mod rollouts_tests;
 #[cfg(test)]
 mod rounds_tests;
 #[cfg(test)]
+mod standalone_import_tests;
+#[cfg(test)]
 mod statistics_tests;
 #[cfg(test)]
 mod study_tests;
 #[cfg(test)]
 mod tests;
 
-use crate::sqlite_store::{Schema, Store, lock::FileLock};
-use anyhow::{Context, Result, bail};
+pub use crate::sqlite_store::OpenError;
+use crate::{
+    domain_error::DomainError,
+    sqlite_store::{Schema, Store, lock::FileLock},
+};
+use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use rusqlite::Transaction;
 use std::{
@@ -141,25 +151,221 @@ pub async fn open(path: PathBuf) -> Result<Store> {
 /// last clone is dropped.
 #[derive(Clone)]
 pub struct Library {
+    root: PathBuf,
     store: Store,
     lock: Arc<Mutex<Option<FileLock>>>,
+    publication: Arc<Mutex<()>>,
 }
 
 impl Library {
     /// Open the library at `path` for this process alone, creating the file
     /// when it does not exist. Its folder must exist on a local disk.
     pub async fn open(path: PathBuf) -> Result<Self> {
-        let (path, lock) = tokio::task::spawn_blocking(move || claim(&path)).await??;
+        let (root, lock, selection) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let (root, lock) = claim(&path)?;
+            let selection = backup::read_selection(&root)?;
+            if let Err(error) = backup::clean_staging(&root, &selection) {
+                tracing::warn!(%error, "Could not finish library restore staging cleanup");
+            }
+            if let Err(error) = backup::prune_generations(&root, &selection) {
+                tracing::warn!(%error, "Could not prune older library generations");
+            }
+            Ok((root, lock, selection))
+        })
+        .await??;
         // A failed open drops the lock.
-        let store = open(path).await?;
+        let store = open(selection.current).await?;
         Ok(Self {
+            root,
             store,
             lock: Arc::new(Mutex::new(Some(lock))),
+            publication: Arc::new(Mutex::new(())),
         })
     }
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Canonical root path of this library (where `.lock`, `.current`, and
+    /// `.generations/` live).
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Currently active generation SQLite file path.
+    pub fn active_path(&self) -> PathBuf {
+        self.store.path()
+    }
+
+    /// Previous generation file path recorded by the last restore or switch, if
+    /// still present on disk.
+    pub fn previous_path(&self) -> Result<Option<PathBuf>> {
+        Ok(backup::read_selection(&self.root)?.previous)
+    }
+
+    /// Validate, copy, and sanitize `source` into a staged generation without
+    /// touching the active library.
+    pub(crate) async fn stage_restore(
+        &self,
+        source: PathBuf,
+        default_gnubg: String,
+    ) -> Result<backup::StagedRestore, DomainError> {
+        let root = self.root.clone();
+        let active = self.active_path();
+        tokio::task::spawn_blocking(move || {
+            backup::stage_restore(&root, &active, &source, &default_gnubg)
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+    }
+
+    /// Atomically publish `staged` as the active generation and switch every
+    /// [`Store`] clone onto it. Callers must hold the exclusive restore
+    /// maintenance lock so no reads or writes are in flight.
+    pub(crate) async fn activate_restore(
+        &self,
+        staged: &mut backup::StagedRestore,
+        default_gnubg: &str,
+    ) -> Result<()> {
+        let root = self.root.clone();
+        let previous = self.active_path();
+        let staged_path = staged.path();
+        let staged_dir = staged.directory_path().to_path_buf();
+        let staged_id = staged.id().to_owned();
+        let default_gnubg = default_gnubg.to_owned();
+        let publication = self.publication.clone();
+
+        let prior_selection = tokio::task::spawn_blocking(move || -> Result<backup::Selection> {
+            let _guard = publication
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Library publication lock poisoned"))?;
+            let selection = backup::read_selection(&root)?;
+            ensure!(
+                selection.current == previous,
+                "The active library changed during restore"
+            );
+            backup::refresh_host_settings(&staged_path, &previous, &default_gnubg)?;
+            backup::retain_selection(&root, &selection)?;
+            backup::publish_selection(&root, &staged_path, &previous, &staged_dir)?;
+            Ok(selection)
+        })
+        .await??;
+
+        let new_path = staged.path();
+        if let Err(error) = self.store.replace(new_path.clone(), &SCHEMA).await {
+            // Roll the selector back so a subsequent restart still opens `previous`.
+            let root = self.root.clone();
+            let publication = self.publication.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _guard = publication.lock().ok();
+                match prior_selection.previous {
+                    Some(old_previous) => {
+                        let _ = backup::publish_selection(
+                            &root,
+                            &prior_selection.current,
+                            &old_previous,
+                            root.parent().unwrap_or_else(|| Path::new(".")),
+                        );
+                    }
+                    None => {
+                        let _ = fs::remove_file(backup::sibling(&root, ".current"));
+                    }
+                }
+                let _ = backup::sync_selector(&root);
+            })
+            .await;
+            return Err(error);
+        }
+
+        // The selector now owns this generation.
+        staged.keep();
+        let root = self.root.clone();
+        let next_selection = backup::Selection {
+            current: new_path,
+            previous: Some(prior_selection.current),
+        };
+        let publication = self.publication.clone();
+        let finish = tokio::task::spawn_blocking(move || -> Result<()> {
+            let _guard = publication
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Library publication lock poisoned"))?;
+            backup::sync_selector(&root)?;
+            backup::retire_staging_marker(&root, &staged_id)?;
+            backup::prune_generations(&root, &next_selection)
+        })
+        .await;
+        match finish {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Could not finish publishing the library selector");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Library selector cleanup task failed");
+            }
+        }
+        Ok(())
+    }
+
+    /// Switch back to the previous generation recorded before the last restore.
+    /// Callers must drain active operations first.
+    pub async fn switch_previous(&self) -> Result<()> {
+        let root = self.root.clone();
+        let current = self.active_path();
+        let current_for_publish = current.clone();
+        let publication = self.publication.clone();
+        let target = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+            let _guard = publication
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Library publication lock poisoned"))?;
+            let selection = backup::read_selection(&root)?;
+            let target = selection
+                .previous
+                .clone()
+                .filter(|path| path.is_file())
+                .context("The previous library is no longer available")?;
+            ensure!(
+                selection.current == current_for_publish,
+                "The active library changed during switch"
+            );
+            backup::retain_selection(&root, &selection)?;
+            backup::publish_selection(
+                &root,
+                &target,
+                &current_for_publish,
+                root.parent().unwrap_or_else(|| Path::new(".")),
+            )?;
+            Ok(target)
+        })
+        .await??;
+
+        if let Err(error) = self.store.replace(target.clone(), &SCHEMA).await {
+            let root = self.root.clone();
+            let publication = self.publication.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _guard = publication.lock().ok();
+                let _ = backup::publish_selection(
+                    &root,
+                    &current,
+                    &target,
+                    root.parent().unwrap_or_else(|| Path::new(".")),
+                );
+                let _ = backup::sync_selector(&root);
+            })
+            .await;
+            return Err(error);
+        }
+
+        let root = self.root.clone();
+        let publication = self.publication.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _guard = publication.lock().ok();
+            if let Err(error) = backup::sync_selector(&root) {
+                tracing::warn!(%error, "Could not finish syncing the library selector");
+            }
+        })
+        .await;
+        Ok(())
     }
 
     /// Finish queued writes, close every connection, and let another process
@@ -185,11 +391,9 @@ fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
     let path = folder.join(name);
     let mut lock_name = name.to_owned();
     lock_name.push(".lock");
-    let already_open = format!(
-        "The library {} is already open in another NeonDojo window or process",
-        path.display()
-    );
-    let lock = FileLock::acquire(folder.join(lock_name), &already_open)?;
+    let lock = FileLock::acquire_or(folder.join(lock_name), || OpenError::AlreadyOpen {
+        path: path.clone(),
+    })?;
     Ok((path, lock))
 }
 
@@ -210,10 +414,10 @@ fn ensure_local_volume(folder: &Path) -> Result<()> {
         volume.assume_init()
     };
     if volume.f_flags & libc::MNT_LOCAL as u32 == 0 {
-        bail!(
-            "{} is on a network volume. Keep the library on a local disk.",
-            folder.display()
-        );
+        return Err(OpenError::NetworkVolume {
+            folder: folder.to_owned(),
+        }
+        .into());
     }
     Ok(())
 }

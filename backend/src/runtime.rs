@@ -416,10 +416,16 @@ mod tests {
             // So do the engine duels.
             let duels = facade.list_engine_matches(None).await.unwrap();
             assert!(duels.runs.is_empty() && duels.next_cursor.is_none());
-            // An area that has not moved there says so.
-            let Err(unported) = facade.backup_target_counts().await else {
-                panic!("database backups run on PostgreSQL only");
-            };
+            // Every facade area has moved there. The PostgreSQL store stays
+            // closed until cutover, and a call that still reached it would
+            // say so.
+            let unported: crate::domain_error::DomainError = anyhow::Error::from(
+                sqlx::query("select 1")
+                    .execute(&runtime.state.pool)
+                    .await
+                    .unwrap_err(),
+            )
+            .into();
             assert_eq!(
                 unported.kind,
                 crate::domain_error::ErrorKind::ServiceUnavailable

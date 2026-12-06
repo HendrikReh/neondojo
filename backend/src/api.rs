@@ -162,6 +162,12 @@ impl AppState {
         self.library.as_ref().map(crate::library::Library::store)
     }
 
+    /// The owning [`crate::library::Library`] handle (for backup/restore
+    /// generation management) when this state runs on SQLite.
+    pub(crate) fn library_handle(&self) -> Option<&crate::library::Library> {
+        self.library.as_ref()
+    }
+
     /// Close the SQLite library and release its lock for other processes.
     pub(crate) async fn close_library(&self) -> anyhow::Result<()> {
         match &self.library {

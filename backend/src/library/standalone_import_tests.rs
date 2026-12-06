@@ -1,0 +1,292 @@
+use super::parity::{MISSING_GNUBG, OnLibrary};
+use crate::{
+    annotations::{AnnotationKind, SearchQuery},
+    databases::LibraryQuery,
+    decision_library::{DecisionLibrary, ReviewKind},
+    domain_error::ErrorKind,
+    position_browser::PositionFilterDefinition,
+    position_retention::COLLECTION_DATABASE_ID,
+    practice::evaluation::{CubeOfferAction, PracticeAnswer},
+    sqlite_store::codec::Id,
+};
+use anyhow::{Context, Result};
+use chrono::NaiveDate;
+use rusqlite::Connection;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use uuid::Uuid;
+
+fn wc2014() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg")
+}
+
+fn xg_rollout() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xg-rollout.xg")
+}
+
+#[tokio::test]
+async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts_and_practice()
+-> Result<()> {
+    // 1. Build a real Standalone SQLite library populated through DecisionLibrary APIs.
+    let standalone_dir = tempfile::tempdir()?;
+    let standalone_path = standalone_dir.path().join("standalone.sqlite3");
+    let standalone_backup = standalone_dir.path().join("standalone.neondojo-sqlite");
+    let standalone = Arc::new(DecisionLibrary::sqlite_unchecked(standalone_path.clone()).await?);
+
+    // Full match #1: WC2014 with edited match details, checker note, cube note,
+    // bookmarked checker position, bookmarked cube move (skipped on main), and practice attempt.
+    let checker = standalone.import(wc2014()).await?;
+    let wc_id = checker.played.match_uuid;
+    let cube = standalone
+        .event(checker.neighbors.next_cube.context("WC2014 cube action")?)
+        .await?;
+    standalone.save(&checker, "WC checker note".into()).await?;
+    standalone.save(&cube, "WC cube note".into()).await?;
+    standalone.set_saved(&checker, true).await?;
+    standalone.set_saved(&cube, true).await?;
+
+    let mut edit = standalone.match_details(wc_id).await?;
+    edit.display_name = "WC2014 Final".into();
+    edit.played_on = NaiveDate::from_ymd_opt(2014, 8, 3);
+    edit.tournament = Some("Monte Carlo World Championship".into());
+    standalone.update_match_details(wc_id, edit).await?;
+
+    let page = standalone
+        .search_errors("Douglas Mayfield".into(), Some(ReviewKind::Cube), None)
+        .await?;
+    let hit = page
+        .items
+        .iter()
+        .find(|hit| hit.row.target.is_before_roll() && hit.row.game_no == 6)
+        .context("WC2014 missed double")?;
+    let question = standalone
+        .practice_question(hit.row.target)
+        .await?
+        .context("Cube question")?;
+    standalone
+        .check_practice_answer(
+            &question,
+            &PracticeAnswer::CubeOffer {
+                action: CubeOfferAction::NoDouble,
+            },
+        )
+        .await?;
+
+    // Full match #2: xg-rollout, bookmark its first checker decision + add a note,
+    // then delete the match in Standalone so it becomes a `collection_only = 1` retained host!
+    let retained_checker = standalone.import(xg_rollout()).await?;
+    let retained_id = retained_checker.played.match_uuid;
+    standalone
+        .save(&retained_checker, "Retained host note".into())
+        .await?;
+    standalone.set_saved(&retained_checker, true).await?;
+    standalone.delete_match(retained_id).await?;
+
+    // Export a portable Standalone backup as well, then close the Standalone library.
+    standalone.backup(standalone_backup.clone()).await?;
+    drop(standalone);
+
+    // 2. Import the live Standalone library into a fresh main SQLite library.
+    let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let report = main
+        .facade
+        .import_standalone_library_path(&standalone_path, None)
+        .await
+        .unwrap();
+
+    assert_eq!(report.matches_imported, 1);
+    assert_eq!(report.matches_skipped, 0);
+    assert_eq!(report.retained_hosts_imported, 1);
+    assert_eq!(report.retained_hosts_skipped, 0);
+    assert_eq!(report.match_details_applied, 1);
+    assert_eq!(report.notes_imported, 3); // WC checker, WC cube, retained host checker
+    assert_eq!(report.notes_skipped, 0);
+    assert_eq!(report.saved_positions_imported, 2); // WC checker + retained host checker
+    assert_eq!(report.saved_positions_skipped, 0);
+    assert_eq!(report.skipped_cube_bookmarks, 1); // WC cube bookmark
+    assert_eq!(report.practice_attempts_imported, 1);
+    assert_eq!(report.practice_attempts_skipped, 0);
+
+    // Verify full match & its match details in the main library.
+    let library_page = main
+        .facade
+        .search_matches(LibraryQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(library_page.items.len(), 1);
+    let m = &library_page.items[0];
+    assert_eq!(m.display_name, "WC2014 Final");
+    assert_eq!(m.played_on, NaiveDate::from_ymd_opt(2014, 8, 3));
+    assert_eq!(
+        m.tournament.as_deref(),
+        Some("Monte Carlo World Championship")
+    );
+
+    // Verify all 3 notes are searchable (proving `search_text` was generated).
+    let notes_page = main
+        .facade
+        .search_annotations(SearchQuery {
+            q: Some("note".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(notes_page.items.len(), 3);
+    let comments: Vec<&str> = notes_page
+        .items
+        .iter()
+        .map(|h| h.comment_excerpt.as_str())
+        .collect();
+    assert!(comments.contains(&"WC checker note"));
+    assert!(comments.contains(&"WC cube note"));
+    assert!(comments.contains(&"Retained host note"));
+    assert!(
+        notes_page
+            .items
+            .iter()
+            .any(|h| h.target_kind == AnnotationKind::Move && h.comment_excerpt == "WC cube note")
+    );
+
+    // Verify saved positions (both the full match bookmark and the retained host bookmark)
+    // appear in the position browser with game plans & projections populated!
+    let saved_page = main
+        .facade
+        .search_saved_positions(PositionFilterDefinition::default(), None, Some(1), Some(50))
+        .await
+        .unwrap();
+    assert_eq!(saved_page.items.len(), 2);
+
+    // Verify the retained host sits in `Saved positions` (`collection_only = 1`) with
+    // imported analyses and revision row.
+    main.store()
+        .read(|db| -> Result<()> {
+            let (count, analyses_count, rev_count): (i64, i64, i64) = db.query_row(
+                "SELECT
+                     (SELECT count(*) FROM matches WHERE collection_only = 1 AND database_id = ?1),
+                     (SELECT count(*) FROM imported_analyses a JOIN matches m ON m.id = a.match_uuid WHERE m.collection_only = 1),
+                     (SELECT count(*) FROM imported_analysis_revisions r JOIN matches m ON m.id = r.match_id WHERE m.collection_only = 1)",
+                [Id(COLLECTION_DATABASE_ID)],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(count, 1);
+            assert!(analyses_count > 0);
+            assert_eq!(rev_count, 1);
+            Ok(())
+        })
+        .await?;
+
+    // Verify practice history carried over cleanly.
+    let history = main.facade.list_mistake_practice_history().await.unwrap();
+    assert_eq!(history.items.len(), 1);
+    assert_eq!(history.items[0].player, "Douglas Mayfield");
+    assert_eq!(history.items[0].game_plan, "Standalone");
+    assert_eq!(history.items[0].mistake_kind, "unclassified_cube");
+    assert_eq!(history.items[0].attempts, 1);
+    assert_eq!(history.items[0].best, 0);
+
+    // 3. Idempotency: re-importing from the exported Standalone backup skips everything!
+    let repeat = main
+        .facade
+        .import_standalone_library_path(&standalone_backup, None)
+        .await
+        .unwrap();
+    assert_eq!(repeat.matches_imported, 0);
+    assert_eq!(repeat.matches_skipped, 1);
+    assert_eq!(repeat.retained_hosts_imported, 0);
+    assert_eq!(repeat.retained_hosts_skipped, 1);
+    assert_eq!(repeat.match_details_applied, 0);
+    assert_eq!(repeat.notes_imported, 0);
+    assert_eq!(repeat.notes_skipped, 2); // WC checker + WC cube (retained host already skipped as whole)
+    assert_eq!(repeat.saved_positions_imported, 0);
+    assert_eq!(repeat.saved_positions_skipped, 1);
+    assert_eq!(repeat.practice_attempts_imported, 0);
+    assert_eq!(repeat.practice_attempts_skipped, 1);
+
+    main.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn standalone_import_rejects_missing_foreign_main_and_unsupported_version() -> Result<()> {
+    let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let dir = tempfile::tempdir()?;
+
+    // Missing file -> NotFound.
+    assert_eq!(
+        main.facade
+            .import_standalone_library_path(&dir.path().join("missing.sqlite3"), None)
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+
+    // Directory / garbage -> UnprocessableEntity.
+    assert_eq!(
+        main.facade
+            .import_standalone_library_path(dir.path(), None)
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::UnprocessableEntity
+    );
+    let garbage = dir.path().join("garbage.sqlite3");
+    fs::write(&garbage, b"not sqlite")?;
+    assert_eq!(
+        main.facade
+            .import_standalone_library_path(&garbage, None)
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::UnprocessableEntity
+    );
+
+    // Main-schema NDJ2 file -> rejected (must be Standalone NDJ1).
+    let main_copy = dir.path().join("main.sqlite3");
+    {
+        let db = Connection::open(&main_copy)?;
+        db.pragma_update(None, "application_id", super::APPLICATION_ID)?;
+        db.pragma_update(None, "user_version", 1)?;
+        db.execute("CREATE TABLE dummy (id INTEGER PRIMARY KEY)", [])?;
+    }
+    assert_eq!(
+        main.facade
+            .import_standalone_library_path(&main_copy, None)
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::UnprocessableEntity
+    );
+
+    // Outdated Standalone schema (user_version = 8) -> rejected with version error.
+    let old_standalone = dir.path().join("old.sqlite3");
+    {
+        let db = Connection::open(&old_standalone)?;
+        db.pragma_update(None, "application_id", 0x4e44_4a31)?;
+        db.pragma_update(None, "user_version", 8)?;
+        db.execute("CREATE TABLE dummy (id INTEGER PRIMARY KEY)", [])?;
+    }
+    let err = main
+        .facade
+        .import_standalone_library_path(&old_standalone, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::UnprocessableEntity);
+    assert!(err.body.error.contains("version 8"), "{err:?}");
+
+    // Unknown target collection -> NotFound.
+    assert_eq!(
+        main.facade
+            .import_standalone_library_path(&old_standalone, Some(Uuid::new_v4()))
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+
+    main.close().await;
+    Ok(())
+}

@@ -10,6 +10,7 @@ pub mod events;
 mod exit_guard;
 pub mod i18n;
 pub mod keybindings;
+pub mod library_file;
 pub mod local_state;
 pub mod review;
 pub mod settings;
