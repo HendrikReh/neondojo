@@ -29,6 +29,7 @@ pub enum PaletteCommand {
     ImportMatchFolder,
     NewPlayMatch,
     OpenDatabaseBackup,
+    OpenLibraryFile,
     FocusSearch,
     SetPalette(NeonPaletteId),
     SetMode(ThemeMode),
@@ -144,6 +145,12 @@ fn build_palette_sections(
             label: I18n::t(locale, "app", "menu.backup").to_owned(),
             keywords: vec!["backup", "sicherung", "restore", "database"],
             command: PaletteCommand::OpenDatabaseBackup,
+            checked: false,
+        },
+        PaletteEntry {
+            label: I18n::t(locale, "app", "menu.libraryFile").to_owned(),
+            keywords: vec!["library", "bibliothek", "sqlite", "transfer", "postgres"],
+            command: PaletteCommand::OpenLibraryFile,
             checked: false,
         },
     ];

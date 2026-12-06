@@ -10,7 +10,7 @@
 //! the file releases them. The in-process registry therefore rejects a second
 //! open of the same library and keeps at most one descriptor of each lock file.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
@@ -31,9 +31,18 @@ impl FileLock {
     /// library's canonical path so every open of one library uses the same key.
     /// A lock that is already held fails with `already_open`.
     pub(crate) fn acquire(path: PathBuf, already_open: &str) -> Result<Self> {
+        Self::acquire_or(path, || already_open.to_owned())
+    }
+
+    /// [`acquire`](Self::acquire) failing with the error `already_open`
+    /// makes, which callers can downcast to.
+    pub(crate) fn acquire_or<C>(path: PathBuf, already_open: impl Fn() -> C) -> Result<Self>
+    where
+        C: std::fmt::Display + std::fmt::Debug + Send + Sync + 'static,
+    {
         let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         if open.contains(&path) {
-            bail!("{already_open}");
+            return Err(anyhow::Error::msg(already_open()));
         }
         let file = OpenOptions::new()
             .create(true)
@@ -41,7 +50,7 @@ impl FileLock {
             .read(true)
             .write(true)
             .open(&path)?;
-        lock_exclusive(&file).with_context(|| already_open.to_owned())?;
+        lock_exclusive(&file).with_context(already_open)?;
         open.insert(path.clone());
         Ok(Self {
             path,

@@ -511,6 +511,15 @@ pub struct BackupTargetCounts {
     pub learning_cards: i64,
 }
 
+pub(crate) async fn read_target_counts_in(
+    state: &AppState,
+) -> Result<BackupTargetCounts, DomainError> {
+    if let Some(library) = state.library() {
+        return crate::library::backup::read_target_counts(library).await;
+    }
+    read_target_counts(&state.pool).await
+}
+
 pub(crate) async fn read_target_counts(pool: &PgPool) -> Result<BackupTargetCounts, DomainError> {
     // One statement keeps all three counts on the same PostgreSQL snapshot.
     let counts: BackupTargetCounts = sqlx::query_as(
@@ -531,7 +540,7 @@ pub(crate) async fn read_target_counts(pool: &PgPool) -> Result<BackupTargetCoun
     tag="Database backup"
 )]
 pub(crate) async fn target_counts(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    let counts = read_target_counts(&state.pool).await?;
+    let counts = read_target_counts_in(&state).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(counts)))
 }
 
@@ -584,20 +593,11 @@ async fn check_backup_file(
     })
 }
 
-async fn restore_backup_file(
-    state: &AppState,
-    file: File,
-    permit: Arc<OwnedSemaphorePermit>,
-) -> Result<(), DomainError> {
-    let mut connection = state
-        .pool
-        .acquire()
-        .await
-        .context("Accessing backup schema")?;
-    let fingerprint = schema(&mut connection).await?;
-    drop(connection);
-    let input = archive::prepare(file, fingerprint, permit.clone()).await?;
-
+async fn drain_and_replace<F, Fut>(state: &AppState, replace: F) -> Result<(), DomainError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), DomainError>>,
+{
     // Benchmarks, engine duels, AI assessments and Anki syncs are not stopped.
     // Refuse at once while one runs: waiting for the write lock below would
     // turn every API request away with 503 until the work finished.
@@ -612,7 +612,7 @@ async fn restore_backup_file(
         ))
     })?;
     // Terminate long-lived job-event streams so they release database activity
-    // before exclusive table locks are taken.
+    // before exclusive locks or generation replacement take effect.
     state.backup.notify_restore_started();
     // Analysis jobs can hold their read access for hours, and the restore
     // replaces their data anyway: stop them instead of waiting. The drain also
@@ -627,19 +627,39 @@ async fn restore_backup_file(
         );
     }
     // Drain requests already using the destination and reject new ones until
-    // the transaction finishes. The table locks also cover other DB clients.
+    // the replacement finishes.
     let maintenance = tokio::time::timeout(state.backup.drain, state.backup.requests.write())
         .await
         .map_err(|_| {
             DomainError::conflict("Database is busy; retry the restore when current work finishes")
         })?;
-    restore::replace(state, input).await?;
+    replace().await?;
     drop(maintenance);
     drop(admission);
     drop(drain);
     state.notify_database_restored();
     state.wake_browse_full();
     Ok(())
+}
+
+async fn restore_backup_file(
+    state: &AppState,
+    file: File,
+    permit: Arc<OwnedSemaphorePermit>,
+) -> Result<(), DomainError> {
+    let mut connection = state
+        .pool
+        .acquire()
+        .await
+        .context("Accessing backup schema")?;
+    let fingerprint = schema(&mut connection).await?;
+    drop(connection);
+    let input = archive::prepare(file, fingerprint, permit.clone()).await?;
+    drain_and_replace(state, || async {
+        restore::replace(state, input).await?;
+        Ok(())
+    })
+    .await
 }
 
 pub(crate) async fn export_to_path(
@@ -653,6 +673,28 @@ pub(crate) async fn export_to_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     let created_at = Utc::now();
+    if let Some(library) = state.library_handle() {
+        let filename = format!(
+            "neondojo-{}.neondojo-sqlite",
+            created_at.format("%Y-%m-%d-%H%M%S")
+        );
+        let target = if tokio::fs::metadata(destination)
+            .await
+            .is_ok_and(|metadata| metadata.is_dir())
+        {
+            destination.join(filename)
+        } else {
+            destination.to_path_buf()
+        };
+        let source = library.active_path();
+        let target_for_task = target.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::library::backup::export_snapshot(&source, &target_for_task)
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+        return Ok(target);
+    }
     let (file, _length) = archive::export(&state.pool, created_at).await?;
     let filename = format!(
         "neondojo-{}.neondojo-backup",
@@ -680,6 +722,13 @@ pub(crate) async fn check_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
+    if state.library_handle().is_some() {
+        let path = path.to_path_buf();
+        let _permit = permit;
+        return tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
+            .await
+            .map_err(anyhow::Error::from)?;
+    }
     let file = open_backup_path(path).await?;
     check_backup_file(state, file, Arc::new(permit)).await
 }
@@ -700,6 +749,20 @@ pub(crate) async fn restore_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
+    if let Some(library) = state.library_handle() {
+        let _permit = permit;
+        let mut staged = library
+            .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
+            .await?;
+        let default_gnubg = state.engine.binary().to_owned();
+        return drain_and_replace(state, || async {
+            library
+                .activate_restore(&mut staged, &default_gnubg)
+                .await
+                .map_err(DomainError::from)
+        })
+        .await;
+    }
     let file = open_backup_path(path).await?;
     restore_backup_file(state, file, Arc::new(permit)).await
 }

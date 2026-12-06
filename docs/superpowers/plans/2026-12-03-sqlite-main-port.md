@@ -779,11 +779,50 @@ After the library dropped the expiry from the worker's fences, three more mutati
 
 Replace the PostgreSQL URL in `app_context.rs` with the library path, move the desktop's `sqlx` tests onto a library, and localize library file and upgrade errors.
 
+- [x] **Library path, tests and errors.** Built as described below. Choosing or creating the library from the app belongs to [first launch](#8-backup-standalone-libraries-and-first-launch); the default switches at [cutover](#9-cutover).
+
+#### Desktop as built
+
+**Library path.** `bootstrap.json` names the main library as `library_path`. `--main-library` takes precedence, and without either the app starts on PostgreSQL as before, so the packaged app keeps its store until cutover. `ResolvedBootstrap::storage_mode` names the store in the diagnostics report.
+
+**Errors.** [`sqlite_store::OpenError`](../../../backend/src/sqlite_store/mod.rs), re-exported as `library::OpenError`, says why a library could not be opened: it is open in another window or process, it lies on a network volume, the file is not a NeonDojo library, a newer NeonDojo wrote it, it has no schema version, another development build created it from a different draft of the unreleased schema, or its volume cannot hold a write-ahead log. Its English display is the text these errors had before. The desktop keeps it with a failed start (`DesktopAppContext::set_failed_error`), and the startup banner names the library file and explains the error from the `library-file` messages in English or German. Retrying on a library opens it again; on PostgreSQL it still asks for the connection first.
+
+**Tests.** `configuration_startup.rs` starts a new library twice and finds the Standard profile at the same revision. The first-run language test runs on a library only. One PostgreSQL test stays until cutover: PostgreSQL creates the Standard profile on its first read and must not create one when that read fails for another reason, which a library, starting with the profile, cannot reach. The desktop's offline test facades still use a lazy pool that never connects; they move when `AppState.pool` is deleted. `a_library_open_elsewhere_is_explained_in_each_language` opens a library, starts a runtime on it, and checks the banner in both languages; the store and library tests check each error's variant.
+
 ### 8. Backup, standalone libraries and first launch
 
-- [ ] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
-- [ ] Import of a standalone library: original match bytes, match details, notes and saved positions.
-- [ ] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors.
+- [x] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
+- [x] Import of a standalone library: original match bytes, match details, notes and saved positions.
+- [x] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors. Built as a sheet reached from the File menu, described below; [cutover](#9-cutover) shows it at launch.
+
+#### First launch as built
+
+**Sheet.** **File → Library File…** (also in the command palette) opens [`library_file.rs`](../../../crates/neondojo-desktop/src/library_file.rs). It names the current store and offers **New Library…**, **Open Library…**, **Transfer from PostgreSQL…** and, on a library, **Use PostgreSQL**. Each choice saves `library_path` in `bootstrap.json` (`DesktopAppContext::update_library_path`), restarts the backend on the chosen store and starts the workspaces over, as after a restore. Launch behaviour is unchanged until cutover: the app opens the sheet only from the menu. `--main-library` still takes precedence at the next launch.
+
+**Checks before switching.** A new library is created and closed first and never replaces a file; an opened file must open as a library of this build. Either failure stays in the sheet, explained in English or German, and the app keeps its store. A file that is not SQLite at all is now `OpenError::NotALibrary` rather than SQLite's own error text.
+
+**Transfer.** The sheet stops the backend, so no job writes after the snapshot, connects to the configured PostgreSQL URL and calls `transfer::transfer_with`. It reports each copied table (`TransferProgress::Copied`, shown as "Copied 3 of 40 tables…") and the verification, and its Cancel button cancels a `CancellationToken` that the transfer checks between tables, every 256 rows, during verification and before the final rename; a cancelled or failed transfer leaves no file and starts the previous store again. `TransferError` names the refusals (cancelled, destination exists, unfinished or other migration, schema differs) for the localized messages; their English display is unchanged. A finished transfer opens the new library and shows a notice with its path.
+
+**Tests.** `a_transfer_reports_its_progress_and_stops_when_cancelled` checks the progress order and cancellation before the start and after the third table. The desktop tests create a library twice, refuse a text file, fail on an unreachable PostgreSQL without a file, check the refusal and progress messages in both languages and find the menu item in both languages.
+
+#### Main-library backup and restore as built
+
+**Format and generations.** [`library::backup`](../../../backend/src/library/backup.rs) exports self-contained `.neondojo-sqlite` snapshots (`NDJ2`, `journal_mode=DELETE`, `page_size=4096`, `0o600` atomic write) via SQLite's online backup API from a pinned read snapshot. [`Library`](../../../backend/src/library/mod.rs) manages `<root>.current` and `<root>.generations/<uuid>/library.sqlite3` with `.staging/<uuid>` ownership markers, startup cleanup, rollback (`switch_previous`), and pruning to `MAX_OLDER_GENERATIONS = 2` beyond `(current, previous)`. [`Store::replace`](../../../backend/src/sqlite_store/mod.rs) atomically switches every `Store` clone onto the newly published generation and drains/closes the previous writer and read pool.
+
+**Sanitization and drain.** Before closing live admission, `stage_restore` validates the backup read-only (`untrusted_sqlite`), copies it into a new generation, preserves destination host settings (`app_settings`, `opening_book_settings`, `benchmark_machine`, rebound `configuration_state`/`configuration_profiles` book paths, and rebound `play_sessions`/`engine_match_runs` `gnubg_path`), clears derived tables and rebuilds analysis revisions, and retires queued/running `jobs` (+ failed `job_events`), `match_analysis_timing`, `match_assessments`, `benchmark_runs`, `engine_match_runs`, `anki_auto_sync`, and `score_practice_profiles`. [`database_backup`](../../../backend/src/database_backup.rs) shares `drain_and_replace` (409 conflict on unstoppable background work, job drain, exclusive request write lock, and `notify_database_restored`) between PostgreSQL and SQLite, and re-applies host settings right before activation.
+
+**Parity and recovery.** [`library/backup_tests.rs`](../../../backend/src/library/backup_tests.rs) covers full export/check/restore/sanitization/restart/rollback, rejection of foreign (`NDJ1`), WAL-mode, incompatible `NDJ2`, corrupt, and missing-system-DB files, 409 busy refusal, generation pruning and abandoned staging cleanup, and SQLite-vs-PostgreSQL parity (`backup_target_counts_and_restore_match_postgres`).
+
+#### Standalone library import as built
+
+**Scope and sources.** [`library::standalone_import`](../../../backend/src/library/standalone_import.rs) (exposed on `BackendFacade::import_standalone_library_path` and wired into `Extras → Database Backup` in [`workspaces/extras/backup.rs`](../../../crates/neondojo-desktop/src/workspaces/extras/backup.rs) when running on a SQLite main library) imports a NeonDojo Standalone SQLite library (`NDJ1`, schema v9) into the main SQLite library (`NDJ2`), accepting either a live Standalone `library.sqlite3` (resolving `<path>.current` / `.generations/<uuid>/library.sqlite3`) or an exported Standalone `.neondojo-sqlite` backup. The source file is validated read-only via `untrusted_sqlite` and read inside a pinned snapshot transaction.
+
+**Entities and idempotency.**
+- **Full matches (`collection_only = 0`):** original `.xg` bytes are parsed off-thread (`convert_xg` -> `parse_sgf` -> `MatchImport::prepare`) and committed atomically per match with `match_details` (`display_name`, `played_on`, `tournament`), checker notes (`decisions.comment`), cube notes (`cube_notes.comment`), and saved checker positions (with `position_game_plans` and `imported_analysis::projections` refreshed). Cube-only Standalone bookmarks have no counterpart in main `saved_positions` and are counted in `StandaloneImportReport.skipped_cube_bookmarks`. Re-importing into the same target database deduplicates by match SHA-256 and merges any missing details, notes, or bookmarks idempotently.
+- **Retained hosts (`collection_only = 1`):** deleted Standalone matches that kept bookmarked positions are recreated under `COLLECTION_DATABASE_ID` (`Saved positions`) with `sha256 = standalone:<host_id>`, preserving `match_games`, `positions`, `match_moves`, `imported_analyses` (+ `derived::mark_imported_analysis_rows`), checker/cube `annotations`, and `saved_positions`.
+- **Practice history:** `practice_attempts` rows are copied into `mistake_practice_attempts` keyed by their original UUID (`game_plan = "Standalone"`, `mistake_kind = "checker" | "unclassified_cube"`), so repeated imports skip already-imported attempts.
+
+**Tests.** [`library/standalone_import_tests.rs`](../../../backend/src/library/standalone_import_tests.rs) builds a real Standalone library via `DecisionLibrary`, exercises full matches, edited details, checker/cube notes, checker/cube bookmarks, a deleted-match retained host, practice history, idempotent re-import from a Standalone `.neondojo-sqlite` backup, and rejection of missing, foreign, main-schema (`NDJ2`), and unsupported-version SQLite files.
 
 ### 9. Cutover
 
