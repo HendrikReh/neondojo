@@ -19,7 +19,7 @@ class NeonGammonAssetExtractTest(unittest.TestCase):
     def test_pinned_manifest_is_well_formed(self) -> None:
         digest, wheel = extract_assets.parse_manifest(MANIFEST)
         self.assertEqual(len(digest), 64)
-        self.assertTrue(wheel.startswith("neongammon-4.1.1-"))
+        self.assertTrue(wheel.startswith("neongammon-5.0.0-"))
         self.assertTrue(wheel.endswith(".whl"))
 
     def test_extracts_verified_assets_and_ignores_python_code(self) -> None:
