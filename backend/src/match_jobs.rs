@@ -166,11 +166,8 @@ pub(crate) async fn checkpoint<'a>(
     summary: &mut MatchAnalysisSummary,
     started: Option<Instant>,
 ) -> Result<()> {
-    let id = job
-        .engine_snapshot
-        .as_ref()
-        .map_or("gnubg", |s| s.engine_id.as_str());
-    let provider = crate::engines::EngineId::require(id)?.display_name();
+    let provider =
+        crate::engines::EngineId::require(&job.engine_snapshot.engine_id)?.display_name();
     ensure!(
         game.game_no == job.game_no.unwrap_or(summary.completed_games + 1)
             && summary.completed_games < job.total_games,
@@ -221,14 +218,13 @@ pub(crate) async fn checkpoint<'a>(
     }
     let mut next = summary.clone();
     accumulate_performance_rating(&mut next, game);
-    next.engine = match &job.engine_snapshot {
-        Some(snapshot) if summary.completed_games > 0 && summary.engine != game.engine => {
-            snapshot.open_sage.as_ref().map_or_else(
-                || game.engine.clone(),
-                |sage| sage.describe("source cube rules"),
-            )
-        }
-        _ => game.engine.clone(),
+    next.engine = if summary.completed_games > 0 && summary.engine != game.engine {
+        job.engine_snapshot.open_sage.as_ref().map_or_else(
+            || game.engine.clone(),
+            |sage| sage.describe("source cube rules"),
+        )
+    } else {
+        game.engine.clone()
     };
     next.completed_games += 1;
     next.analyzed_moves += positions.len() as i32;
@@ -394,7 +390,7 @@ async fn write_checkpoint_on_postgres(
 }
 
 fn accumulate_performance_rating(summary: &mut MatchAnalysisSummary, game: &AnalyzedGame) {
-    // A resumed legacy checkpoint cannot retroactively prove earlier denominators.
+    // Without per-game native denominators, match PR cannot be accumulated.
     let Some(statistics) = &game.statistics else {
         summary.performance_rating = None;
         return;

@@ -20,17 +20,19 @@ SELECT md5('position-'||n||'-'||p)::uuid,md5('match-'||n)::uuid,p,1+(p-1)/20,p,p
        substr(md5(n::text||'-'||p),1,14),'MIEEAAAAAAAE','8/5 6/5'
 FROM generate_series(1,10000) n CROSS JOIN generate_series(1,60) p;
 -- One completed full-match job per analyzed MAT match: three checkpoints, 42 decisions.
-INSERT INTO jobs(id,match_uuid,kind,plies,status,result,total_games,completed_games,source_revision,created_at)
-SELECT md5('job-'||n)::uuid,md5('match-'||n)::uuid,'match',3,'completed','{"engine":"GNU Backgammon"}',3,3,0,
+INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,total_games,completed_games,source_revision,created_at)
+SELECT md5('job-'||n)::uuid,md5('match-'||n)::uuid,'match',3,'completed','gnubg:3',
+       '{"engine_id":"gnubg","gnubg_path":"gnubg","engine_version":null}'::jsonb,'{"engine":"GNU Backgammon"}',3,3,0,
        timestamptz '2026-01-01'+n*interval '1 minute'
 FROM generate_series(1,10000) n WHERE n%5<>0 AND n%20<>2;
 -- Position analyses in every 20th match keep the position branch of the catalog realistic.
-INSERT INTO jobs(id,position_uuid,kind,plies,status,result,source_revision)
-SELECT md5('position-job-'||n)::uuid,md5('position-'||n||'-7')::uuid,'analysis',2,'completed',
+INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result,source_revision)
+SELECT md5('position-job-'||n)::uuid,md5('position-'||n||'-7')::uuid,'analysis',2,'completed','gnubg:2',
+       '{"engine_id":"gnubg","gnubg_path":"gnubg","engine_version":null}'::jsonb,
        '{"candidates":[{"move":"8/5 6/5","equity":0.1}]}',0
 FROM generate_series(1,10000,20) n;
-INSERT INTO match_analysis_games(job_id,game_no)
-SELECT md5('job-'||n)::uuid,g FROM generate_series(1,10000) n CROSS JOIN generate_series(1,3) g
+INSERT INTO match_analysis_games(job_id,game_no,summary)
+SELECT md5('job-'||n)::uuid,g,'{}'::jsonb FROM generate_series(1,10000) n CROSS JOIN generate_series(1,3) g
 WHERE n%5<>0 AND n%20<>2;
 INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data)
 SELECT md5('job-'||n)::uuid,md5('position-'||n||'-'||d)::uuid,1+(d-1)/14,d,d%2,

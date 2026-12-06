@@ -15,7 +15,9 @@ async fn import_source(pool: &PgPool, sgf: &str) -> Result<Uuid> {
 }
 
 async fn running_job(pool: &PgPool, match_id: Uuid, game_no: i32) -> Result<(Job, Uuid)> {
-    let job = store::create_match_job_scoped(pool, match_id, 1, 1, Some(game_no)).await?;
+    let snapshot = crate::settings::EngineSnapshot::gnubg("/unused");
+    let job =
+        store::create_match_job_scoped(pool, match_id, 1, 1, Some(game_no), &snapshot).await?;
     let token = Uuid::new_v4();
     let job = sqlx::query_as(
         "UPDATE jobs SET status='running', attempts=1, lease_token=$2,
@@ -66,7 +68,7 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
         crate::engines::EngineId::Gnubg,
         crate::engines::EngineId::NeonGammonNative,
     ] {
-        job.engine_snapshot = Some(crate::settings::EngineSnapshot {
+        job.engine_snapshot = crate::settings::EngineSnapshot {
             engine_id: provider.id().into(),
             gnubg_path: "/unused".into(),
             engine_version: None,
@@ -75,7 +77,7 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
             open_sage: None,
             tachiai: None,
             puretd: None,
-        });
+        };
         let error = checkpoint(&pool, &job, token, &game, &mut summary(&game), None)
             .await
             .unwrap_err();
@@ -360,8 +362,7 @@ async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Res
         tachiai: None,
         puretd: None,
     };
-    let job =
-        store::create_match_job_scoped_with_snapshot(&pool, id, 1, 2, None, Some(&saved)).await?;
+    let job = store::create_match_job_scoped(&pool, id, 1, 2, None, &saved).await?;
     let token = Uuid::new_v4();
     sqlx::query("UPDATE jobs SET status='running', attempts=1, lease_token=$2, lease_until=now()+interval '120 seconds' WHERE id=$1")
         .bind(job.id).bind(token).execute(&pool).await?;
@@ -440,7 +441,8 @@ async fn four_successive_game_checkpoints_and_lease_expirations_complete(
 (;GM[6]FF[4]MI[length:7][ws:2][bs:0];W[31hefe])
 (;GM[6]FF[4]MI[length:7][ws:3][bs:0];W[31hefe])";
     let match_id = import_source(&pool, sgf).await?;
-    let job = store::create_match_job(&pool, match_id, 1, 4).await?;
+    let snapshot = crate::settings::EngineSnapshot::gnubg("/unused");
+    let job = store::create_match_job(&pool, match_id, 1, 4, &snapshot).await?;
     let state = AppState::new(pool.clone(), Engine::new("/unused".into()));
     let analysis_engine: crate::engines::AnalysisEngine = Engine::new("/unused".into()).into();
 
@@ -554,7 +556,14 @@ async fn four_successive_game_checkpoints_and_lease_expirations_complete(
     assert_eq!(done.result.context("missing summary")?["analyzed_moves"], 4);
 
     // Confirm a stuck job with zero checkpoint progress still fails after 3 lease expirations.
-    let stuck = store::create_match_job(&pool, match_id, 2, 4).await?;
+    let stuck = store::create_match_job(
+        &pool,
+        match_id,
+        2,
+        4,
+        &crate::settings::EngineSnapshot::gnubg("/unused"),
+    )
+    .await?;
     for expected_attempt in 1..=3 {
         let (claimed, _) = crate::jobs::claim_for_test(&state)
             .await?

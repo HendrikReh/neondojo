@@ -110,9 +110,10 @@ async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
     let running = |n: u128, name: &str, plies: i32, attempts: i32| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
-                 lease_until, total_games, completed_games, engine_config, created_at)
+                 lease_until, total_games, completed_games, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', {plies}, 'running', {attempts}, '{}', {held}, 2, 1,
-                 'e{n}', timestamptz '2026-03-0{n} 08:00:00+00')",
+                 'e{n}', '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-03-0{n} 08:00:00+00')",
             job(n),
             by_name(name),
             job(10 + n)
@@ -132,8 +133,9 @@ async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
     let finished = |n: u128, name: &str, status: &str, plies: i32, games: &str, at: &str| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 engine_config, created_at)
+                 engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', {plies}, '{status}', {games}, 'e{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '{at}')",
             job(n),
             by_name(name),
@@ -173,9 +175,10 @@ async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
         // recovery fails it at the first claim.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
-                 lease_until, total_games, completed_games, engine_config, created_at)
+                 lease_until, total_games, completed_games, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', 2, 'running', 3, '{}', now() - interval '1 hour', 2, 0,
-                 'e5', timestamptz '2026-03-05 08:00:00+00')",
+                 'e5', '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-03-05 08:00:00+00')",
             job(5),
             by_name(ANALYSED),
             job(15)
@@ -206,7 +209,7 @@ async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
             "2026-02-05 08:00:00+00",
         ),
         format!(
-            "INSERT INTO match_analysis_games (job_id, game_no, summary) VALUES ('{}', 1, NULL)",
+            "INSERT INTO match_analysis_games (job_id, game_no, summary) VALUES ('{}', 1, '{game}')",
             job(22)
         ),
         // Two failed whole-match jobs beside the queued one: the runs show

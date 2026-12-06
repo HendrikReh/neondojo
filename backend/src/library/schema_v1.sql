@@ -333,7 +333,6 @@ CREATE TABLE configuration_state (
     revision INTEGER NOT NULL DEFAULT 1,
     active_profile_id BLOB NOT NULL CHECK (length(active_profile_id) = 16),
     current_configuration TEXT NOT NULL CHECK (json_valid(current_configuration)),
-    legacy_preferences_imported INTEGER NOT NULL DEFAULT 1 CHECK (legacy_preferences_imported IN (0, 1)),
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (singleton),
     CONSTRAINT configuration_state_active_profile_id_fkey FOREIGN KEY (active_profile_id) REFERENCES configuration_profiles(id) ON DELETE RESTRICT,
@@ -564,8 +563,8 @@ CREATE TABLE jobs (
     total_games INTEGER NOT NULL DEFAULT 0,
     completed_games INTEGER NOT NULL DEFAULT 0,
     game_no INTEGER,
-    engine_config TEXT NOT NULL DEFAULT 'legacy',
-    engine_snapshot TEXT CHECK (json_valid(engine_snapshot)),
+    engine_config TEXT NOT NULL,
+    engine_snapshot TEXT NOT NULL CHECK (json_valid(engine_snapshot)),
     source_revision INTEGER NOT NULL DEFAULT -1,
     -- Large values last, as in matches.
     result TEXT CHECK (json_valid(result)),
@@ -657,7 +656,7 @@ CREATE TABLE learning_preferences (
 CREATE TABLE match_analysis_games (
     job_id BLOB NOT NULL CHECK (length(job_id) = 16),
     game_no INTEGER NOT NULL,
-    summary TEXT CHECK (json_valid(summary)),
+    summary TEXT NOT NULL CHECK (json_valid(summary)),
     PRIMARY KEY (job_id, game_no),
     CONSTRAINT match_analysis_games_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
     CONSTRAINT match_analysis_games_game_no_check CHECK (game_no > 0)

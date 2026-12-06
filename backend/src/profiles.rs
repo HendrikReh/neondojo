@@ -45,7 +45,6 @@ pub struct DeleteConfigurationProfile {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidateConfigurationProfile {
-    #[serde(alias = "expected_target_revision")]
     pub expected_profile_revision: i64,
 }
 #[derive(Debug, Serialize, ToSchema)]

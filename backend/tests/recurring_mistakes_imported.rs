@@ -66,8 +66,8 @@ async fn decision_index_tracks_in_place_imported_changes(pool: PgPool) {
 
 async fn checkpoint(pool: &PgPool, id: Uuid, game: i32) {
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,result,game_no,total_games,completed_games) VALUES($1,$2,'match',1,'completed','{}',$3,1,1)").bind(job).bind(id).bind(game).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,$2)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,game_no,total_games,completed_games) VALUES($1,$2,'match',1,'completed','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}','{}',$3,1,1)").bind(job).bind(id).bind(game).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,$2,'{}')")
         .bind(job)
         .bind(game)
         .execute(pool)

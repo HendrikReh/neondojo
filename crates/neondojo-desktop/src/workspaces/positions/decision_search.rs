@@ -641,13 +641,12 @@ impl DecisionSearchView {
                 })
                 .await?;
             let databases = facade.list_databases().await?;
-            let thresholds = match facade.get_configuration().await {
-                Ok(cfg) => cfg.current_configuration.analysis.error_thresholds,
-                Err(err) if err.body.code.as_deref() == Some("configuration_not_initialized") => {
-                    ErrorThresholds::default()
-                }
-                Err(err) => return Err(err),
-            };
+            let thresholds = facade
+                .get_configuration()
+                .await?
+                .current_configuration
+                .analysis
+                .error_thresholds;
             Ok((players, databases, thresholds))
         }) else {
             return;

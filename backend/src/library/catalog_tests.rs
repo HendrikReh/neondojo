@@ -77,8 +77,10 @@ pub(super) async fn seed_catalog(pool: &PgPool) {
     let p2 = position_at(GNUBG, 2);
     let position_job = |n: u128, position: &str, kind: &str, status: &str, at: &str| {
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, created_at)
-             VALUES ('{}', {position}, '{kind}', 2, '{status}', timestamptz '{at}')",
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, engine_config, engine_snapshot, created_at)
+             VALUES ('{}', {position}, '{kind}', 2, '{status}', 'cat-{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '{at}')",
             job(n)
         )
     };

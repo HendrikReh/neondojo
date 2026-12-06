@@ -53,7 +53,7 @@ enum Submitted {
     },
 }
 
-/// [`create_match_job_scoped_with_snapshot`](crate::store::create_match_job_scoped_with_snapshot)
+/// [`create_match_job_scoped`](crate::store::create_match_job_scoped)
 /// on a library: the active job of the same match, game scope, depth and
 /// engine, or a new queued one. A match without a game catalog takes its
 /// games from its source, parsed outside the write.
@@ -63,15 +63,13 @@ pub(crate) async fn create_match_job(
     plies: i32,
     total_games: i32,
     game_no: Option<i32>,
-    snapshot: Option<EngineSnapshot>,
+    snapshot: EngineSnapshot,
 ) -> Result<Job> {
     ensure!(
         game_no.is_none_or(|n| n > 0 && total_games == 1),
         "Invalid game scope"
     );
-    let engine_config = snapshot
-        .as_ref()
-        .map_or_else(|| "legacy".into(), EngineSnapshot::fingerprint);
+    let engine_config = snapshot.fingerprint();
     let mut parsed: Option<(i64, String, Vec<i32>)> = None;
     loop {
         let (engine_config, snapshot, fallback) =
@@ -84,7 +82,7 @@ pub(crate) async fn create_match_job(
                     plies,
                     game_no,
                     &engine_config,
-                    snapshot,
+                    &snapshot,
                     fallback,
                 )
             })
@@ -109,7 +107,7 @@ fn submit(
     plies: i32,
     game_no: Option<i32>,
     engine_config: &str,
-    snapshot: Option<EngineSnapshot>,
+    snapshot: &EngineSnapshot,
     parsed: Option<(i64, String, Vec<i32>)>,
 ) -> Result<Submitted> {
     let source: Option<(bool, i64, String)> = tx
@@ -169,7 +167,7 @@ fn submit(
             total_games,
             game_no,
             engine_config,
-            snapshot.as_ref().map(Json),
+            Json(snapshot),
             source_revision,
             now
         ],

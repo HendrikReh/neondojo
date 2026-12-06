@@ -35,37 +35,43 @@ fn update(expected_revision: i64, configuration: &ProfileConfiguration) -> Updat
     }
 }
 
-/// Initialize the configuration from the installation settings as they are.
+/// Save `configuration` onto the seeded Standard profile, preserving current
+/// settings and opening book so scenarios start with a clean profile.
 async fn initialized(
     facade: &BackendFacade,
     t: &mut Transcript,
-    configuration: ProfileConfiguration,
+    mut configuration: ProfileConfiguration,
 ) -> ConfigurationState {
     let settings = facade.get_settings().await.unwrap();
     let book = facade.get_opening_book().await.unwrap().config;
+    super::store::ProfileSettings::from(&settings).apply(&mut configuration);
+    configuration.opening_book = ConfigurationBook::from(&book);
+    let current = facade.get_configuration().await.unwrap();
     t.step(
         "initialize",
         facade
-            .initialize_configuration(InitializeConfiguration {
-                expected_settings_version: settings.version,
-                expected_book_version: book.version,
-                configuration,
-            })
+            .save_profile_snapshot(
+                current.active_profile.id,
+                SaveConfigurationProfile {
+                    expected_state_revision: current.revision,
+                    expected_profile_revision: current.active_profile.revision,
+                    configuration,
+                },
+            )
             .await,
     )
     .unwrap()
 }
 
-/// Initialization, saves, the settings that follow them, and the engine and
-/// book checks, with a GNUbg that cannot be started.
+/// Seeded configuration, saves, the settings that follow them, and the engine
+/// and book checks, with a GNUbg that cannot be started.
 async fn configuration_scenario(facade: &BackendFacade, t: &mut Transcript) {
-    let missing = t
-        .step(
-            "configuration before it exists",
-            facade.get_configuration().await,
-        )
-        .unwrap_err();
-    assert_eq!(code(&missing), Some("configuration_not_initialized"));
+    let seeded = t
+        .step("seeded configuration", facade.get_configuration().await)
+        .unwrap();
+    assert_eq!(seeded.revision, 1);
+    assert_eq!(seeded.active_profile.name, "Standard");
+    assert!(!seeded.dirty);
     let settings = t.step("settings", facade.get_settings().await).unwrap();
     assert_eq!(settings.gnubg_path, MISSING_GNUBG);
     let book = t
@@ -96,55 +102,14 @@ async fn configuration_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .unwrap_err();
     assert_eq!(stale.kind, ErrorKind::Conflict);
 
-    // A deck that does not exist is replaced, with a warning.
-    let mut wanted = base();
-    wanted.learning.deck_id = "11111111-1111-4111-8111-111111111111".into();
-    let initialize = |settings_version| InitializeConfiguration {
-        expected_settings_version: settings_version,
-        expected_book_version: saved_book.version,
-        configuration: wanted.clone(),
-    };
-    let stale = t
-        .step(
-            "initialize from stale settings",
-            facade
-                .initialize_configuration(initialize(settings.version + 1))
-                .await,
-        )
-        .unwrap_err();
-    assert_eq!(code(&stale), Some("revision_conflict"));
-    let state = t
-        .step(
-            "initialize",
-            facade
-                .initialize_configuration(initialize(settings.version))
-                .await,
-        )
-        .unwrap();
-    assert_eq!(state.revision, 1);
+    let state = initialized(facade, t, base()).await;
     assert_eq!(state.active_profile.name, "Standard");
     assert!(!state.dirty);
-    assert_eq!(state.initialization_warnings.len(), 1);
     assert_eq!(state.current_configuration.learning.deck_id, "__all__");
-    // The installation, not the caller, decides the book of a first configuration.
     assert_eq!(
         state.current_configuration.opening_book.path,
         saved_book.path
     );
-    let again = t
-        .step(
-            "initialize again",
-            facade
-                .initialize_configuration(initialize(settings.version))
-                .await,
-        )
-        .unwrap();
-    assert_eq!(again.revision, 1);
-    assert!(again.initialization_warnings.is_empty());
-    let startup = t
-        .step("startup", facade.configuration_for_startup(base()).await)
-        .unwrap();
-    assert_eq!(startup.active_profile.id, state.active_profile.id);
 
     let mut config = state.current_configuration.clone();
     config.general.player_name = "Ada".into();
@@ -572,7 +537,7 @@ async fn profiles_scenario(facade: &BackendFacade, t: &mut Transcript) {
         )
         .unwrap();
     assert_eq!(standard.configuration.general.player_name, "Draft");
-    assert_eq!(standard.revision, 2);
+    assert_eq!(standard.revision, 3);
 
     let mut draft = switched.current_configuration.clone();
     draft.appearance.mode = ConfigurationMode::Light;
@@ -698,8 +663,13 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
         Some("GNU Backgammon 1.08.003")
     );
 
-    // A first configuration imports the saved profile settings.
-    let configuration = initialized(facade, t, base()).await;
+    // Saved profile settings are reflected immediately in the configuration.
+    let configuration = t
+        .step(
+            "configuration after settings",
+            facade.get_configuration().await,
+        )
+        .unwrap();
     assert_eq!(
         configuration.current_configuration.general.player_name,
         "Grace"
@@ -774,59 +744,12 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
     );
 }
 
-/// Two first initializations at once, from a configuration that names a
-/// collection and a deck that do not exist: one profile, and the call that
-/// created it carries both warnings.
-async fn initialization_race_scenario(facade: &BackendFacade, t: &mut Transcript) {
-    let settings = facade.get_settings().await.unwrap();
-    let book = facade.get_opening_book().await.unwrap().config;
-    let mut wanted = base();
-    wanted.library.database_id = "11111111-1111-4111-8111-111111111111".into();
-    wanted.learning.deck_id = "22222222-2222-4222-8222-222222222222".into();
-    let initialize = || InitializeConfiguration {
-        expected_settings_version: settings.version,
-        expected_book_version: book.version,
-        configuration: wanted.clone(),
-    };
-    let (first, second) = tokio::join!(
-        facade.initialize_configuration(initialize()),
-        facade.initialize_configuration(initialize()),
-    );
-    let (first, second) = (first.unwrap(), second.unwrap());
-    assert_eq!(first.active_profile.id, second.active_profile.id);
-    // Which call creates the profile depends on timing: record the outcome only.
-    let (created, found) = if first.initialization_warnings.is_empty() {
-        (second, first)
-    } else {
-        (first, second)
-    };
-    assert!(found.initialization_warnings.is_empty());
-    let created = t
-        .step("initialize twice at once", Ok::<_, DomainError>(created))
-        .unwrap();
-    let warnings: Vec<_> = created
-        .initialization_warnings
-        .iter()
-        .map(|issue| (issue.path.as_str(), issue.code.as_str()))
-        .collect();
-    assert_eq!(
-        warnings,
-        [
-            ("library.database_id", "legacy_reference_missing"),
-            ("learning.deck_id", "legacy_reference_missing"),
-        ]
-    );
-    assert_eq!(created.current_configuration.library.database_id, "");
-    assert_eq!(created.current_configuration.learning.deck_id, "__all__");
-    let profiles = t.step("profiles", facade.list_profiles().await).unwrap();
-    assert_eq!(profiles.len(), 1);
-}
-
 /// A save whose second projection fails leaves the configuration and the
 /// settings as they were. The router test
 /// `a_failure_in_the_second_projection_rolls_back_the_first` covers PostgreSQL.
 async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
-    let state = initialized(facade, t, base()).await;
+    initialized(facade, t, base()).await;
+    let state = facade.get_configuration().await.unwrap();
     let settings = facade.get_settings().await.unwrap();
     facade
         .state()
@@ -860,27 +783,11 @@ async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
 }
 
 #[tokio::test]
-async fn initialization_race_on_a_library() {
-    parity::on_library(MISSING_GNUBG, |state| state, initialization_race_scenario).await;
-}
-
-#[tokio::test]
 async fn a_failed_projection_rolls_back_on_a_library() {
     parity::on_library(
         MISSING_GNUBG,
         AppState::assuming_resources,
         rollback_scenario,
-    )
-    .await;
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn initialization_race_matches_postgres(pool: PgPool) {
-    parity::compare(
-        pool,
-        MISSING_GNUBG,
-        |state| state,
-        initialization_race_scenario,
     )
     .await;
 }

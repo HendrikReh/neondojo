@@ -78,28 +78,6 @@ fn widths(
     }
     Ok(())
 }
-// Profiles remain schema version 1. Fill the new column and widen existing
-// action columns without changing the saved visibility or order of old columns.
-pub(super) fn upgrade_columns(config: &mut ProfileConfiguration) {
-    let order = &mut config.library.column_order;
-    if order.len() + 1 == LIBRARY_COLUMNS.len()
-        && !order.iter().any(|id| id == "play_mode")
-        && let Some(index) = order.iter().position(|id| id == "match_length")
-    {
-        order.insert(index, "play_mode".into());
-    }
-    for (widths, old, new) in [
-        (&mut config.library.column_widths, 88, 160),
-        (&mut config.positions.column_widths, 40, 60),
-    ] {
-        if let Some(width) = widths.as_mut().and_then(|w| w.get_mut("actions"))
-            && (old..new).contains(width)
-        {
-            *width = new;
-        }
-    }
-}
-
 fn position_id(path: &str, value: &str) -> Result<()> {
     if !value.is_empty() && !crate::engine::valid_id(value, 14) {
         return Err(ConfigurationError::invalid(
@@ -536,7 +514,6 @@ fn normalize_review(review: &ConfigurationReview) -> Result<()> {
 }
 
 pub(crate) fn normalize(mut config: ProfileConfiguration) -> Result<ProfileConfiguration> {
-    upgrade_columns(&mut config);
     if config.schema_version != 1 {
         return Err(ConfigurationError::invalid(
             "schema_version",

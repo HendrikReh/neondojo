@@ -95,18 +95,14 @@ pub(crate) async fn probe_native(engine: &Engine) -> anyhow::Result<()> {
 
 pub(super) async fn native(
     session: &PlaySession,
-    path: &str,
+    _path: &str,
     previous: Option<(&str, &str)>,
     action: &str,
     notation: Option<&str>,
     resign_level: Option<i32>,
     manual_dice: Option<[i32; 2]>,
 ) -> anyhow::Result<(NativeSnapshot, String)> {
-    let bot = session
-        .engine_snapshots
-        .as_ref()
-        .filter(|_| !session.is_human_vs_human())
-        .map(|snapshots| &snapshots.bot);
+    let bot = (!session.is_human_vs_human()).then_some(&session.engine_snapshots.bot);
     let sage = bot
         .and_then(|bot| bot.open_sage.clone())
         .map(crate::engines::SageEngine::for_play)
@@ -132,7 +128,7 @@ pub(super) async fn native(
         return external::advance(
             session,
             &bot,
-            &session.rules_engine(path)?,
+            &session.rules_engine()?,
             previous,
             action,
             notation,
@@ -162,7 +158,7 @@ pub(super) async fn native(
         match_bots: None,
         cubeless: false,
     };
-    let engine = session.rules_engine(path)?;
+    let engine = session.rules_engine()?;
     run_native(&engine, &request, previous.map(|(sgf, _)| sgf)).await
 }
 

@@ -107,11 +107,13 @@ async fn seed_positions(pool: &PgPool) -> Targets {
         // A later position analysis with a usable candidate: rollout-54's
         // analysis is now this one.
         format!(
-            "INSERT INTO jobs (id, position_uuid, kind, plies, status, result, created_at)
+            "INSERT INTO jobs (id, position_uuid, kind, plies, status, result, engine_config, engine_snapshot, created_at)
              SELECT '{}', id, 'analysis', 2, 'completed',
                  '{{\"engine\": \"GNU Backgammon\", \"plies\": 2, \"candidates\":
                      [{{\"rank\": 1, \"notation\": \"8/5 6/5\", \"equity\": 0.1,
                          \"probabilities\": [0.55, 0.12, 0.01, 0.45, 0.1, 0.01]}}]}}',
+                 'pos-gnubg',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '2026-02-05 08:00:00+00'
              FROM positions WHERE match_uuid = {} ORDER BY ordinal OFFSET 1 LIMIT 1",
             job(8),

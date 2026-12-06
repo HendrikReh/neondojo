@@ -6,7 +6,7 @@
 use super::{
     ALL_REVIEW_MAX, Cursor, ReviewDecision, ReviewDecisionPage, ReviewQuery, ReviewScope, Row,
     SCAN_LIMIT, ScanSpec, SelectedScope, all_review_query, decode_review_cursor, finish_scan,
-    requested_analysis, review_bounds, scan_batch, scope_key, single_position_review,
+    review_bounds, scan_batch, scope_key, single_position_review,
 };
 use crate::{
     analysis_catalog::sqlite::resolve_selection,
@@ -105,14 +105,13 @@ fn resolve_review_scope(db: &Connection, id: Uuid, query: &ReviewQuery) -> ApiRe
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let format = MatchFormat::from_extension(&format).context("Unknown stored match format")?;
-    let requested = requested_analysis(query)?;
-    let selected = resolve_selection(db, id, requested.as_deref())?;
+    let selected = resolve_selection(db, id, query.analysis_id.as_deref())?;
     let SelectedScope {
         analysis_id,
         imported,
         job,
         game,
-    } = SelectedScope::of(query, selected)?;
+    } = SelectedScope::of(query, selected);
     if let Some(game) = game {
         let exists: bool = db.query_row(
             "SELECT EXISTS (SELECT 1 FROM match_games WHERE match_uuid = ?1 AND game_no = ?2)",

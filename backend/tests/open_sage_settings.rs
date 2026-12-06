@@ -69,11 +69,14 @@ async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(poo
     let legacy = Uuid::new_v4();
     let sage = Uuid::new_v4();
     for (id, snapshot) in [
-        (legacy, Value::Null),
+        (
+            legacy,
+            json!({"engine_id":"gnubg","gnubg_path":"gnubg","engine_version":null}),
+        ),
         (sage, json!({"engine_id":"neongammon"})),
     ] {
-        sqlx::query("INSERT INTO jobs(id,kind,plies,status,engine_snapshot,position_uuid,result) VALUES($1,'analysis',2,'completed',$2,$3,'{\"engine\":\"fixture\",\"plies\":2,\"candidates\":[{\"rank\":1,\"notation\":\"8/5 6/5\",\"equity\":0.1,\"probabilities\":[]}]}')")
-            .bind(id).bind(if snapshot.is_null() {None} else {Some(snapshot)}).bind(position).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO jobs(id,kind,plies,status,engine_config,engine_snapshot,position_uuid,result) VALUES($1,'analysis',2,'completed','test:2',$2,$3,'{\"engine\":\"fixture\",\"plies\":2,\"candidates\":[{\"rank\":1,\"notation\":\"8/5 6/5\",\"equity\":0.1,\"probabilities\":[]}]}')")
+            .bind(id).bind(snapshot).bind(position).execute(&pool).await.unwrap();
     }
     let selected: Vec<Uuid> = sqlx::query_scalar(
         "SELECT job_id FROM analysis_catalog_sources WHERE source='native' ORDER BY job_id",
@@ -353,7 +356,7 @@ async fn provider_lookup_uses_index_with_many_other_engine_results(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result,engine_snapshot) SELECT md5('provider-'||n)::uuid,$1,'analysis',CASE WHEN n=10000 THEN 2 ELSE 4 END,'completed','{}'::jsonb,CASE WHEN n=10000 THEN '{\"engine_id\":\"neongammon\"}'::jsonb END FROM generate_series(1,10000) n")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,result,engine_snapshot) SELECT md5('provider-'||n)::uuid,$1,'analysis',CASE WHEN n=10000 THEN 2 ELSE 4 END,'completed','test','{}'::jsonb,CASE WHEN n=10000 THEN '{\"engine_id\":\"neongammon\"}'::jsonb ELSE '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\"}'::jsonb END FROM generate_series(1,10000) n")
         .bind(position).execute(&pool).await.unwrap();
     sqlx::query("ANALYZE jobs").execute(&pool).await.unwrap();
     let plan:Value=sqlx::query_scalar("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT id,result FROM jobs WHERE coalesce(engine_snapshot->>'engine_id','gnubg')='neongammon' AND position_uuid=$1 AND kind='analysis' AND status='completed' AND result IS NOT NULL ORDER BY plies DESC,created_at DESC,id DESC LIMIT 1")

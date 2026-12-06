@@ -15,11 +15,7 @@ pub(super) fn schedule_warmup(session: &PlaySession, state: &AppState) {
     {
         return;
     }
-    let Some(snapshot) = session
-        .engine_snapshots
-        .as_ref()
-        .and_then(|snapshots| snapshots.bot.open_sage.as_ref())
-    else {
+    let Some(snapshot) = session.engine_snapshots.bot.open_sage.as_ref() else {
         return;
     };
     // Session reads can arrive in bursts. Keep one speculative task pending
@@ -403,35 +399,28 @@ mod tests {
         let mut sage_early_stop = before;
         sage_early_stop[3] = 0;
 
-        let mut session: PlaySession = serde_json::from_value(serde_json::json!({
-            "id": Uuid::new_v4(),
-            "version": 0,
-            "human_player": 0,
-            "human_name": "Human",
-            "match_length": 0,
-            "bearoff_direction": "right",
-            "engine": {"id": "neongammon", "version": "test", "plies": 2},
-            "position": {
-                "id": Uuid::new_v4(),
-                "match_uuid": Uuid::new_v4(),
-                "ordinal": 0,
-                "game_no": 1,
-                "ply": 1,
-                "player": 0,
-                "dice": [5, 2],
-                "board": before.to_vec(),
-                "position_id": "",
-                "gnubg_match_id": "",
-                "notation": ""
-            },
-            "phase": "move",
-            "can_double": false,
-            "legal_moves": [],
-            "history": [],
-            "scores": [0, 0],
-            "game_no": 1,
-            "winner": null
-        }))
+        let mut session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+            Uuid::new_v4(),
+            serde_json::json!({
+                "version": 0,
+                "match_length": 0,
+                "engine": {"id": "neongammon", "version": "test", "plies": 2},
+                "position": {
+                    "id": Uuid::new_v4(),
+                    "match_uuid": Uuid::new_v4(),
+                    "ordinal": 0,
+                    "game_no": 1,
+                    "ply": 1,
+                    "player": 0,
+                    "dice": [5, 2],
+                    "board": before.to_vec(),
+                    "position_id": "",
+                    "gnubg_match_id": "",
+                    "notation": ""
+                },
+                "phase": "move"
+            }),
+        ))
         .unwrap();
         session.legal_moves = vec![PlayMove {
             notation: "3/1* 1/off".into(),

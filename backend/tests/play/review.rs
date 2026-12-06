@@ -231,9 +231,15 @@ async fn competition_position_analysis_and_existing_job_reads_are_blocked_until_
     .await;
     assert_eq!(status, 200, "{page}");
     assert!(page["items"].as_array().unwrap().is_empty(), "{page}");
-    let job = neondojo::store::create_job(&pool, position, "analysis", 1)
-        .await
-        .unwrap();
+    let job = neondojo::store::create_job(
+        &pool,
+        position,
+        "analysis",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     for path in [
         format!("/api/jobs/{}", job.id),
         format!("/api/jobs/{}/events", job.id),
@@ -241,9 +247,10 @@ async fn competition_position_analysis_and_existing_job_reads_are_blocked_until_
         let (status, result) = call(app.clone(), "GET", &path, Value::Null).await;
         assert_eq!(status, 422, "{result}");
     }
-    let match_job = neondojo::store::create_match_job(&pool, match_id, 1, 1)
-        .await
-        .unwrap();
+    let match_job =
+        neondojo::store::create_match_job(&pool, match_id, 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     let missing = uuid::Uuid::new_v4();
     let (status, batch) = call(
         app,

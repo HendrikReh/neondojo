@@ -36,9 +36,9 @@ INSERT INTO match_moves(match_uuid,game_no,move_no,kind,player,notation,position
 SELECT p.match_uuid,p.game_no,p.ply,'checker',p.player,p.notation,p.id,p.board,p.dice,p.position_id,p.gnubg_match_id FROM positions p;
 INSERT INTO saved_positions(position_uuid)
 SELECT md5('position-'||n||'-'||o)::uuid FROM generate_series(1,10000) n CROSS JOIN generate_series(1,45) o WHERE (n*45+o)%20=0;
-INSERT INTO jobs(id,kind,plies,status,match_uuid,total_games,completed_games,result,engine_snapshot,created_at)
+INSERT INTO jobs(id,kind,plies,status,match_uuid,total_games,completed_games,result,engine_config,engine_snapshot,created_at)
 SELECT md5('job-'||n||'-'||v)::uuid,'match',CASE WHEN v=1 THEN 3 ELSE 2 END,'completed',md5('match-'||n)::uuid,3,3,
-    '{"engine":"GNU Backgammon"}'::jsonb,'{"engine_id":"gnubg"}'::jsonb,timestamptz '2026-06-01 00:00:00+00'-make_interval(days=>v)
+    '{"engine":"GNU Backgammon"}'::jsonb,'perf-gnubg','{"engine_id":"gnubg","gnubg_path":"gnubg","engine_version":null}'::jsonb,timestamptz '2026-06-01 00:00:00+00'-make_interval(days=>v)
 FROM generate_series(1,10000) n CROSS JOIN generate_series(1,2) v WHERE n%10<=5 AND (v=1 OR n%10=0);
 INSERT INTO match_analysis_games(job_id,game_no,summary)
 SELECT j.id,g,'{}'::jsonb FROM jobs j CROSS JOIN generate_series(1,3) g WHERE j.kind='match';

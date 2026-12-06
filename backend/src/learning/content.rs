@@ -21,35 +21,11 @@ pub(super) async fn from_source(pool: &PgPool, request: &AddCards) -> ApiResult<
     if let Some(id) = request.position_id {
         return from_position(pool, id, request).await;
     }
-    let match_id = if let Some(id) = request.match_id {
-        id
-    } else if let Some(id) = request.job_id {
-        store::get_job(pool, id)
-            .await?
-            .and_then(|job| job.match_uuid)
-            .ok_or_else(|| ApiError::invalid("job_id must refer to a match analysis"))?
-    } else {
-        return Err(ApiError::invalid(
-            "Supply a position_id, match_id, or job_id",
-        ));
+    let Some(match_id) = request.match_id else {
+        return Err(ApiError::invalid("Supply a position_id or match_id"));
     };
-    let legacy_id = request.job_id.map(|id| format!("job:{id}"));
-    if request
-        .analysis_id
-        .as_ref()
-        .zip(legacy_id.as_ref())
-        .is_some_and(|(a, b)| a != b)
-    {
-        return Err(ApiError::invalid(
-            "job_id and analysis_id must identify the same analysis",
-        ));
-    }
-    match analysis_catalog::resolve_selection(
-        pool,
-        match_id,
-        request.analysis_id.as_deref().or(legacy_id.as_deref()),
-    )
-    .await?
+    match analysis_catalog::resolve_selection(pool, match_id, request.analysis_id.as_deref())
+        .await?
     {
         Some(SelectedAnalysis::Job(job)) => from_match(pool, job.id, request).await,
         Some(SelectedAnalysis::Imported { .. }) => imported_match(pool, match_id, request).await,
