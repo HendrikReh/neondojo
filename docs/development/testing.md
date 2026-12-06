@@ -99,6 +99,19 @@ local-data/docs-venv/bin/python tools/check_docs_site.py
 
 The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all 35 screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
+#### Publish to GitHub Pages
+
+GitHub Actions is disabled on `HendrikReh/neondojo`, and the repository publishes the handbook from the orphan `gh-pages` branch via `tools/publish_docs.sh`:
+
+```sh
+tools/publish_docs.sh --dry-run                # build and run check_docs_site.py from origin/main
+tools/publish_docs.sh                          # verify locally, push gh-pages, and update GitHub Pages
+tools/publish_docs.sh --zip v2.0.0             # build target/local-release/NeonDojo-Handbook-2.0.0-<sha>.zip
+tools/publish_docs.sh --zip v2.0.0 --upload    # also attach the ZIP to GitHub Release v2.0.0
+```
+
+When GitHub Actions is disabled, `tools/publish_docs.sh` temporarily enables it only for the `pages-build-deployment` run and restores `actions/permissions.enabled = false` on exit, even if the deployment fails. Set `NEONDOJO_DOCS_PYTHON` to reuse another Python 3.12 environment with Zensical 0.1.4.
+
 ### Which Rust tests run by default
 
 | Requirement | Default `cargo test --workspace` | Marked |
