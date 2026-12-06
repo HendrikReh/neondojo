@@ -129,7 +129,7 @@ impl BackendFacade {
     pub fn backup_target_counts(&self) -> FacadeFuture<'_, BackupTargetCounts> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            database_backup::read_target_counts(&self.state.pool).await
+            database_backup::read_target_counts_in(&self.state).await
         })
     }
 

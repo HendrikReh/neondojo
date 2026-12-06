@@ -22,7 +22,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{SyncSender, TrySendError, sync_channel},
     },
@@ -137,10 +137,19 @@ struct Inner {
 }
 
 /// Handle to an open library. Cheap to clone. Call [`Store::close`] before
-/// replacing or deleting the file.
+/// replacing or deleting the file directly, or [`Store::replace`] to switch
+/// every clone atomically onto a replacement file.
 #[derive(Clone)]
 pub struct Store {
-    inner: Arc<Inner>,
+    inner: Arc<RwLock<Arc<Inner>>>,
+}
+
+/// Outcome of validating a standalone backup snapshot against a [`Schema`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SnapshotSchema {
+    Compatible,
+    Incompatible(String),
+    Foreign(String),
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -172,7 +181,7 @@ fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i64)> {
     )
 }
 
-fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
+pub(crate) fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
     let mut db = Connection::open(path)?;
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
@@ -240,6 +249,47 @@ fn schema_objects(db: &Connection) -> rusqlite::Result<SchemaObjects> {
     .collect()
 }
 
+/// Check whether a read-only backup snapshot matches `schema` (application id,
+/// schema version, 4 KiB page size, and exact object set while unreleased).
+pub(crate) fn validate_snapshot(db: &Connection, schema: &Schema) -> Result<SnapshotSchema> {
+    let latest = i32::try_from(schema.steps.len())?;
+    let found = identity(db)?;
+    if found.0 != schema.application_id {
+        return Ok(SnapshotSchema::Foreign(
+            "This file is not a NeonDojo library".into(),
+        ));
+    }
+    if found.1 < 1 {
+        return Ok(SnapshotSchema::Incompatible(
+            "Unsupported NeonDojo library".into(),
+        ));
+    }
+    if found.1 > latest {
+        return Ok(SnapshotSchema::Incompatible(format!(
+            "This library was written by a newer NeonDojo (schema {}, supported up to {latest})",
+            found.1
+        )));
+    }
+    let page_size: i32 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
+    if page_size != 4096 {
+        return Ok(SnapshotSchema::Incompatible(format!(
+            "Unsupported SQLite page size ({page_size})"
+        )));
+    }
+    if schema.latest_unreleased {
+        if found.1 != latest {
+            return Ok(SnapshotSchema::Incompatible(format!(
+                "This backup uses schema version {}, expected {latest}",
+                found.1
+            )));
+        }
+        if let Err(error) = ensure_current_draft(db, schema) {
+            return Ok(SnapshotSchema::Incompatible(error.to_string()));
+        }
+    }
+    Ok(SnapshotSchema::Compatible)
+}
+
 /// Refuse a file whose objects differ from what the steps of `schema` build
 /// in a new, empty database.
 fn ensure_current_draft(db: &Connection, schema: &Schema) -> Result<()> {
@@ -285,7 +335,7 @@ fn ensure_current_draft(db: &Connection, schema: &Schema) -> Result<()> {
     )
 }
 
-fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {
+pub(crate) fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -407,12 +457,11 @@ impl Drop for ReadCancel {
     }
 }
 
-impl Store {
-    /// Open or create the library at `path` and bring it to the latest schema version.
-    pub async fn open(path: PathBuf, schema: &'static Schema) -> Result<Self> {
+impl Inner {
+    async fn open(path: PathBuf, schema: &'static Schema) -> Result<Arc<Self>> {
         let writer_path = path.clone();
         let db = tokio::task::spawn_blocking(move || open_writer(&writer_path, schema)).await??;
-        let inner = Arc::new(Inner {
+        let inner = Arc::new(Self {
             path: path.clone(),
             queue: Arc::default(),
             writer: Mutex::new(None),
@@ -429,11 +478,63 @@ impl Store {
             .name("neondojo-sqlite-writer".into())
             .spawn(move || run_writer(queue, path, db))?;
         *lock(&inner.writer) = Some(thread);
-        Ok(Self { inner })
+        Ok(inner)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.inner.path
+    async fn close(self: Arc<Self>) -> Result<()> {
+        // Wait for running reads before the connections go away.
+        let drained = self.readers.permits.acquire_many(READ_POOL_SIZE).await.ok();
+        self.readers.closed.store(true, Ordering::Release);
+        self.readers.permits.close();
+        drop(drained);
+        tokio::task::spawn_blocking(move || {
+            drop(std::mem::take(&mut *lock(&self.readers.idle)));
+            self.queue.close();
+            let thread = lock(&self.writer).take();
+            match thread {
+                Some(thread) => thread
+                    .join()
+                    .map_err(|_| anyhow!("The SQLite writer thread panicked")),
+                None => Ok(()),
+            }
+        })
+        .await?
+    }
+}
+
+impl Store {
+    fn current(&self) -> Arc<Inner> {
+        self.inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Open or create the library at `path` and bring it to the latest schema version.
+    pub async fn open(path: PathBuf, schema: &'static Schema) -> Result<Self> {
+        let inner = Inner::open(path, schema).await?;
+        Ok(Self {
+            inner: Arc::new(RwLock::new(inner)),
+        })
+    }
+
+    /// Switch every clone of this handle onto a replacement file at `path`,
+    /// closing the previous writer and read connections after the swap.
+    /// Callers must drain active operations before replacing.
+    pub async fn replace(&self, path: PathBuf, schema: &'static Schema) -> Result<()> {
+        let next = Inner::open(path, schema).await?;
+        let previous = {
+            let mut slot = self
+                .inner
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::replace(&mut *slot, next)
+        };
+        previous.close().await
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.current().path.clone()
     }
 
     /// Run `f` in one foreground write transaction. See [`Store::write_with`].
@@ -499,8 +600,9 @@ impl Store {
             let _ = reply.send(result);
             committed
         });
+        let inner = self.current();
         {
-            let mut lanes = lock(&self.inner.queue.lanes);
+            let mut lanes = lock(&inner.queue.lanes);
             if lanes.closed {
                 return Err(anyhow!("The library is closed").into());
             }
@@ -509,7 +611,7 @@ impl Store {
                 Priority::Background => lanes.background.push_back(job),
             }
         }
-        self.inner.queue.ready.notify_one();
+        inner.queue.ready.notify_one();
         response
             .await
             .unwrap_or_else(|_| Err(anyhow!("The SQLite write was aborted").into()))
@@ -527,15 +629,14 @@ impl Store {
         E: From<anyhow::Error> + Send + 'static,
     {
         let closed = || anyhow!("The library is closed");
-        let permit = self
-            .inner
+        let inner = self.current();
+        let permit = inner
             .readers
             .permits
             .clone()
             .acquire_owned()
             .await
             .map_err(|_| closed())?;
-        let inner = self.inner.clone();
         let interrupt = Arc::new(Mutex::new(None));
         let cancel = ReadCancel(interrupt.clone());
         let task = tokio::task::spawn_blocking(move || {
@@ -580,36 +681,13 @@ impl Store {
 
     /// Number of passive checkpoints completed since the library was opened.
     pub fn checkpoints(&self) -> u64 {
-        self.inner.queue.checkpoints.load(Ordering::Relaxed)
+        self.current().queue.checkpoints.load(Ordering::Relaxed)
     }
 
     /// Finish queued writes, wait for running reads, and close every
     /// connection. Later calls on any clone fail with "The library is closed".
     pub async fn close(&self) -> Result<()> {
-        let inner = self.inner.clone();
-        // Wait for running reads before the connections go away.
-        let drained = inner
-            .readers
-            .permits
-            .acquire_many(READ_POOL_SIZE)
-            .await
-            .ok();
-        inner.readers.closed.store(true, Ordering::Release);
-        inner.readers.permits.close();
-        drop(drained);
-        let inner = self.inner.clone();
-        tokio::task::spawn_blocking(move || {
-            drop(std::mem::take(&mut *lock(&inner.readers.idle)));
-            inner.queue.close();
-            let thread = lock(&inner.writer).take();
-            match thread {
-                Some(thread) => thread
-                    .join()
-                    .map_err(|_| anyhow!("The SQLite writer thread panicked")),
-                None => Ok(()),
-            }
-        })
-        .await?
+        self.current().close().await
     }
 }
 

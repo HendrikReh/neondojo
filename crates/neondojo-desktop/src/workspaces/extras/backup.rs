@@ -95,11 +95,17 @@ pub fn compute_backup_diff(
 }
 
 /// Parses UTC timestamp from a standard export filename
-/// `neondojo-YYYY-MM-DD-HHMMSS.neondojo-backup`, rejecting impossible dates.
+/// (`neondojo-YYYY-MM-DD-HHMMSS.neondojo-backup` or `.neondojo-sqlite`),
+/// rejecting impossible dates.
 pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
     let rest = filename
         .strip_prefix("neondojo-")?
-        .strip_suffix(".neondojo-backup")?;
+        .strip_suffix(".neondojo-backup")
+        .or_else(|| {
+            filename
+                .strip_prefix("neondojo-")?
+                .strip_suffix(".neondojo-sqlite")
+        })?;
     let (date_part, time_part) = rest.rsplit_once('-')?;
     if date_part.len() != 10 || time_part.len() != 6 {
         return None;
@@ -511,8 +517,16 @@ impl DatabaseBackupWorkspace {
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
+        let extension = if cx
+            .try_global::<crate::app_context::DesktopAppContext>()
+            .is_some_and(|ctx| ctx.bootstrap.library.is_some())
+        {
+            "neondojo-sqlite"
+        } else {
+            "neondojo-backup"
+        };
         let suggested = format!(
-            "neondojo-{}.neondojo-backup",
+            "neondojo-{}.{extension}",
             Utc::now().format("%Y-%m-%d-%H%M%S")
         );
         let prompt = cx.prompt_for_new_path(&dir, Some(&suggested));
@@ -979,6 +993,12 @@ mod tests {
         let valid = parse_backup_filename_timestamp("neondojo-2026-11-22-140509.neondojo-backup");
         assert!(valid.is_some());
         assert_eq!(valid.unwrap().to_rfc3339(), "2026-11-22T14:05:09+00:00");
+        let valid_sqlite =
+            parse_backup_filename_timestamp("neondojo-2026-11-22-140509.neondojo-sqlite");
+        assert_eq!(
+            valid_sqlite.unwrap().to_rfc3339(),
+            "2026-11-22T14:05:09+00:00"
+        );
         assert!(
             parse_backup_filename_timestamp("neondojo-2026-02-30-120000.neondojo-backup").is_none()
         );
