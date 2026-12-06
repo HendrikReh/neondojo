@@ -903,7 +903,15 @@ async fn run_state(
 #[tokio::test]
 async fn a_library_fences_benchmark_workers_by_their_lease() {
     use crate::benchmarks::sqlite::{
-        INTERRUPTED, LEASE_EXPIRED, Progress, cancel, claim, finish, holds, record, release, renew,
+        INTERRUPTED, LEASE_EXPIRED, Progress, cancel, claim, finish, record, release,
+    };
+    use crate::worker_lease::{Owner, holds_library, renew_library};
+    let renew = |store: &crate::sqlite_store::Store, id: Uuid, token: Uuid| {
+        let store = store.clone();
+        async move { renew_library(Owner::Benchmark, &store, id, token).await }
+    };
+    let holds = |db: &rusqlite::Connection, id: Uuid, token: Uuid| {
+        holds_library(Owner::Benchmark, db, id, token)
     };
     let library = parity::OnLibrary::open(GNUBG, |state| state).await;
     let store = library.store().clone();

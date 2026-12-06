@@ -78,7 +78,7 @@ fn lib(id: Uuid) -> String {
 }
 
 /// Run the statements `postgres` or `library` on the store `state` uses.
-async fn exec(state: &AppState, postgres: String, library: String) {
+pub(super) async fn exec(state: &AppState, postgres: String, library: String) {
     match state.library() {
         Some(store) => store
             .write(move |tx| -> anyhow::Result<()> { Ok(tx.execute_batch(&library)?) })
@@ -94,7 +94,7 @@ async fn exec(state: &AppState, postgres: String, library: String) {
 }
 
 /// The rows of `postgres` or `library`, each a JSON array as text.
-async fn rows(state: &AppState, postgres: &str, library: &'static str) -> Vec<Value> {
+pub(super) async fn rows(state: &AppState, postgres: &str, library: &'static str) -> Vec<Value> {
     match state.library() {
         Some(store) => store
             .read(move |db| -> anyhow::Result<_> { Ok(rows_on_library(db, library)?) })
