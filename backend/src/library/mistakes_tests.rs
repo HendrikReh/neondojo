@@ -81,6 +81,33 @@ pub(super) async fn seed_mistakes(pool: &PgPool) {
     }
 }
 
+/// Shape the orders the scenario reads. Practice attempts of an earlier day,
+/// at noon UTC so that the day is the same in the server's time zone: the
+/// history lists the newest day first.
+async fn seed_orders(pool: &PgPool) {
+    sqlx::query(
+        "INSERT INTO mistake_practice_attempts
+             (attempted_at, player, game_plan, mistake_kind, verdict, equity_loss)
+         VALUES (TIMESTAMPTZ '2014-07-01 12:00:00+00', 'Douglas Mayfield', 'racing',
+                 'checker', 'error', 0.011023),
+                (TIMESTAMPTZ '2014-07-01 12:00:00+00', 'Douglas Mayfield', 'racing',
+                 'checker', 'playable', 0.050024)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    // Two matches that several players have not analyzed, created at the
+    // same moment: their match ids order them.
+    sqlx::query(
+        "UPDATE matches SET created_at =
+             (SELECT created_at FROM matches WHERE filename = 'analysis-game1.sgf')
+         WHERE filename = 'WC2014.xg'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// The player of the statistics seed's collection-only copy, whom no choice
 /// lists.
 const COLLECTION_PLAYER: &str = "Collection Copy Player";
@@ -773,6 +800,7 @@ async fn compare(pool: PgPool) -> (parity::OnLibrary, Transcript, String, Uuid) 
     seed_catalog(&pool).await;
     seed_statistics(&pool).await;
     seed_mistakes(&pool).await;
+    seed_orders(&pool).await;
     parity::use_missing_gnubg(&pool).await;
     let before: HashSet<String> = sqlx::query_scalar(
         "SELECT revision FROM native_analysis_revisions
@@ -880,10 +908,13 @@ fn covered(found: &Transcript) {
                 || step["answer"]["error"] == "UnprocessableEntity"),
         "no refused attempt"
     );
-    assert!(
-        !ok("history")["items"].as_array().unwrap().is_empty(),
-        "no history"
-    );
+    let days: HashSet<String> = ok("history")["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["day"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(days.len() > 1, "history of one day: {days:?}");
     let hits = steps(found, "first: search of ")
         .filter(|step| step["answer"]["ok"]["total"].as_u64() > Some(0))
         .count();

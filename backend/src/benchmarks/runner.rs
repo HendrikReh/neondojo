@@ -1,7 +1,11 @@
-use super::{BenchmarkRun, REFERENCE_CHECKER_COUNTS, REFERENCE_SGF};
+use super::{
+    BenchmarkRun, REFERENCE_CHECKER_COUNTS, REFERENCE_SGF,
+    sqlite::{self, INTERRUPTED, Progress},
+};
 use crate::{
     api::AppState,
     engine::{Engine, benchmark_exclusive},
+    jobs::JobStore,
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -11,8 +15,6 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::worker_lease::{self, LEASE, Owner};
-
-const INTERRUPTED: &str = "Benchmark interrupted by backend restart; start a new measurement";
 
 /// A timing run is indivisible: a crashed process must never resume partial
 /// times. Several backends can share one database, so fail only runs whose
@@ -38,33 +40,45 @@ pub async fn run_one(state: &AppState) -> Result<bool> {
     run_with_token(state, Uuid::new_v4()).await
 }
 
+/// [`release`] on the store `state` runs on.
+pub(crate) async fn release_in(state: &AppState, token: Uuid) -> Result<Option<Uuid>> {
+    match state.library() {
+        Some(library) => sqlite::release(library, token).await,
+        None => release(&state.pool, token).await,
+    }
+}
+
 /// [`run_one`] with a claim token the caller keeps for [`release`].
 pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool> {
-    let mut tx = state.pool.begin().await?;
-    // The transaction lock also makes concurrent workers observe the unique
-    // running row before claiming another run. It is never held during analysis.
-    let owns: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(crate::advisory_locks::BENCHMARK_CLAIM)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !owns {
-        return Ok(false);
-    }
-    sqlx::query("UPDATE benchmark_runs SET status='failed',finished_at=now(),error='Benchmark worker lease expired; start a new measurement',worker_token=NULL,lease_until=NULL WHERE status='running' AND (lease_until IS NULL OR lease_until<=now())")
-        .execute(&mut *tx).await?;
+    let store = JobStore::of(state);
     let claimed_at = Instant::now();
-    let run: Option<BenchmarkRun> = sqlx::query_as("UPDATE benchmark_runs SET status='running',worker_token=$1,lease_until=statement_timestamp()+make_interval(secs=>$2) WHERE id=(SELECT id FROM benchmark_runs WHERE status='queued' AND NOT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='running') ORDER BY created_at,queue_no FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")
-        .bind(token).bind(LEASE.as_secs_f64()).fetch_optional(&mut *tx).await?;
-    tx.commit().await?;
+    let run = match store {
+        JobStore::Library(library) => sqlite::claim(library, token).await?,
+        JobStore::Postgres(pool) => match claim(pool, token).await? {
+            Some(run) => run,
+            None => return Ok(false),
+        },
+    };
     let Some(run) = run else {
         return Ok(false);
     };
     state.notify_benchmark_update(run.id);
     // Keep the measurement state on the heap as it passes through the engine gate.
     let measurement = Box::pin(measure(state, &run, token));
+    let watch = async {
+        match store {
+            JobStore::Library(library) => {
+                worker_lease::watch_library(Owner::Benchmark, library, run.id, token, claimed_at)
+                    .await
+            }
+            JobStore::Postgres(pool) => {
+                worker_lease::watch(Owner::Benchmark, pool, run.id, token, claimed_at).await
+            }
+        }
+    };
     let result = tokio::select! {
         result = benchmark_exclusive(measurement) => result,
-        watched = worker_lease::watch(Owner::Benchmark, &state.pool, run.id, token, claimed_at) => match watched {
+        watched = watch => match watched {
             Ok(()) => {
                 state.notify_benchmark_update(run.id);
                 return Ok(true);
@@ -72,9 +86,35 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
             Err(error) => Err(error),
         },
     };
-    finish(&state.pool, run.id, token, result).await?;
+    match store {
+        JobStore::Library(library) => {
+            sqlite::finish(library, run.id, token, result.map_err(|e| format!("{e:#}"))).await?
+        }
+        JobStore::Postgres(pool) => finish(pool, run.id, token, result).await?,
+    }
     state.notify_benchmark_update(run.id);
     Ok(true)
+}
+
+/// The claim on PostgreSQL: `None` when another worker holds the claim
+/// lock, `Some(None)` when there is no run to start.
+async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<Option<BenchmarkRun>>> {
+    let mut tx = pool.begin().await?;
+    // The transaction lock also makes concurrent workers observe the unique
+    // running row before claiming another run. It is never held during analysis.
+    let owns: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+        .bind(crate::advisory_locks::BENCHMARK_CLAIM)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !owns {
+        return Ok(None);
+    }
+    sqlx::query("UPDATE benchmark_runs SET status='failed',finished_at=now(),error='Benchmark worker lease expired; start a new measurement',worker_token=NULL,lease_until=NULL WHERE status='running' AND (lease_until IS NULL OR lease_until<=now())")
+        .execute(&mut *tx).await?;
+    let run: Option<BenchmarkRun> = sqlx::query_as("UPDATE benchmark_runs SET status='running',worker_token=$1,lease_until=statement_timestamp()+make_interval(secs=>$2) WHERE id=(SELECT id FROM benchmark_runs WHERE status='queued' AND NOT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='running') ORDER BY created_at,queue_no FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")
+        .bind(token).bind(LEASE.as_secs_f64()).fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Some(run))
 }
 
 async fn finish(pool: &PgPool, id: Uuid, token: Uuid, result: Result<f64>) -> Result<()> {
@@ -99,13 +139,78 @@ async fn finish(pool: &PgPool, id: Uuid, token: Uuid, result: Result<f64>) -> Re
     Ok(())
 }
 
-pub(super) async fn mark_started(pool: &PgPool, id: Uuid, token: Uuid) -> Result<()> {
-    let started = sqlx::query("UPDATE benchmark_runs SET started_at=now() WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()").bind(id).bind(token).execute(pool).await?;
-    ensure!(started.rows_affected() == 1, "Benchmark cancelled");
+/// Record `progress` on the run the worker holds; whether it still held it.
+async fn record(store: JobStore<'_>, id: Uuid, token: Uuid, progress: Progress) -> Result<bool> {
+    let pool = match store {
+        JobStore::Library(library) => return sqlite::record(library, id, token, progress).await,
+        JobStore::Postgres(pool) => pool,
+    };
+    const HELD: &str = "WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()";
+    let updated = match progress {
+        Progress::Startup(elapsed) => {
+            sqlx::query(&format!(
+                "UPDATE benchmark_runs SET startup_elapsed_ms=$3 {HELD}"
+            ))
+            .bind(id)
+            .bind(token)
+            .bind(elapsed)
+            .execute(pool)
+            .await?
+        }
+        Progress::Started => {
+            sqlx::query(&format!(
+                "UPDATE benchmark_runs SET started_at=now() {HELD}"
+            ))
+            .bind(id)
+            .bind(token)
+            .execute(pool)
+            .await?
+        }
+        Progress::Games { games, moves } => {
+            sqlx::query(&format!(
+                "UPDATE benchmark_runs SET completed_games=$3,analyzed_moves=$4 {HELD}"
+            ))
+            .bind(id)
+            .bind(token)
+            .bind(games)
+            .bind(moves)
+            .execute(pool)
+            .await?
+        }
+        Progress::Turns(turns) => {
+            sqlx::query(&format!(
+                "UPDATE benchmark_runs SET completed_turns=$3 {HELD}"
+            ))
+            .bind(id)
+            .bind(token)
+            .bind(turns)
+            .execute(pool)
+            .await?
+        }
+    };
+    Ok(updated.rows_affected() == 1)
+}
+
+pub(super) async fn mark_started(store: JobStore<'_>, id: Uuid, token: Uuid) -> Result<()> {
+    let started = record(store, id, token, Progress::Started).await?;
+    ensure!(started, "Benchmark cancelled");
+    Ok(())
+}
+
+/// The turns a play measurement timed, fenced by the lease.
+pub(super) async fn record_turns(
+    store: JobStore<'_>,
+    id: Uuid,
+    token: Uuid,
+    turns: i32,
+) -> Result<()> {
+    let updated = record(store, id, token, Progress::Turns(turns)).await?;
+    ensure!(updated, "Benchmark cancelled");
     Ok(())
 }
 
 async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f64> {
+    let store = JobStore::of(state);
     if run.play_reference.is_some() {
         return super::play_latency::measure(state, run, token).await;
     }
@@ -114,10 +219,21 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
         .as_ref()
         .context("Missing analysis reference")?;
     let protocol = run.protocol.as_ref().context("Missing analysis protocol")?;
-    let source: String = sqlx::query_scalar("SELECT reference_sgf FROM benchmark_runs WHERE id=$1")
-        .bind(run.id)
-        .fetch_one(&state.pool)
-        .await?;
+    let source = match store {
+        JobStore::Library(library) => {
+            let id = run.id;
+            library
+                .read(move |db| sqlite::reference_sgf(db, id))
+                .await?
+        }
+        JobStore::Postgres(pool) => {
+            sqlx::query_scalar("SELECT reference_sgf FROM benchmark_runs WHERE id=$1")
+                .bind(run.id)
+                .fetch_one(pool)
+                .await?
+        }
+    }
+    .context("Missing analysis reference")?;
     let checksum = reference.sha256.clone();
     let source = tokio::task::spawn_blocking(move || {
         ensure!(
@@ -146,14 +262,14 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
             && reference.total_games == workload.total_games,
         "Incomplete reference workload"
     );
-    let engine = saved_engine(&state.pool, run).await?;
-    let startup = prepare(&state.pool, run, token, &engine).await?;
+    let engine = saved_engine(store, run).await?;
+    let startup = prepare(store, run, token, &engine).await?;
     let guard_engine = engine.clone();
     guard_engine
         .version()
         .await
         .context("Benchmark engine changed or is unavailable")?;
-    mark_started(&state.pool, run.id, token).await?;
+    mark_started(store, run.id, token).await?;
     let preparing = Instant::now();
     let evaluator = crate::engines::replay::MatchEvaluator::prepare(&engine, source).await?;
     let mut elapsed_ms = startup;
@@ -208,9 +324,17 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
             "Incomplete checker coverage in game {game_no}: {count}/{expected}"
         );
         moves += count as i32;
-        let changed = sqlx::query("UPDATE benchmark_runs SET completed_games=$3,analyzed_moves=$4 WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()")
-            .bind(run.id).bind(token).bind(game_no).bind(moves).execute(&state.pool).await?;
-        ensure!(changed.rows_affected() == 1, "Benchmark cancelled");
+        let changed = record(
+            store,
+            run.id,
+            token,
+            Progress::Games {
+                games: game_no,
+                moves,
+            },
+        )
+        .await?;
+        ensure!(changed, "Benchmark cancelled");
         state.notify_benchmark_update(run.id);
     }
     ensure!(
@@ -224,19 +348,25 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
     Ok(elapsed_ms)
 }
 
-pub(super) async fn saved_snapshot(pool: &PgPool, id: Uuid) -> Result<Option<serde_json::Value>> {
-    Ok(
-        sqlx::query_scalar("SELECT engine_snapshot FROM benchmark_runs WHERE id=$1")
-            .bind(id)
-            .fetch_one(pool)
-            .await?,
-    )
+pub(super) async fn saved_snapshot(
+    store: JobStore<'_>,
+    id: Uuid,
+) -> Result<Option<serde_json::Value>> {
+    match store {
+        JobStore::Library(library) => library.read(move |db| sqlite::saved_snapshot(db, id)).await,
+        JobStore::Postgres(pool) => Ok(sqlx::query_scalar(
+            "SELECT engine_snapshot FROM benchmark_runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await?),
+    }
 }
 pub(super) async fn saved_engine(
-    pool: &PgPool,
+    store: JobStore<'_>,
     run: &BenchmarkRun,
 ) -> Result<crate::engines::AnalysisEngine> {
-    if let Some(value) = saved_snapshot(pool, run.id).await? {
+    if let Some(value) = saved_snapshot(store, run.id).await? {
         let snapshot: crate::settings::EngineSnapshot =
             serde_json::from_value(value["engine"].clone())?;
         ensure!(
@@ -258,7 +388,7 @@ pub(super) async fn saved_engine(
 }
 
 pub(super) async fn prepare(
-    pool: &PgPool,
+    store: JobStore<'_>,
     run: &BenchmarkRun,
     token: Uuid,
     engine: &crate::engines::AnalysisEngine,
@@ -266,12 +396,8 @@ pub(super) async fn prepare(
     let start = Instant::now();
     if engine.restart_persistent_worker().await? {
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-        let updated = sqlx::query("UPDATE benchmark_runs SET startup_elapsed_ms=$3 WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()")
-            .bind(run.id).bind(token).bind(elapsed).execute(pool).await?;
-        ensure!(
-            updated.rows_affected() == 1,
-            "Benchmark cancelled during initialization"
-        );
+        let updated = record(store, run.id, token, Progress::Startup(elapsed)).await?;
+        ensure!(updated, "Benchmark cancelled during initialization");
         return Ok(elapsed);
     }
     Ok(0.0)
@@ -476,5 +602,88 @@ mod tests {
         finished.unwrap();
         watched.expect("renewal revived an expired lease").unwrap();
         assert_still_running(&pool, id).await;
+    }
+
+    /// On a library, the watch keeps a run whose lease ran out while another
+    /// write held the writer: its renewal waits its turn and renews the
+    /// lease. It returns once the run is cancelled.
+    #[tokio::test]
+    async fn a_library_watch_outlasts_a_busy_writer_and_stops_on_cancellation() {
+        use crate::sqlite_store::codec::{Id, Json, Micros};
+        let folder = tempfile::tempdir().unwrap();
+        let library = crate::library::Library::open(folder.path().join("library.sqlite3"))
+            .await
+            .unwrap();
+        let store = library.store().clone();
+        let id = Uuid::new_v4();
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "INSERT INTO benchmark_runs (id, queue_no, created_at, machine, engine_id,
+                         engine_name, engine_version, engine_path, plies, reference, protocol,
+                         reference_sgf)
+                     VALUES (?1, 1, 0, ?4, 'gnubg', 'GNU Backgammon', 'test', 'unused', 1,
+                         ?2, ?3, '')",
+                    rusqlite::params![
+                        Id(id),
+                        Json(super::super::reference()),
+                        Json(super::super::reference().protocol),
+                        serde_json::json!({"id": Uuid::nil(), "name": "Test", "os": "macos",
+                            "architecture": "aarch64"})
+                        .to_string(),
+                    ],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let token = Uuid::new_v4();
+        assert_eq!(sqlite::claim(&store, token).await.unwrap().unwrap().id, id);
+        let lease = || {
+            store.read(move |db| -> anyhow::Result<i64> {
+                Ok(db.query_row(
+                    "SELECT lease_until FROM benchmark_runs WHERE id = ?1",
+                    [Id(id)],
+                    |row| row.get(0),
+                )?)
+            })
+        };
+        // Another write holds the writer for 2 s, and the lease runs out
+        // meanwhile. The watch last renewed longer ago than a lease lasts.
+        let busy = store.clone();
+        let stall = tokio::spawn(async move {
+            busy.write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE benchmark_runs SET lease_until = ?2 WHERE id = ?1",
+                    rusqlite::params![Id(id), Micros(tx.now() - chrono::Duration::seconds(1))],
+                )?;
+                std::thread::sleep(Duration::from_secs(2));
+                Ok(())
+            })
+            .await
+        });
+        let watch = worker_lease::watch_library(
+            Owner::Benchmark,
+            &store,
+            id,
+            token,
+            Instant::now() - 2 * LEASE,
+        );
+        tokio::pin!(watch);
+        tokio::select! {
+            result = &mut watch => panic!("the watch gave up the run while the writer was busy: {result:?}"),
+            () = tokio::time::sleep(Duration::from_secs(4)) => {}
+        }
+        stall.await.unwrap().unwrap();
+        assert!(
+            lease().await.unwrap() > chrono::Utc::now().timestamp_micros(),
+            "the renewal after the busy writer renewed the lease"
+        );
+        sqlite::cancel(&store, id).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), watch)
+            .await
+            .expect("a cancelled run ends the watch")
+            .unwrap();
+        library.close().await.unwrap();
     }
 }

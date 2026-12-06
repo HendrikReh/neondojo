@@ -1,0 +1,20 @@
+{#-
+  Render the release version statically in the repository header widget.
+  HendrikReh/neondojo is private, so Zensical's client-side GitHub API lookup
+  (triggered by data-md-component="source") returns 404 in visitors' browsers.
+-#}
+{% set release_version = config.extra.release_version if config.extra else none %}
+<a href="{{ config.repo_url }}" title="{{ lang.t('source') }}" class="md-source"{% if not release_version %} data-md-component="source"{% endif %}>
+  <div class="md-source__icon md-icon">
+    {% set icon = config.theme.icon.repo or "fontawesome/brands/git-alt" %}
+    {% include ".icons/" ~ icon ~ ".svg" %}
+  </div>
+  <div class="md-source__repository">
+    {{ config.repo_name }}
+    {% if release_version %}
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">{{ release_version }}</li>
+      </ul>
+    {% endif %}
+  </div>
+</a>

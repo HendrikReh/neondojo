@@ -2030,6 +2030,14 @@ impl AppShell {
         );
     }
 
+    /// Whether the Analysis workspace shows a match, in whichever view is active.
+    fn analysis_shows_match(&self, cx: &App) -> bool {
+        self.workspaces
+            .analysis
+            .as_ref()
+            .is_some_and(|analysis| analysis.read(cx).shows_match())
+    }
+
     fn current_export_match<'a>(
         &'a self,
         cx: &'a App,
@@ -2092,7 +2100,7 @@ impl AppShell {
                 AppView::Home => None,
                 AppView::Workspace(id) => Some(id.index()),
             },
-            has_open_match: self.has_open_match,
+            has_open_match: self.analysis_shows_match(cx),
             can_export_current_match: self.current_export_match(cx).is_some(),
         }
     }
@@ -3371,6 +3379,8 @@ impl Render for AppShell {
             AppView::Home => None,
             AppView::Workspace(id) => Some(id),
         };
+        let analysis_active =
+            active == Some(WorkspaceId::Analysis) && self.analysis_shows_match(cx);
 
         let db_failure = cx
             .try_global::<DesktopAppContext>()
@@ -3514,9 +3524,11 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &ManageProfiles, window, cx| {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowProfileChanges, window, cx| {
-                this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
-            }))
+            .when(self.profile.modified, |el| {
+                el.on_action(cx.listener(|this, _: &ShowProfileChanges, window, cx| {
+                    this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
+                }))
+            })
             .on_action(cx.listener(|this, _: &ImportMatchFiles, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.prompt_import_paths(false, window, cx);
@@ -3588,56 +3600,61 @@ impl Render for AppShell {
             .on_action(|_: &OpenNeonGammonManual, _, cx| {
                 cx.open_url(NEONGAMMON_MANUAL_URL);
             })
-            .on_action(cx.listener(|this, action: &AnalyzeGame, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_analyze_game(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &AnalyzeMatch, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_analyze_match(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &PrevPosition, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_prev_position(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &NextPosition, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_next_position(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &PrevError, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_prev_error(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &NextError, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_next_error(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &ToggleDiceEquity, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_toggle_dice_equity(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &RolloutChecker, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_rollout_checker(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &RolloutCube, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_rollout_cube(action, window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, action: &CopyPositionId, window, cx| {
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_copy_position_id(action, window, cx);
-                });
-            }))
+            // Analysis menu items act only while Analysis shows a match.
+            .when(analysis_active, |el| {
+                el.on_action(cx.listener(|this, action: &AnalyzeGame, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_analyze_game(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &AnalyzeMatch, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_analyze_match(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &PrevPosition, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_prev_position(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &NextPosition, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_next_position(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &PrevError, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_prev_error(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &NextError, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_next_error(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &ToggleDiceEquity, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_toggle_dice_equity(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &RolloutChecker, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_rollout_checker(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, action: &RolloutCube, window, cx| {
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_rollout_cube(action, window, cx);
+                    });
+                }))
+                .on_action(cx.listener(
+                    |this, action: &CopyPositionId, window, cx| {
+                        this.forward_analysis_action(window, cx, |ws, window, cx| {
+                            ws.on_copy_position_id(action, window, cx);
+                        });
+                    },
+                ))
+            })
             .when(active.is_some_and(WorkspaceId::has_resizable_panes), |el| {
                 el.on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
                     if this.view == AppView::Workspace(WorkspaceId::Study)
@@ -4373,6 +4390,155 @@ mod tests {
                 );
             })
             .expect("switch view");
+            cx.run_until_parked();
+        }
+    }
+
+    /// Every menu item the menu marks disabled has no handler on the dispatch
+    /// path, because macOS enables an item whenever its action has one. The
+    /// state-gated items also stay available where the menu enables them.
+    #[gpui_kit::test]
+    async fn disabled_menu_items_have_no_available_action(cx: &mut gpui_kit::TestAppContext) {
+        use crate::keybindings::build_app_menus;
+        use gpui_kit::{Action, Menu, MenuItem, WindowOptions, test::TestWindowExt};
+
+        fn action_items(menus: &[Menu], out: &mut Vec<(String, Box<dyn Action>, bool)>) {
+            for menu in menus {
+                for item in &menu.items {
+                    match item {
+                        MenuItem::Action {
+                            name,
+                            action,
+                            disabled,
+                            ..
+                        } => out.push((name.to_string(), action.boxed_clone(), *disabled)),
+                        MenuItem::Submenu(sub) => action_items(std::slice::from_ref(sub), out),
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        enum Scenario {
+            Home,
+            Library,
+            AnalysisWelcome,
+            AnalysisMatch,
+            AnalysisMatchBehindWelcome,
+            ProfileModified,
+        }
+
+        let gated: [Box<dyn Action>; 11] = [
+            Box::new(CopyPositionId),
+            Box::new(AnalyzeGame),
+            Box::new(AnalyzeMatch),
+            Box::new(PrevPosition),
+            Box::new(NextPosition),
+            Box::new(PrevError),
+            Box::new(NextError),
+            Box::new(ToggleDiceEquity),
+            Box::new(RolloutChecker),
+            Box::new(RolloutCube),
+            Box::new(ShowProfileChanges),
+        ];
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .expect("open shell window")
+        });
+
+        for scenario in [
+            Scenario::Home,
+            Scenario::Library,
+            Scenario::AnalysisWelcome,
+            Scenario::AnalysisMatch,
+            Scenario::AnalysisMatchBehindWelcome,
+            Scenario::ProfileModified,
+        ] {
+            cx.update_window(window, |_, window, cx| {
+                let view = match scenario {
+                    Scenario::Home | Scenario::ProfileModified => None,
+                    Scenario::Library => Some(WorkspaceId::Library),
+                    _ => Some(WorkspaceId::Analysis),
+                };
+                shell.update(cx, |shell, cx| {
+                    match view {
+                        Some(id) => shell.select_workspace(id, window, cx),
+                        None => shell.go_home(cx),
+                    }
+                    shell.set_profile_summary(
+                        ProfileHeaderSummary {
+                            modified: matches!(scenario, Scenario::ProfileModified),
+                            ..ProfileHeaderSummary::default()
+                        },
+                        cx,
+                    );
+                });
+                if view == Some(WorkspaceId::Analysis) {
+                    let analysis = shell.read(cx).analysis_workspace().expect("analysis");
+                    analysis.update(cx, |ws, cx| {
+                        ws.match_id = matches!(
+                            scenario,
+                            Scenario::AnalysisMatch | Scenario::AnalysisMatchBehindWelcome
+                        )
+                        .then(uuid::Uuid::new_v4);
+                        ws.welcome_mode = !matches!(scenario, Scenario::AnalysisMatch);
+                        cx.notify();
+                    });
+                }
+                window.render_frame(cx);
+
+                let mut items = Vec::new();
+                action_items(&build_app_menus(&shell.read(cx).menu_state(cx)), &mut items);
+                let enabled = |wanted: &dyn Action| {
+                    items
+                        .iter()
+                        .any(|(_, action, disabled)| !disabled && action.partial_eq(wanted))
+                };
+                // Guard against a vacuous pass: the gated items are enabled exactly here.
+                assert_eq!(
+                    enabled(&AnalyzeGame),
+                    matches!(scenario, Scenario::AnalysisMatch),
+                    "Analyze Game in {scenario:?}"
+                );
+                assert_eq!(
+                    enabled(&ShowProfileChanges),
+                    matches!(scenario, Scenario::ProfileModified),
+                    "Show Changes in {scenario:?}"
+                );
+
+                // Ask from the shell and, in Analysis, from inside the workspace.
+                let mut focus_targets = vec![shell.read(cx).focus_handle(cx)];
+                if let Some(analysis) = shell.read(cx).analysis_workspace()
+                    && view == Some(WorkspaceId::Analysis)
+                {
+                    focus_targets.push(analysis.read(cx).focus_handle(cx));
+                }
+                for focus in focus_targets {
+                    focus.focus(window, cx);
+                    window.render_frame(cx);
+                    for (name, action, disabled) in &items {
+                        let available = window.is_action_available(action.as_ref(), cx);
+                        if *disabled {
+                            assert!(
+                                !available,
+                                "{name} is disabled but available in {scenario:?}"
+                            );
+                        } else if gated.iter().any(|g| g.partial_eq(action.as_ref())) {
+                            assert!(
+                                available,
+                                "{name} is enabled but unavailable in {scenario:?}"
+                            );
+                        }
+                    }
+                }
+            })
+            .expect("check menu availability");
             cx.run_until_parked();
         }
     }

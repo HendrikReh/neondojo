@@ -1,51 +1,104 @@
+use super::sqlite;
+use crate::jobs::JobStore;
 use crate::play::engine_match::{GameCheckpoint, SavedGame};
 use anyhow::{Context, Result, ensure};
 use futures_util::TryStreamExt;
-use sqlx::{PgExecutor, PgPool};
+use sqlx::PgExecutor;
 use uuid::Uuid;
 
-pub(super) async fn load<'e>(
-    db: impl PgExecutor<'e>,
-    id: Uuid,
-    index: i32,
-) -> Result<Option<SavedGame>> {
-    let mut rows = sqlx::query_as::<_, (i32, i32, String, Vec<u8>)>(
-        "SELECT game_number,sgf_prefix_bytes,sgf_suffix,state FROM engine_match_game_checkpoints
-         WHERE run_id=$1 AND unit_index=$2 ORDER BY game_number",
-    )
-    .bind(id)
-    .bind(index)
-    .fetch(db);
-    let mut latest = None;
-    let mut sgf = String::new();
-    let mut evaluations = Vec::new();
-    let mut last_game = 0;
-    while let Some((game, prefix, suffix, payload)) = rows.try_next().await? {
+/// One stored game of a unit: its number, the SGF bytes it keeps from the
+/// previous game's SGF, its own tail and its encoded state.
+pub(super) type StoredGame = (i32, i32, String, Vec<u8>);
+
+/// Rebuilds the latest game of a unit from its stored games, in order.
+#[derive(Default)]
+pub(super) struct Restore {
+    latest: Option<GameCheckpoint>,
+    sgf: String,
+    evaluations: Vec<(usize, crate::imported_analysis::neongammon::RetainedChecker)>,
+    last_game: i32,
+}
+
+impl Restore {
+    pub(super) fn push(&mut self, (game, prefix, suffix, payload): StoredGame) -> Result<()> {
         let prefix = usize::try_from(prefix)?;
         ensure!(
-            game == last_game + 1 && sgf.is_char_boundary(prefix),
+            game == self.last_game + 1 && self.sgf.is_char_boundary(prefix),
             "Invalid duel game checkpoint sequence"
         );
-        sgf.truncate(prefix);
-        sgf.push_str(&suffix);
+        self.sgf.truncate(prefix);
+        self.sgf.push_str(&suffix);
         let mut state: GameCheckpoint =
             serde_smile::from_slice(&payload).context("Invalid saved duel game state")?;
         ensure!(
             state.progress.completed_games == game,
             "Invalid saved duel game number"
         );
-        evaluations.append(&mut state.evaluations);
-        latest = Some(state);
-        last_game = game;
+        self.evaluations.append(&mut state.evaluations);
+        self.latest = Some(state);
+        self.last_game = game;
+        Ok(())
     }
-    Ok(latest.map(|mut state| {
-        state.evaluations = evaluations;
-        SavedGame { sgf, state }
-    }))
+
+    pub(super) fn finish(self) -> Option<SavedGame> {
+        let Self {
+            latest,
+            sgf,
+            evaluations,
+            ..
+        } = self;
+        latest.map(|mut state| {
+            state.evaluations = evaluations;
+            SavedGame { sgf, state }
+        })
+    }
+}
+
+pub(super) async fn load<'e>(
+    db: impl PgExecutor<'e>,
+    id: Uuid,
+    index: i32,
+) -> Result<Option<SavedGame>> {
+    let mut rows = sqlx::query_as::<_, StoredGame>(
+        "SELECT game_number,sgf_prefix_bytes,sgf_suffix,state FROM engine_match_game_checkpoints
+         WHERE run_id=$1 AND unit_index=$2 ORDER BY game_number",
+    )
+    .bind(id)
+    .bind(index)
+    .fetch(db);
+    let mut restore = Restore::default();
+    while let Some(row) = rows.try_next().await? {
+        restore.push(row)?;
+    }
+    Ok(restore.finish())
+}
+
+/// [`load`] on `store`.
+pub(super) async fn load_in(
+    store: JobStore<'_>,
+    id: Uuid,
+    index: i32,
+) -> Result<Option<SavedGame>> {
+    match store {
+        JobStore::Postgres(pool) => load(pool, id, index).await,
+        JobStore::Library(library) => {
+            library
+                .read(move |db| sqlite::load_checkpoint(db, id, index))
+                .await
+        }
+    }
+}
+
+/// A game's checkpoint as written: its number, prefix, tail and state.
+pub(super) struct Checkpoint {
+    pub game: i32,
+    pub prefix: i32,
+    pub suffix: String,
+    pub payload: Vec<u8>,
 }
 
 pub(super) fn save<'a>(
-    pool: &'a PgPool,
+    store: JobStore<'a>,
     id: Uuid,
     token: Uuid,
     index: i32,
@@ -58,20 +111,30 @@ pub(super) fn save<'a>(
     let payload = serde_smile::to_vec(state);
     let game = state.progress.completed_games;
     async move {
-        let result = sqlx::query(
-            "WITH owned AS MATERIALIZED (
-                SELECT id,lease_until FROM engine_match_runs
-                WHERE id=$1 AND lease_token=$2 AND status='running' AND completed_matches=$3 FOR UPDATE
-             )
-             INSERT INTO engine_match_game_checkpoints (run_id,unit_index,game_number,sgf_prefix_bytes,sgf_suffix,state)
-             SELECT id,$3,$4,$5,$6,$7 FROM owned WHERE lease_until>clock_timestamp()",
-        )
-        .bind(id).bind(token).bind(index).bind(game).bind(i32::try_from(prefix)?).bind(suffix).bind(payload?)
-        .execute(pool).await?;
-        ensure!(
-            result.rows_affected() == 1,
-            "Duel game checkpoint lost its lease"
-        );
+        let checkpoint = Checkpoint {
+            game,
+            prefix: i32::try_from(prefix)?,
+            suffix,
+            payload: payload?,
+        };
+        let saved = match store {
+            JobStore::Postgres(pool) => sqlx::query(
+                "WITH owned AS MATERIALIZED (
+                    SELECT id,lease_until FROM engine_match_runs
+                    WHERE id=$1 AND lease_token=$2 AND status='running' AND completed_matches=$3 FOR UPDATE
+                 )
+                 INSERT INTO engine_match_game_checkpoints (run_id,unit_index,game_number,sgf_prefix_bytes,sgf_suffix,state)
+                 SELECT id,$3,$4,$5,$6,$7 FROM owned WHERE lease_until>clock_timestamp()",
+            )
+            .bind(id).bind(token).bind(index).bind(checkpoint.game).bind(checkpoint.prefix)
+            .bind(checkpoint.suffix).bind(checkpoint.payload)
+            .execute(pool).await?
+            .rows_affected() == 1,
+            JobStore::Library(library) => {
+                sqlite::save_checkpoint(library, id, token, index, checkpoint).await?
+            }
+        };
+        ensure!(saved, "Duel game checkpoint lost its lease");
         Ok(())
     }
 }

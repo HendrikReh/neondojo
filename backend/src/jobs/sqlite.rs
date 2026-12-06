@@ -3,8 +3,19 @@
 //! The same states, leases and events as on PostgreSQL. The library has one
 //! writer, so the advisory lock and `FOR UPDATE SKIP LOCKED` of a claim are
 //! not needed: a claim recovers expired leases and takes the oldest queued
-//! job inside one write. Every transition fences on `(id, lease_token)` as
-//! on PostgreSQL, and leases still expire for crash recovery.
+//! job inside one write. Every transition fences on `(id, lease_token)` and
+//! the `running` status as on PostgreSQL, and leases still expire for crash
+//! recovery.
+//!
+//! Unlike PostgreSQL, a transition does not also require an unexpired lease.
+//! One process owns a library, which its file lock guarantees, and
+//! [`recover_interrupted`] fails or requeues every running job when it opens.
+//! Within that process a claim stays valid while its token and the `running`
+//! status are unchanged, so a renewal, progress, checkpoint or finish that
+//! waited for the writer longer than [`LEASE`] still belongs to its task.
+//! [`claim`] recovers an expired lease only if no live task of this process
+//! holds it. The worker passes the tokens of its tasks, so the lease still
+//! recovers a job whose task died without finishing.
 //!
 //! The library writes here what PostgreSQL derives in triggers on `jobs`:
 //!
@@ -15,7 +26,7 @@
 //! | `jobs_revision_update` | [`status_changed`] for match jobs |
 //!
 //! A worker on a library claims only the kinds it can run there, see
-//! [`CLAIMABLE`]; rollouts stay queued until their port.
+//! [`CLAIMABLE`].
 
 use super::{CANCELLED_ERROR, LEASE};
 use crate::{
@@ -34,7 +45,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The job kinds a worker runs on a library.
-const CLAIMABLE: &str = "kind IN ('analysis', 'dice', 'match')";
+const CLAIMABLE: &str = "kind IN ('analysis', 'dice', 'match', 'rollout')";
 
 /// The columns [`job`] reads from a `jobs` row.
 pub(crate) const JOB: &str = "engine_snapshot, id, position_uuid, match_uuid, game_no,
@@ -290,9 +301,11 @@ pub(crate) async fn cancel(library: &Store, id: Uuid) -> Result<Option<(bool, Jo
 }
 
 /// Requeue or fail the running jobs whose lease expired, or every running
-/// job with `all`, as PostgreSQL's `RECOVER_EXPIRED`. PostgreSQL's
-/// `least(99, NULL)` is 99, so a checker rollout without lines keeps 99.
-fn recover_expired_in(tx: &WriteTx<'_>, all: bool) -> Result<Vec<Uuid>> {
+/// job with `all`, as PostgreSQL's `RECOVER_EXPIRED`. A lease whose token is
+/// in `owned` belongs to a live task of this process and is kept however
+/// long ago it was renewed. PostgreSQL's `least(99, NULL)` is 99, so a
+/// checker rollout without lines keeps 99.
+fn recover_expired_in(tx: &WriteTx<'_>, all: bool, owned: &[Uuid]) -> Result<Vec<Uuid>> {
     let mut expired = tx
         .prepare(
             "UPDATE jobs SET
@@ -310,10 +323,11 @@ fn recover_expired_in(tx: &WriteTx<'_>, all: bool) -> Result<Vec<Uuid>> {
                      ELSE 0
                  END,
                  updated_at = ?1
-             WHERE status = 'running' AND (?2 OR lease_until < ?1)
+             WHERE status = 'running' AND (?2 OR (lease_until < ?1
+                 AND coalesce(lease_token NOT IN (SELECT unhex(value) FROM json_each(?3)), 1)))
              RETURNING id, kind, status",
         )?
-        .query_map(params![Micros(tx.now()), all], |row| {
+        .query_map(params![Micros(tx.now()), all, Ids(owned)], |row| {
             Ok((
                 row.get::<_, Id>(0)?.0,
                 row.get::<_, String>(1)?,
@@ -344,7 +358,7 @@ fn recover_expired_in(tx: &WriteTx<'_>, all: bool) -> Result<Vec<Uuid>> {
 /// third attempt, exactly as an expired lease would be.
 pub(crate) async fn recover_interrupted(library: &Store) -> Result<usize> {
     library
-        .write(|tx| Ok(recover_expired_in(tx, true)?.len()))
+        .write(|tx| Ok(recover_expired_in(tx, true, &[])?.len()))
         .await
 }
 
@@ -354,13 +368,14 @@ pub(crate) struct Claim {
     pub(crate) job: Option<Job>,
 }
 
-/// [`claim`](super::claim) on a library: recover expired leases, then take
-/// the oldest queued job with lease `token`. NeonGammon analyses run one at
-/// a time. Ties on the creation time go by id.
-pub(crate) async fn claim(library: &Store, token: Uuid) -> Result<Claim> {
+/// [`claim`](super::claim) on a library: recover expired leases, except
+/// those whose token is in `owned`, the claims of this process's live tasks,
+/// then take the oldest queued job with lease `token`. NeonGammon analyses
+/// run one at a time. Ties on the creation time go by id.
+pub(crate) async fn claim(library: &Store, token: Uuid, owned: Vec<Uuid>) -> Result<Claim> {
     library
         .write(move |tx| {
-            let expired = recover_expired_in(tx, false)?;
+            let expired = recover_expired_in(tx, false, &owned)?;
             let now = tx.now();
             let job = tx
                 .query_row(
@@ -439,8 +454,9 @@ pub(crate) async fn release_leases(
         .await
 }
 
-/// Record how a claimed job ended, fenced by its lease. Whether the job was
-/// still this worker's to finish.
+/// Record how a claimed job ended, fenced by its claim: the token and the
+/// `running` status, not the lease's expiry (see the module documentation).
+/// Whether the job was still this worker's to finish.
 pub(crate) async fn finish(
     library: &Store,
     id: Uuid,
@@ -456,7 +472,7 @@ pub(crate) async fn finish(
                     "UPDATE jobs SET status = ?3, result = coalesce(?4, result), error = ?5,
                          progress = CASE WHEN ?3 = 'completed' THEN 100 ELSE progress END,
                          lease_token = NULL, lease_until = NULL, updated_at = ?6
-                     WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?6
+                     WHERE id = ?1 AND lease_token = ?2 AND status = 'running'
                      RETURNING kind",
                     params![
                         Id(id),
@@ -481,15 +497,15 @@ pub(crate) async fn finish(
         .await
 }
 
-/// Extend a running job's lease. Whether the lease was still held.
+/// Extend a running job's lease. Whether the claim was still held; a lease
+/// that expired while the renewal waited for the writer is still held.
 pub(crate) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool> {
     library
         .write(move |tx| {
-            let now = tx.now();
             Ok(tx.execute(
                 "UPDATE jobs SET lease_until = ?3
-                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?4",
-                params![Id(id), Id(token), lease_until(now), Micros(now)],
+                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
+                params![Id(id), Id(token), lease_until(tx.now())],
             )? == 1)
         })
         .await
@@ -502,7 +518,7 @@ pub(crate) async fn progress(library: &Store, id: Uuid, token: Uuid, progress: i
             let now = tx.now();
             let updated = tx.execute(
                 "UPDATE jobs SET progress = ?3, updated_at = ?4, lease_until = ?5
-                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?4",
+                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
                 params![Id(id), Id(token), progress, Micros(now), lease_until(now)],
             )?;
             ensure!(updated == 1, "Job lease was lost");
@@ -522,14 +538,13 @@ pub(crate) async fn claimed_engine_snapshot(
     id: Uuid,
     token: Uuid,
 ) -> Result<EngineSnapshot> {
-    let now = Micros(Utc::now());
     library
         .read(move |db| -> Result<_> {
             let snapshot: Option<Json<EngineSnapshot>> = db
                 .query_row(
                     "SELECT engine_snapshot FROM jobs
-                     WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?3",
-                    params![Id(id), Id(token), now],
+                     WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
+                    params![Id(id), Id(token)],
                     |row| row.get(0),
                 )
                 .optional()?;

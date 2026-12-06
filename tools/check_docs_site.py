@@ -26,19 +26,82 @@ class Page(HTMLParser):
         self.links = []
         self.images = []
         self.icons = []
+        self.source_components = 0
+        self.source_repos = []
+        self.source_versions = []
+        self._repo_depth = 0
+        self._repo_text = []
+        self._version_depth = 0
+        self._version_text = []
         self.feed(html)
         self.close()
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        classes = attrs.get("class", "").split()
         if "id" in attrs:
             self.ids.add(attrs["id"])
         if tag == "a" and "href" in attrs:
             self.links.append(attrs["href"])
+        if attrs.get("data-md-component") == "source":
+            self.source_components += 1
         if tag == "img" and "src" in attrs:
             self.images.append(attrs["src"])
         if tag == "link" and "icon" in attrs.get("rel", "").split():
             self.icons.append(attrs["href"])
+        if self._repo_depth > 0:
+            self._repo_depth += 1
+        elif "md-source__repository" in classes:
+            self._repo_depth = 1
+            self._repo_text = []
+        if self._version_depth > 0:
+            self._version_depth += 1
+        elif "md-source__fact--version" in classes:
+            self._version_depth = 1
+            self._version_text = []
+
+    def handle_endtag(self, tag):
+        if self._version_depth > 0:
+            self._version_depth -= 1
+            if self._version_depth == 0:
+                self.source_versions.append("".join(self._version_text).strip())
+        if self._repo_depth > 0:
+            self._repo_depth -= 1
+            if self._repo_depth == 0:
+                self.source_repos.append("".join(self._repo_text).strip())
+
+    def handle_data(self, data):
+        if self._repo_depth == 1:
+            self._repo_text.append(data)
+        if self._version_depth > 0:
+            self._version_text.append(data)
+
+
+def expected_release_version(root=ROOT):
+    versions = {}
+    for rel in ("backend/Cargo.toml", "crates/neondojo-desktop/Cargo.toml"):
+        with (root / rel).open("rb") as manifest:
+            versions[rel] = tomllib.load(manifest)["package"]["version"]
+    unique = set(versions.values())
+    if len(unique) != 1:
+        details = ", ".join(f"{rel}={ver}" for rel, ver in sorted(versions.items()))
+        raise ValueError(f"Mismatched package versions: {details}")
+    return f"v{unique.pop()}"
+
+
+def check_source_header(path, page, repo_name, release_version):
+    errors = []
+    if not page.source_repos or any(name != repo_name for name in page.source_repos):
+        errors.append(
+            f"{path}: expected repository label {repo_name!r}, found {page.source_repos!r}"
+        )
+    if not page.source_versions or any(ver != release_version for ver in page.source_versions):
+        errors.append(
+            f"{path}: expected header version {release_version!r}, found {page.source_versions!r}"
+        )
+    if page.source_components:
+        errors.append(f'{path}: unexpected data-md-component="source" on static version header')
+    return errors
 
 
 def check():
@@ -47,6 +110,16 @@ def check():
     site = ROOT / project["site_dir"]
     base = "http://localhost/"
     repo = project["repo_url"] + "/"
+    repo_name = project.get("repo_name")
+    if not repo_name:
+        raise ValueError("zensical.toml must set project.repo_name")
+    expected_version = expected_release_version()
+    release_version = project.get("extra", {}).get("release_version")
+    if release_version != expected_version:
+        raise ValueError(
+            f"zensical.toml project.extra.release_version is {release_version!r}, "
+            f"expected {expected_version!r} from Cargo.toml"
+        )
     logo = project["theme"]["logo"]
     if (site / logo).read_bytes() != (ROOT / "crates/neondojo-desktop/assets/neondojo-logo.svg").read_bytes():
         raise ValueError("Published logo differs from the application's logo")
@@ -64,6 +137,7 @@ def check():
             if not any(urljoin(page_url, src) == urljoin(base, logo) for src in sources):
                 errors.append(f"{path}: missing logo or favicon")
                 break
+        errors.extend(check_source_header(path, page, repo_name, release_version))
         for href in page.links + page.images:
             url = urljoin(page_url, href)
             if url.startswith((repo + "blob/main/", repo + "tree/main/")):
@@ -90,7 +164,10 @@ def check():
 
     if errors:
         sys.exit("\n".join(sorted(set(errors))))
-    print(f"Checked links, logo and favicon on {len(pages)} HTML pages.")
+    print(
+        f"Checked links, logo, favicon, and header version ({release_version}) "
+        f"on {len(pages)} HTML pages."
+    )
     check_built_guide(site)
 
 

@@ -209,7 +209,7 @@ mod tests {
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 2172);
+        assert_eq!(en_total, 2174);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {
@@ -219,6 +219,37 @@ mod tests {
             let en_keys: Vec<&str> = en_entries.keys().map(String::as_str).collect();
             let de_keys: Vec<&str> = de_entries.keys().map(String::as_str).collect();
             assert_eq!(en_keys, de_keys, "key mismatch in group `{group}`");
+        }
+    }
+
+    /// The German interface names each backgammon concept one way: the cube
+    /// is "Doppler" ("Dopplerentscheidung", "mit Doppler"), checkers are
+    /// "Checker" ("Checkerzug"), and depths read "3-Ply".
+    #[test]
+    fn german_catalog_uses_one_term_per_concept() {
+        let banned = [
+            "Cube",
+            "Stein",
+            "Zugentscheidung",
+            "Würfelentscheidung",
+            "Doppler-",
+            "-ply",
+            " Ply",
+        ];
+        for (group, entries) in catalog(Locale::De) {
+            for (key, text) in entries {
+                for term in banned {
+                    // "(Ply)" names the unit; "Ply:" introduces its glossary entry.
+                    let allowed = term == " Ply"
+                        && text.match_indices(term).all(|(at, _)| {
+                            !text[..at].ends_with(|c: char| c.is_ascii_digit() || c == '}')
+                        });
+                    assert!(
+                        !text.contains(term) || allowed,
+                        "de {group}.{key} uses `{term}`: {text}"
+                    );
+                }
+            }
         }
     }
 

@@ -9,7 +9,6 @@ use crate::{
 use axum::extract::State;
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::FromRow;
 use utoipa::ToSchema;
 
 pub(super) const MAX_ROWS: i64 = 500;
@@ -77,7 +76,7 @@ pub(super) async fn record(
     Ok(())
 }
 
-#[derive(Serialize, FromRow, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct MistakePracticeDay {
     /// Day in the database server's time zone; on a library, in UTC.
     pub day: NaiveDate,
@@ -89,6 +88,7 @@ pub struct MistakePracticeDay {
     pub attempts: i64,
     /// Answers that matched the best decision.
     pub best: i64,
+    /// Mean equity loss of the attempts.
     pub average_equity_loss: f64,
 }
 
@@ -104,11 +104,11 @@ pub(crate) async fn list_history_service(
     if let Some(library) = s.library() {
         return Ok(super::sqlite::history(library).await?);
     }
-    let items = sqlx::query_as(
+    let rows: Vec<(NaiveDate, String, String, String, i64, i64, f64)> = sqlx::query_as(
         "SELECT attempted_at::date AS day,player,game_plan,mistake_kind,
                 count(*) AS attempts,
                 count(*) FILTER (WHERE verdict='best') AS best,
-                avg(equity_loss)::double precision AS average_equity_loss
+                sum(equity_loss) AS total_equity_loss
          FROM mistake_practice_attempts
          GROUP BY 1,2,3,4
          ORDER BY 1 DESC,2,3,4 LIMIT $1",
@@ -117,7 +117,27 @@ pub(crate) async fn list_history_service(
     .fetch_all(&s.pool)
     .await
     .map_err(anyhow::Error::from)?;
+    let items = rows
+        .into_iter()
+        .map(
+            |(day, player, game_plan, mistake_kind, attempts, best, total)| MistakePracticeDay {
+                day,
+                player,
+                game_plan,
+                mistake_kind,
+                attempts,
+                best,
+                average_equity_loss: average_loss(total, attempts),
+            },
+        )
+        .collect();
     Ok(MistakePracticeHistory { items })
+}
+
+/// The mean of a group's saved losses, the same on both stores: the sum at
+/// the six decimals the losses are saved with, divided by the attempts.
+pub(super) fn average_loss(total: f64, attempts: i64) -> f64 {
+    crate::analysis_statistics::summed_loss(total) / attempts as f64
 }
 
 #[utoipa::path(get, path = "/api/study/mistakes/history", operation_id = "list_mistake_practice_history",

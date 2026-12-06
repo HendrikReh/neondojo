@@ -163,7 +163,7 @@ pub(super) async fn remove(
             if super::actions::sqlite::any_active(tx, &ids)? {
                 return Err(conflict("Database has queued or running analyses"));
             }
-            for &match_id in &ids {
+            for match_id in crate::position_retention::sqlite::saved_sources(tx, &ids)? {
                 crate::position_retention::sqlite::preserve(tx, match_id)?;
             }
             tx.execute("DELETE FROM matches WHERE database_id = ?1", [Id(id)])?;

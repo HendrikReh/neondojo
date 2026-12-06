@@ -139,6 +139,11 @@ and **Extras** the menu item is disabled and the command palette does not offer
 it. **View → Reset Pane Widths** restores the default pane widths in
 **Analysis** and **Study** and is disabled elsewhere.
 
+The **Analysis** menu and **Edit → GNUbg position ID** are enabled only while
+**Analysis** shows a match; on the Analysis welcome screen and in every other
+view they are disabled. **Profile → Show changes…** is enabled only while the
+active profile has unsaved changes.
+
 Left and Right have separate handlers. In Analysis, outside controls and tab
 lists, they step to the previous or next position of the game. While a
 candidate or dice-grid preview is selected in Analysis, or a move from the
