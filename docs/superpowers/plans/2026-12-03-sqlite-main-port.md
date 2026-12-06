@@ -791,7 +791,7 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 
 ### 8. Backup, standalone libraries and first launch
 
-- [ ] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
+- [x] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
 - [ ] Import of a standalone library: original match bytes, match details, notes and saved positions.
 - [x] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors. Built as a sheet reached from the File menu, described below; [cutover](#9-cutover) shows it at launch.
 
@@ -804,6 +804,14 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 **Transfer.** The sheet stops the backend, so no job writes after the snapshot, connects to the configured PostgreSQL URL and calls `transfer::transfer_with`. It reports each copied table (`TransferProgress::Copied`, shown as "Copied 3 of 40 tables…") and the verification, and its Cancel button cancels a `CancellationToken` that the transfer checks between tables, every 256 rows, during verification and before the final rename; a cancelled or failed transfer leaves no file and starts the previous store again. `TransferError` names the refusals (cancelled, destination exists, unfinished or other migration, schema differs) for the localized messages; their English display is unchanged. A finished transfer opens the new library and shows a notice with its path.
 
 **Tests.** `a_transfer_reports_its_progress_and_stops_when_cancelled` checks the progress order and cancellation before the start and after the third table. The desktop tests create a library twice, refuse a text file, fail on an unreachable PostgreSQL without a file, check the refusal and progress messages in both languages and find the menu item in both languages.
+
+#### Main-library backup and restore as built
+
+**Format and generations.** [`library::backup`](../../../backend/src/library/backup.rs) exports self-contained `.neondojo-sqlite` snapshots (`NDJ2`, `journal_mode=DELETE`, `page_size=4096`, `0o600` atomic write) via SQLite's online backup API from a pinned read snapshot. [`Library`](../../../backend/src/library/mod.rs) manages `<root>.current` and `<root>.generations/<uuid>/library.sqlite3` with `.staging/<uuid>` ownership markers, startup cleanup, rollback (`switch_previous`), and pruning to `MAX_OLDER_GENERATIONS = 2` beyond `(current, previous)`. [`Store::replace`](../../../backend/src/sqlite_store/mod.rs) atomically switches every `Store` clone onto the newly published generation and drains/closes the previous writer and read pool.
+
+**Sanitization and drain.** Before closing live admission, `stage_restore` validates the backup read-only (`untrusted_sqlite`), copies it into a new generation, preserves destination host settings (`app_settings`, `opening_book_settings`, `benchmark_machine`, rebound `configuration_state`/`configuration_profiles` book paths, and rebound `play_sessions`/`engine_match_runs` `gnubg_path`), clears derived tables and rebuilds analysis revisions, and retires queued/running `jobs` (+ failed `job_events`), `match_analysis_timing`, `match_assessments`, `benchmark_runs`, `engine_match_runs`, `anki_auto_sync`, and `score_practice_profiles`. [`database_backup`](../../../backend/src/database_backup.rs) shares `drain_and_replace` (409 conflict on unstoppable background work, job drain, exclusive request write lock, and `notify_database_restored`) between PostgreSQL and SQLite, and re-applies host settings right before activation.
+
+**Parity and recovery.** [`library/backup_tests.rs`](../../../backend/src/library/backup_tests.rs) covers full export/check/restore/sanitization/restart/rollback, rejection of foreign (`NDJ1`), WAL-mode, incompatible `NDJ2`, corrupt, and missing-system-DB files, 409 busy refusal, generation pruning and abandoned staging cleanup, and SQLite-vs-PostgreSQL parity (`backup_target_counts_and_restore_match_postgres`).
 
 ### 9. Cutover
 

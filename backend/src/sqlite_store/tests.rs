@@ -325,7 +325,7 @@ async fn after_commit_hooks_run_in_order_only_for_committed_writes() -> Result<(
             let first = events.clone();
             tx.after_commit(move || {
                 // The commit is durable and visible to a fresh connection here.
-                let db = open_reader(reader.path(), &V1).unwrap();
+                let db = open_reader(&reader.path(), &V1).unwrap();
                 let n: i64 = db
                     .query_row("SELECT count(*) FROM notes", [], |row| row.get(0))
                     .unwrap();
@@ -659,7 +659,7 @@ async fn dropping_the_last_handle_stops_the_writer_and_closes_the_file() -> Resu
     let f = fixture();
     let store = Store::open(f.path.clone(), &V1).await?;
     add(&store, "kept").await?;
-    let queue = Arc::downgrade(&store.inner.queue);
+    let queue = Arc::downgrade(&store.current().queue);
     drop(store);
     // The writer thread holds the last reference to the queue until it exits.
     let deadline = Instant::now() + Duration::from_secs(10);
