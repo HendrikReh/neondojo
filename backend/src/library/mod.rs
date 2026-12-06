@@ -17,6 +17,8 @@ mod anki_sync_tests;
 #[cfg(test)]
 mod anki_tests;
 #[cfg(test)]
+mod benchmarks_tests;
+#[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod cards_tests;
