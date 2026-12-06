@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     learning::sqlite::{CARD, card_row},
     sqlite_store::{
-        Store,
+        Store, WriteTx,
         codec::{Id, Ids, Micros},
     },
 };
@@ -186,6 +186,7 @@ pub(super) async fn reconcile(
                 )?;
             }
             let received = added.values().sum::<i64>() as usize;
+            seed_unrated(tx, &ids, &added.keys().copied().collect::<Vec<_>>())?;
             if received > 0 && auto_link.is_some() {
                 tx.execute(
                     "UPDATE anki_auto_sync SET last_received_at = ?2,
@@ -197,4 +198,35 @@ pub(super) async fn reconcile(
             Ok((received, outgoing))
         })
         .await
+}
+
+/// [`seed_unrated`](super::seed_unrated) on the library.
+fn seed_unrated(tx: &WriteTx<'_>, cards: &[Uuid], arrived: &[Uuid]) -> ApiResult<()> {
+    let reviews = tx
+        .prepare(
+            "SELECT a.card_id, a.review_id, a.rating FROM anki_received_reviews a
+             JOIN learning_cards c ON c.id = a.card_id
+             WHERE a.card_id IN (SELECT unhex(value) FROM json_each(?1))
+               AND c.review_count = 0
+               AND (c.stability IS NULL
+                    OR a.card_id IN (SELECT unhex(value) FROM json_each(?2)))
+             ORDER BY a.card_id, a.review_id",
+        )?
+        .query_map(params![Ids(cards), Ids(arrived)], |row| {
+            Ok((row.get::<_, Id>(0)?.0, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for seed in anki_seeds(reviews)? {
+        tx.execute(
+            "UPDATE learning_cards SET stability = ?2, difficulty = ?3, last_review = ?4
+             WHERE id = ?1 AND review_count = 0",
+            params![
+                Id(seed.card),
+                seed.stability,
+                seed.difficulty,
+                Micros(seed.last_review)
+            ],
+        )?;
+    }
+    Ok(())
 }

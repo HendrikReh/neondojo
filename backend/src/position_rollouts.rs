@@ -1,5 +1,6 @@
 //! Targeted fixed-trial comparisons. Only completed engine calls become checkpoints.
 mod source;
+pub(crate) mod sqlite;
 mod worker;
 
 use crate::{
@@ -168,25 +169,31 @@ pub(crate) async fn target(
     state: &AppState,
     query: RolloutTargetQuery,
 ) -> Result<RolloutTargetView, DomainError> {
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let source = source::resolve(&mut tx, query).await?;
     let subject = query.subject.unwrap_or(if query.position_id.is_some() {
         RolloutSubject::Checker
     } else {
         RolloutSubject::Cube
     });
-    let jobs = sqlx::query_as(
-        "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
-        AND result->>'occurrence_id'=$2 AND result->'subject'=$3
-        ORDER BY created_at DESC,id DESC LIMIT 50",
-    )
-    .bind(source.match_uuid)
-    .bind(source.occurrence_id.to_string())
-    .bind(sqlx::types::Json(subject))
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
+    let (source, jobs) = match state.library() {
+        Some(library) => sqlite::target(library, query, subject).await?,
+        None => {
+            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+            let source = source::resolve(&mut tx, query).await?;
+            let jobs = sqlx::query_as(
+                "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
+                AND result->>'occurrence_id'=$2 AND result->'subject'=$3
+                ORDER BY created_at DESC,id DESC LIMIT 50",
+            )
+            .bind(source.match_uuid)
+            .bind(source.occurrence_id.to_string())
+            .bind(sqlx::types::Json(subject))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            (source, jobs)
+        }
+    };
     Ok(RolloutTargetView {
         choices: tokio::task::spawn_blocking(move || source.choices())
             .await
@@ -220,10 +227,16 @@ pub(crate) async fn submit(
         move_id: request.move_id,
         subject: Some(request.subject),
     };
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let source = source::resolve(&mut tx, query).await?;
-    let (beaver, max_cube_value) = source.rules(&mut tx).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
+    let (source, (beaver, max_cube_value)) = match state.library() {
+        Some(library) => sqlite::source_with_rules(library, query).await?,
+        None => {
+            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+            let source = source::resolve(&mut tx, query).await?;
+            let rules = source.rules(&mut tx).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            (source, rules)
+        }
+    };
     let result =
         tokio::task::spawn_blocking(move || source.prepare(request, beaver, max_cube_value))
             .await
@@ -243,27 +256,33 @@ pub(crate) async fn submit(
     } else if let Some(puretd) = snapshot.puretd.as_mut() {
         puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Engine verification runs outside the parent lock. Retake FOR SHARE on the
-    // match and verify the target occurrence still exists so append-only live
-    // play turns (which advance source_revision without mutating prior turns)
-    // keep earlier occurrences rollout-eligible.
-    let match_exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR SHARE")
-            .bind(result.match_uuid)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    if match_exists.is_none()
-        || !source::occurrence_exists(&mut tx, query, result.match_uuid).await?
-    {
-        return Err(DomainError::conflict(
-            "The source match changed during rollout submission",
-        ));
-    }
-    crate::play::require_review_available_on(&mut *tx, result.match_uuid).await?;
-    let job = enqueue_rollout(&mut tx, &result, &snapshot).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
+    let job = match state.library() {
+        Some(library) => sqlite::enqueue(library, query, result, snapshot).await?,
+        None => {
+            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+            // Engine verification runs outside the parent lock. Retake FOR SHARE on the
+            // match and verify the target occurrence still exists so append-only live
+            // play turns (which advance source_revision without mutating prior turns)
+            // keep earlier occurrences rollout-eligible.
+            let match_exists: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR SHARE")
+                    .bind(result.match_uuid)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            if match_exists.is_none()
+                || !source::occurrence_exists(&mut tx, query, result.match_uuid).await?
+            {
+                return Err(DomainError::conflict(
+                    "The source match changed during rollout submission",
+                ));
+            }
+            crate::play::require_review_available_on(&mut *tx, result.match_uuid).await?;
+            let job = enqueue_rollout(&mut tx, &result, &snapshot).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            job
+        }
+    };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
@@ -368,7 +387,7 @@ async fn create(
 )]
 pub struct RolloutDoc;
 
-fn rollout_fingerprint(
+pub(crate) fn rollout_fingerprint(
     result: &LocalRolloutResult,
     snapshot: &crate::settings::EngineSnapshot,
     source_revision: i64,

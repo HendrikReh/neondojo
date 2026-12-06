@@ -26,7 +26,7 @@
 //! | `jobs_revision_update` | [`status_changed`] for match jobs |
 //!
 //! A worker on a library claims only the kinds it can run there, see
-//! [`CLAIMABLE`]; rollouts stay queued until their port.
+//! [`CLAIMABLE`].
 
 use super::{CANCELLED_ERROR, LEASE};
 use crate::{
@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The job kinds a worker runs on a library.
-const CLAIMABLE: &str = "kind IN ('analysis', 'dice', 'match')";
+const CLAIMABLE: &str = "kind IN ('analysis', 'dice', 'match', 'rollout')";
 
 /// The columns [`job`] reads from a `jobs` row.
 pub(crate) const JOB: &str = "engine_snapshot, id, position_uuid, match_uuid, game_no,
