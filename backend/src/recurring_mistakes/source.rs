@@ -40,26 +40,26 @@ impl SourceDecision {
     }
 }
 #[derive(FromRow)]
-struct Game {
-    job_id: Uuid,
-    match_id: Uuid,
-    game_no: i32,
-    plies: i32,
-    engine: String,
-    sgf: String,
-    white: String,
-    black: String,
+pub(super) struct Game {
+    pub(super) job_id: Uuid,
+    pub(super) match_id: Uuid,
+    pub(super) game_no: i32,
+    pub(super) plies: i32,
+    pub(super) engine: String,
+    pub(super) sgf: String,
+    pub(super) white: String,
+    pub(super) black: String,
 }
 #[derive(FromRow)]
-struct Row {
-    job_id: Uuid,
-    game_no: i32,
-    decision_no: i32,
-    position_uuid: Option<Uuid>,
-    player: i32,
-    kind: String,
-    equity_loss: f64,
-    data: serde_json::Value,
+pub(super) struct Row {
+    pub(super) job_id: Uuid,
+    pub(super) game_no: i32,
+    pub(super) decision_no: i32,
+    pub(super) position_uuid: Option<Uuid>,
+    pub(super) player: i32,
+    pub(super) kind: String,
+    pub(super) equity_loss: f64,
+    pub(super) data: serde_json::Value,
 }
 /// The library matches a request covers: `$1` database, `$2` match, `$3`
 /// lowercase player names; each may be NULL. Matches in a live competition
@@ -126,9 +126,9 @@ pub(crate) async fn load(
 }
 
 pub(super) struct SavedDecisions {
-    games: Vec<Game>,
-    rows: Vec<Row>,
-    imported: super::imported::Imported,
+    pub(super) games: Vec<Game>,
+    pub(super) rows: Vec<Row>,
+    pub(super) imported: super::imported::Imported,
 }
 
 pub(super) async fn read_saved_decisions(
@@ -231,7 +231,7 @@ pub(super) async fn players(pool: &PgPool, database: Option<Uuid>) -> ApiResult<
     }
     Ok(unique.into_values().collect())
 }
-fn reconstruct(games: Vec<Game>, rows: Vec<Row>) -> ApiResult<Vec<SourceDecision>> {
+pub(super) fn reconstruct(games: Vec<Game>, rows: Vec<Row>) -> ApiResult<Vec<SourceDecision>> {
     let mut by_game = HashMap::<(Uuid, i32), Vec<Row>>::new();
     for row in rows {
         by_game

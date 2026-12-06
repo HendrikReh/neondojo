@@ -1,0 +1,303 @@
+//! The AI assessment queue on the SQLite library.
+//!
+//! The same states and leases as on PostgreSQL. The library has one writer,
+//! so a claim needs no `FOR UPDATE SKIP LOCKED`: it marks expired jobs
+//! interrupted and takes the oldest queued job inside one write. Every
+//! transition of a claimed job fences on `(id, lease_token)`.
+
+use super::{AssessmentJob, Claimed, JobRow, LEASE_SECONDS, PROMPT_VERSION, ReasoningEffort};
+use crate::{
+    play::PlaySession,
+    sqlite_store::{
+        Store,
+        codec::{Id, Json, Micros},
+    },
+};
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
+
+/// The job assessing `session`, the report `id` at its version, in
+/// `language`.
+pub(super) async fn job(
+    library: &Store,
+    id: Uuid,
+    session: &PlaySession,
+    language: &str,
+) -> Result<Option<AssessmentJob>> {
+    let version = session.version;
+    let language = language.to_owned();
+    library
+        .read(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT status, model, reasoning_effort, error_code, result
+                     FROM match_assessments
+                     WHERE report_id = ?1 AND report_version = ?2 AND language = ?3
+                       AND prompt_version = ?4",
+                    params![Id(id), version, language, PROMPT_VERSION],
+                    |row| {
+                        Ok(JobRow {
+                            status: row.get(0)?,
+                            model: row.get(1)?,
+                            reasoning_effort: row
+                                .get::<_, Option<String>>(2)?
+                                .as_deref()
+                                .and_then(ReasoningEffort::parse),
+                            error_code: row.get(3)?,
+                            result: row
+                                .get::<_, Option<Json<_>>>(4)?
+                                .map(|result| sqlx::types::Json(result.0)),
+                        })
+                    },
+                )
+                .optional()?
+                .map(Into::into))
+        })
+        .await
+}
+
+/// What a new job records about its provider.
+pub(super) struct Request {
+    pub(super) report_id: Uuid,
+    pub(super) report_version: i64,
+    pub(super) language: String,
+    pub(super) model: String,
+    pub(super) base_url: String,
+    pub(super) reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// Queue a job for `request`, or queue its failed job again. A queued,
+/// running or completed job is kept as it is.
+pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
+    library
+        .write(move |tx| {
+            let now = tx.now();
+            tx.execute(
+                "INSERT INTO match_assessments
+                    (id, report_id, report_version, language, prompt_version, model,
+                     provider_base_url, reasoning_effort, status, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)
+                 ON CONFLICT (report_id, report_version, language, prompt_version) DO UPDATE
+                    SET status = 'queued', error_code = NULL, model = excluded.model,
+                        provider_base_url = excluded.provider_base_url,
+                        reasoning_effort = excluded.reasoning_effort,
+                        created_at = excluded.created_at
+                 WHERE match_assessments.status = 'failed'",
+                params![
+                    Id(Uuid::new_v4()),
+                    Id(request.report_id),
+                    request.report_version,
+                    request.language,
+                    PROMPT_VERSION,
+                    request.model,
+                    request.base_url,
+                    request.reasoning_effort.map(ReasoningEffort::as_str),
+                    Micros(now),
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+}
+
+/// Mark running jobs whose lease ran out interrupted, then claim the oldest
+/// queued job with `token`.
+pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed>> {
+    library
+        .write(move |tx| {
+            let now = tx.now();
+            // An expired request may already have been billed. Retry only on
+            // explicit user action.
+            tx.execute(
+                "UPDATE match_assessments SET status = 'failed', error_code = 'interrupted',
+                     lease_token = NULL, lease_until = NULL
+                 WHERE status = 'running' AND lease_until <= ?1",
+                [Micros(now)],
+            )?;
+            Ok(tx
+                .query_row(
+                    "UPDATE match_assessments SET status = 'running', lease_token = ?1,
+                         lease_until = ?2
+                     WHERE id = (SELECT id FROM match_assessments WHERE status = 'queued'
+                                 ORDER BY created_at, id LIMIT 1)
+                     RETURNING id, report_id, report_version, language, model,
+                         provider_base_url, reasoning_effort",
+                    params![
+                        Id(token),
+                        Micros(now + chrono::Duration::seconds(LEASE_SECONDS.into())),
+                    ],
+                    |row| {
+                        Ok(Claimed {
+                            id: row.get::<_, Id>(0)?.0,
+                            report_id: row.get::<_, Id>(1)?.0,
+                            report_version: row.get(2)?,
+                            language: row.get(3)?,
+                            model: row.get(4)?,
+                            provider_base_url: row.get(5)?,
+                            reasoning_effort: row
+                                .get::<_, Option<String>>(6)?
+                                .as_deref()
+                                .and_then(ReasoningEffort::parse),
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+}
+
+/// Record the outcome of the job `id` claimed with `token`. Returns `false`
+/// if the claim was lost; as on PostgreSQL, a result that arrives after the
+/// lease ran out is still saved until another worker acts on the job.
+pub(super) async fn save(
+    library: &Store,
+    id: Uuid,
+    token: Uuid,
+    status: &'static str,
+    result: Option<&super::Assessment>,
+    error: Option<&'static str>,
+) -> Result<bool> {
+    let result = result.map(serde_json::to_value).transpose()?;
+    library
+        .write(move |tx| {
+            Ok(tx.execute(
+                "UPDATE match_assessments SET status = ?3, result = ?4, error_code = ?5,
+                     lease_token = NULL, lease_until = NULL
+                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
+                params![Id(id), Id(token), status, result.as_ref().map(Json), error],
+            )? == 1)
+        })
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::Library;
+
+    async fn library() -> (Library, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path().join("library.sqlite3"))
+            .await
+            .unwrap();
+        (library, folder)
+    }
+
+    fn assessment() -> super::super::Assessment {
+        super::super::Assessment {
+            summary: "Saved".into(),
+            next_match_focus: "Focus".into(),
+            topics: vec![],
+            key_decisions: vec![],
+            training: vec![],
+            limitations: vec![],
+        }
+    }
+
+    fn request(report_id: Uuid) -> Request {
+        Request {
+            report_id,
+            report_version: 1,
+            language: "en".into(),
+            model: "test-model".into(),
+            base_url: "https://example.invalid/v1".into(),
+            reasoning_effort: None,
+        }
+    }
+
+    async fn status(store: &Store, id: Uuid) -> (String, Option<String>, bool, bool) {
+        store
+            .read(move |db| -> Result<_> {
+                Ok(db.query_row(
+                    "SELECT status, error_code, lease_token IS NOT NULL, result IS NOT NULL
+                     FROM match_assessments WHERE id = ?1",
+                    [Id(id)],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )?)
+            })
+            .await
+            .unwrap()
+    }
+
+    /// Let the lease of the running job `id` run out.
+    async fn expire(store: &Store, id: Uuid) {
+        store
+            .write(move |tx| -> Result<()> {
+                tx.execute(
+                    "UPDATE match_assessments SET lease_until = 0 WHERE id = ?1",
+                    [Id(id)],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_result_after_the_lease_is_saved_until_another_worker_acts() {
+        let (library, _folder) = library().await;
+        let store = library.store();
+        let output = assessment();
+
+        queue(store, request(Uuid::new_v4())).await.unwrap();
+        let token = Uuid::new_v4();
+        let late = claim(store, token).await.unwrap().unwrap();
+        expire(store, late.id).await;
+        assert!(
+            !save(
+                store,
+                late.id,
+                Uuid::new_v4(),
+                "completed",
+                Some(&output),
+                None
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            save(store, late.id, token, "completed", Some(&output), None)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            status(store, late.id).await,
+            ("completed".into(), None, false, true)
+        );
+
+        // Once the next claim marked the job interrupted, the stale claim is gone.
+        queue(store, request(Uuid::new_v4())).await.unwrap();
+        let swept = claim(store, token).await.unwrap().unwrap();
+        expire(store, swept.id).await;
+        assert!(claim(store, Uuid::new_v4()).await.unwrap().is_none());
+        assert!(
+            !save(store, swept.id, token, "completed", Some(&output), None)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            status(store, swept.id).await,
+            ("failed".into(), Some("interrupted".into()), false, false)
+        );
+        library.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_running_job_is_not_queued_again() {
+        let (library, _folder) = library().await;
+        let store = library.store();
+        let report = Uuid::new_v4();
+        queue(store, request(report)).await.unwrap();
+        let token = Uuid::new_v4();
+        let job = claim(store, token).await.unwrap().unwrap();
+        queue(store, request(report)).await.unwrap();
+        // Another claim leaves a job whose lease still runs alone.
+        assert!(claim(store, Uuid::new_v4()).await.unwrap().is_none());
+        assert_eq!(
+            status(store, job.id).await,
+            ("running".into(), None, true, false)
+        );
+        library.close().await.unwrap();
+    }
+}

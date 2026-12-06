@@ -24,31 +24,31 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 /// A job the seed adds.
-fn job(n: u128) -> Uuid {
+pub(super) fn job(n: u128) -> Uuid {
     Uuid::from_u128(0xf0 + n)
 }
 
 /// A position analysis of the catalog seed.
-fn position_job(n: u128) -> Uuid {
+pub(super) fn position_job(n: u128) -> Uuid {
     Uuid::from_u128(0xd0 + n)
 }
 
-fn by_name(name: &str) -> String {
+pub(super) fn by_name(name: &str) -> String {
     format!("(SELECT id FROM matches WHERE filename = '{name}')")
 }
 
-const RESULTS: &str = "game-results-match.sgf";
-const GNUBG: &str = "WC2014.gnubg.sgf";
+pub(super) const RESULTS: &str = "game-results-match.sgf";
+pub(super) const GNUBG: &str = "WC2014.gnubg.sgf";
 /// A match in an unfinished competition, see the browse seed.
-const COMPETITION: &str = "WC2014.xg";
-const ROLLOUTS: &str = "xg-rollout.xg";
-const HEDGEHOG: &str = "hedgehog-cdf-analyzed.ogxm";
+pub(super) const COMPETITION: &str = "WC2014.xg";
+pub(super) const ROLLOUTS: &str = "xg-rollout.xg";
+pub(super) const HEDGEHOG: &str = "hedgehog-cdf-analyzed.ogxm";
 /// The match whose game catalog the seed removes.
 const UNCATALOGED: &str = "rollout-54.sgf";
 /// A match without analyses of any kind.
 const UNANALYSED: &str = "analysis-game1.sgf";
 /// The collection-only copy of the tutorial match.
-const REMOVED: u128 = 0xf0de;
+pub(super) const REMOVED: u128 = 0xf0de;
 
 /// A checker decision of `position`, the `index`th of its game: forced when
 /// it cannot move, otherwise evaluated with one of a spread of losses, one
@@ -251,7 +251,7 @@ async fn analysed_job(
 /// competition, of an earlier source revision and of a removed source; and
 /// imported records of a later game of the rollout match, one by another
 /// engine and one whose position was deleted.
-async fn seed_statistics(pool: &PgPool) {
+pub(super) async fn seed_statistics(pool: &PgPool) {
     sqlx::query(&format!(
         "UPDATE match_games SET cube_enabled = false WHERE match_uuid = {} AND game_no IN (3, 4)",
         by_name(RESULTS)
@@ -452,7 +452,7 @@ async fn all_review(
 
 /// Thresholds that grade differently from the defaults the seeded decisions
 /// were graded with, and leave the smallest seeded loss ungraded.
-fn coarser() -> ErrorThresholds {
+pub(super) fn coarser() -> ErrorThresholds {
     ErrorThresholds {
         questionable: 0.02,
         error: 0.05,

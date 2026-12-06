@@ -20034,7 +20034,7 @@
           "day": {
             "type": "string",
             "format": "date",
-            "description": "Day in the database server's time zone."
+            "description": "Day in the database server's time zone; on a library, in UTC."
           },
           "game_plan": {
             "$ref": "#/components/schemas/GamePlan"

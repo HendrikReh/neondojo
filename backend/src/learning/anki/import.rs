@@ -34,7 +34,7 @@ async fn import_deck_apkg_bytes(
         .map(|(content, tags)| (card_signature(&content), (content, tags)))
         .collect();
     let written = write_cards_with_policy(
-        &state.pool,
+        state,
         id,
         unique,
         CardConflictPolicy::PreserveExistingPayload,
@@ -65,7 +65,7 @@ pub(crate) async fn import_deck_apkg_from_path(
             "Anki package exceeds 32 MiB",
         ));
     }
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     let permit = state
         .anki_limits
         .decision_imports
@@ -88,7 +88,7 @@ pub(in crate::learning) async fn import(
     Path(id): Path<Uuid>,
     Multipart(mut multipart): Multipart,
 ) -> ApiResult<Json<AddCardsResult>> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(&state, id).await?;
     let permit = state
         .anki_limits
         .decision_imports

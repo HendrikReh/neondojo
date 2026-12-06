@@ -21,33 +21,33 @@ const FOREIGN: &str = concat!(
 );
 #[derive(FromRow)]
 pub(super) struct ImportedGame {
-    cube_enabled: Option<bool>,
-    match_id: Uuid,
-    game_no: i32,
-    format: MatchFormat,
-    white: String,
-    black: String,
+    pub(super) cube_enabled: Option<bool>,
+    pub(super) match_id: Uuid,
+    pub(super) game_no: i32,
+    pub(super) format: MatchFormat,
+    pub(super) white: String,
+    pub(super) black: String,
 }
 #[derive(FromRow)]
 pub(super) struct ImportedRow {
-    id: Uuid,
-    match_id: Uuid,
-    position_uuid: Option<Uuid>,
-    game_no: i32,
-    source_move_no: i32,
-    kind: String,
-    data: serde_json::Value,
+    pub(super) id: Uuid,
+    pub(super) match_id: Uuid,
+    pub(super) position_uuid: Option<Uuid>,
+    pub(super) game_no: i32,
+    pub(super) source_move_no: i32,
+    pub(super) kind: String,
+    pub(super) data: serde_json::Value,
 }
 #[derive(FromRow)]
-struct ImportedEvent {
+pub(super) struct ImportedEvent {
     #[sqlx(flatten)]
-    event: crate::move_catalog::StoredMove,
-    checker_ply: Option<i32>,
+    pub(super) event: crate::move_catalog::StoredMove,
+    pub(super) checker_ply: Option<i32>,
 }
 pub(super) struct Imported {
-    games: Vec<ImportedGame>,
-    rows: Vec<ImportedRow>,
-    events: Vec<ImportedEvent>,
+    pub(super) games: Vec<ImportedGame>,
+    pub(super) rows: Vec<ImportedRow>,
+    pub(super) events: Vec<ImportedEvent>,
 }
 pub(super) async fn load(
     tx: &mut Transaction<'_, Postgres>,
