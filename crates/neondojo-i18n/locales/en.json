@@ -530,7 +530,8 @@
     "error.positionMissing": "The analyzed position was not found.",
     "error.invalidResponse": "The backend returned an invalid response.",
     "error.network": "Could not connect to the backend.",
-    "error.generic": "An error occurred."
+    "error.generic": "An error occurred.",
+    "analysis.diceFailed": "Dice calculation failed."
   },
   "benchmark": {
     "benchmark": "Benchmark",
@@ -726,7 +727,8 @@
     "ankiSyncConflict": "Sync conflict. Open Anki and check the deck.",
     "ankiSyncTimeout": "Anki did not confirm the sync in time.",
     "ankiConnectionError": "AnkiConnect returned an error. Check the add-on in Anki Desktop.",
-    "ankiSyncInternalError": "NeonDojo could not save the sync result."
+    "ankiSyncInternalError": "NeonDojo could not save the sync result.",
+    "pipsInvalid": "Enter integer pip counts (0–375)."
   },
   "card-search": {
     "resizePreview": "Resize card preview",
@@ -999,7 +1001,11 @@
     "analysis": "Analysis",
     "openInAnalysis": "Open in analysis",
     "olderSeries": "Load older series",
-    "retry": "Retry"
+    "retry": "Retry",
+    "seedInvalid": "Seed must be a valid UUID.",
+    "seriesCountRange": "Series count must be between 1 and {max}.",
+    "blockGamesRange": "Games per block must be between 1 and {max}.",
+    "matchLengthRange": "Match length must be between 1 and {max}."
   },
   "game-plan": {
     "title": "Game plan",
@@ -1242,7 +1248,13 @@
     "importWarningIllegalTruncated": "Game {game}, move {ply} (line {line}): “{text}” is not a legal move. The game ends before it.",
     "importWarningUnreadableTruncated": "Game {game}, move {ply} (line {line}): “{text}” cannot be read. The game ends before it.",
     "importWarningScoreMismatch": "Game {game} (line {line}) starts at {recorded}, but the previous result gives {expected}. The recorded score is used.",
-    "importNotesCount": "Import notes: {count}"
+    "importNotesCount": "Import notes: {count}",
+    "databaseNameRequired": "Database name is required.",
+    "playedOnInvalid": "Date must use YYYY-MM-DD format.",
+    "scoresWholeNumbers": "Scores must be whole numbers.",
+    "selectTargetDatabase": "Select a target database.",
+    "tagsRequired": "Enter at least one tag to add or remove.",
+    "analysisEngineUnavailable": "Selected analysis engine is unavailable."
   },
   "match-assessment": {
     "tab": "AI assessment",
@@ -2208,5 +2220,21 @@
     "myProfileNone": "None",
     "myProfileHelp": "Study, My recurring mistakes, All analyzed decisions and the player database start with this virtual profile. Add your NeonDojo player as a member so your games against the bot count towards it.",
     "applyMyProfile": "My player profile is saved with the player database."
+  },
+  "domain-error": {
+    "bad_request": "The request was invalid.",
+    "forbidden": "This action is not allowed.",
+    "not_found": "The item was not found.",
+    "method_not_allowed": "This action is not supported.",
+    "request_timeout": "The request took too long.",
+    "conflict": "Another change got in the way.",
+    "payload_too_large": "The data is too large.",
+    "unsupported_media_type": "This file format is not supported.",
+    "unprocessable_entity": "The input is invalid.",
+    "too_many_requests": "Too many requests. Try again shortly.",
+    "service_unavailable": "The service is unavailable right now.",
+    "gateway_timeout": "An engine or service did not respond in time.",
+    "internal": "An internal error occurred.",
+    "withDetail": "{summary} Details: {detail}"
   }
 }

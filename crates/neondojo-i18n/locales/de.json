@@ -530,7 +530,8 @@
     "error.positionMissing": "Die analysierte Position wurde nicht gefunden.",
     "error.invalidResponse": "Das Backend hat keine gültige Antwort geliefert.",
     "error.network": "Verbindung zum Backend fehlgeschlagen.",
-    "error.generic": "Ein Fehler ist aufgetreten."
+    "error.generic": "Ein Fehler ist aufgetreten.",
+    "analysis.diceFailed": "Die Würfelberechnung ist fehlgeschlagen."
   },
   "benchmark": {
     "benchmark": "Benchmark",
@@ -726,7 +727,8 @@
     "ankiSyncConflict": "Konflikt beim Abgleich. Öffne Anki und prüfe das Deck.",
     "ankiSyncTimeout": "Anki hat den Abgleich nicht rechtzeitig bestätigt.",
     "ankiConnectionError": "AnkiConnect meldet einen Fehler. Prüfe das Add-on in Anki Desktop.",
-    "ankiSyncInternalError": "NeonDojo konnte das Ergebnis des Abgleichs nicht speichern."
+    "ankiSyncInternalError": "NeonDojo konnte das Ergebnis des Abgleichs nicht speichern.",
+    "pipsInvalid": "Gib ganzzahlige Pipcounts ein (0–375)."
   },
   "card-search": {
     "resizePreview": "Breite der Kartenvorschau ändern",
@@ -999,7 +1001,11 @@
     "analysis": "Analyse",
     "openInAnalysis": "In der Analyse öffnen",
     "olderSeries": "Ältere Serien laden",
-    "retry": "Erneut versuchen"
+    "retry": "Erneut versuchen",
+    "seedInvalid": "Der Seed muss eine gültige UUID sein.",
+    "seriesCountRange": "Die Anzahl der Serien muss zwischen 1 und {max} liegen.",
+    "blockGamesRange": "Die Spiele pro Block müssen zwischen 1 und {max} liegen.",
+    "matchLengthRange": "Die Matchlänge muss zwischen 1 und {max} liegen."
   },
   "game-plan": {
     "title": "Spielplan",
@@ -1242,7 +1248,13 @@
     "importWarningIllegalTruncated": "Partie {game}, Zug {ply} (Zeile {line}): „{text}“ ist kein legaler Zug. Die Partie endet davor.",
     "importWarningUnreadableTruncated": "Partie {game}, Zug {ply} (Zeile {line}): „{text}“ ist nicht lesbar. Die Partie endet davor.",
     "importWarningScoreMismatch": "Partie {game} (Zeile {line}) beginnt bei {recorded}, das vorige Ergebnis ergibt aber {expected}. Verwendet wird der aufgezeichnete Stand.",
-    "importNotesCount": "Importhinweise: {count}"
+    "importNotesCount": "Importhinweise: {count}",
+    "databaseNameRequired": "Der Datenbankname ist erforderlich.",
+    "playedOnInvalid": "Das Datum muss das Format JJJJ-MM-TT haben.",
+    "scoresWholeNumbers": "Spielstände müssen ganze Zahlen sein.",
+    "selectTargetDatabase": "Wähle eine Zieldatenbank.",
+    "tagsRequired": "Gib mindestens einen Tag zum Hinzufügen oder Entfernen ein.",
+    "analysisEngineUnavailable": "Die gewählte Analyse-Engine ist nicht verfügbar."
   },
   "match-assessment": {
     "tab": "KI-Assessment",
@@ -2208,5 +2220,21 @@
     "myProfileNone": "Keines",
     "myProfileHelp": "Lernen, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.",
     "applyMyProfile": "Mein Spielerprofil wird mit der Spielerdatenbank gespeichert."
+  },
+  "domain-error": {
+    "bad_request": "Die Anfrage war ungültig.",
+    "forbidden": "Diese Aktion ist nicht erlaubt.",
+    "not_found": "Das Element wurde nicht gefunden.",
+    "method_not_allowed": "Diese Aktion wird nicht unterstützt.",
+    "request_timeout": "Die Anfrage hat zu lange gedauert.",
+    "conflict": "Eine andere Änderung ist dazwischengekommen.",
+    "payload_too_large": "Die Daten sind zu groß.",
+    "unsupported_media_type": "Dieses Dateiformat wird nicht unterstützt.",
+    "unprocessable_entity": "Die Eingabe ist ungültig.",
+    "too_many_requests": "Zu viele Anfragen. Versuche es gleich noch einmal.",
+    "service_unavailable": "Der Dienst ist gerade nicht verfügbar.",
+    "gateway_timeout": "Eine Engine oder ein Dienst hat nicht rechtzeitig geantwortet.",
+    "internal": "Ein interner Fehler ist aufgetreten.",
+    "withDetail": "{summary} Details (englisch): {detail}"
   }
 }

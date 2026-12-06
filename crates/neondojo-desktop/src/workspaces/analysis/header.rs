@@ -10,9 +10,7 @@
 
 use super::AnalysisWorkspace;
 use super::jobs::MatchAnalysisJobEntity;
-use super::state::{
-    Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, format_eta_ms, is_cube_only_game,
-};
+use super::state::{Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, is_cube_only_game};
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
@@ -796,7 +794,7 @@ fn render_options_popover(
                 locale,
                 "analysis-time-estimate",
                 "estimate",
-                &[("duration", format_eta_ms(ms).into())],
+                &[("duration", neondojo_i18n::format_eta(locale, ms).into())],
             );
             let moves = I18n::format(
                 locale,

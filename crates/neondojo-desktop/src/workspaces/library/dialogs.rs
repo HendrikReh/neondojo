@@ -75,7 +75,8 @@ impl DatabaseFormView {
             self.name_input.read(cx).value().trim().to_string()
         };
         if name.is_empty() {
-            self.error = Some("Database name is required.".into());
+            self.error =
+                Some(I18n::t(current_locale(cx), "library", "databaseNameRequired").into());
             cx.notify();
             return;
         }
@@ -400,7 +401,8 @@ impl EditMatchMetadataView {
             match NaiveDate::parse_from_str(&played_raw, "%Y-%m-%d") {
                 Ok(d) => Some(d),
                 Err(_) => {
-                    self.error = Some("Date must use YYYY-MM-DD format.".into());
+                    self.error =
+                        Some(I18n::t(current_locale(cx), "library", "playedOnInvalid").into());
                     cx.notify();
                     return;
                 }
@@ -411,9 +413,9 @@ impl EditMatchMetadataView {
             if s.is_empty() {
                 Ok(None)
             } else {
-                s.parse::<i32>()
-                    .map(Some)
-                    .map_err(|_| "Scores must be whole numbers.".to_string())
+                s.parse::<i32>().map(Some).map_err(|_| {
+                    I18n::t(current_locale(cx), "library", "scoresWholeNumbers").to_string()
+                })
             }
         };
         let white_score = match parse_opt_score(&self.white_score, cx) {
@@ -664,7 +666,8 @@ impl BatchActionModalView {
         if matches!(self.kind, BatchDialogKind::Copy | BatchDialogKind::Move)
             && self.selected_target_db.is_none()
         {
-            self.error = Some("Select a target database.".into());
+            self.error =
+                Some(I18n::t(current_locale(cx), "library", "selectTargetDatabase").into());
             cx.notify();
             return;
         }
@@ -680,7 +683,7 @@ impl BatchActionModalView {
             Vec::new()
         };
         if self.kind == BatchDialogKind::Tags && add_tags.is_empty() && remove_tags.is_empty() {
-            self.error = Some("Enter at least one tag to add or remove.".into());
+            self.error = Some(I18n::t(current_locale(cx), "library", "tagsRequired").into());
             cx.notify();
             return;
         }
@@ -1085,7 +1088,8 @@ impl BulkAnalysisModalView {
             return;
         }
         if !EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine) {
-            self.error = Some("Selected analysis engine is unavailable.".into());
+            self.error =
+                Some(I18n::t(current_locale(cx), "library", "analysisEngineUnavailable").into());
             cx.notify();
             return;
         }
