@@ -119,27 +119,27 @@ impl SeriesDraft {
         }
     }
 
-    pub fn parsed_seed(&self) -> Result<Option<Uuid>, &'static str> {
+    pub fn parsed_seed(&self) -> Result<Option<Uuid>, DraftError> {
         let trimmed = self.seed.trim();
         if trimmed.is_empty() {
             return Ok(None);
         }
         Uuid::parse_str(trimmed)
             .map(Some)
-            .map_err(|_| "Seed must be a valid UUID")
+            .map_err(|_| DraftError::Seed)
     }
 
-    pub fn to_create_request(&self) -> Result<CreateSeries, &'static str> {
+    pub fn to_create_request(&self) -> Result<CreateSeries, DraftError> {
         let is_money = self.format == DuelFormat::MoneyCubeless;
-        let count = parse_bounded_i32(&self.count, 1, MAX_SERIES_COUNT)
-            .ok_or("Series count must be between 1 and 1,000")?;
+        let count =
+            parse_bounded_i32(&self.count, 1, MAX_SERIES_COUNT).ok_or(DraftError::SeriesCount)?;
         let (match_length, block_games) = if is_money {
             let games = parse_bounded_i32(&self.block_games, 1, MAX_BLOCK_GAMES)
-                .ok_or("Games per block must be between 1 and 1,000")?;
+                .ok_or(DraftError::BlockGames)?;
             (0, Some(games))
         } else {
             let len = parse_bounded_i32(&self.match_length, 1, MAX_MATCH_LENGTH)
-                .ok_or("Match length must be between 1 and 25")?;
+                .ok_or(DraftError::MatchLength)?;
             (len, None)
         };
         let seed = self.parsed_seed()?;
@@ -163,6 +163,32 @@ impl SeriesDraft {
         let count = i64::from(parse_bounded_i32(&self.count, 1, MAX_SERIES_COUNT)?);
         let mult = if self.mode == DiceMode::Paired { 2 } else { 1 };
         Some(games * count * mult)
+    }
+}
+
+/// A setup field that keeps the series from starting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftError {
+    Seed,
+    SeriesCount,
+    BlockGames,
+    MatchLength,
+}
+
+impl DraftError {
+    pub fn message(self, locale: Locale) -> String {
+        let (key, max) = match self {
+            Self::Seed => return I18n::t(locale, "engine-match", "seedInvalid").to_string(),
+            Self::SeriesCount => ("seriesCountRange", MAX_SERIES_COUNT),
+            Self::BlockGames => ("blockGamesRange", MAX_BLOCK_GAMES),
+            Self::MatchLength => ("matchLengthRange", MAX_MATCH_LENGTH),
+        };
+        I18n::format(
+            locale,
+            "engine-match",
+            key,
+            &[("max", Param::from(format_int(locale, i64::from(max))))],
+        )
     }
 }
 
@@ -452,8 +478,8 @@ impl EngineSeriesSetupDialog {
         }
         let req = match self.draft.to_create_request() {
             Ok(req) => req,
-            Err(msg) => {
-                self.error = Some(msg.into());
+            Err(err) => {
+                self.error = Some(err.message(current_locale(cx)).into());
                 cx.notify();
                 return;
             }
