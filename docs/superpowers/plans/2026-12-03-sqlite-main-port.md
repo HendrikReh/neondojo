@@ -700,7 +700,17 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 
 - [ ] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
 - [ ] Import of a standalone library: original match bytes, match details, notes and saved positions.
-- [ ] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors.
+- [x] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors. Built as a sheet reached from the File menu, described below; [cutover](#9-cutover) shows it at launch.
+
+#### First launch as built
+
+**Sheet.** **File → Library File…** (also in the command palette) opens [`library_file.rs`](../../../crates/neondojo-desktop/src/library_file.rs). It names the current store and offers **New Library…**, **Open Library…**, **Transfer from PostgreSQL…** and, on a library, **Use PostgreSQL**. Each choice saves `library_path` in `bootstrap.json` (`DesktopAppContext::update_library_path`), restarts the backend on the chosen store and starts the workspaces over, as after a restore. Launch behaviour is unchanged until cutover: the app opens the sheet only from the menu. `--main-library` still takes precedence at the next launch.
+
+**Checks before switching.** A new library is created and closed first and never replaces a file; an opened file must open as a library of this build. Either failure stays in the sheet, explained in English or German, and the app keeps its store. A file that is not SQLite at all is now `OpenError::NotALibrary` rather than SQLite's own error text.
+
+**Transfer.** The sheet stops the backend, so no job writes after the snapshot, connects to the configured PostgreSQL URL and calls `transfer::transfer_with`. It reports each copied table (`TransferProgress::Copied`, shown as "Copied 3 of 40 tables…") and the verification, and its Cancel button cancels a `CancellationToken` that the transfer checks between tables, every 256 rows, during verification and before the final rename; a cancelled or failed transfer leaves no file and starts the previous store again. `TransferError` names the refusals (cancelled, destination exists, unfinished or other migration, schema differs) for the localized messages; their English display is unchanged. A finished transfer opens the new library and shows a notice with its path.
+
+**Tests.** `a_transfer_reports_its_progress_and_stops_when_cancelled` checks the progress order and cancellation before the start and after the third table. The desktop tests create a library twice, refuse a text file, fail on an unreachable PostgreSQL without a file, check the refusal and progress messages in both languages and find the menu item in both languages.
 
 ### 9. Cutover
 

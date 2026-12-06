@@ -132,6 +132,12 @@ async fn opens_upgrades_and_refuses_foreign_or_newer_libraries() -> Result<()> {
     let stray = f.path.with_file_name("stray.sqlite3");
     Connection::open(&stray)?.execute_batch("CREATE TABLE t (x)")?;
     assert!(Store::open(stray, &V1).await.is_err());
+    // So is a file that is not SQLite at all, and it stays as it was.
+    let text = f.path.with_file_name("notes.txt");
+    std::fs::write(&text, "not a library")?;
+    let refused = Store::open(text.clone(), &V1).await.err().unwrap();
+    assert_eq!(refused.downcast_ref(), Some(&OpenError::NotALibrary));
+    assert_eq!(std::fs::read(&text)?, b"not a library");
     Ok(())
 }
 

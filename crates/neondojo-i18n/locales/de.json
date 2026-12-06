@@ -408,6 +408,7 @@
     "menu.importFolder": "Match-Ordner importieren…",
     "menu.exportMatch": "Aktuelles Match exportieren…",
     "menu.backup": "Datenbank sichern…",
+    "menu.libraryFile": "Bibliotheksdatei…",
     "menu.edit": "Bearbeiten",
     "menu.undo": "Widerrufen",
     "menu.redo": "Wiederholen",
@@ -2246,6 +2247,24 @@
     "newer": "Eine neuere NeonDojo-Version hat diese Bibliothek geschrieben (Schema {found}; diese Version liest bis {supported}). Aktualisiere NeonDojo, um sie zu öffnen.",
     "unsupported": "Diese NeonDojo-Bibliothek hat keine Schemaversion und kann nicht geöffnet werden.",
     "otherDraft": "Ein anderer Entwicklungsbuild von NeonDojo hat diese Bibliothek erstellt, und ihr Schema weicht von dem dieses Builds ab ({differences}). Übertrage die PostgreSQL-Bibliothek erneut oder lege eine neue Bibliotheksdatei an.",
-    "noWal": "Das Volume der Bibliothek unterstützt das Write-Ahead-Log von SQLite nicht. Lege die Bibliothek auf einem lokalen Laufwerk ab."
+    "noWal": "Das Volume der Bibliothek unterstützt das Write-Ahead-Log von SQLite nicht. Lege die Bibliothek auf einem lokalen Laufwerk ab.",
+    "sheetTitle": "Bibliotheksdatei",
+    "currentLibrary": "NeonDojo verwendet die Bibliothek {path}.",
+    "currentPostgres": "NeonDojo verwendet die PostgreSQL-Datenbank.",
+    "help": "Eine Bibliotheksdatei hält deine Matches, Positionen und deinen Lernfortschritt in einer Datei auf diesem Mac. Einige Bereiche brauchen noch PostgreSQL und melden, dass es geschlossen ist, solange eine Bibliothek geöffnet ist.",
+    "newLibrary": "Neue Bibliothek…",
+    "openLibrary": "Bibliothek öffnen…",
+    "transfer": "Aus PostgreSQL übertragen…",
+    "usePostgres": "PostgreSQL verwenden",
+    "opening": "Die Bibliothek wird geöffnet …",
+    "connecting": "Verbindung zu PostgreSQL wird hergestellt …",
+    "copied": "{done} von {total} Tabellen kopiert …",
+    "verifying": "Die Bibliothek wird geprüft …",
+    "transferred": "Die PostgreSQL-Bibliothek wurde nach {path} übertragen.",
+    "cancelled": "Die Übertragung wurde abgebrochen.",
+    "exists": "{path} gibt es bereits. Wähle einen neuen Dateinamen.",
+    "unfinishedMigration": "Die PostgreSQL-Bibliothek hat eine unvollständige Migration. Repariere sie vor der Übertragung.",
+    "otherMigration": "Die PostgreSQL-Bibliothek ist auf Migration {found}, und dieser Build überträgt Migration {expected}. Öffne die Bibliothek zuerst einmal mit dem passenden NeonDojo-Build.",
+    "schemaDiffers": "Das SQLite-Schema dieses Builds passt nicht zum PostgreSQL-Schema ({differences})."
   }
 }

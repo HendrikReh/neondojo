@@ -702,6 +702,16 @@ impl DesktopAppContext {
         self.bootstrap.database_url = url;
         Ok(())
     }
+
+    /// Choose the SQLite library the app opens, or PostgreSQL for `None`, and
+    /// save the choice in `bootstrap.json` for the next launch.
+    pub fn update_library_path(&mut self, library: Option<PathBuf>) -> std::io::Result<()> {
+        let mut cfg = BootstrapConfig::load_or_default(&self.bootstrap.bootstrap_file);
+        cfg.library_path = library.clone();
+        cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
+        self.bootstrap.library = library;
+        Ok(())
+    }
 }
 
 /// Gracefully shuts down a [`CoreRuntime`] (draining workers and reaping engine

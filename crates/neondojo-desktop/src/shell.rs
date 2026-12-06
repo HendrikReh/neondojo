@@ -29,11 +29,12 @@ use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
     FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
     NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
-    OpenDiagnostics, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError, PrevPosition,
-    ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
-    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
-    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
-    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    OpenDiagnostics, OpenLibraryFile, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError,
+    PrevPosition, ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis,
+    SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
+    SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem,
+    SetPaletteClub, SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity,
+    install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -2364,6 +2365,7 @@ impl AppShell {
                     cx,
                 );
             }
+            PaletteCommand::OpenLibraryFile => self.open_library_file_dialog(window, cx),
             PaletteCommand::FocusSearch => self.focus_active_search(window, cx),
             PaletteCommand::SetPalette(palette_id) => {
                 let mode = cx
@@ -3505,6 +3507,9 @@ impl Render for AppShell {
                         cx,
                     );
                 }
+            }))
+            .on_action(cx.listener(|this, _: &OpenLibraryFile, window, cx| {
+                this.open_library_file_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ManageProfiles, window, cx| {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
