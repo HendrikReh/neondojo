@@ -599,7 +599,7 @@ mod tests {
             position,
             "analysis",
             1,
-            Some(snapshot),
+            snapshot,
         )
         .await
         .unwrap();

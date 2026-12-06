@@ -92,7 +92,7 @@ async fn seed(pool: &PgPool, gnubg: &str) -> Seeded {
         "neongammon",
         GNUBG,
         None,
-        crate::settings::sage_default_play_threads(),
+        crate::settings::neongammon_default_play_threads(),
         2,
     )
     .await
@@ -272,26 +272,29 @@ async fn seed(pool: &PgPool, gnubg: &str) -> Seeded {
             .unwrap_or_else(|error| panic!("run {}: {error}", run.n));
     }
     // A whole-match analysis whose timing copied the timed run's average.
-    for sql in [
-        format!(
-            "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games,
-                 completed_games, engine_config, created_at)
-             VALUES ('{}', '{}', 'match', 3, 'completed', 1, 1, 'timed',
-                 timestamptz '2026-01-01 09:00:00+00')",
-            Uuid::from_u128(TIMED_JOB),
-            imported.r#match.id
-        ),
-        format!(
-            "INSERT INTO match_analysis_timing (job_id, total_moves, completed_moves,
-                 benchmark_id, benchmark_average_move_ms, lease_token, attempt)
-             VALUES ('{}', 40, 40, '{}', 10, '{}', 1)",
-            Uuid::from_u128(TIMED_JOB),
-            seeded(TIMED),
-            Uuid::from_u128(0x70b)
-        ),
-    ] {
-        sqlx::query(&sql).execute(pool).await.unwrap();
-    }
+    sqlx::query(
+        "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games,
+             completed_games, engine_config, engine_snapshot, created_at)
+         VALUES ($1, $2, 'match', 3, 'completed', 1, 1, 'timed', $3,
+             timestamptz '2026-01-01 09:00:00+00')",
+    )
+    .bind(Uuid::from_u128(TIMED_JOB))
+    .bind(imported.r#match.id)
+    .bind(sqlx::types::Json(&play_snapshot))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO match_analysis_timing (job_id, total_moves, completed_moves,
+             benchmark_id, benchmark_average_move_ms, lease_token, attempt)
+         VALUES ($1, 40, 40, $2, 10, $3, 1)",
+    )
+    .bind(Uuid::from_u128(TIMED_JOB))
+    .bind(seeded(TIMED))
+    .bind(Uuid::from_u128(0x70b))
+    .execute(pool)
+    .await
+    .unwrap();
     Seeded {
         match_id: imported.r#match.id,
         optional: Optional {
