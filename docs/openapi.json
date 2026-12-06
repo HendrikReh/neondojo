@@ -20024,7 +20024,8 @@
           },
           "average_equity_loss": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "Mean equity loss of the attempts."
           },
           "best": {
             "type": "integer",

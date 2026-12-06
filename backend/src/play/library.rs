@@ -179,10 +179,10 @@ pub(super) enum SyncMode {
 /// Normalized, replayed, and hashed library archive payload computed outside
 /// any database transaction.
 pub(super) struct PreparedSync {
-    sgf: String,
-    imported: crate::import::ImportedMatch,
-    source_moves: Vec<crate::import::sgf::SourceMove>,
-    hash: String,
+    pub(super) sgf: String,
+    pub(super) imported: crate::import::ImportedMatch,
+    pub(super) source_moves: Vec<crate::import::sgf::SourceMove>,
+    pub(super) hash: String,
 }
 
 impl PreparedSync {
@@ -229,28 +229,10 @@ pub(super) async fn sync(
         ArchiveTarget::Existing(id) => id,
         ArchiveTarget::NewIn(_) => Uuid::new_v4(),
     };
-    let result = if super::review_gate::finished(session) {
-        "completed"
-    } else {
-        "ongoing"
-    };
-    let filename = if session.is_human_vs_human() {
-        format!("Match {}.sgf", session.id)
-    } else {
-        format!("Bot match {}.sgf", session.id)
-    };
+    let result = result_state(session);
+    let filename = filename(session);
     if let ArchiveTarget::NewIn(database) = target {
-        // Bot matches record play_mode + play_human_side so only the human side
-        // is catalogued under platform 'neondojo'. Human vs Human matches leave
-        // both NULL so both human players are catalogued like imported matches.
-        let (play_mode, play_human_side) = if session.is_human_vs_human() {
-            (None, None)
-        } else {
-            (
-                Some(session.play_mode),
-                Some(i16::try_from(session.human_player)?),
-            )
-        };
+        let (play_mode, play_human_side) = play_side(session)?;
         sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,created_at,played_on,result_state,white_score,black_score,play_mode,play_human_side) SELECT $1,$2,'sgf',$3,$4,$5,$6,0,$7,$8,$9,created_at,created_at::date,$10,$11,$12,$14,$15 FROM play_sessions WHERE id=$13")
             .bind(id).bind(filename).bind(&hash).bind(&imported.players[0]).bind(&imported.players[1]).bind(session.match_length).bind(sgf.as_bytes()).bind(&sgf).bind(database).bind(result).bind(session.scores[0]).bind(session.scores[1]).bind(session.id).bind(play_mode).bind(play_human_side).execute(&mut **tx).await?;
     }
@@ -295,34 +277,7 @@ pub(super) async fn sync(
             .bind(id)
             .fetch_all(&mut **tx)
             .await?;
-    match mode {
-        SyncMode::AppendOnly => {
-            ensure!(
-                stored.len() <= imported.positions.len(),
-                "Native play source removed existing decisions"
-            );
-        }
-        SyncMode::Rewind => {
-            ensure!(
-                imported.positions.len() <= stored.len(),
-                "Native play rewind added unexpected decisions"
-            );
-        }
-    }
-    for (ordinal, (old, new)) in stored.iter().zip(&imported.positions).enumerate() {
-        ensure!(
-            old.ordinal == ordinal as i32
-                && old.game_no == new.game_no
-                && old.ply == new.ply
-                && old.player == new.player
-                && old.dice == new.dice
-                && old.board == new.board
-                && old.position_id == new.position_id
-                && old.gnubg_match_id == new.match_id
-                && old.notation == new.notation,
-            "Native play source rewrote an existing decision"
-        );
-    }
+    check_stored(&stored, &imported.positions, mode)?;
     if mode == SyncMode::Rewind && imported.positions.len() < stored.len() {
         // Delete only tail positions so surviving position UUIDs, notes, and
         // analyses stay intact; the AFTER DELETE trigger refreshes the fingerprint.
@@ -398,19 +353,94 @@ pub(super) async fn sync(
     })
 }
 
+/// The result state a synced match records.
+pub(super) fn result_state(session: &PlaySession) -> &'static str {
+    if super::review_gate::finished(session) {
+        "completed"
+    } else {
+        "ongoing"
+    }
+}
+
+/// The file name of a session's library match.
+pub(super) fn filename(session: &PlaySession) -> String {
+    if session.is_human_vs_human() {
+        format!("Match {}.sgf", session.id)
+    } else {
+        format!("Bot match {}.sgf", session.id)
+    }
+}
+
+/// The play mode and human side a new library match records. Bot matches
+/// record both so only the human side is catalogued under platform
+/// 'neondojo'. Human vs Human matches leave both NULL so both human players
+/// are catalogued like imported matches.
+pub(super) fn play_side(session: &PlaySession) -> Result<(Option<super::PlayMode>, Option<i16>)> {
+    Ok(if session.is_human_vs_human() {
+        (None, None)
+    } else {
+        (
+            Some(session.play_mode),
+            Some(i16::try_from(session.human_player)?),
+        )
+    })
+}
+
+/// Refuse a source that rewrites a stored decision, or that removes stored
+/// decisions in append-only mode or adds decisions in rewind mode.
+pub(super) fn check_stored(
+    stored: &[crate::model::Position],
+    imported: &[crate::import::ImportedPosition],
+    mode: SyncMode,
+) -> Result<()> {
+    match mode {
+        SyncMode::AppendOnly => {
+            ensure!(
+                stored.len() <= imported.len(),
+                "Native play source removed existing decisions"
+            );
+        }
+        SyncMode::Rewind => {
+            ensure!(
+                imported.len() <= stored.len(),
+                "Native play rewind added unexpected decisions"
+            );
+        }
+    }
+    for (ordinal, (old, new)) in stored.iter().zip(imported).enumerate() {
+        ensure!(
+            old.ordinal == ordinal as i32
+                && old.game_no == new.game_no
+                && old.ply == new.ply
+                && old.player == new.player
+                && old.dice == new.dice
+                && old.board == new.board
+                && old.position_id == new.position_id
+                && old.gnubg_match_id == new.match_id
+                && old.notation == new.notation,
+            "Native play source rewrote an existing decision"
+        );
+    }
+    Ok(())
+}
+
+/// Whether a session's match was played with any assistance.
+pub(super) fn assisted(session: &PlaySession) -> bool {
+    session.learning_used
+        || session.play_mode != super::PlayMode::Competition
+        || session
+            .pending_decision
+            .iter()
+            .chain(session.decisions.iter())
+            .any(|d| d.assisted || d.revealed || d.warning)
+}
 /// This context belongs to the match, including library copies and detachments.
 pub(super) async fn update_mode_metadata(
     tx: &mut Transaction<'_, Postgres>,
     session: &PlaySession,
     id: Uuid,
 ) -> Result<()> {
-    let assisted = session.learning_used
-        || session.play_mode != super::PlayMode::Competition
-        || session
-            .pending_decision
-            .iter()
-            .chain(session.decisions.iter())
-            .any(|d| d.assisted || d.revealed || d.warning);
+    let assisted = assisted(session);
     if session.is_human_vs_human() {
         sqlx::query("UPDATE matches SET play_assisted=play_assisted OR $2 WHERE id=$1")
             .bind(id)

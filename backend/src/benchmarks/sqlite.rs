@@ -14,7 +14,8 @@
 //! its file lock guarantees, and that process starts no other benchmark
 //! while one measures. So only the worker's own cancellation, release or a
 //! claim after its task ended takes a run away, and each changes the status.
-//! A renewal that waited behind a long write therefore still holds the run.
+//! A renewal that waited behind a long write therefore still holds the run;
+//! the worker renews and watches through [`crate::worker_lease::watch_library`].
 //! The lease is still written: a claim fails a run whose task died without
 //! finishing once its lease expires.
 
@@ -491,29 +492,6 @@ pub(crate) async fn finish(
             Ok(())
         })
         .await
-}
-
-/// Extend the lease of the run `token` holds, even one that expired while
-/// the renewal waited for the writer. Whether it was still held.
-pub(crate) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool> {
-    library
-        .write(move |tx| {
-            let lease_until = tx.now() + chrono::Duration::from_std(LEASE)?;
-            Ok(tx.execute(
-                &format!("UPDATE benchmark_runs SET lease_until = ?3 {HELD}"),
-                params![Id(id), Id(token), Micros(lease_until)],
-            )? == 1)
-        })
-        .await
-}
-
-/// Whether `token` still holds the run.
-pub(crate) fn holds(db: &Connection, id: Uuid, token: Uuid) -> Result<bool> {
-    Ok(db.query_row(
-        &format!("SELECT EXISTS(SELECT 1 FROM benchmark_runs {HELD})"),
-        params![Id(id), Id(token)],
-        |row| row.get(0),
-    )?)
 }
 
 /// The reference match a run saved.

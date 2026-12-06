@@ -4,7 +4,10 @@ mod dice;
 mod progress;
 mod routes;
 mod runner;
+mod sqlite;
 mod stats;
+#[cfg(test)]
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +18,7 @@ pub(crate) use routes::{
 };
 pub(crate) use runner::ENGINE_DUELS_DATABASE_ID;
 pub use runner::worker;
+pub(crate) use sqlite::recover_interrupted;
 #[cfg(test)]
 use stats::student_t_975;
 use stats::summarize;
@@ -155,6 +159,39 @@ pub struct MatchResult {
     /// Money blocks: games won by A as single, gammon, backgammon, then B.
     #[serde(skip)]
     outcomes: Option<Vec<i32>>,
+}
+
+impl MatchResult {
+    /// A stored result: scores and each side's CPU µs, wall µs and turns in
+    /// A/B order, and a money block's outcomes.
+    fn stored(
+        match_index: i32,
+        seed: Uuid,
+        [score_a, score_b]: [i32; 2],
+        games: i32,
+        [
+            (cpu_us_a, wall_us_a, moves_a),
+            (cpu_us_b, wall_us_b, moves_b),
+        ]: [(Option<i64>, Option<i64>, Option<i32>); 2],
+        outcomes: Option<Vec<i32>>,
+    ) -> Self {
+        Self {
+            match_index,
+            seed,
+            score_a,
+            score_b,
+            games,
+            cost: MatchCost {
+                cpu_us_a,
+                wall_us_a,
+                moves_a,
+                cpu_us_b,
+                wall_us_b,
+                moves_b,
+            },
+            outcomes,
+        }
+    }
 }
 
 /// Stored engine work per side. Each side is all NULL for matches played

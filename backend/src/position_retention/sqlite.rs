@@ -18,6 +18,19 @@ use uuid::Uuid;
 /// Rollout rules are read from a stored source file up to this size.
 const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
 
+/// [`saved_sources`](super::saved_sources) on the library.
+pub(crate) fn saved_sources(db: &Connection, sources: &[Uuid]) -> Result<Vec<Uuid>> {
+    Ok(db
+        .prepare(
+            "SELECT DISTINCT p.match_uuid FROM positions p
+             JOIN saved_positions s ON s.position_uuid = p.id
+             WHERE p.match_uuid IN (SELECT unhex(value) FROM json_each(?1))
+             ORDER BY p.match_uuid",
+        )?
+        .query_map([Ids(sources)], |row| row.get::<_, Id>(0).map(Uuid::from))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Move the saved positions of `source` to a new saved-position host, with
 /// the games, moves, notes, imported analyses, rollouts and native decisions
 /// that belong to them, before the caller deletes `source`. The caller has

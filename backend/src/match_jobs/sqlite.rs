@@ -232,13 +232,13 @@ pub(crate) fn game_positions(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// [`assert_lease`](super::assert_lease) inside a write.
+/// [`assert_lease`](super::assert_lease) inside a write, fenced by the claim
+/// alone as every library job write is: see [`crate::jobs::sqlite`].
 fn assert_lease(tx: &WriteTx<'_>, id: Uuid, token: Uuid) -> Result<()> {
     let owns = tx
         .query_row(
-            "SELECT 1 FROM jobs WHERE id = ?1 AND lease_token = ?2 AND status = 'running'
-                 AND lease_until > ?3",
-            params![Id(id), Id(token), Micros(tx.now())],
+            "SELECT 1 FROM jobs WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
+            params![Id(id), Id(token)],
             |_| Ok(()),
         )
         .optional()?;
@@ -328,22 +328,22 @@ pub(crate) async fn sample_game(
     let (id, attempts) = (job.id, job.attempts);
     library
         .write(move |tx| {
-            let now = Micros(tx.now());
+            // Fenced by the claim alone, see [`assert_lease`].
             let changed = tx.execute(
                 "UPDATE match_analysis_timing SET active_elapsed_ms = max(active_elapsed_ms, ?4)
                  WHERE job_id = ?1 AND lease_token = ?2 AND attempt = ?3
                      AND active_started_at IS NOT NULL
                      AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lease_token = ?2
-                         AND j.attempts = ?3 AND j.status = 'running' AND j.lease_until > ?5)",
-                params![Id(id), Id(token), attempts, elapsed_ms, now],
+                         AND j.attempts = ?3 AND j.status = 'running')",
+                params![Id(id), Id(token), attempts, elapsed_ms],
             )?;
             if changed == 1 {
                 return Ok(true);
             }
             Ok(tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND lease_token = ?2
-                     AND status = 'running' AND lease_until > ?3)",
-                params![Id(id), Id(token), now],
+                     AND status = 'running')",
+                params![Id(id), Id(token)],
                 |row| row.get(0),
             )?)
         })

@@ -25,6 +25,8 @@ mod cards_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod duels_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod jobs_tests;
@@ -36,6 +38,8 @@ mod mistakes_tests;
 mod notes_tests;
 #[cfg(test)]
 pub(crate) mod parity;
+#[cfg(test)]
+mod play_tests;
 #[cfg(test)]
 mod players_tests;
 #[cfg(test)]

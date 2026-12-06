@@ -27,6 +27,23 @@ pub(crate) async fn lock_owner(
     }
 }
 
+/// The matches among `sources` that hold saved positions, in id order:
+/// deleting many matches runs [`preserve`] for these only. The caller holds
+/// `sources` FOR UPDATE, so no position of theirs can be saved meanwhile.
+pub(crate) async fn saved_sources(
+    tx: &mut Transaction<'_, Postgres>,
+    sources: &[Uuid],
+) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT p.match_uuid FROM positions p
+         JOIN saved_positions s ON s.position_uuid=p.id
+         WHERE p.match_uuid=ANY($1) ORDER BY p.match_uuid",
+    )
+    .bind(sources)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
 /// The caller holds the source match FOR UPDATE and has checked active jobs.
 /// Move only saved positions and their relevant children before its cascade.
 pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -> Result<()> {

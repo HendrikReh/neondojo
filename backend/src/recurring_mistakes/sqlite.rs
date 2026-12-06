@@ -905,7 +905,7 @@ pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory
             db.prepare(
                 "SELECT date(attempted_at / 1000000, 'unixepoch') AS day, player, game_plan,
                      mistake_kind, count(*), count(*) FILTER (WHERE verdict = 'best'),
-                     avg(equity_loss)
+                     sum(equity_loss)
                  FROM mistake_practice_attempts
                  GROUP BY 1, 2, 3, 4
                  ORDER BY 1 DESC, 2, 3, 4 LIMIT ?1",
@@ -922,7 +922,7 @@ pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory
                 ))
             })?
             .map(|row| -> ApiResult<MistakePracticeDay> {
-                let (day, player, game_plan, mistake_kind, attempts, best, average) = row?;
+                let (day, player, game_plan, mistake_kind, attempts, best, total) = row?;
                 Ok(MistakePracticeDay {
                     day: NaiveDate::parse_from_str(&day, "%Y-%m-%d")
                         .context("Invalid practice day")?,
@@ -931,7 +931,7 @@ pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory
                     mistake_kind,
                     attempts,
                     best,
-                    average_equity_loss: average,
+                    average_equity_loss: super::history::average_loss(total, attempts),
                 })
             })
             .collect()
