@@ -14,7 +14,9 @@
 //!   across tab switches, full [`crate::events::WorkspaceEvent`] cross-workspace
 //!   routing, plus an `AppResetEvent` hook for backup restores.
 
-use crate::app_context::{BackendConnectionState, DesktopAppContext, shutdown_core_runtime};
+use crate::app_context::{
+    BackendConnectionState, DesktopAppContext, library_error_message, shutdown_core_runtime,
+};
 use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
 use crate::diagnostics::{
     DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
@@ -27,11 +29,12 @@ use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
     FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
     NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
-    OpenDiagnostics, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError, PrevPosition,
-    ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
-    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
-    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
-    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    OpenDiagnostics, OpenLibraryFile, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError,
+    PrevPosition, ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis,
+    SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
+    SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem,
+    SetPaletteClub, SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity,
+    install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -129,6 +132,46 @@ type BootSnapshot = (
     neondojo::facade::BackendFacade,
     neondojo::configuration::ConfigurationState,
 );
+
+/// The startup failure the shell's banner shows.
+struct DbFailure {
+    title: SharedString,
+    text: String,
+    /// Retrying opens the library again instead of asking for a connection.
+    on_library: bool,
+}
+
+/// The banner a failed start shows: a library names its file and explains in
+/// `locale` why it could not be opened; PostgreSQL shows its URL and error.
+fn db_failure(ctx: &DesktopAppContext, locale: Locale) -> Option<DbFailure> {
+    let BackendConnectionState::Failed {
+        database_url_redacted,
+        message,
+        library_error,
+    } = &ctx.connection
+    else {
+        return None;
+    };
+    Some(match ctx.bootstrap.library {
+        Some(_) => DbFailure {
+            title: I18n::t(locale, "library-file", "title").into(),
+            text: format!(
+                "{} ({database_url_redacted}): {}",
+                I18n::t(locale, "library-file", "label"),
+                library_error.as_ref().map_or_else(
+                    || message.clone(),
+                    |error| library_error_message(locale, error)
+                )
+            ),
+            on_library: true,
+        },
+        None => DbFailure {
+            title: I18n::t(locale, "workspace", "configurationError").into(),
+            text: format!("PostgreSQL ({database_url_redacted}): {message}"),
+            on_library: false,
+        },
+    })
+}
 
 async fn boot_core_and_snapshot(
     prior_runtime: Option<Arc<CoreRuntime>>,
@@ -856,10 +899,9 @@ impl AppShell {
         let core_config = match cx.global::<DesktopAppContext>().bootstrap.to_core_config() {
             Ok(cfg) => cfg,
             Err(err) => {
-                let message = err.to_string();
                 let prior = cx.update_global::<DesktopAppContext, _>(|app_ctx, _| {
                     let prior = app_ctx.take_runtime_for_shutdown();
-                    app_ctx.set_failed(message);
+                    app_ctx.set_failed_error(&err);
                     prior
                 });
                 if let Some(prior) = prior {
@@ -993,7 +1035,7 @@ impl AppShell {
                             shell.sync_menus(cx);
                         }
                         Err(err) => {
-                            app_ctx.set_failed(err.to_string());
+                            app_ctx.set_failed_error(&err);
                             cx.set_global(app_ctx);
                             shell.engine_status.gnubg_health = EngineHealth::Unavailable;
                             shell.engine_status.neongammon_health = EngineHealth::Unavailable;
@@ -2079,19 +2121,19 @@ impl AppShell {
         let storage = match cx.try_global::<DesktopAppContext>() {
             Some(ctx) => match &ctx.connection {
                 BackendConnectionState::Idle => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Idle".into(),
                     target_redacted: Some(ctx.bootstrap.redacted_database_url()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Connecting => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Connecting".into(),
                     target_redacted: Some(ctx.bootstrap.redacted_database_url()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Connected { .. } => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Connected".into(),
                     target_redacted: Some(ctx.bootstrap.redacted_database_url()),
                     error_redacted: None,
@@ -2099,8 +2141,9 @@ impl AppShell {
                 BackendConnectionState::Failed {
                     database_url_redacted,
                     message,
+                    ..
                 } => StorageDiagnostics {
-                    mode: "PostgreSQL".into(),
+                    mode: ctx.bootstrap.storage_mode().into(),
                     health: "Failed".into(),
                     target_redacted: Some(redact_postgres_uri(database_url_redacted)),
                     error_redacted: Some(redact_postgres_uri(message)),
@@ -2330,6 +2373,7 @@ impl AppShell {
                     cx,
                 );
             }
+            PaletteCommand::OpenLibraryFile => self.open_library_file_dialog(window, cx),
             PaletteCommand::FocusSearch => self.focus_active_search(window, cx),
             PaletteCommand::SetPalette(palette_id) => {
                 let mode = cx
@@ -3338,15 +3382,9 @@ impl Render for AppShell {
         let analysis_active =
             active == Some(WorkspaceId::Analysis) && self.analysis_shows_match(cx);
 
-        let db_failure =
-            cx.try_global::<DesktopAppContext>()
-                .and_then(|ctx| match &ctx.connection {
-                    BackendConnectionState::Failed {
-                        database_url_redacted,
-                        message,
-                    } => Some((database_url_redacted.clone(), message.clone())),
-                    _ => None,
-                });
+        let db_failure = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| db_failure(ctx, locale));
 
         let notices_strip = if self.notices.is_empty() {
             None
@@ -3479,6 +3517,9 @@ impl Render for AppShell {
                         cx,
                     );
                 }
+            }))
+            .on_action(cx.listener(|this, _: &OpenLibraryFile, window, cx| {
+                this.open_library_file_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ManageProfiles, window, cx| {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
@@ -3643,22 +3684,29 @@ impl Render for AppShell {
                         .flex_shrink_0(),
                 ),
             )
-            .when_some(db_failure, |this, (url, msg)| {
+            .when_some(db_failure, |this, failure| {
                 let retry_shell = shell_for_db_retry.clone();
+                let on_library = failure.on_library;
                 this.child(
                     div().px(px(16.0)).pt(px(10.0)).child(
                         StatusBanner::new(
                             "backend-connection-error-banner",
                             BannerKind::Error,
-                            format!("PostgreSQL ({url}): {msg}"),
+                            failure.text,
                         )
-                        .title(I18n::t(locale, "workspace", "configurationError"))
+                        .title(failure.title)
                         .palette(p)
                         .on_retry(
                             I18n::t(locale, "workspace", "retry"),
                             move |_, window, cx| {
                                 retry_shell.update(cx, |s, cx| {
-                                    s.open_database_connection_dialog(window, cx);
+                                    // A library is opened again; PostgreSQL
+                                    // asks for its connection first.
+                                    if on_library {
+                                        s.boot_backend_async(window, cx);
+                                    } else {
+                                        s.open_database_connection_dialog(window, cx);
+                                    }
                                 });
                             },
                         ),
@@ -3942,9 +3990,71 @@ mod tests {
         .unwrap();
     }
 
-    #[sqlx::test(migrations = false)]
-    async fn first_run_persists_language_changes_across_native_restarts(pool: sqlx::PgPool) {
-        language_survives_restarts(|| CoreConfig::new((*pool.connect_options()).clone())).await;
+    /// A start that fails because the library is open elsewhere names the
+    /// library file and says why in the user's language; retrying opens it
+    /// again. PostgreSQL keeps its URL banner.
+    #[tokio::test]
+    async fn a_library_open_elsewhere_is_explained_in_each_language() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("library.sqlite3");
+        let owner = neondojo::library::Library::open(path.clone())
+            .await
+            .unwrap();
+        let refused = neondojo::runtime::CoreRuntime::start(
+            neondojo::runtime::CoreConfig::on_library(path.clone()),
+        )
+        .await
+        .err()
+        .expect("the library is already open");
+
+        let mut ctx = DesktopAppContext::new(crate::app_context::ResolvedBootstrap {
+            library: Some(path.clone()),
+            ..crate::app_context::resolve_bootstrap_from_path(
+                &folder.path().join("bootstrap.json"),
+                &[],
+            )
+        });
+        ctx.set_failed_error(&refused);
+        let shown = path.canonicalize().unwrap().display().to_string();
+        let english = db_failure(&ctx, Locale::En).unwrap();
+        assert_eq!(english.title, "The library could not be opened.");
+        assert_eq!(
+            english.text,
+            format!(
+                "Library ({}): The library {shown} is already open in another NeonDojo window or \
+                 process.",
+                path.display()
+            )
+        );
+        assert!(english.on_library);
+        let german = db_failure(&ctx, Locale::De).unwrap();
+        assert_eq!(german.title, "Die Bibliothek konnte nicht geöffnet werden.");
+        assert_eq!(
+            german.text,
+            format!(
+                "Bibliothek ({}): Die Bibliothek {shown} ist bereits in einem anderen \
+                 NeonDojo-Fenster oder -Prozess geöffnet.",
+                path.display()
+            )
+        );
+
+        // Another failure on a library keeps its own message.
+        ctx.set_failed("disk full");
+        assert_eq!(
+            db_failure(&ctx, Locale::En).unwrap().text,
+            format!("Library ({}): disk full", path.display())
+        );
+
+        ctx.bootstrap.library = None;
+        ctx.bootstrap.database_url = "postgres://u:secret@127.0.0.1:54329/neondojo".into();
+        ctx.set_failed("connection refused");
+        let postgres = db_failure(&ctx, Locale::En).unwrap();
+        assert_eq!(
+            postgres.text,
+            "PostgreSQL (postgres://u:***@127.0.0.1:54329/neondojo): connection refused"
+        );
+        assert!(!postgres.on_library);
+        owner.close().await.unwrap();
     }
 
     #[tokio::test]

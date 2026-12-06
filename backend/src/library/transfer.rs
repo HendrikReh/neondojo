@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::runtime::Handle;
+pub use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Rows fetched from PostgreSQL per round trip into the runtime.
@@ -61,6 +62,60 @@ pub struct TableReport {
     pub copy_time: Duration,
 }
 
+/// How far a transfer has come.
+#[derive(Clone, Debug)]
+pub enum TransferProgress {
+    /// `done` of `total` tables are copied; `table` is the last of them.
+    Copied {
+        table: TableReport,
+        done: usize,
+        total: usize,
+    },
+    /// Every table is copied, and the library is being checked.
+    Verifying,
+}
+
+/// Why a transfer was refused or stopped, for callers that explain it in
+/// the user's language. The English text is the error's display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransferError {
+    /// The caller cancelled the transfer.
+    Cancelled,
+    /// A file is already at the destination.
+    DestinationExists { path: PathBuf },
+    /// A PostgreSQL migration failed and was not repaired.
+    UnfinishedMigration,
+    /// The PostgreSQL library is at another migration than this build's.
+    OtherMigration { found: i64, expected: i64 },
+    /// The PostgreSQL and SQLite schemas differ.
+    SchemaDiffers { differences: Vec<String> },
+}
+
+impl std::fmt::Display for TransferError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("The transfer was cancelled"),
+            Self::DestinationExists { path } => write!(f, "{} already exists", path.display()),
+            Self::UnfinishedMigration => {
+                f.write_str("The PostgreSQL library has an unfinished migration")
+            }
+            Self::OtherMigration { found, expected } => write!(
+                f,
+                "The PostgreSQL library is at migration {found}, and this build transfers \
+                 migration {expected}. Open the library once with the matching NeonDojo build \
+                 first."
+            ),
+            Self::SchemaDiffers { differences } => write!(
+                f,
+                "The SQLite schema does not match the PostgreSQL schema:\n  {}",
+                differences.join("\n  ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for TransferError {}
+
 /// Copy the library in `source` into a new SQLite library at `destination`.
 ///
 /// `destination` must not exist. `progress` runs after each copied table.
@@ -69,12 +124,37 @@ pub async fn transfer(
     destination: &Path,
     progress: impl Fn(&TableReport) + Send + 'static,
 ) -> Result<TransferReport> {
+    let progress = move |step: &TransferProgress| {
+        if let TransferProgress::Copied { table, .. } = step {
+            progress(table);
+        }
+    };
+    transfer_with(source, destination, progress, CancellationToken::new()).await
+}
+
+/// [`transfer`], reporting each copied table and the verification, and
+/// stopping with [`TransferError::Cancelled`] once `cancel` is cancelled. A
+/// cancelled transfer leaves no file behind.
+pub async fn transfer_with(
+    source: &PgPool,
+    destination: &Path,
+    progress: impl Fn(&TransferProgress) + Send + 'static,
+    cancel: CancellationToken,
+) -> Result<TransferReport> {
     let runtime = Handle::current();
     let source = source.clone();
     let destination = destination.to_path_buf();
-    tokio::task::spawn_blocking(move || run(&runtime, &source, &destination, &progress))
+    tokio::task::spawn_blocking(move || run(&runtime, &source, &destination, &progress, &cancel))
         .await
         .context("The transfer stopped unexpectedly")?
+}
+
+/// Stop with [`TransferError::Cancelled`] once `cancel` is cancelled.
+fn go_on(cancel: &CancellationToken) -> Result<()> {
+    if cancel.is_cancelled() {
+        return Err(TransferError::Cancelled.into());
+    }
+    Ok(())
 }
 
 /// How a PostgreSQL column is carried into SQLite.
@@ -334,11 +414,9 @@ fn plan(source: &[SourceColumn], target: &Target) -> Result<Vec<TablePlan>> {
     for name in counters {
         differences.push(format!("counter {name}: no PostgreSQL sequence"));
     }
-    ensure!(
-        differences.is_empty(),
-        "The SQLite schema does not match the PostgreSQL schema:\n  {}",
-        differences.join("\n  ")
-    );
+    if !differences.is_empty() {
+        return Err(TransferError::SchemaDiffers { differences }.into());
+    }
     Ok(plans)
 }
 
@@ -421,16 +499,16 @@ async fn source_migration(source: &mut PgConnection) -> Result<i64> {
     .fetch_one(source)
     .await
     .context("The source is not a NeonDojo PostgreSQL library")?;
-    ensure!(
-        failed == 0,
-        "The PostgreSQL library has an unfinished migration"
-    );
-    ensure!(
-        applied == Some(expected),
-        "The PostgreSQL library is at migration {}, and this build transfers migration \
-         {expected}. Open the library once with the matching NeonDojo build first.",
-        applied.unwrap_or(0)
-    );
+    if failed != 0 {
+        return Err(TransferError::UnfinishedMigration.into());
+    }
+    if applied != Some(expected) {
+        return Err(TransferError::OtherMigration {
+            found: applied.unwrap_or(0),
+            expected,
+        }
+        .into());
+    }
     Ok(expected)
 }
 
@@ -545,6 +623,7 @@ fn copy_table(
     source: &mut PgConnection,
     target: &Connection,
     table: &TablePlan,
+    cancel: &CancellationToken,
 ) -> Result<Sums> {
     let mut insert = target.prepare(&table.insert_sql())?;
     let select = table.select_sql();
@@ -553,6 +632,7 @@ fn copy_table(
     let mut stored = Vec::new();
     let mut generated = Vec::new();
     loop {
+        go_on(cancel)?;
         let batch = runtime
             .block_on(async {
                 let mut batch = Vec::with_capacity(BATCH_ROWS);
@@ -702,14 +782,20 @@ fn run(
     runtime: &Handle,
     source: &PgPool,
     destination: &Path,
-    progress: &dyn Fn(&TableReport),
+    progress: &dyn Fn(&TransferProgress),
+    cancel: &CancellationToken,
 ) -> Result<TransferReport> {
     let started = Instant::now();
-    ensure!(
-        !destination.try_exists()?,
-        "{} already exists",
-        destination.display()
-    );
+    let refuse_existing = || -> Result<()> {
+        if destination.try_exists()? {
+            return Err(TransferError::DestinationExists {
+                path: destination.to_owned(),
+            }
+            .into());
+        }
+        Ok(())
+    };
+    refuse_existing()?;
     let mut staging_name = destination
         .file_name()
         .with_context(|| format!("{} is not a file path", destination.display()))?
@@ -771,9 +857,10 @@ fn run(
     let mut copied = Vec::with_capacity(tables.len());
     let mut reports = Vec::with_capacity(tables.len());
     for table in &tables {
+        go_on(cancel)?;
         let table_started = Instant::now();
         target.execute_batch("BEGIN")?;
-        let sums = copy_table(runtime, &mut snapshot, &target, table)?;
+        let sums = copy_table(runtime, &mut snapshot, &target, table, cancel)?;
         target.execute_batch("COMMIT")?;
         let counted: i64 = runtime.block_on(
             sqlx::query_scalar(&format!("SELECT count(*) FROM public.\"{}\"", table.name))
@@ -791,7 +878,11 @@ fn run(
             content_hash: format!("{:032x}", sums.full),
             copy_time: table_started.elapsed(),
         };
-        progress(&report);
+        progress(&TransferProgress::Copied {
+            table: report.clone(),
+            done: reports.len() + 1,
+            total: tables.len(),
+        });
         reports.push(report);
         copied.push(sums);
     }
@@ -807,8 +898,11 @@ fn run(
     let copy_time = started.elapsed();
 
     // Reconcile what SQLite returns with what PostgreSQL delivered.
+    go_on(cancel)?;
+    progress(&TransferProgress::Verifying);
     let verify_started = Instant::now();
     for (table, copied) in tables.iter().zip(&copied) {
+        go_on(cancel)?;
         let stored = read_back(&target, table)?;
         ensure!(
             stored.rows == copied.rows,
@@ -865,11 +959,8 @@ fn run(
             side_file.display()
         );
     }
-    ensure!(
-        !destination.try_exists()?,
-        "{} already exists",
-        destination.display()
-    );
+    go_on(cancel)?;
+    refuse_existing()?;
     let file_bytes = fs::metadata(&staging.path)?.len();
     fs::rename(&staging.path, destination)?;
     staging.keep = true;

@@ -116,14 +116,28 @@ async fn opens_upgrades_and_refuses_foreign_or_newer_libraries() -> Result<()> {
     let before = std::fs::read(&f.path)?;
     let newer = Store::open(f.path.clone(), &V1).await.err().unwrap();
     assert!(newer.to_string().contains("newer NeonDojo"), "{newer}");
+    assert_eq!(
+        newer.downcast_ref(),
+        Some(&OpenError::Newer {
+            found: 2,
+            supported: 1
+        })
+    );
     let foreign = Store::open(f.path.clone(), &OTHER_APP).await.err().unwrap();
     assert!(foreign.to_string().contains("not a NeonDojo library"));
+    assert_eq!(foreign.downcast_ref(), Some(&OpenError::NotALibrary));
     assert_eq!(std::fs::read(&f.path)?, before, "refusal must not write");
 
     // A SQLite file that never was a library is refused as well.
     let stray = f.path.with_file_name("stray.sqlite3");
     Connection::open(&stray)?.execute_batch("CREATE TABLE t (x)")?;
     assert!(Store::open(stray, &V1).await.is_err());
+    // So is a file that is not SQLite at all, and it stays as it was.
+    let text = f.path.with_file_name("notes.txt");
+    std::fs::write(&text, "not a library")?;
+    let refused = Store::open(text.clone(), &V1).await.err().unwrap();
+    assert_eq!(refused.downcast_ref(), Some(&OpenError::NotALibrary));
+    assert_eq!(std::fs::read(&text)?, b"not a library");
     Ok(())
 }
 
@@ -167,11 +181,15 @@ async fn an_unreleased_version_refuses_files_from_another_draft() -> Result<()> 
     store.close().await?;
 
     let before = std::fs::read(&f.path)?;
-    let redrafted = Store::open(f.path.clone(), &V1_REDRAFTED)
+    let refused = Store::open(f.path.clone(), &V1_REDRAFTED)
         .await
         .err()
-        .unwrap()
-        .to_string();
+        .unwrap();
+    assert!(matches!(
+        refused.downcast_ref(),
+        Some(OpenError::OtherDraft { differences }) if differences.contains("notes_body")
+    ));
+    let redrafted = refused.to_string();
     assert!(
         redrafted.contains("index notes_body is missing")
             && redrafted.contains("Transfer the PostgreSQL library again"),

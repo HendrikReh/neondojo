@@ -45,6 +45,7 @@ actions!(
         ExportCurrentMatch,
         NewPlayMatch,
         OpenDatabaseBackup,
+        OpenLibraryFile,
         // Standard macOS Edit actions
         Undo,
         Redo,
@@ -326,6 +327,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 ),
                 MenuItem::separator(),
                 MenuItem::action(menu("menu.backup"), OpenDatabaseBackup),
+                MenuItem::action(menu("menu.libraryFile"), OpenLibraryFile),
             ],
             disabled: false,
         },
@@ -542,6 +544,27 @@ mod tests {
                     |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == label)
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn file_menu_opens_the_library_file_sheet_in_both_languages() {
+        for (locale, label) in [
+            (Locale::De, "Bibliotheksdatei…"),
+            (Locale::En, "Library File…"),
+        ] {
+            let menus = build_app_menus(&MenuState {
+                locale,
+                ..Default::default()
+            });
+            let file = menus
+                .iter()
+                .find(|menu| menu.name.as_ref() == I18n::t(locale, "app", "menu.file"))
+                .unwrap();
+            assert!(file.items.iter().any(|item| matches!(item,
+                MenuItem::Action { name, action, disabled, .. }
+                    if name.as_ref() == label && !*disabled
+                        && action.as_any().is::<OpenLibraryFile>())));
         }
     }
 
