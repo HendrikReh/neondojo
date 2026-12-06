@@ -174,7 +174,10 @@ pub struct Decision {
     pub severity: String,
     /// The original imported dice for checker decisions; absent for cube decisions.
     pub dice: Option<[i32; 2]>,
-    /// "evaluated" or "forced". A forced dance has null equities and zero loss;
+    /// "evaluated", "forced" or "unavailable". A forced dance has null equities
+    /// and zero loss. "unavailable" has null equities, an empty best action and
+    /// zero loss, and marks the analysis as partial, for example TachiAI's or
+    /// PureTD's for a recorded double with a dead cube and its answer. Otherwise
     /// missing analysis for any evaluable decision fails the game analysis.
     pub evaluation_status: String,
     /// Ranked alternatives saved by local game and match analyses.
@@ -258,6 +261,15 @@ pub(crate) fn decision(
         checker_candidates: vec![],
         cube_evaluation: None,
     }
+}
+
+/// A decision the engine has no evaluation for: no equities, no best action,
+/// no loss. It keeps the analysis partial (see
+/// [`PlayerAnalysisSummary::unavailable`](crate::model::PlayerAnalysisSummary)).
+pub(crate) fn unavailable_decision(player: i32, kind: &str, played: &str) -> Decision {
+    let mut result = decision(player, kind, played, "", None);
+    result.evaluation_status = "unavailable".into();
+    result
 }
 
 /// The response values are already in the responder's perspective here.
