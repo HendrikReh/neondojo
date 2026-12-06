@@ -635,10 +635,11 @@ impl TachiEngine {
                     event.notation.to_ascii_lowercase()
                 };
                 if !checker && !turn.can_double {
-                    // A recorded double the rules do not allow (a dead cube,
-                    // the Crawford game, the opponent's cube): importers keep
-                    // it, TachiAI has no cube decision to value. The double and
-                    // its answer stay unevaluated and the game partial.
+                    // A recorded double with a dead cube: importers keep it,
+                    // and BGBlitz's cube model has no decision for it. The
+                    // double and its answer stay unevaluated and the game
+                    // partial. Importers reject every other double `can_double`
+                    // refuses (the Crawford game, the opponent's cube).
                     decisions.push(unavailable_decision(event.player, "cube", &played));
                     continue;
                 }
@@ -1722,10 +1723,10 @@ mod tests {
         );
     }
 
-    /// A recorded double the rules do not allow (a dead cube: the doubler's
-    /// score plus the cube reaches the match length) leaves that cube
-    /// decision and its answer unevaluated; every other decision of the game
-    /// is analysed, the legal double as before. Both colours.
+    /// A recorded double with a dead cube (the doubler's score plus the cube
+    /// reaches the match length) leaves that cube decision and its answer
+    /// unevaluated; every other decision of the game is analysed, the live
+    /// double as before. Both colours.
     #[tokio::test]
     async fn a_dead_cube_double_leaves_only_that_cube_action_unevaluated() {
         let Some(engine) = installed().await else {

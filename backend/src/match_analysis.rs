@@ -177,7 +177,7 @@ pub struct Decision {
     /// "evaluated", "forced" or "unavailable". A forced dance has null equities
     /// and zero loss. "unavailable" has null equities, an empty best action and
     /// zero loss, and marks the analysis as partial, for example TachiAI's for a
-    /// recorded double the rules do not allow and its answer. Otherwise missing
+    /// recorded double with a dead cube and its answer. Otherwise missing
     /// analysis for any evaluable decision fails the game analysis.
     pub evaluation_status: String,
     /// Ranked alternatives saved by local game and match analyses.
