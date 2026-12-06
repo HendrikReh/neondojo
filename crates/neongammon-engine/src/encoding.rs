@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0 `cpp/src/encoding.cpp` (the arm64 scalar path;
+// Rust port of NeonGammon 5.0.0 `cpp/src/encoding.cpp` (the arm64 scalar path;
 // the AVX2 kernels exist only for the Linux x86-64 cloud image).
 // Original work Copyright (C) 2026 Mark Higgins.
 

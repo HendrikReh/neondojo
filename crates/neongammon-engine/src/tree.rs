@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.1's cube-aware search tree
+// Rust port of NeonGammon 5.0.0's cube-aware search tree
 // (`cpp/src/cube_eval.cpp`): `cubeful_eval_recursive`, `eval_roll_node`,
 // `leaf_from_post_probs`, the batched candidate kernel and the entry points
 // `cubeful_equity_nply_multi`, `cube_decision_nply_multi` and

@@ -1,14 +1,15 @@
-//! The native runtime (NeonGammon 4.1.1) against the recorded answers of the
+//! The native runtime (NeonGammon 5.0.0) against the recorded answers of the
 //! NeonGammon 4.1.0 wheel (`backend/tests/fixtures/neongammon-4.1.0`, see its
-//! README): every request that does not hit a 4.1.1 bug fix must give the same
-//! results.
+//! README): every request that does not hit a later bug fix must give the same
+//! results. The 5.0.0 fixes (rejected notation of unreachable plays, dead
+//! Jacoby cubes in finished games) touch none of the recorded requests.
 //!
 //! Entries #337, #338, #514, and #515 are money rollouts with `beaver=true`
 //! and `max_cube_value=8` whose inside-trial dead-beaver / optimal-beaver
 //! evaluations changed in NeonGammon 4.1.1 (#171, #172). For those four
-//! entries, the test checks exact parity against the 4.1.1 wheel's values; all
-//! remaining 663 requests are checked strictly against the recorded 4.1.0
-//! wheel answers.
+//! entries, the test checks exact parity against the 4.1.1 wheel's values,
+//! which 5.0.0 reproduces; all remaining 663 requests are checked strictly
+//! against the recorded 4.1.0 wheel answers.
 //!
 //! The comparisons need the NeonGammon assets and run long in a debug
 //! build:

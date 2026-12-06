@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.1's rollouts (`cpp/src/rollout_runner.cpp`,
+// Rust port of NeonGammon 5.0.0's rollouts (`cpp/src/rollout_runner.cpp`,
 // `rollout_trial.cpp`, `rollout_cache.cpp`, `include/bgbot/rollout_vr.h`,
 // the `RolloutStatsAccumulator` of `rollout_internal.h` and the result
 // conversions of `pybind/bindings_rollout.cpp`), as the arm64 wheel computes
@@ -1973,7 +1973,8 @@ impl Engine {
             let t = terminal_probs(result);
             let m = ci.match_info;
             let cubeful = if ci.is_money() {
-                if ci.jacoby_active() {
+                // A dead cube ends the Jacoby rule: gammons count (5.0.0).
+                if !cube_is_dead(&ci) && ci.jacoby_active() {
                     2.0 * f64::from(t[0]) - 1.0
                 } else {
                     f64::from(cubeless_equity_raw(&t))

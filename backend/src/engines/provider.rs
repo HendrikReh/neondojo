@@ -12,7 +12,7 @@
 use anyhow::{Result, anyhow};
 
 /// One supported engine. `neongammon` is NeonDojo's Rust port of
-/// NeonGammon 4.1.1, run in process. The Python NeonGammon (`bgsage`) was
+/// NeonGammon 5.0.0, run in process. The Python NeonGammon (`bgsage`) was
 /// retired with its data (migration 0113); its ID no longer parses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum EngineId {

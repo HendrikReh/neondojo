@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bit-exact comparison of rollouts with golden fixtures from the
-//! NeonGammon 4.1.1 wheel (`tools/neongammon-rs/generate_rollout_fixtures.py`):
+//! NeonGammon 5.0.0 wheel (`tools/neongammon-rs/generate_rollout_fixtures.py`):
 //! cubeful and cubeless post-move rollouts and cube-action rollouts, with
-//! one thread and with eight, and the single-threaded progress reports.
+//! one thread and with eight, and the single-threaded progress reports, and
+//! cubeful post-move rollouts of finished games.
 //!
 //! Needs the model files: set `NEONGAMMON_MODELS_DIR` to the wheel's
 //! `neongammon/_assets/models`.
@@ -23,6 +24,15 @@ struct Fixture {
     /// (decision ply, truncation depth, trials, bearoff database)
     configs: Vec<(u8, usize, usize, bool)>,
     cases: Vec<Case>,
+    terminal: Vec<Terminal>,
+}
+
+/// A finished game rolled out from the winner's post-move perspective.
+#[derive(Deserialize)]
+struct Terminal {
+    board: Vec<i32>,
+    context: Context,
+    values: String,
 }
 
 #[derive(Deserialize)]
@@ -107,8 +117,8 @@ fn run(
 
 fn compare(threads: usize) {
     let Some(engines) = engines() else { return };
-    let fixture: Fixture = read_fixture("rollout-4.1.1.json");
-    let contexts = read_fixture::<Contexts>("cube-1ply-4.1.1.json").contexts;
+    let fixture: Fixture = read_fixture("rollout-5.0.0.json");
+    let contexts = read_fixture::<Contexts>("cube-1ply-5.0.0.json").contexts;
     let mut m = Mismatches::default();
     for (i, case) in fixture.cases.iter().enumerate() {
         let (ply, depth, trials, bearoff) = fixture.configs[case.config];
@@ -152,6 +162,57 @@ fn compare(threads: usize) {
     } else {
         "threaded rollouts"
     });
+}
+
+/// Finished games need no trials: the result decides the equities, and a
+/// money cube that is dead no longer applies the Jacoby rule.
+#[test]
+fn finished_games_match_wheel() {
+    let Some([engine, _]) = engines() else { return };
+    let fixture: Fixture = read_fixture("rollout-5.0.0.json");
+    assert!(
+        fixture
+            .terminal
+            .iter()
+            .any(|t| t.context.jacoby && t.context.max_cube_value > 0),
+        "fixture has no dead Jacoby cubes"
+    );
+    let mut m = Mismatches::default();
+    for t in &fixture.terminal {
+        let r = engine
+            .rollout_post_move(
+                &board(&t.board),
+                Some(&t.context.cube_context()),
+                &RolloutConfig::default(),
+                &RolloutControl::default(),
+            )
+            .unwrap();
+        let mut values = nested_probs(r.probs.map(f64::from)).to_vec();
+        values.extend([
+            r.cubeless_equity,
+            r.cubeful_equity,
+            r.cubeless_se,
+            r.cubeful_se.unwrap_or(f64::NAN),
+        ]);
+        let ctx = &t.context;
+        m.bits64(
+            || {
+                format!(
+                    "board {:?} cube {} {} cap {} jacoby {} away {}/{}",
+                    t.board,
+                    ctx.cube_value,
+                    ctx.owner,
+                    ctx.max_cube_value,
+                    ctx.jacoby,
+                    ctx.away1,
+                    ctx.away2
+                )
+            },
+            &values,
+            &f64s(&t.values),
+        );
+    }
+    m.assert_none("finished games");
 }
 
 #[test]

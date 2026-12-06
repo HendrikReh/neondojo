@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0 `cpp/src/moves.cpp`.
+// Rust port of NeonGammon 5.0.0 `cpp/src/moves.cpp`.
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Legal post-move boards for a roll.

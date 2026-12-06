@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.1's 1-ply analysis: `BearoffStrategy`
+// Rust port of NeonGammon 5.0.0's 1-ply analysis: `BearoffStrategy`
 // (`cpp/src/bearoff_strategy.cpp`), `score_checker_1ply` and
 // `evaluate_cube_leaf` (`cpp/src/analyzer_session.cpp`), and the 1-ply paths
 // of the Python analyzer (`facade.py`, `cubeful.py`, `strategies.py`).

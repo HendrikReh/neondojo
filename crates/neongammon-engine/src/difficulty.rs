@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's opponent presets
+// Rust port of NeonGammon 5.0.0's opponent presets
 // (`python/neongammon/difficulty.py`: `DifficultyPolicy`) with CPython 3.12's
 // `random.Random` (`_randommodule.c`: `random_seed`, `genrand_res53`;
 // `random.py`: `Random.choices`), so a seed gives the wheel's choices.

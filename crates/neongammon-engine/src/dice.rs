@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's stratified rollout dice
+// Rust port of NeonGammon 5.0.0's stratified rollout dice
 // (`cpp/src/rollout_dice.cpp`: `PerArray::init`, `generate_stratified_dice`)
 // with the libc++ `std::mt19937` and `std::uniform_int_distribution` the
 // wheel is built against.

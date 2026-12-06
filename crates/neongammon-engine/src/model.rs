@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of the `stage11r` registry entry of NeonGammon 4.1.0
+// Rust port of the `stage11r` registry entry of NeonGammon 5.0.0
 // `python/neongammon/weights.py` and of RoutedStrategy's evaluation methods
 // in `cpp/src/neural_net_routing.cpp`.
 // Original work Copyright (C) 2026 Mark Higgins.
@@ -52,7 +52,7 @@ const EXTRA_BACKGAME: [&str; 7] = [
     "sl_s11r_bg_massive.weights.best",
 ];
 
-/// SHA-256 digests NeonGammon 4.1.0 pins for the files `stage11r` loads.
+/// SHA-256 digests NeonGammon 5.0.0 pins for the files `stage11r` loads.
 pub const STAGE11R_SHA256: [(&str, &str); 21] = [
     (
         "sl_s11r_bg_containment.weights.best",

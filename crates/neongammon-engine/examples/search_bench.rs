@@ -5,7 +5,7 @@
 //!
 //! It takes every n-th pre-roll position of the core fixture, scores its
 //! checker play cubeful at money and then its cube action, and reports wall
-//! and CPU time. `tools/neongammon-rs/bench_search.py` times the 4.1.1 wheel
+//! and CPU time. `tools/neongammon-rs/bench_search.py` times the 5.0.0 wheel
 //! on the same work.
 
 use std::path::Path;
@@ -37,7 +37,7 @@ fn main() {
     let count: usize = rest.first().map_or(20, |c| c.parse().expect("count"));
 
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../tests/fixtures/core-4.1.1.json")).unwrap();
+        serde_json::from_str(include_str!("../tests/fixtures/core-5.0.0.json")).unwrap();
     let positions: Vec<([i32; 26], [i32; 2])> = fixture["positions"]
         .as_array()
         .unwrap()

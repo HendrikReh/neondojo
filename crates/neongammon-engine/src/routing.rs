@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0 `cpp/src/game_plan.cpp` and the routing parts
+// Rust port of NeonGammon 5.0.0 `cpp/src/game_plan.cpp` and the routing parts
 // of `cpp/src/neural_net_routing.cpp` (RoutedStrategy::select_nn_idx and its
 // region rules).
 // Original work Copyright (C) 2026 Mark Higgins.

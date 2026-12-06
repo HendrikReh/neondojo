@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's move notation
+// Rust port of NeonGammon 5.0.0's move notation
 // (`python/neongammon/text_export.py`: `compute_move_notation`,
-// `_resolve_legal_steps`, `_legal_single_die_moves`, `_pair_by_board_diff`).
+// `_resolve_legal_steps`, `_legal_single_die_moves`).
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Checker-play notation such as `13/7 8/7`, `bar/20*` or `6/off(2)`.
-
-use std::collections::BTreeSet;
 
 use crate::EngineError;
 use crate::board::Board;
@@ -15,7 +13,8 @@ use crate::board::Board;
 type Step = (i32, i32, bool);
 
 /// The notation of the play that takes `before` to `after` with this roll,
-/// both from the mover's perspective. Equal boards give an empty string.
+/// both from the mover's perspective. Equal boards give an empty string; a
+/// board no legal sequence of the dice reaches is an error.
 pub fn move_notation(
     before: &Board,
     after: &Board,
@@ -28,7 +27,7 @@ pub fn move_notation(
         }
     }
     let mut moves = resolve_legal_steps(before, after, die1, die2)
-        .unwrap_or_else(|| pair_by_board_diff(before, after, die1, die2));
+        .ok_or(EngineError::UnreachablePlay(die1, die2))?;
     // Highest origin first; among identical moves the hit leads (bar/23* bar/23).
     moves.sort_by_key(|&(from, to, hit)| (-from, -to, !hit));
     let mut combined: Vec<(Step, usize)> = Vec::new();
@@ -165,139 +164,6 @@ fn resolve_legal_steps(before: &Board, after: &Board, die1: i32, die2: i32) -> O
     Some(steps)
 }
 
-/// The fallback for boards no legal play connects: pair the points that lost
-/// checkers with those that gained them, by die value first.
-fn pair_by_board_diff(before: &Board, after: &Board, die1: i32, die2: i32) -> Vec<Step> {
-    let mut hit_points: BTreeSet<i32> = (1..25)
-        .filter(|&i| before[i] < 0 && (after[i] >= 0 || after[i] > before[i]))
-        .map(|i| i as i32)
-        .collect();
-    let mut from_pts: Vec<i32> = Vec::new();
-    let mut to_pts: Vec<i32> = Vec::new();
-    let bar_diff = after[25] - before[25];
-    if bar_diff < 0 {
-        from_pts.extend(std::iter::repeat_n(25, (-bar_diff) as usize));
-    }
-    for i in 1..25 {
-        let (mut wb, mut wa) = (before[i].max(0), after[i].max(0));
-        if before[i] < 0 && after[i] > 0 {
-            wa = after[i];
-            wb = 0;
-        } else if before[i] > 0 && after[i] < 0 {
-            wb = before[i];
-            wa = 0;
-        }
-        let diff = wa - wb;
-        if diff > 0 {
-            to_pts.extend(std::iter::repeat_n(i as i32, diff as usize));
-        } else if diff < 0 {
-            from_pts.extend(std::iter::repeat_n(i as i32, (-diff) as usize));
-        }
-    }
-    let on_board = |b: &Board| b[25] + b[1..25].iter().filter(|&&v| v > 0).sum::<i32>();
-    let borne_off = on_board(before) - on_board(after);
-    if borne_off > 0 {
-        to_pts.extend(std::iter::repeat_n(0, borne_off as usize));
-    }
-    from_pts.sort_unstable_by(|a, b| b.cmp(a));
-    to_pts.sort_unstable_by(|a, b| b.cmp(a));
-
-    let dice = if die1 == die2 {
-        vec![die1; 4]
-    } else {
-        vec![die1, die2]
-    };
-    let mut moves: Vec<Step> = Vec::new();
-    let mut used_from = vec![false; from_pts.len()];
-    let mut used_to = vec![false; to_pts.len()];
-    let mut used_die = vec![false; dice.len()];
-    for (di, &d) in dice.iter().enumerate() {
-        if used_die[di] {
-            continue;
-        }
-        for (fi, &f) in from_pts.iter().enumerate() {
-            if used_from[fi] {
-                continue;
-            }
-            let expected = if f == 25 { 25 - d } else { f - d };
-            for (ti, &t) in to_pts.iter().enumerate() {
-                if used_to[ti] {
-                    continue;
-                }
-                if t == expected || (expected <= 0 && t == 0) {
-                    let hit = hit_points.remove(&t);
-                    moves.push((f, t, hit));
-                    used_from[fi] = true;
-                    used_to[ti] = true;
-                    used_die[di] = true;
-                    break;
-                }
-                if used_die[di] {
-                    break;
-                }
-            }
-        }
-    }
-    for (fi, &f) in from_pts.iter().enumerate() {
-        if used_from[fi] {
-            continue;
-        }
-        if let Some(ti) = (0..to_pts.len()).find(|&ti| !used_to[ti]) {
-            let t = to_pts[ti];
-            let hit = hit_points.remove(&t);
-            moves.push((f, t, hit));
-            used_from[fi] = true;
-            used_to[ti] = true;
-        }
-    }
-
-    // Split journeys spanning several dice through intermediate hit points.
-    if die1 == die2 {
-        let die = die1;
-        for mi in (0..moves.len()).rev() {
-            let (f, t, h) = moves[mi];
-            let dist = if f == 25 { 25 - t } else { f - t };
-            if dist <= die || dist % die != 0 {
-                continue;
-            }
-            let hit_mids: Vec<i32> = (1..dist / die)
-                .map(|i| if f == 25 { 25 - i * die } else { f - i * die })
-                .filter(|mid| (1..=24).contains(mid) && hit_points.contains(mid))
-                .collect();
-            if hit_mids.is_empty() {
-                continue;
-            }
-            for hm in &hit_mids {
-                hit_points.remove(hm);
-            }
-            let mut sub = Vec::with_capacity(hit_mids.len() + 1);
-            let mut prev = f;
-            for &hm in &hit_mids {
-                sub.push((prev, hm, true));
-                prev = hm;
-            }
-            sub.push((prev, t, h));
-            moves.splice(mi..=mi, sub);
-        }
-    } else {
-        for mi in (0..moves.len()).rev() {
-            let (f, t, h) = moves[mi];
-            let dist = if f == 25 { 25 - t } else { f - t };
-            if dist != die1 + die2 {
-                continue;
-            }
-            for d in [die1, die2] {
-                let mid = if f == 25 { 25 - d } else { f - d };
-                if (1..=24).contains(&mid) && hit_points.remove(&mid) {
-                    moves.splice(mi..=mi, [(f, mid, true), (mid, t, h)]);
-                    break;
-                }
-            }
-        }
-    }
-    moves
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +182,10 @@ mod tests {
             ""
         );
         assert!(move_notation(&STARTING_BOARD, &first, 0, 1).is_err());
+        // 6-6 cannot make the 3-1 play.
+        assert!(matches!(
+            move_notation(&STARTING_BOARD, &first, 6, 6),
+            Err(EngineError::UnreachablePlay(6, 6))
+        ));
     }
 }
