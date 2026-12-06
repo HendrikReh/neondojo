@@ -13,10 +13,11 @@ pub use format::{
     format_date_short, format_date_short_local, format_date_short_utc, format_datetime_medium,
     format_datetime_medium_local, format_datetime_medium_utc, format_datetime_medium_with_seconds,
     format_datetime_short, format_datetime_short_local, format_datetime_short_utc, format_decimal,
-    format_equity, format_equity_digits, format_int, format_list, format_localized_decimal,
-    format_naive_date_medium, format_number_default, format_percent, format_ply, format_pr,
-    format_signed_decimal, format_signed_diff, format_uint, format_unit_list, localize_decision,
-    localize_decision_in_position, parse_localized_decimal, stepped_decimal,
+    format_equity, format_equity_digits, format_eta, format_int, format_list,
+    format_localized_decimal, format_naive_date_medium, format_number_default, format_percent,
+    format_ply, format_pr, format_signed_decimal, format_signed_diff, format_uint,
+    format_unit_list, localize_decision, localize_decision_in_position, parse_localized_decimal,
+    stepped_decimal,
 };
 pub use icu::{
     IcuError, Param, PluralCategory, extract_placeholders, extract_plural_params, format_template,
@@ -202,13 +203,13 @@ mod tests {
     fn catalogs_have_matching_groups_and_keys() {
         let en = catalog(Locale::En);
         let de = catalog(Locale::De);
-        assert_eq!(en.len(), 46);
-        assert_eq!(de.len(), 46);
+        assert_eq!(en.len(), 47);
+        assert_eq!(de.len(), 47);
         assert_eq!(group_names(Locale::En), group_names(Locale::De));
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 2115);
+        assert_eq!(en_total, 2141);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {
@@ -566,6 +567,15 @@ mod tests {
 
     #[test]
     fn formats_benchmark_durations() {
+        assert_eq!(format_eta(Locale::En, f64::NAN), "—");
+        assert_eq!(format_eta(Locale::En, 0.0), "< 1s");
+        assert_eq!(format_eta(Locale::De, 0.0), "< 1 Sek.");
+        assert_eq!(format_eta(Locale::En, 41_200.0), "42s");
+        assert_eq!(format_eta(Locale::De, 41_200.0), "42 Sek.");
+        assert_eq!(format_eta(Locale::En, 65_000.0), "1m 05s");
+        assert_eq!(format_eta(Locale::De, 65_000.0), "1 Min. 05 Sek.");
+        assert_eq!(format_eta(Locale::En, 3_900_000.0), "1h 5m");
+        assert_eq!(format_eta(Locale::De, 3_600_000.0), "1h 0 Min.");
         assert_eq!(format_benchmark_duration(Locale::En, 999.5), "999.5 ms");
         assert_eq!(format_benchmark_duration(Locale::En, 1608.53), "1.61s");
         assert_eq!(format_benchmark_duration(Locale::En, 60_000.0), "1m");
