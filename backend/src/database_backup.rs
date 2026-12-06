@@ -47,16 +47,6 @@ const DERIVED_TABLES: &[&str] = &[
     "review_hit_sets",
     "engine_match_progress",
 ];
-// These migrations leave the backed-up table layout and format compatible
-// with earlier archives. They only affect derived data, notifications,
-// indexes, views, triggers, how long job progress events are kept (0094),
-// legacy catalog labels (0097), the engines settings accept (0109, 0110,
-// 0111, 0113, 0114, 0115), or the depths a play benchmark may measure (0112).
-// Restores run 0113's `retire_bgsage()` after the copy, and its settings
-// trigger maps the retired engine as archived rows arrive.
-const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[
-    89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105, 107, 109, 110, 111, 112, 113, 114, 115,
-];
 
 // Parent tables precede their children so foreign keys remain enforced. Host
 // installations and the benchmark machine identity belong to the destination.
@@ -314,34 +304,18 @@ struct Sequence {
     column_name: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ArchiveSchema {
-    current: String,
-}
-
-impl ArchiveSchema {
-    fn is_compatible(&self, fingerprint: &str) -> bool {
-        fingerprint == self.current
-    }
-}
-
-async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
+async fn schema(connection: &mut PgConnection) -> Result<String> {
     let migrations: Vec<(i64, Vec<u8>)> = sqlx::query_as(
         "SELECT version, checksum FROM public._sqlx_migrations WHERE success ORDER BY version",
     )
     .fetch_all(connection)
     .await?;
     let mut digest = Sha256::new();
-    for (version, checksum) in crate::schema_migrations::expanded_history(migrations) {
-        if ARCHIVE_COMPATIBLE_MIGRATIONS.contains(&version) {
-            continue;
-        }
+    for (version, checksum) in migrations {
         digest.update(version.to_be_bytes());
         digest.update(checksum);
     }
-    Ok(ArchiveSchema {
-        current: format!("{:x}", digest.finalize()),
-    })
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 fn identifier(name: &str) -> String {
@@ -660,16 +634,10 @@ async fn restore_backup_file(
             DomainError::conflict("Database is busy; retry the restore when current work finishes")
         })?;
     restore::replace(state, input).await?;
-    // The restore has committed. Release the maintenance, admission and
-    // job-drain guards before the post-restore backfill, so requests and new
-    // jobs are not turned away while it parses SGF.
     drop(maintenance);
     drop(admission);
     drop(drain);
-    restore::backfill_game_cube_rules(state).await;
     state.notify_database_restored();
-    // Browse-index maintenance reconciles after the backfill, which drops
-    // the index rows of matches whose rules it changes.
     state.wake_browse_full();
     Ok(())
 }
@@ -807,61 +775,6 @@ pub(crate) struct BackupDoc;
 #[cfg(test)]
 mod tests {
     use super::TABLES;
-
-    // Text COPY has no column headers. Include names and types in wire order
-    // so that even a swap between two identically typed columns is detectable.
-    async fn copy_layout(connection: &mut sqlx::PgConnection) -> Vec<(String, String, String)> {
-        sqlx::query_as(
-            "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod)
-             FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
-             WHERE c.relnamespace='public'::regnamespace AND c.relname::text=ANY($1)
-               AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated=''
-             ORDER BY c.relname, a.attnum",
-        )
-        .bind(TABLES)
-        .fetch_all(connection)
-        .await
-        .unwrap()
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn compatible_migrations_preserve_archive_layout_and_fingerprint(pool: sqlx::PgPool) {
-        use sqlx::migrate::Migrate;
-
-        let mut db = pool.acquire().await.unwrap();
-        db.ensure_migrations_table().await.unwrap();
-        let mut checked = 0;
-        for migration in crate::schema_migrations::MIGRATOR.iter() {
-            if !super::ARCHIVE_COMPATIBLE_MIGRATIONS.contains(&migration.version) {
-                db.apply(migration).await.unwrap();
-                continue;
-            }
-            let layout = copy_layout(&mut db).await;
-            let sequence_layout = super::sequences(&mut db).await.unwrap();
-            let fingerprint = super::schema(&mut db).await.unwrap();
-            db.apply(migration).await.unwrap();
-            assert_eq!(
-                copy_layout(&mut db).await,
-                layout,
-                "COPY layout changed in migration {}",
-                migration.version
-            );
-            assert_eq!(
-                super::sequences(&mut db).await.unwrap(),
-                sequence_layout,
-                "owned sequences changed in migration {}",
-                migration.version
-            );
-            assert_eq!(
-                super::schema(&mut db).await.unwrap(),
-                fingerprint,
-                "archive fingerprint changed in migration {}",
-                migration.version
-            );
-            checked += 1;
-        }
-        assert_eq!(checked, super::ARCHIVE_COMPATIBLE_MIGRATIONS.len());
-    }
 
     #[sqlx::test(migrations = "./migrations")]
     async fn restore_refuses_at_once_while_unstoppable_work_runs(pool: sqlx::PgPool) {

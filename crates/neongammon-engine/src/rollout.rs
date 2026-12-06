@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's rollouts (`cpp/src/rollout_runner.cpp`,
+// Rust port of NeonGammon 4.1.1's rollouts (`cpp/src/rollout_runner.cpp`,
 // `rollout_trial.cpp`, `rollout_cache.cpp`, `include/bgbot/rollout_vr.h`,
 // the `RolloutStatsAccumulator` of `rollout_internal.h` and the result
 // conversions of `pybind/bindings_rollout.cpp`), as the arm64 wheel computes
@@ -28,8 +28,9 @@ use crate::analysis::{CubeContext, Engine};
 use crate::bearoff::BearoffDb;
 use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts, validate_board};
 use crate::cube::{
-    CubeDecision, CubeInfo, CubeOwner, can_double, cl2cf, cl2cf_raw, cube_decision_1ply,
-    cube_is_dead, cubeless_equity_raw, decision_from_raw_equities, resolve_cube_x,
+    CubeDecision, CubeInfo, CubeOwner, beaver_cube_is_dead, can_double, cl2cf, cl2cf_raw,
+    cube_decision_1ply, cube_is_dead, cubeless_equity_raw, decision_from_raw_equities,
+    resolve_cube_x,
 };
 use crate::dice::stratified_dice;
 use crate::match_equity::{cubeless_mwc, dp_mwc, eq2mwc, mwc2eq};
@@ -137,9 +138,11 @@ pub struct CubeActionRollout {
     pub cubeless_equity: f64,
     pub cubeless_se: f64,
     pub decision: CubeDecision,
-    /// Standard errors of the No Double and Double/Take equities.
+    /// Standard errors of the No Double, Double/Take (or Double/Beaver) and
+    /// plain unbeavered Double/Take equities.
     pub nd_se: f64,
     pub dt_se: f64,
+    pub dt_unbeavered_se: f64,
 }
 
 /// A checker strategy inside trials.
@@ -275,11 +278,12 @@ struct TrialResult {
     equity: f64,
 }
 
-/// One cube trial: both branches and the cubeless result.
+/// One cube trial: ND, DT, optional dead-beaver 4*cv branch, and the cubeless result.
 #[derive(Clone, Copy, Debug, Default)]
 struct CubeTrial {
     nd: f64,
     dt: f64,
+    beaver: f64,
     cubeless: TrialResult,
 }
 
@@ -384,7 +388,7 @@ fn apply_cube_decision(b: &mut Branch, cd: &CubeDecision, is_match: bool, is_sp:
         return;
     }
     if cd.is_beaver {
-        if cd.equity_dt_unbeavered < -1.0 {
+        if cd.equity_dt <= -2.0 {
             let mut v = (-2.0 * f64::from(b.cube.cube_value)) / b.basis;
             if !is_sp {
                 v = -v;
@@ -1340,7 +1344,7 @@ impl<'a> Runner<'a> {
             let mut picks = [0i32; 21];
             let mut cl_mean = [0.0f64; 5];
             let mut cl_mean_eq = 0.0f64;
-            let mut mean_cf = [0.0f64; 2];
+            let mut mean_cf = [0.0f64; 4];
             if do_vr {
                 if let Some(e) = entry {
                     roll_probs = e.roll_probs;
@@ -1784,6 +1788,9 @@ struct CubefulStats {
     nd_se: f64,
     dt: f64,
     dt_se: f64,
+    has_beaver: bool,
+    beaver: f64,
+    beaver_se: f64,
     cubeless: CubelessStats,
     /// `cubeless_equity` of the mean probabilities.
     cubeless_equity: f32,
@@ -1862,9 +1869,24 @@ impl Engine {
             },
             cube.cube_value,
         );
+        let has_dead_beaver = beaver_cube_is_dead(cube);
+        let beaver = has_dead_beaver.then(|| {
+            Branch::new(
+                CubeInfo {
+                    cube_value: 4 * cube.cube_value,
+                    owner: CubeOwner::Opponent,
+                    ..*cube
+                },
+                cube.cube_value,
+            )
+        });
         let cube_active = !cube_is_dead(&nd.cube) || !cube_is_dead(&dt.cube);
         let select = if plan.cubeful_trial_moves && cube_active {
-            vec![nd.cube, dt.cube]
+            let mut cubes = vec![nd.cube, dt.cube];
+            if let Some(b) = beaver {
+                cubes.push(b.cube);
+            }
+            cubes
         } else {
             Vec::new()
         };
@@ -1874,22 +1896,35 @@ impl Engine {
         let dice = stratified_dice(plan.trials, plan.max_moves, plan.seed);
         let caches = prefill(self, plan, control, board, &select, Some(&nd.cube))?;
         let trials = run_trials(self, plan, control, &|r, t| {
-            let mut branches = [nd, dt];
-            let cubeless = r.trial(board, false, &mut branches, &dice[t], &caches);
+            let mut branches_buf = [nd, dt, beaver.unwrap_or(dt)];
+            let n_branches = if has_dead_beaver { 3 } else { 2 };
+            let branches = &mut branches_buf[..n_branches];
+            let cubeless = r.trial(board, false, branches, &dice[t], &caches);
             CubeTrial {
                 nd: branches[0].final_equity,
                 dt: branches[1].final_equity,
+                beaver: if has_dead_beaver {
+                    branches[2].final_equity
+                } else {
+                    0.0
+                },
                 cubeless,
             }
         })?;
         let n = trials.len();
         let column = |f: fn(&CubeTrial) -> f64| trials.iter().map(f).collect::<Vec<f64>>();
-        let (sum, sq) = reduce(&column(|t| t.nd), 2, true);
+        let (sum, sq) = reduce(&column(|t| t.nd), 1, true);
         let (nd_mean, nd_se) = mean_se(sum, sq, n, false);
-        let (sum, sq) = reduce(&column(|t| t.dt), 2, true);
+        let (sum, sq) = reduce(&column(|t| t.dt), 1, true);
         let (dt_mean, dt_se) = mean_se(sum, sq, n, false);
+        let (beaver_mean, beaver_se) = if has_dead_beaver {
+            let (sum, sq) = reduce(&column(|t| t.beaver), 1, true);
+            mean_se(sum, sq, n, false)
+        } else {
+            (0.0, 0.0)
+        };
         let cubeless: Vec<TrialResult> = trials.iter().map(|t| t.cubeless).collect();
-        let cubeless = cubeless_stats(&cubeless, 2, |_| true);
+        let cubeless = cubeless_stats(&cubeless, 1, |_| true);
         let m = cubeless.probs;
         let cubeless_equity = ((((m[0] + m[0]) + -1.0) + m[1]) + m[2]) - (m[3] + m[4]);
         Ok(CubefulStats {
@@ -1897,6 +1932,9 @@ impl Engine {
             nd_se,
             dt: dt_mean,
             dt_se,
+            has_beaver: has_dead_beaver,
+            beaver: beaver_mean,
+            beaver_se,
             cubeless,
             cubeless_equity,
         })
@@ -1958,15 +1996,21 @@ impl Engine {
         let s = self.cubeful_rollout(&flip(board), &opp_cube, &plan, control)?;
         let nd_raw = s.nd as f32;
         let dt_raw = s.dt as f32;
-        let cd = decision_from_raw_equities(&opp_cube, nd_raw, dt_raw, true, None);
+        let beaver_raw = s.has_beaver.then_some(s.beaver as f32);
+        let cd = decision_from_raw_equities(&opp_cube, nd_raw, dt_raw, true, beaver_raw);
         let se = if cd.should_double && !cd.should_take {
             0.0
         } else if opp_cube.is_money() {
             if cd.should_double {
-                if cd.is_beaver && cd.equity_dt_unbeavered < -1.0 {
+                let beaver_dropped = cd.is_beaver && cd.equity_dt <= -2.0;
+                if beaver_dropped {
                     0.0
                 } else if cd.is_beaver {
-                    2.0 * s.dt_se
+                    if s.has_beaver {
+                        s.beaver_se
+                    } else {
+                        2.0 * s.dt_se
+                    }
                 } else {
                     s.dt_se
                 }
@@ -2011,21 +2055,26 @@ impl Engine {
         let s = self.cubeful_rollout(board, &ci, &plan, control)?;
         let nd_raw = s.nd as f32;
         let dt_raw = s.dt as f32;
-        let decision = decision_from_raw_equities(&ci, nd_raw, dt_raw, true, None);
-        let (nd_se, dt_se) = if ci.is_money() {
-            let dt_se = if decision.is_beaver && decision.equity_dt_unbeavered < -1.0 {
+        let beaver_raw = s.has_beaver.then_some(s.beaver as f32);
+        let decision = decision_from_raw_equities(&ci, nd_raw, dt_raw, true, beaver_raw);
+        let (nd_se, dt_se, dt_unbeavered_se) = if ci.is_money() {
+            let dt_unbeavered_se = s.dt_se as f32;
+            let beaver_dropped = decision.is_beaver && decision.equity_dt <= -2.0;
+            let dt_se = if beaver_dropped {
                 0.0
             } else if decision.is_beaver {
-                2.0 * s.dt_se
+                if s.has_beaver {
+                    s.beaver_se
+                } else {
+                    2.0 * s.dt_se
+                }
             } else {
                 s.dt_se
             };
-            (s.nd_se as f32, dt_se as f32)
+            (s.nd_se as f32, dt_se as f32, dt_unbeavered_se)
         } else {
-            (
-                mwc_se_to_eq_se(s.nd_se as f32, nd_raw, &ci),
-                mwc_se_to_eq_se(s.dt_se as f32, dt_raw, &ci),
-            )
+            let dt_se = mwc_se_to_eq_se(s.dt_se as f32, dt_raw, &ci);
+            (mwc_se_to_eq_se(s.nd_se as f32, nd_raw, &ci), dt_se, dt_se)
         };
         let mut result = CubeActionRollout {
             probs: s.cubeless.probs,
@@ -2035,6 +2084,7 @@ impl Engine {
             decision,
             nd_se: f64::from(nd_se),
             dt_se: f64::from(dt_se),
+            dt_unbeavered_se: f64::from(dt_unbeavered_se),
         };
         if let Some(db) = self.bearoff.as_deref().filter(|db| db.is_bearoff(board)) {
             let probs = db.lookup_probs(board, false)?;
@@ -2043,5 +2093,235 @@ impl Engine {
             result.cubeless_se = 0.0;
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::STARTING_BOARD;
+    use crate::match_equity::MatchInfo;
+    use crate::model::Stage11;
+    use crate::tree::{Tree, cubeful_equities};
+    use std::path::PathBuf;
+
+    fn test_engine() -> Option<Engine> {
+        let dir = std::env::var_os("NEONGAMMON_MODELS_DIR")?;
+        let dir = PathBuf::from(dir);
+        let model = Stage11::load(&dir).unwrap();
+        let db = BearoffDb::load(&dir.join("../data/bearoff_1sided.db")).unwrap();
+        Some(Engine::new(model, Some(db)))
+    }
+
+    #[test]
+    fn apply_cube_decision_drops_beaver_on_equity_dt_le_minus_two() {
+        let cube = CubeInfo {
+            cube_value: 2,
+            owner: CubeOwner::Centered,
+            beaver: true,
+            max_cube_value: 8,
+            ..CubeInfo::default()
+        };
+        let mut branch = Branch::new(cube, 1);
+        let dropped_dead_beaver = CubeDecision {
+            should_double: true,
+            should_take: true,
+            is_beaver: true,
+            equity_dt: -2.0,
+            // Dead beaver dropped even though unbeavered DT >= -1.0.
+            equity_dt_unbeavered: -0.9,
+            ..CubeDecision::default()
+        };
+        apply_cube_decision(&mut branch, &dropped_dead_beaver, false, true);
+        assert!(branch.finished);
+        assert_eq!(branch.final_equity, -4.0);
+
+        // Taken beaver advances cube to 4*cv owned by opponent.
+        let mut live = Branch::new(cube, 1);
+        let taken_beaver = CubeDecision {
+            should_double: true,
+            should_take: true,
+            is_beaver: true,
+            equity_dt: -1.5,
+            equity_dt_unbeavered: -0.75,
+            ..CubeDecision::default()
+        };
+        apply_cube_decision(&mut live, &taken_beaver, false, true);
+        assert!(!live.finished);
+        assert_eq!(live.cube.cube_value, 8);
+        assert_eq!(live.cube.owner, CubeOwner::Opponent);
+    }
+
+    #[test]
+    fn rollout_and_nply_411_fixes_with_assets() {
+        let Some(engine) = test_engine() else { return };
+
+        // 1. #171 + #172: Dropped beaver (-2.0 < actual_dt < -1.0) reports dt_se == 0.0
+        //    and preserves positive dt_unbeavered_se matching the unbeavered rollout.
+        let mut dropped_board = [0; 26];
+        dropped_board[4] = 1;
+        dropped_board[5] = 2;
+        dropped_board[6] = 2;
+        dropped_board[23] = -2;
+        dropped_board[24] = -3;
+        let cfg = RolloutConfig {
+            trials: 36,
+            truncation_depth: 2,
+            decision_ply: 1,
+            truncation_ply: 1,
+            late_ply: 1,
+            seed: 42,
+            threads: 1,
+            ..RolloutConfig::default()
+        };
+        let ctx_no_b = CubeContext {
+            jacoby: false,
+            beaver: false,
+            ..CubeContext::default()
+        };
+        let ctx_b = CubeContext {
+            beaver: true,
+            ..ctx_no_b
+        };
+        let r_no_b = engine
+            .rollout_cube_action(&dropped_board, &ctx_no_b, &cfg, &RolloutControl::default())
+            .unwrap();
+        let r_b = engine
+            .rollout_cube_action(&dropped_board, &ctx_b, &cfg, &RolloutControl::default())
+            .unwrap();
+        assert!(r_no_b.decision.equity_dt > -2.0 && r_no_b.decision.equity_dt < -1.0);
+        assert!(r_b.decision.is_beaver);
+        assert!((r_b.decision.equity_dt - (-2.0)).abs() < 1e-5);
+        assert_eq!(r_b.dt_se, 0.0);
+        assert!(r_b.dt_unbeavered_se > 0.0);
+        assert!((r_b.dt_unbeavered_se - r_no_b.dt_se).abs() < 1e-5);
+
+        // 2. #171: Too good to beaver (guaranteed backgammon loss, actual_dt < -2.0)
+        //    does not force a beaver in 1-ply, 2-ply, or rollouts.
+        let mut bad_board = [0; 26];
+        bad_board[24] = -1;
+        bad_board[23] = 15;
+        for plies in [1u8, 2] {
+            let a = engine.cube_action(&bad_board, &ctx_b, plies).unwrap();
+            assert!(!a.decision.is_beaver, "plies={plies}");
+            assert!(a.decision.equity_dt < -2.0, "plies={plies}");
+        }
+        let r_bad = engine
+            .rollout_cube_action(&bad_board, &ctx_b, &cfg, &RolloutControl::default())
+            .unwrap();
+        assert!(!r_bad.decision.is_beaver);
+        assert!(r_bad.decision.equity_dt < -2.0);
+
+        // 3. #171: Dead 4*cv beaver cap (cv=2, max_cube_value=8) rolls out the 3rd branch
+        //    and never produces a suboptimal beaver across 1-ply, 2-ply, and rollout.
+        let mut beaver_board = [0; 26];
+        beaver_board[13] = 5;
+        beaver_board[8] = 3;
+        beaver_board[6] = 5;
+        beaver_board[1] = 2;
+        beaver_board[24] = -4;
+        beaver_board[23] = -4;
+        beaver_board[21] = -4;
+        beaver_board[20] = -3;
+        let dead_cap = CubeContext {
+            cube_value: 2,
+            owner: CubeOwner::Centered,
+            match_info: MatchInfo::MONEY,
+            jacoby: true,
+            beaver: true,
+            max_cube_value: 8,
+        };
+        let dead_cap_no_b = CubeContext {
+            beaver: false,
+            ..dead_cap
+        };
+        let a1 = engine.cube_action(&beaver_board, &dead_cap, 1).unwrap();
+        let a2 = engine.cube_action(&beaver_board, &dead_cap, 2).unwrap();
+        let a2_no_b = engine
+            .cube_action(&beaver_board, &dead_cap_no_b, 2)
+            .unwrap();
+        let rr = engine
+            .rollout_cube_action(&beaver_board, &dead_cap, &cfg, &RolloutControl::default())
+            .unwrap();
+        let rr_no_b = engine
+            .rollout_cube_action(
+                &beaver_board,
+                &dead_cap_no_b,
+                &cfg,
+                &RolloutControl::default(),
+            )
+            .unwrap();
+        assert!(a1.decision.equity_dt <= a1.decision.equity_dt_unbeavered + 1e-6);
+        assert!(a2.decision.equity_dt <= a2.decision.equity_dt_unbeavered + 1e-6);
+        assert!(rr.decision.equity_dt <= rr.decision.equity_dt_unbeavered + 1e-6);
+        assert!(!a2.decision.is_beaver);
+        assert!((a2.decision.equity_dt - a2_no_b.decision.equity_dt).abs() < 1e-4);
+        assert!(!rr.decision.is_beaver);
+        assert!((rr.decision.equity_dt - rr_no_b.decision.equity_dt).abs() < 1e-4);
+
+        // 4. #174: Multi-cube default_x isolation in Tree::evaluate at 1-ply and 2-ply.
+        let with_cx09 = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            jacoby: true,
+            beaver: true,
+            contact_x: 0.9,
+            ..CubeInfo::default()
+        };
+        let default_money = CubeInfo {
+            contact_x: -1.0,
+            ..with_cx09
+        };
+        for plies in [1u8, 2] {
+            let t1 = Tree::new(
+                engine.model(),
+                engine.bearoff.as_deref(),
+                true,
+                Some(&STARTING_BOARD),
+            );
+            let single_cx09 = cubeful_equities(&t1, &STARTING_BOARD, &[with_cx09], plies).0[0];
+            let t2 = Tree::new(
+                engine.model(),
+                engine.bearoff.as_deref(),
+                true,
+                Some(&STARTING_BOARD),
+            );
+            let single_default =
+                cubeful_equities(&t2, &STARTING_BOARD, &[default_money], plies).0[0];
+            let t3 = Tree::new(
+                engine.model(),
+                engine.bearoff.as_deref(),
+                true,
+                Some(&STARTING_BOARD),
+            );
+            let multi =
+                cubeful_equities(&t3, &STARTING_BOARD, &[with_cx09, default_money], plies).0;
+            assert_ne!(single_cx09.to_bits(), single_default.to_bits());
+            assert_eq!(multi[0].to_bits(), single_cx09.to_bits());
+            assert_eq!(multi[1].to_bits(), single_default.to_bits());
+        }
+
+        // 5. #174: Engine entry points reject invalid boards and contexts.
+        let empty = [0; 26];
+        assert!(engine.cube_action(&empty, &ctx_no_b, 1).is_err());
+        assert!(
+            engine
+                .checker_play(&empty, 3, 1, &ctx_no_b, 1, &[])
+                .is_err()
+        );
+        assert!(engine.post_move(&empty, &ctx_no_b, 1).is_err());
+        let bad_crawford = CubeContext {
+            match_info: MatchInfo {
+                away1: 0,
+                away2: 0,
+                is_crawford: true,
+            },
+            ..ctx_no_b
+        };
+        assert!(
+            engine
+                .cube_action(&STARTING_BOARD, &bad_crawford, 1)
+                .is_err()
+        );
     }
 }

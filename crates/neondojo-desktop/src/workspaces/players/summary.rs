@@ -232,8 +232,7 @@ pub fn compute_opponent_breakdown(matches: &[DatabaseMatch]) -> Vec<OpponentBrea
     rows
 }
 
-/// First alphanumeric word with at least 3 characters used to seed Merge search,
-/// mirroring `nameSeed` in `PlayerMergeDialog.tsx`.
+/// First alphanumeric word with at least 3 characters used to seed merge search.
 pub fn merge_search_seed(display_name: &str) -> String {
     display_name
         .split(|c: char| !c.is_alphanumeric())

@@ -1,8 +1,7 @@
 //! Live Play interruption priority resolution, turn status computation,
 //! resignation-decline detection, and animation/sound frame extraction.
 //!
-//! Pure domain helpers mirroring `play-interruption.ts`, `play-turn-status.ts`,
-//! `play-animation.ts`, and `play-sound-events.ts`.
+//! Pure domain helpers for play interruption, turn status, animations, and sound cues.
 
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::model::{MoveSeverity, Position};
@@ -52,7 +51,7 @@ pub fn is_money_game_finished(session: Option<&PlaySession>) -> bool {
     })
 }
 
-/// Computes the pending feedback state of a session (`play-interruption.ts::playFeedback`).
+/// Computes the pending feedback state of a session.
 pub fn play_feedback_state(session: Option<&PlaySession>) -> PlayFeedbackState<'_> {
     let pending = session.and_then(|s| s.pending_decision.as_ref());
     let mode = session.map_or(PlayMode::Competition, |s| s.play_mode);
@@ -368,7 +367,7 @@ pub fn compute_play_turn_status(
     }
 }
 
-/// Detects the backend's 422 bot resignation-decline error cleanly (`PlayDialogStack.tsx:272`).
+/// Detects the backend's 422 bot resignation-decline error cleanly.
 pub fn is_resignation_declined(err: &DomainError) -> bool {
     err.kind == ErrorKind::UnprocessableEntity
         && (err
@@ -428,7 +427,7 @@ pub fn position_to_board_position(pos: &Position) -> BoardPosition {
 }
 
 /// Parses mover-relative native history notation (e.g. `"bar/22 6/5"`, `"3/off 1/off"`)
-/// into absolute `(from, to)` step pairs (`play-sound-events.ts::nativeSteps`).
+/// into absolute `(from, to)` step pairs.
 pub fn native_steps(notation: &str, player: i32) -> Vec<(i32, i32)> {
     let mut steps = Vec::new();
     for part in notation.split_whitespace() {
@@ -455,7 +454,7 @@ pub fn native_steps(notation: &str, player: i32) -> Vec<(i32, i32)> {
 }
 
 /// Builds the ordered dice and bot-checker animation frames for a committed
-/// server transition (`play-animation.ts::actionFrames`).
+/// server transition.
 pub fn action_frames(
     before: &PlaySession,
     after: &PlaySession,
@@ -550,8 +549,7 @@ pub fn action_frames(
     frames
 }
 
-/// True when a server response introduces a new double offer
-/// (`play-sound-events.ts::isNewCubeOffer`).
+/// True when a server response introduces a new double offer.
 pub fn is_new_cube_offer(before: &PlaySession, after: &PlaySession) -> bool {
     if before.id != after.id
         || after.version <= before.version

@@ -1,6 +1,4 @@
-//! All Analyzed Decisions sub-view (`DecisionSearch.tsx`, `DecisionFilterBar.tsx`,
-//! `DecisionResultsTable.tsx`, `DecisionPreviewPane.tsx`, `DecisionDeckAction.tsx`,
-//! `RecurringMistakePractice.tsx`).
+//! All Analyzed Decisions sub-view.
 //!
 //! Features:
 //! - Auto-searches once on first visit for `My player profile` (via `list_recurring_mistakes`

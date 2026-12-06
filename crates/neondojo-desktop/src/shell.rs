@@ -1,6 +1,6 @@
 //! NeonDojo top-level GPUI desktop application shell (`AppShell`).
 //!
-//! Mirrors `web/src/app/App.tsx`:
+//! Layout and shell responsibilities:
 //! - Single-row header: brand mark -> Home, 7 workspace tabs in canonical order,
 //!   Help dropdown (`NeonDojo manual`, `NeonGammon manual`), `ProfileSelector`,
 //!   and compact Settings gear button (`Cmd+,`).
@@ -143,7 +143,7 @@ async fn boot_core_and_snapshot(
     Ok((Arc::new(runtime), facade, config_state))
 }
 
-/// Canonical top-level workspaces matching `App.tsx` header tab order.
+/// Canonical top-level workspaces in header tab order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkspaceId {
     Play,
@@ -156,7 +156,7 @@ pub enum WorkspaceId {
 }
 
 impl WorkspaceId {
-    /// Ordered list matching the exact header navigation order in `App.tsx`.
+    /// Ordered list defining the header navigation order.
     pub const ALL: &'static [Self] = &[
         Self::Play,
         Self::Analysis,
@@ -3936,7 +3936,6 @@ mod tests {
         let bootstrap = crate::app_context::ResolvedBootstrap {
             library: Some(folder.path().join("library.sqlite3")),
             ..crate::app_context::resolve_bootstrap_from_path(
-                &LocalUiState::default(),
                 &folder.path().join("bootstrap.json"),
                 &[],
             )

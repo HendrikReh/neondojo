@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bit-exact comparison of the 1-ply cubeful analysis with golden fixtures
-//! from the NeonGammon 4.1.0 wheel (`tools/neongammon-rs/generate_cube_fixtures.py`).
+//! from the NeonGammon 4.1.1 wheel (`tools/neongammon-rs/generate_cube_fixtures.py`).
 //!
 //! The scalar cube functions need only the fixture. Checker play, cube action
 //! and post-move analysis also need the model files: set
@@ -72,7 +72,7 @@ struct PostMoveCase {
 }
 
 fn fixture() -> Fixture {
-    read_fixture("cube-1ply-4.1.0.json")
+    read_fixture("cube-1ply-4.1.1.json")
 }
 
 #[test]

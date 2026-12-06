@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate rollout golden fixtures for the Rust NeonGammon port.
 
-Run with the NeonGammon 4.1.0 interpreter after `generate_fixtures.py`, for
+Run with the NeonGammon 4.1.1 interpreter after `generate_fixtures.py`, for
 example:
 
-    local-data/neongammon-4.1.0/venv/bin/python -I \
+    local-data/neongammon-4.1.1/venv/bin/python -I \
         tools/neongammon-rs/generate_rollout_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
-        crates/neongammon-engine/tests/fixtures/rollout-4.1.0.json
+        crates/neongammon-engine/tests/fixtures/core-4.1.1.json \
+        crates/neongammon-engine/tests/fixtures/rollout-4.1.1.json
 
 The oracle is the public analyzer with `eval_level='rollout'`, configured as
 NeonDojo's worker configures it (`decision_ply`, `truncation_ply` and
@@ -55,8 +55,8 @@ def main() -> int:
     args = parser.parse_args()
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.0":
-        print(f"expected NeonGammon 4.1.0, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "4.1.1":
+        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
         return 1
     import bgbot_cpp
     import neongammon
@@ -96,7 +96,7 @@ def main() -> int:
     def cube_values(r):
         return f64([*r.probs.to_list(), r.cubeless_equity, r.equity_nd, r.equity_dt,
                     r.equity_dp, r.optimal_equity, r.equity_dt_unbeavered,
-                    r.cubeless_se, r.equity_nd_se, r.equity_dt_se])
+                    r.cubeless_se, r.equity_nd_se, r.equity_dt_se, r.equity_dt_unbeavered_se])
 
     def run(config, operation, board, ctx):
         cubeful = operation != "post_cubeless"
@@ -134,7 +134,7 @@ def main() -> int:
         print(f"config {config[:4]} done", file=sys.stderr)
 
     json.dump({
-        "neongammon": "4.1.0",
+        "neongammon": "4.1.1",
         "configs": [list(c[:4]) for c in CONFIGS],
         "cases": cases,
     }, open(args.output, "w"), separators=(",", ":"))

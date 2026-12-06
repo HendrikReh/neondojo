@@ -1,5 +1,4 @@
-//! Extras → Engine Benchmark (`BenchmarkWorkspace.tsx`, `BenchmarkComparison.tsx`,
-//! `BenchmarkHistoryTable.tsx`, `BenchmarkSetupForm.tsx`).
+//! Extras → Engine Benchmark.
 //!
 //! Features:
 //! - Analysis vs Play-turn setup with per-engine remembered depth (`GNUbg` / `NeonGammon`)
@@ -265,7 +264,7 @@ pub struct BenchmarkComparisonRow {
 
 /// Groups completed runs with identical machine, engine snapshot, ply, and protocol,
 /// emitting median + min–max once at least 3 matching runs exist (using the 3 most
-/// recently finished runs, matching `benchmark-comparison.ts`).
+/// recently finished runs).
 pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRow> {
     let mut groups: BTreeMap<String, Vec<&BenchmarkRun>> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -334,7 +333,7 @@ pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRo
     out
 }
 
-/// Extracts recorded thread count from a benchmark run snapshot (or legacy version string).
+/// Extracts recorded thread count from a benchmark run snapshot.
 pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     let engine = run.engine_snapshot.as_ref().map(|s| &s.engine);
     if run.engine_id == "tachiai" {
@@ -350,21 +349,9 @@ pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     if run.engine_id != "neongammon" {
         return engine.and_then(|e| e.gnubg_threads);
     }
-    if let Some(threads) = engine
+    engine
         .and_then(|e| e.neongammon.as_ref())
         .and_then(|s| i32::try_from(s.threads).ok())
-    {
-        return Some(threads);
-    }
-    // Legacy format: "...; threads 4; ..."
-    for part in run.engine_version.split(';') {
-        if let Some(rest) = part.trim().strip_prefix("threads ")
-            && let Ok(n) = rest.trim().parse::<i32>()
-        {
-            return Some(n);
-        }
-    }
-    None
 }
 
 fn preferred_depth_for_engine(engine_id: &str) -> i32 {

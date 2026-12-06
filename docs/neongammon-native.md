@@ -1,6 +1,6 @@
 # NeonGammon (native)
 
-**NeonGammon (native)** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 4.1.0, the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
+**NeonGammon (native)** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 4.1.1 (tag `v4.1.1`, commit `6f9fbcf3`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
 Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. Settings and configuration profiles that chose it now choose NeonGammon (native), and PostgreSQL migration `0113_retire_python_neongammon.sql` deletes the work saved on it. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
@@ -26,34 +26,34 @@ The footer shows one status dot for **NeonGammon (native)**, and the **About Neo
 
 ## Bundled assets
 
-NeonGammon (native) uses the networks and the bearoff database of the NeonGammon 4.1.0 wheel: the 24 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
+NeonGammon (native) uses the networks and the bearoff database of the NeonGammon 4.1.1 wheel (identical SHA-256-verified assets to 4.1.0): the 24 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
 
 1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder.
 2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
-3. `local-data/neongammon-4.1.0/assets` in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's extracted assets.
+3. `local-data/neongammon-4.1.1/assets` in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's extracted assets.
 
-The files are loaded once per process and verified against the SHA-256 digests NeonGammon 4.1.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon (native) assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
+The files are loaded once per process and verified against the SHA-256 digests NeonGammon 4.1.1 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon (native) assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
 
 ## Developer setup
 
-Builds take the assets from the pinned NeonGammon 4.1.0 wheel. Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Run the commands from the repository root.
+Builds take the assets from the pinned NeonGammon 4.1.1 wheel (tag commit `6f9fbcf37631128f79c73a587e33da0fcbceced4`, cp312 wheel SHA-256 `805d5f436ec82b97e54876270d75571fc1b1aa9c527e64334515a4e3445df612`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Run the commands from the repository root.
 
 ### Download and extract the verified wheel
 
-On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in `local-data/neongammon-4.1.0/wheels/` and skip the `gh` command.
+On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in `local-data/neongammon-4.1.1/wheels/` and skip the `gh` command.
 
 ```sh
-engine_dir=local-data/neongammon-4.1.0
+engine_dir=local-data/neongammon-4.1.1
 mkdir -p "$engine_dir/wheels"
-gh release download v4.1.0 --repo HendrikReh/neongammon \
-  --pattern 'neongammon-4.1.0-cp312-cp312-macosx_11_0_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
+gh release download v4.1.1 --repo HendrikReh/neongammon \
+  --pattern 'neongammon-4.1.1-cp312-cp312-macosx_11_0_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
 ```
 
-Verify the wheel against the [pinned SHA-256 manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extract `neongammon/_assets/*` directly into `local-data/neongammon-4.1.0/assets` (works offline once the wheel is downloaded):
+Verify the wheel against the [pinned SHA-256 manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extract `neongammon/_assets/*` directly into `local-data/neongammon-4.1.1/assets` (works offline once the wheel is downloaded):
 
 ```sh
 python3 tools/neongammon/extract_assets.py \
-  --wheel "$engine_dir/wheels/neongammon-4.1.0-cp312-cp312-macosx_11_0_arm64.whl" \
+  --wheel "$engine_dir/wheels/neongammon-4.1.1-cp312-cp312-macosx_11_0_arm64.whl" \
   --output "$engine_dir/assets"
 ```
 
@@ -87,7 +87,7 @@ NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person w
 
 ## Opponent preset measurements
 
-The presets below were measured with the Python engine. NeonGammon (native) makes the same seeded choices as the 4.1.0 wheel's `DifficultyPolicy` (see [Parity with the 4.1.0 wheel](#parity-with-the-410-wheel)).
+The presets below were measured with the Python engine. NeonGammon (native) makes the same seeded choices as the 4.1.1 wheel's `DifficultyPolicy` (see [Parity with the 4.1.1 wheel](#parity-with-the-411-wheel)).
 
 ### Five-point preset PR benchmark
 
@@ -131,16 +131,16 @@ at `6e285eb`, with the then-bundled Full Strength policy as the opponent. PR
 pools equity loss across counted checker and cube decisions. The 95% intervals
 come from 4,000 bootstrap resamples of whole matches.
 
-## Parity with the 4.1.0 wheel
+## Parity with the 4.1.1 wheel
 
-The port reproduces the wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts and difficulty presets. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
+The port reproduces the 4.1.1 wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the 4.1.1 wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts (including optimal/dead beavers and `dt_unbeavered_se`), and difficulty presets. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
 
 Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answers through its sidecar in [`backend/tests/fixtures/neongammon-4.1.0`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures/neongammon-4.1.0) ([fixture notes](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md#neongammon-410-answers)):
 
 - `worker-requests.json.gz`: every request of the differential comparison with the wheel's response. It covers checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless.
 - `wc2014-analysis.json.gz`: the WC2014 reference match (10 games, 460 checker and 278 cube decisions over changing scores and cubes) analysed at 1–4 ply as a match job analyses it.
 
-Two ignored tests in `backend/src/engines/native_tests.rs` send the same work to NeonGammon (native). Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser. Run them in release:
+Two ignored tests in `backend/src/engines/native_tests.rs` send the same work to NeonGammon (native). Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser (with the four `beaver=true, max_cube_value=8` rollout entries #337, #338, #514 and #515 checked against the 4.1.1 wheel's exact responses after #171/#172). Run them in release:
 
 ```sh
 cargo test --release -p neondojo --lib -- engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored

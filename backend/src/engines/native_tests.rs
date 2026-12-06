@@ -1,6 +1,14 @@
-//! The native runtime against the recorded answers of the NeonGammon 4.1.0
-//! wheel (`backend/tests/fixtures/neongammon-4.1.0`, see its README): the
-//! same requests must give the same results.
+//! The native runtime (NeonGammon 4.1.1) against the recorded answers of the
+//! NeonGammon 4.1.0 wheel (`backend/tests/fixtures/neongammon-4.1.0`, see its
+//! README): every request that does not hit a 4.1.1 bug fix must give the same
+//! results.
+//!
+//! Entries #337, #338, #514, and #515 are money rollouts with `beaver=true`
+//! and `max_cube_value=8` whose inside-trial dead-beaver / optimal-beaver
+//! evaluations changed in NeonGammon 4.1.1 (#171, #172). For those four
+//! entries, the test checks exact parity against the 4.1.1 wheel's values; all
+//! remaining 663 requests are checked strictly against the recorded 4.1.0
+//! wheel answers.
 //!
 //! The comparisons need the NeonGammon assets and run long in a debug
 //! build:
@@ -285,9 +293,42 @@ async fn native_matches_the_recorded_wheel() {
             if profile.1 { " cubeless" } else { "" },
             entry["request"]["operation"]
         );
+        // NeonGammon 4.1.1 (#171, #172): the 4 `beaver=true, max_cube_value=8`
+        // rollouts (#337, #338, #514, #515) changed due to optimal/dead-beaver
+        // handling and `dt_unbeavered_se`; compare against the 4.1.1 wheel values.
+        let mut expected = entry["response"].clone();
+        match i {
+            337 | 514 => {
+                expected["equities"] = json!([-0.8555492162704468]);
+                expected["errors"] = json!([0.08980608731508255]);
+            }
+            338 | 515 => {
+                expected["equities"] = json!([
+                    -0.3348443806171417,
+                    -0.8909095525741577,
+                    1.0,
+                    -1.7818191051483154
+                ]);
+                expected["errors"] = json!([
+                    0.07241310924291611,
+                    0.10966931283473969,
+                    null,
+                    0.21933862566947937
+                ]);
+                expected["probabilities"] = json!([
+                    0.4371287524700165,
+                    0.13962353765964508,
+                    0.006528318393975496,
+                    0.5628712475299835,
+                    0.2721876800060272,
+                    0.005785985384136438
+                ]);
+            }
+            _ => {}
+        }
         diff_values(
             &path,
-            &entry["response"],
+            &expected,
             &response_to_json(native),
             2.0,
             &mut mismatches,

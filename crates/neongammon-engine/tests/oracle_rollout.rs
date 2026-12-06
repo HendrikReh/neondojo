@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bit-exact comparison of rollouts with golden fixtures from the
-//! NeonGammon 4.1.0 wheel (`tools/neongammon-rs/generate_rollout_fixtures.py`):
+//! NeonGammon 4.1.1 wheel (`tools/neongammon-rs/generate_rollout_fixtures.py`):
 //! cubeful and cubeless post-move rollouts and cube-action rollouts, with
 //! one thread and with eight, and the single-threaded progress reports.
 //!
@@ -84,6 +84,7 @@ fn run(
                 r.cubeless_se,
                 r.nd_se,
                 r.dt_se,
+                r.dt_unbeavered_se,
             ]);
             (values, vec![d.should_double, d.should_take, d.is_beaver])
         }
@@ -106,8 +107,8 @@ fn run(
 
 fn compare(threads: usize) {
     let Some(engines) = engines() else { return };
-    let fixture: Fixture = read_fixture("rollout-4.1.0.json");
-    let contexts = read_fixture::<Contexts>("cube-1ply-4.1.0.json").contexts;
+    let fixture: Fixture = read_fixture("rollout-4.1.1.json");
+    let contexts = read_fixture::<Contexts>("cube-1ply-4.1.1.json").contexts;
     let mut m = Mismatches::default();
     for (i, case) in fixture.cases.iter().enumerate() {
         let (ply, depth, trials, bearoff) = fixture.configs[case.config];

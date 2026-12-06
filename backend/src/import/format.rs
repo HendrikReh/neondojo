@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn extensions_are_unique_and_shared_with_the_web_client() {
+    fn extensions_are_unique_and_match_shared_options() {
         let shared: Vec<String> =
             serde_json::from_value(crate::configuration::OPTIONS["match_file_extensions"].clone())
                 .unwrap();

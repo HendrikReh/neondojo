@@ -167,7 +167,13 @@ mod tests {
         assert_eq!(engine_default_threads("neongammon", "analysis"), 4);
         assert_eq!(engine_default_threads("neongammon", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
+        assert_eq!(board_themes().len(), 9);
         assert!(board_themes().contains(&"forest"));
+        assert!(board_themes().iter().all(|t| !t.starts_with("bgblitz:")));
+        assert!(valid_board_theme("forest"));
+        assert!(valid_board_theme("bgblitz:bg-earth"));
+        assert!(!valid_board_theme("bgblitz:"));
+        assert!(!valid_board_theme("unknown-theme"));
         assert_eq!(default_move_preview_arrow_color(), "orange");
         assert!(valid_move_preview_arrow_color("orange"));
         assert!(!valid_move_preview_arrow_color("magenta"));

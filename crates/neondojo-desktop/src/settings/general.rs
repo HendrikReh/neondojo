@@ -1,4 +1,4 @@
-//! Settings → General section (`GeneralSettingsSection.tsx` & `MyPlayerProfileSetting.tsx`).
+//! Settings → General section.
 //!
 //! Covers app language (`Deutsch` / `English`, applied on Apply), default player
 //! name for future games, and the Library "My player profile" virtual profile

@@ -1,6 +1,5 @@
 //! Settings draft state, 3-destination dirty tracking, threshold validation,
-//! and stacked `SettingsDraftGuardDialog` (`useSettingsDraft.ts` &
-//! `SettingsDraftGuardDialog.tsx`).
+//! and stacked `SettingsDraftGuardDialog`.
 
 use crate::i18n::current_locale;
 use crate::local_state::LocalUiState;
@@ -30,7 +29,7 @@ use neondojo_i18n::{I18n, Locale, canonical_decimal};
 use std::rc::Rc;
 use uuid::Uuid;
 
-/// The vertical sidebar categories in Settings (`SettingsDialog.tsx`).
+/// The vertical sidebar categories in Settings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsCategory {
     #[default]

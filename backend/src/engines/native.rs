@@ -1,12 +1,10 @@
-//! NeonGammon in process: the Rust port of release 4.1.0
+//! NeonGammon in process: the Rust port of release 4.1.1
 //! (`neongammon-engine`) answering typed worker requests from `process.rs` for
 //! the engine `neongammon`.
 //!
-//! Each handler follows the 4.1.0 evaluation path whose recorded answers
-//! `native_tests.rs` checks. The networks and the bearoff database are loaded
-//! once from the bundled assets and verified against the digests 4.1.0 pins;
-//! they stay in memory, so there are no installation files to watch between
-//! requests.
+//! The networks and the bearoff database are loaded once from the bundled
+//! assets and verified against the pinned digests; they stay in memory, so
+//! there are no installation files to watch between requests.
 
 use super::neongammon::{
     CheckerScope, CubeScope, NeonGammonCheckerCandidate, NeonGammonCubeDecision,
@@ -33,13 +31,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The NeonGammon release the port reproduces.
-pub(crate) const PACKAGE_VERSION: &str = "4.1.0";
+pub(crate) const PACKAGE_VERSION: &str = "4.1.1";
 /// Overrides where the assets are found.
 pub(crate) const ASSETS_ENV: &str = "NEONDOJO_NEONGAMMON_ASSETS";
 /// The assets inside `NeonDojo.app/Contents/Resources`.
 const BUNDLED_ASSETS: &str = "neongammon";
-/// The extracted 4.1.0 assets in a development checkout.
-const CHECKOUT_ASSETS: &str = "local-data/neongammon-4.1.0/assets";
+/// The extracted 4.1.1 assets in a development checkout.
+const CHECKOUT_ASSETS: &[&str] = &["local-data/neongammon-4.1.1/assets"];
 const TOP_TWO_GAP: f64 = 0.010;
 const PROBABILITY_EPSILON: f64 = 1e-7;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(400);
@@ -62,7 +60,7 @@ pub(crate) fn assets_dir() -> Option<PathBuf> {
     bundled.or_else(|| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
-            .map(|dir| dir.join(CHECKOUT_ASSETS))
+            .flat_map(|dir| CHECKOUT_ASSETS.iter().map(move |rel| dir.join(rel)))
             .find(|dir| dir.is_dir())
     })
 }
@@ -201,7 +199,7 @@ impl Runtime {
         );
         ensure!(
             profile.package_version == PACKAGE_VERSION,
-            "Unsupported NeonGammon version; NeonDojo runs NeonGammon 4.1.0"
+            "Unsupported NeonGammon version; NeonDojo runs NeonGammon {PACKAGE_VERSION}"
         );
         let assets = assets()?;
         let fingerprint = assets.fingerprint().to_owned();
@@ -715,13 +713,14 @@ impl Runtime {
             let mut errors = vec![Some(r.nd_se), Some(r.dt_se), None];
             if d.is_beaver {
                 ensure!(
-                    may_beaver && cube.owner != CubeOwner::Opponent && d.equity_dt < 0.0,
+                    may_beaver
+                        && cube.owner != CubeOwner::Opponent
+                        && d.equity_dt < d.equity_dt_unbeavered,
                     "Unexpected NeonGammon beaver context"
                 );
-                // 4.1.0 reports the beaver's standard error in beaver units.
                 equities[1] = f64::from(d.equity_dt_unbeavered);
                 equities.push(f64::from(d.equity_dt));
-                errors[1] = Some(r.dt_se / 2.0);
+                errors[1] = Some(r.dt_unbeavered_se);
                 errors.push(Some(r.dt_se));
             }
             (equities, errors, r.probs)

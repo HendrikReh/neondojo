@@ -264,7 +264,7 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Opening restore transaction")?;
     transfer_settings(&mut tx).await?;
-    if !schema(&mut tx).await?.is_compatible(&input.manifest.schema) {
+    if schema(&mut tx).await? != input.manifest.schema {
         return Err(schema_mismatch());
     }
     let sequences = sequences(&mut tx).await?;
@@ -317,27 +317,6 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Preparing target backup tables")?;
     copy_tables(&mut tx, &mut input.file, input.lengths).await?;
-    // Archives from before migration 0113 may hold work saved on the retired
-    // Python NeonGammon; remove it as the migration did.
-    sqlx::query("SELECT public.retire_bgsage()")
-        .execute(&mut *tx)
-        .await
-        .context("Retiring the Python NeonGammon's work")?;
-    sqlx::query(
-        "DELETE FROM public.match_players mp USING public.matches m
-         WHERE mp.match_id = m.id AND m.database_id = $1",
-    )
-    .bind(crate::engine_matches::ENGINE_DUELS_DATABASE_ID)
-    .execute(&mut *tx)
-    .await
-    .context("Cleaning restored Engine Duels match_players")?;
-    // Games whose rules are already known correct their retained NeonGammon
-    // labels with the restore. Games still pending correct theirs when the
-    // backfill resolves them.
-    sqlx::query("SELECT repair_legacy_retained_checker_labels(NULL)")
-        .execute(&mut *tx)
-        .await
-        .context("Correcting restored NeonGammon checker labels")?;
 
     let default: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM public.databases WHERE is_default")
@@ -392,16 +371,6 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     retire_source_work(&mut tx).await?;
     tx.commit().await.context("Committing restored database")?;
     Ok(())
-}
-
-/// Replays legacy game cube rules from each match's SGF after the restore
-/// has committed and its guards are released, so SGF parsing neither runs
-/// under the ACCESS EXCLUSIVE restore locks nor keeps requests out. The
-/// restore has succeeded at this point, so a failure is only logged: every
-/// start resolves the remaining rules, and each resolved match corrects its
-/// retained checker labels.
-pub(super) async fn backfill_game_cube_rules(state: &AppState) {
-    crate::schema_migrations::replay_game_cube_rules(state).await;
 }
 
 #[cfg(test)]

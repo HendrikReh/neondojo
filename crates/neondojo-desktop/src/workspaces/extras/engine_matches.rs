@@ -1,5 +1,4 @@
-//! Extras → Engine Duels (`EngineMatchWorkspace.tsx`, `EngineSeriesSetup.tsx`,
-//! `EngineSeriesResults.tsx`).
+//! Extras → Engine Duels.
 //!
 //! Features:
 //! - Master-detail series list with active-first sorting and cursor pagination

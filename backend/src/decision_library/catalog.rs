@@ -131,24 +131,6 @@ impl Catalog {
     }
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(include_str!("catalogs.sql"))?;
-    let mut matches = tx.prepare("SELECT id,sgf FROM matches")?;
-    let mut decisions = tx.prepare("SELECT id,json_extract(position,'$.game_no'),json_extract(position,'$.ply') FROM decisions WHERE match_id=?")?;
-    let mut rows = matches.query([])?;
-    while let Some(row) = rows.next()? {
-        let id = Uuid::from_bytes(row.get(0)?);
-        let positions = decisions
-            .query_map([id.as_bytes()], |r| {
-                Ok(((r.get(1)?, r.get(2)?), Uuid::from_bytes(r.get(0)?)))
-            })?
-            .collect::<rusqlite::Result<Occurrences>>()?;
-        Catalog::prepare(&row.get::<_, String>(1)?, id, &positions)?.insert(tx, id)?;
-    }
-    tx.pragma_update(None, "user_version", 2)?;
-    Ok(())
-}
-
 pub(super) fn event_analysis(
     db: &rusqlite::Connection,
     event: &StoredMove,

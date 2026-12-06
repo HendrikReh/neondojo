@@ -1,5 +1,4 @@
-//! Versioned local desktop UI state replacing browser `localStorage` and
-//! `sessionStorage` keys (`neondojo.*`).
+//! Versioned local desktop UI state.
 //!
 //! Persisted atomically (write temp file → rename) to
 //! `~/Library/Application Support/NeonDojo/ui-state.json` on macOS.
@@ -8,7 +7,6 @@ use crate::theme::{NeonPaletteId, ThemeMode};
 use gpui_kit::Global;
 use neondojo_rules::options::analysis_board_width_bounds;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
@@ -56,8 +54,7 @@ impl WindowBoundsPref {
     }
 }
 
-/// Cached appearance preference for zero-FOUC first frame startup
-/// (`neondojo.ui-appearance`).
+/// Cached appearance preference for immediate first-frame startup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedAppearance {
     #[serde(default)]
@@ -75,7 +72,7 @@ impl Default for CachedAppearance {
     }
 }
 
-/// Last opened match/game/position in Analysis (`neondojo.workspace`).
+/// Last opened match/game/position in Analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSelection {
     pub match_id: Uuid,
@@ -138,8 +135,6 @@ pub struct LibraryUiPrefs {
     /// Map of tracked bulk-analysis job IDs to their database UUID (or `None` for all).
     #[serde(default)]
     pub bulk_analysis_jobs: BTreeMap<Uuid, Option<Uuid>>,
-    #[serde(default)]
-    pub show_match_list: bool,
 }
 
 /// Local Saved Positions / Decisions table preferences.
@@ -153,10 +148,10 @@ pub struct PositionsUiPrefs {
     pub show_played: bool,
 }
 
-/// Pending similar-practice result queued for retry (`neondojo.similarPractice.pending.*`).
+/// Pending similar-practice result queued for retry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSimilarPractice {
-    pub key: String,
+    pub id: Uuid,
     pub payload_json: String,
 }
 
@@ -182,22 +177,6 @@ impl Default for StudyUiPrefs {
             pending_similar_practice: Vec::new(),
         }
     }
-}
-
-/// Unsynced profile edit recovery journal (`neondojo.configuration-pending.v1`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingConfigJournal {
-    pub base_revision: i64,
-    pub configuration: Value,
-}
-
-/// Desktop bootstrap overrides (DB URL and external BGBlitz themes directory).
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BootstrapPrefs {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub database_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_themes_dir: Option<PathBuf>,
 }
 
 /// Column preferences for native tables, keyed by stable table identity.
@@ -288,7 +267,7 @@ impl SavedBoardTheme {
     }
 }
 
-/// Authoritative local desktop UI state covering all 15 web local/session keys.
+/// Authoritative local desktop UI state persisted in `ui-state.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalUiState {
     #[serde(default = "default_schema_version")]
@@ -303,8 +282,6 @@ pub struct LocalUiState {
     pub move_preview_arrow_color: String,
     #[serde(default = "default_move_preview_arrow_opacity")]
     pub move_preview_arrow_opacity: i32,
-    #[serde(default)]
-    pub archive_themes_preload: bool,
     #[serde(default = "default_true")]
     pub play_sounds: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,10 +305,6 @@ pub struct LocalUiState {
     #[serde(default)]
     pub study: StudyUiPrefs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_configuration_journal: Option<PendingConfigJournal>,
-    #[serde(default)]
-    pub bootstrap: BootstrapPrefs,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBoundsPref>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_board_themes: Vec<SavedBoardTheme>,
@@ -348,7 +321,6 @@ impl Default for LocalUiState {
             board_theme: default_board_theme(),
             move_preview_arrow_color: default_move_preview_arrow_color(),
             move_preview_arrow_opacity: default_move_preview_arrow_opacity(),
-            archive_themes_preload: false,
             play_sounds: true,
             workspace_selection: None,
             analysis_board_widths: AnalysisBoardWidths::default(),
@@ -360,8 +332,6 @@ impl Default for LocalUiState {
             extras_tool: default_extras_tool(),
             play_session_id: None,
             study: StudyUiPrefs::default(),
-            pending_configuration_journal: None,
-            bootstrap: BootstrapPrefs::default(),
             window_bounds: None,
             saved_board_themes: Vec::new(),
         }
@@ -636,6 +606,7 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use tempfile::tempdir;
 
     #[test]
@@ -670,6 +641,7 @@ mod tests {
         let play_id = Uuid::new_v4();
         let job_id = Uuid::new_v4();
         let db_id = Uuid::new_v4();
+        let pending_id = Uuid::new_v4();
 
         let mut state = LocalUiState {
             appearance: CachedAppearance {
@@ -678,7 +650,6 @@ mod tests {
             },
             locale: "de".into(),
             board_theme: "bgblitz:cl_green".into(),
-            archive_themes_preload: true,
             play_sounds: false,
             workspace_selection: Some(WorkspaceSelection {
                 match_id,
@@ -700,7 +671,6 @@ mod tests {
                 column_order: vec!["white".into(), "black".into()],
                 column_widths: BTreeMap::from([("white".into(), 220), ("huge".into(), 9000)]),
                 bulk_analysis_jobs: BTreeMap::from([(job_id, Some(db_id))]),
-                show_match_list: true,
             },
             positions: PositionsUiPrefs {
                 visible_columns: vec!["origin".into(), "loss".into()],
@@ -716,17 +686,9 @@ mod tests {
                 practice_round_id: Some("round-9".into()),
                 independent_only: true,
                 pending_similar_practice: vec![PendingSimilarPractice {
-                    key: "k1".into(),
+                    id: pending_id,
                     payload_json: "{\"ok\":true}".into(),
                 }],
-            },
-            pending_configuration_journal: Some(PendingConfigJournal {
-                base_revision: 7,
-                configuration: serde_json::json!({"schema_version": 1}),
-            }),
-            bootstrap: BootstrapPrefs {
-                database_url: Some("postgres://127.0.0.1:54329/neondojo".into()),
-                custom_themes_dir: Some(PathBuf::from("/tmp/custom-themes")),
             },
             ..LocalUiState::default()
         };
@@ -746,16 +708,43 @@ mod tests {
         assert_eq!(loaded.play_session_id, Some(play_id));
         assert!(loaded.study.independent_only);
         assert_eq!(loaded.study.pending_similar_practice.len(), 1);
-        assert_eq!(
-            loaded.bootstrap.database_url.as_deref(),
-            Some("postgres://127.0.0.1:54329/neondojo")
-        );
+        assert_eq!(loaded.study.pending_similar_practice[0].id, pending_id);
 
         // Retired locale falls back cleanly to English.
         state.locale = "fr".into();
         state.save_atomic(&path).expect("save retired locale");
         let migrated = LocalUiState::load_or_default(&path);
         assert_eq!(migrated.locale, "en");
+    }
+
+    #[test]
+    fn legacy_unknown_fields_deserialize_cleanly() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("ui-state.json");
+        let legacy_json = serde_json::json!({
+            "schema_version": 1,
+            "locale": "de",
+            "board_theme": "walnut",
+            "archive_themes_preload": true,
+            "library": {
+                "database_id": "db-1",
+                "show_match_list": true
+            },
+            "pending_configuration_journal": {
+                "base_revision": 7,
+                "configuration": { "schema_version": 1 }
+            },
+            "bootstrap": {
+                "database_url": "postgres://127.0.0.1:54329/neondojo",
+                "custom_themes_dir": "/tmp/custom-themes"
+            }
+        });
+        fs::write(&path, legacy_json.to_string()).expect("write legacy ui-state");
+
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.locale, "de");
+        assert_eq!(loaded.board_theme, "walnut");
+        assert_eq!(loaded.library.database_id, "db-1");
     }
 
     #[test]

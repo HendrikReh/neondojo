@@ -1,4 +1,3 @@
-use crate::support::migrate_through;
 use axum::{
     body::{Body, Bytes, to_bytes},
     http::{Request, StatusCode, header},
@@ -89,21 +88,6 @@ async fn analysis_snapshot(pool: &PgPool, match_id: uuid::Uuid) -> serde_json::V
     .fetch_one(pool)
     .await
     .unwrap()
-}
-
-#[sqlx::test(migrations = false)]
-async fn rejects_pre_0116_archive_as_incompatible_schema(pool: PgPool) {
-    migrate_through(&pool, 115).await;
-    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    let old_archive = export_archive(&app).await;
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        check_result(&app, old_archive).await.1["status"],
-        "incompatible_schema"
-    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -389,6 +373,16 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
         "manifest.json",
         legacy_manifest.to_string().as_bytes(),
     ));
+    let mut missing_timestamp = manifest.clone();
+    missing_timestamp
+        .as_object_mut()
+        .unwrap()
+        .remove("created_at");
+    let no_timestamp_archive = Bytes::from(rewrite_entry(
+        &archive,
+        "manifest.json",
+        missing_timestamp.to_string().as_bytes(),
+    ));
     let mut wrong_schema = manifest.clone();
     wrong_schema["schema"] = serde_json::Value::String("0".repeat(64));
     let incompatible = Bytes::from(rewrite_entry(
@@ -413,16 +407,6 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
                     "created_at": created_at,
                     "matches":1, "saved_positions":1, "learning_cards":2
                 }
-            })
-        )
-    );
-    assert_eq!(
-        check_result(&app, legacy_archive.clone()).await,
-        (
-            StatusCode::OK,
-            serde_json::json!({
-                "status":"compatible",
-                "contents": {"matches":1, "saved_positions":1, "learning_cards":2}
             })
         )
     );
@@ -452,6 +436,11 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
             Bytes::from_static(b"invalid backup"),
             "Invalid NeonDojo backup archive",
         ),
+        (legacy_archive.clone(), "Unsupported NeonDojo backup format"),
+        (
+            no_timestamp_archive.clone(),
+            "Invalid NeonDojo backup manifest",
+        ),
         (Bytes::from(damaged), "Backup table is damaged"),
         (
             Bytes::from(bad_manifest),
@@ -474,6 +463,8 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
 
     for (file, confirm, expected) in [
         (archive.clone(), false, StatusCode::UNPROCESSABLE_ENTITY),
+        (legacy_archive, true, StatusCode::UNPROCESSABLE_ENTITY),
+        (no_timestamp_archive, true, StatusCode::UNPROCESSABLE_ENTITY),
         (incompatible, true, StatusCode::UNPROCESSABLE_ENTITY),
         (
             Bytes::from_static(b"invalid backup"),
@@ -499,10 +490,7 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
     }
 
     assert_eq!(
-        app.oneshot(restore(legacy_archive, true))
-            .await
-            .unwrap()
-            .status(),
+        app.oneshot(restore(archive, true)).await.unwrap().status(),
         StatusCode::NO_CONTENT
     );
     let restored: (uuid::Uuid, i64, Vec<u8>, String, String) = sqlx::query_as(

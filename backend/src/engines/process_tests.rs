@@ -1727,6 +1727,7 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
     let snapshot = NeonGammonEngine::probe(1, 2).await.unwrap();
     let engine = NeonGammonEngine::new(snapshot).unwrap();
     let board = super::super::context::to_neongammon(&crate::backgammon::initial_board(), 0);
+    // Live beaver at cube=2 -> 4 -> 8 (max_cube_value=16 keeps the 8-cube live).
     let mut req = NeonGammonRolloutRequest {
         checker: false,
         board,
@@ -1743,7 +1744,7 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
         },
         cube_enabled: true,
         beaver: true,
-        max_cube_value: 8,
+        max_cube_value: 16,
         decision_plies: 1,
         bearoff_db: false,
         trials: 36,
@@ -1774,12 +1775,59 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
     let mut probabilities = result.probabilities;
     probabilities.rotate_left(3);
     assert_eq!(post.probabilities, probabilities);
+    // At max_cube_value=8, a beavered 8-cube is dead; taking the live 4-cube is better (#171).
+    req.max_cube_value = 8;
+    let dead_cap = engine
+        .rollout(req.clone(), |_| async { Ok(()) })
+        .await
+        .unwrap();
+    assert_eq!(dead_cap.equities.len(), 3);
+    // At max_cube_value=4, beavering to 8 is disallowed.
     req.max_cube_value = 4;
     let result = engine
         .rollout(req.clone(), |_| async { Ok(()) })
         .await
         .unwrap();
     assert_eq!(result.equities.len(), 3);
+    // Dropped beaver (-2.0 < actual_dt < -1.0) reports 0.0 SE on the dropped beaver
+    // while preserving the positive unbeavered Double/Take SE (#172).
+    let mut dropped = [0; 26];
+    dropped[4] = 1;
+    dropped[5] = 2;
+    dropped[6] = 2;
+    dropped[23] = -2;
+    dropped[24] = -3;
+    let dropped_req = NeonGammonRolloutRequest {
+        checker: false,
+        board: dropped,
+        context: context::Context {
+            away1: 0,
+            away2: 0,
+            is_crawford: false,
+            jacoby: false,
+            cube_value: 1,
+            cube_owner: CubeOwner::Centered,
+            player: 0,
+            dice: [0, 0],
+            pending_double: false,
+        },
+        cube_enabled: true,
+        beaver: true,
+        max_cube_value: 0,
+        decision_plies: 1,
+        bearoff_db: true,
+        trials: 36,
+        truncation_plies: 2,
+        seed: 42,
+    };
+    let dropped_res = engine
+        .rollout(dropped_req, |_| async { Ok(()) })
+        .await
+        .unwrap();
+    assert_eq!(dropped_res.equities.len(), 4);
+    assert!((dropped_res.equities[3] - (-2.0)).abs() < 1e-5);
+    assert_eq!(dropped_res.errors[3], Some(0.0));
+    assert!(dropped_res.errors[1].unwrap() > 0.0);
     let mut terminal = [0; 26];
     terminal[24] = -2;
     req.checker = true;
@@ -1790,6 +1838,7 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
     assert_eq!(result.trials, 0);
     assert_eq!(result.equities, [1.]);
     assert_eq!(result.errors, [Some(0.)]);
+    shutdown_workers().await;
 }
 
 /// Runs `work` while running analyses hold every background CPU seat for an

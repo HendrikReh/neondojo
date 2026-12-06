@@ -2,7 +2,7 @@
 //! declares `mod support;`; not every target needs every helper.
 #![allow(dead_code, unused_imports)]
 mod historical_schema;
-pub use historical_schema::{insert_opening_checker, migrate_through};
+use historical_schema::insert_opening_checker;
 
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;

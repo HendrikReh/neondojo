@@ -389,38 +389,19 @@ fn copy_snapshot(from: Connection, path: &Path, restoring: bool) -> Result<()> {
 
 fn validate_schema(db: &Connection) -> Result<()> {
     let (app, version, _) = identity(db)?;
+    if app == APP_ID && (1..SCHEMA_VERSION).contains(&version) {
+        anyhow::bail!(
+            "Standalone backup schema version {version} is no longer supported (requires version {SCHEMA_VERSION})"
+        );
+    }
     ensure!(
         app == APP_ID
-            && (1..=SCHEMA_VERSION).contains(&version)
+            && version == SCHEMA_VERSION
             && db.pragma_query_value(None, "page_size", |row| row.get::<_, i32>(0))? == 4096,
         "This file is not a supported standalone backup"
     );
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(include_str!("../schema.sql"))?;
-    if version >= 2 {
-        expected.execute_batch(include_str!("../catalogs.sql"))?;
-    }
-    if version >= 3 {
-        expected.execute_batch(include_str!("../cube_review.sql"))?;
-    }
-    if version >= 4 {
-        expected.execute_batch(include_str!("../library_search.sql"))?;
-    }
-    if version >= 5 {
-        expected.execute_batch(include_str!("../saved_positions.sql"))?;
-    }
-    if version >= 6 {
-        expected.execute_batch(include_str!("../match_details.sql"))?;
-    }
-    if version >= 7 {
-        expected.execute_batch(include_str!("../match_retention.sql"))?;
-    }
-    if version >= 8 {
-        expected.execute_batch(include_str!("../error_search.sql"))?;
-    }
-    if version >= 9 {
-        expected.execute_batch(include_str!("../practice_history.sql"))?;
-    }
     let schema = |db: &Connection| -> rusqlite::Result<Vec<_>> {
         db.prepare(
             "SELECT sql FROM sqlite_schema
@@ -1087,11 +1068,20 @@ mod tests {
         );
         drop((restored, library));
 
-        // Verify unexpected non-stat tables are still rejected by validate_schema.
+        // Verify unexpected non-stat tables and older schema versions are rejected by validate_schema.
         let rogue = directory.path().join("rogue.sqlite");
         let db = super::super::writer(&rogue)?;
         db.execute_batch("CREATE TABLE unexpected_extra(x INTEGER);")?;
         assert!(validate_schema(&db).is_err());
+
+        let legacy = directory.path().join("legacy_v8.sqlite");
+        let legacy_db = super::super::writer(&legacy)?;
+        legacy_db.pragma_update(None, "user_version", 8)?;
+        let error = validate_schema(&legacy_db).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("version 8 is no longer supported"),
+            "unexpected error: {error:#}"
+        );
         Ok(())
     }
 
@@ -1265,12 +1255,12 @@ mod tests {
 
     #[test]
     fn restore_hooks_noop_on_current_schema_and_sanitize_when_tables_exist() -> Result<()> {
-        // 1. Current v8 SQLite schema: hooks cleanly no-op.
+        // 1. Current v9 SQLite schema: hooks cleanly no-op.
         let dir = tempfile::tempdir()?;
-        let v8_path = dir.path().join("v8.sqlite");
-        let mut v8_db = super::super::writer(&v8_path)?;
-        sanitize_staged_restore(&mut v8_db, Some(&v8_path))?;
-        drop(v8_db);
+        let v9_path = dir.path().join("v9.sqlite");
+        let mut v9_db = super::super::writer(&v9_path)?;
+        sanitize_staged_restore(&mut v9_db, Some(&v9_path))?;
+        drop(v9_db);
 
         // 2. Host + staged DBs containing settings and active source work tables.
         let host_path = dir.path().join("host.sqlite");

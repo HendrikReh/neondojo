@@ -1,6 +1,6 @@
 //! Non-modal board-anchored New Match setup dialog (`PlaySetupDialog`).
 //!
-//! Mirrors `PlaySetupForm.tsx` and `usePlaySetupOptions.ts`:
+//! Behavior:
 //! - Preserves the **Play empty-state focus exception** (`modal: false`,
 //!   `focus_on_open: false` on empty Play state so header tab focus is kept).
 //! - Engine selector (`GNUbg` vs `NeonGammon`).
@@ -45,7 +45,7 @@ use neondojo::play::{CreatePlaySession, PlayMode, PlayOpponent, PlaySession};
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Locale, format_decimal, format_ply};
 
-/// Supported point match lengths plus `0` for Money game (`PlaySetupForm.tsx:228`).
+/// Supported point match lengths plus `0` for Money game.
 pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
 
 /// New Match adds calibrated opponent presets to the strengths available in Settings.
