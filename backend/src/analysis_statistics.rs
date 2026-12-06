@@ -230,6 +230,14 @@ async fn load_decision_totals(
         .map_err(anyhow::Error::from)?)
 }
 
+/// A sum of saved losses at the six decimals they are saved with. A store
+/// adds them in an order of its own, and PostgreSQL adds `float8` without
+/// the compensation SQLite's `sum` applies, so the binary noise of the sum
+/// differs between stores and between plans.
+pub(crate) fn summed_loss(loss: f64) -> f64 {
+    (loss * 1_000_000.0).round() / 1_000_000.0
+}
+
 fn build_game_statistics(
     row: GameRow,
     totals: &[DecisionTotals],

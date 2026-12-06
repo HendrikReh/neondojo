@@ -20,6 +20,10 @@ pub(crate) use anki::flashcards::{
 pub(crate) use anki::import::import_deck_apkg_from_path;
 pub use anki::review_sync::SyncResult;
 pub(crate) use anki::review_sync::sync_deck_service as sync_deck_with_anki_service;
+#[cfg(test)]
+pub(crate) use anki::{
+    auto_sync::testing as anki_auto_sync, review_sync::testing as anki_review_sync,
+};
 pub use anki::{auto_sync::worker as anki_sync_worker, flashcards as anki_flashcards};
 mod attempts;
 mod card_writes;
@@ -56,6 +60,7 @@ pub(crate) use rounds::{
 mod routes;
 mod scheduler;
 mod search;
+mod sqlite;
 mod suggestions;
 pub use suggestions::{
     CardSuggestion, CardSuggestions, SaveSuggestions, SuggestionQuery, SuggestionReference,
@@ -404,7 +409,7 @@ pub struct RevealedCard {
     pub intervals: RatingIntervals,
     pub session_id: Uuid,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CardAttemptRequest {
     pub expected_version: i64,
@@ -560,14 +565,19 @@ impl CardRow {
 
     async fn answer(&self, connection: &mut sqlx::PgConnection) -> anyhow::Result<CardAnswer> {
         let Some(content) = self.decision() else {
-            return Ok(CardAnswer {
-                solution: None,
-                notes: String::new(),
-                tags: self.tags.clone(),
-                played: String::new(),
-            });
+            return Ok(self.anki_answer());
         };
         content::answer_on_connection(connection, self.id, content).await
+    }
+
+    /// The answer to a rendered Anki card: its tags.
+    fn anki_answer(&self) -> CardAnswer {
+        CardAnswer {
+            solution: None,
+            notes: String::new(),
+            tags: self.tags.clone(),
+            played: String::new(),
+        }
     }
 }
 

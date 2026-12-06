@@ -26,20 +26,20 @@ const IMPORTED: &str = "(SELECT id FROM matches WHERE filename = 'analysis-game1
 
 /// Rows the scenario reads, found on PostgreSQL before the transfer, which
 /// keeps their ids.
-struct Targets {
-    saved: Vec<Uuid>,
+pub(super) struct Targets {
+    pub(super) saved: Vec<Uuid>,
     /// A position that is not saved, with a usable analysis.
-    unsaved: Uuid,
+    pub(super) unsaved: Uuid,
     /// A saved position of the running competition `WC2014.xg`.
-    hidden: Uuid,
-    gnubg: Uuid,
-    competition: Uuid,
-    checker_move: Uuid,
-    cube_move: Uuid,
-    blocked_move: Uuid,
+    pub(super) hidden: Uuid,
+    pub(super) gnubg: Uuid,
+    pub(super) competition: Uuid,
+    pub(super) checker_move: Uuid,
+    pub(super) cube_move: Uuid,
+    pub(super) blocked_move: Uuid,
     /// Part of the name of the player on roll in a saved position.
-    player: String,
-    position_id: String,
+    pub(super) player: String,
+    pub(super) position_id: String,
 }
 
 async fn id(pool: &PgPool, sql: &str) -> Uuid {
@@ -49,12 +49,12 @@ async fn id(pool: &PgPool, sql: &str) -> Uuid {
         .unwrap_or_else(|error| panic!("{sql}: {error}"))
 }
 
-fn by_name(name: &str) -> String {
+pub(super) fn by_name(name: &str) -> String {
     format!("(SELECT id FROM matches WHERE filename = '{name}')")
 }
 
 /// What the saved-position browser needs beyond the browse seed.
-async fn seed_positions(pool: &PgPool) -> Targets {
+pub(super) async fn seed_positions(pool: &PgPool) -> Targets {
     let statements = [
         // Native decisions with usable solutions: evaluated ones with tied
         // losses, a forced one, and one without a best move.

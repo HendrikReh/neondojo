@@ -1,0 +1,287 @@
+//! Anki packages, rendered cards, their faces and media on the SQLite
+//! library.
+//!
+//! A write holds the library's single write lock, so PostgreSQL's deck and
+//! card locks and the package import's advisory lock have no counterpart.
+//! Byte order of signatures is SQLite's default `BINARY` collation, the
+//! `COLLATE "C"` order PostgreSQL exports in.
+
+use super::flashcards::{AnkiCardFaceParts, AnkiMediaBlob, PreparedCard, RenderedPackage, Side};
+use crate::{
+    api::{ApiError, ApiResult},
+    learning::{
+        CardAnswer, CardContent, MAX_CARDS,
+        search::sqlite::answer,
+        sqlite::{CARD, bump_decks, card_row, check_deck_capacity},
+    },
+    sqlite_store::{
+        Store, WriteTx,
+        codec::{Id, Json, Micros},
+    },
+};
+use anyhow::{Context, ensure};
+use rusqlite::{OptionalExtension, params};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+fn anki_cards() -> ApiError {
+    ApiError::invalid("Use the original Anki package to export imported Anki cards")
+}
+
+/// The name of the deck `id` and its cards with their answers, in signature
+/// order, for an export. Read in one snapshot: the library needs no lock to
+/// keep the deck's membership still while it reads.
+pub(super) async fn export_cards(
+    library: &Store,
+    id: Uuid,
+) -> ApiResult<(String, Vec<(Uuid, CardContent, CardAnswer)>)> {
+    library
+        .read(move |db| {
+            let name: String = db
+                .query_row("SELECT name FROM decks WHERE id = ?1", [Id(id)], |row| {
+                    row.get(0)
+                })
+                .optional()?
+                .ok_or_else(ApiError::missing)?;
+            let anki: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM learning_cards c
+                     JOIN deck_cards dc ON dc.card_id = c.id
+                     WHERE dc.deck_id = ?1 AND c.payload ->> 'kind' = 'anki')",
+                [Id(id)],
+                |row| row.get(0),
+            )?;
+            if anki {
+                return Err(anki_cards());
+            }
+            let rows = db
+                .prepare(&format!(
+                    "SELECT {CARD} FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
+                     WHERE dc.deck_id = ?1 ORDER BY c.signature LIMIT ?2"
+                ))?
+                .query_map(params![Id(id), MAX_CARDS + 1], card_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if rows.len() > MAX_CARDS as usize {
+                return Err(ApiError::invalid("Export exceeds 1000 cards"));
+            }
+            let mut cards = Vec::with_capacity(rows.len());
+            for row in rows {
+                let content = row.decision().ok_or_else(anki_cards)?.clone();
+                let answer = answer(db, &row)?;
+                cards.push((row.id, content, answer));
+            }
+            Ok((name, cards))
+        })
+        .await
+}
+
+/// Record each exported card's fingerprint and return the Anki modification
+/// time its note carries: the stored one while the fingerprint is
+/// unchanged, otherwise a later one than before, `modified` at the least. A
+/// card deleted since it was read keeps `modified` and records nothing.
+pub(super) async fn record_exports(
+    library: &Store,
+    exports: Vec<(Uuid, String, i64)>,
+) -> ApiResult<Vec<i64>> {
+    library
+        .write(move |tx| {
+            let mut modified = Vec::with_capacity(exports.len());
+            for (card, fingerprint, candidate) in exports {
+                let stored: Option<i64> = tx
+                    .query_row(
+                        "INSERT INTO learning_card_exports (card_id, fingerprint, modified)
+                         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM learning_cards WHERE id = ?1)
+                         ON CONFLICT (card_id) DO UPDATE SET fingerprint = excluded.fingerprint,
+                             modified = CASE
+                                 WHEN learning_card_exports.fingerprint = excluded.fingerprint
+                                 THEN learning_card_exports.modified
+                                 ELSE max(learning_card_exports.modified + 1, excluded.modified)
+                             END
+                         RETURNING modified",
+                        params![Id(card), fingerprint, candidate],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                modified.push(stored.unwrap_or(candidate));
+            }
+            Ok(modified)
+        })
+        .await
+}
+
+/// [`load_card_face_parts`](super::flashcards::load_card_face_parts) on the
+/// library.
+pub(super) async fn card_face(
+    library: &Store,
+    card: Uuid,
+    side: Side,
+) -> anyhow::Result<Option<AnkiCardFaceParts>> {
+    library
+        .read(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT package, css, CASE WHEN ?2 THEN back ELSE front END, template_number
+                     FROM anki_card_faces WHERE card_id = ?1",
+                    params![Id(card), side == Side::Back],
+                    |row| {
+                        Ok(AnkiCardFaceParts {
+                            package: row.get(0)?,
+                            css: row.get(1)?,
+                            content: row.get(2)?,
+                            template_number: row.get(3)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+}
+
+/// [`load_media_blob`](super::flashcards::load_media_blob) on the library.
+pub(super) async fn media(
+    library: &Store,
+    package: String,
+    name: String,
+) -> anyhow::Result<Option<AnkiMediaBlob>> {
+    library
+        .read(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT content_type, content FROM anki_media
+                     WHERE package = ?1 AND name = ?2",
+                    params![package, name],
+                    |row| {
+                        Ok(AnkiMediaBlob {
+                            content_type: row.get(0)?,
+                            bytes: row.get(1)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+}
+
+/// The deck an Anki source deck `name` imports into, created on its first
+/// import.
+fn source_deck(tx: &WriteTx<'_>, name: &str, now: Micros) -> rusqlite::Result<Uuid> {
+    if let Some(Id(id)) = tx
+        .query_row(
+            "SELECT deck_id FROM anki_source_decks WHERE source_name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?
+    {
+        return Ok(id);
+    }
+    let id = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO decks (id, name, created_at) VALUES (?1, ?2, ?3)",
+        params![Id(id), name, now],
+    )?;
+    tx.execute(
+        "INSERT INTO anki_source_decks (source_name, deck_id) VALUES (?1, ?2)",
+        params![name, Id(id)],
+    )?;
+    Ok(id)
+}
+
+/// Save `card` of `package` into `deck`; whether it joined the deck.
+fn save_card(
+    tx: &WriteTx<'_>,
+    package: &str,
+    card: PreparedCard,
+    deck: Uuid,
+    now: Micros,
+) -> rusqlite::Result<bool> {
+    let candidate = Uuid::new_v4();
+    let Id(id) = tx.query_row(
+        "INSERT INTO learning_cards (id, signature, payload, tags, due_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)
+         ON CONFLICT (signature) DO UPDATE SET payload = excluded.payload
+         RETURNING id",
+        params![
+            Id(candidate),
+            card.signature,
+            Json(&card.payload),
+            Json(&card.tags),
+            now
+        ],
+        |row| row.get(0),
+    )?;
+    let updated = tx.execute(
+        "INSERT INTO anki_card_faces (card_id, package, css, front, back, template_number)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (card_id) DO UPDATE SET package = excluded.package, css = excluded.css,
+             front = excluded.front, back = excluded.back,
+             template_number = excluded.template_number
+         WHERE (anki_card_faces.package, anki_card_faces.css, anki_card_faces.front,
+                anki_card_faces.back, anki_card_faces.template_number)
+            IS NOT (excluded.package, excluded.css, excluded.front, excluded.back,
+                excluded.template_number)",
+        params![
+            Id(id),
+            package,
+            card.css,
+            card.front,
+            card.back,
+            card.template_number
+        ],
+    )?;
+    if id != candidate && updated > 0 {
+        tx.execute(
+            "UPDATE learning_cards SET version = version + 1, updated_at = ?2 WHERE id = ?1",
+            params![Id(id), now],
+        )?;
+    }
+    Ok(tx.execute(
+        "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+        params![Id(deck), Id(id)],
+    )? == 1)
+}
+
+/// [`import_rendered_package`](super::flashcards::import_rendered_package)
+/// on the library, for a package read in full: the same writes in one
+/// transaction, and the checks that follow them in the same order.
+pub(super) async fn save_rendered_package(
+    library: &Store,
+    rendered: RenderedPackage,
+) -> anyhow::Result<Vec<(String, usize)>> {
+    library
+        .write(move |tx| {
+            let now = Micros(tx.now());
+            let mut decks = BTreeMap::new();
+            for (name, expected) in &rendered.decks {
+                let id = source_deck(tx, name, now)?;
+                decks.insert(name.clone(), (id, *expected, false));
+            }
+            for (name, content_type, bytes) in &rendered.media {
+                tx.execute(
+                    "INSERT INTO anki_media (package, name, content_type, content)
+                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+                    params![rendered.package, name, content_type, bytes],
+                )?;
+            }
+            for card in rendered.cards {
+                let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
+                let deck = *deck;
+                *added |= save_card(tx, &rendered.package, card, deck, now)?;
+            }
+            let mut imported = Vec::new();
+            for (name, (id, expected, added)) in decks {
+                let seen = rendered.seen.get(&name).copied().unwrap_or_default();
+                ensure!(
+                    seen == expected,
+                    "Incomplete deck {name}: {seen}/{expected}"
+                );
+                check_deck_capacity(tx, id)
+                    .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+                if added {
+                    bump_decks(tx, &[id]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+                }
+                imported.push((name, seen));
+            }
+            Ok(imported)
+        })
+        .await
+}

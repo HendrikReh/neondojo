@@ -20,6 +20,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod history;
+pub(crate) mod sqlite;
 pub use history::{
     HistoryQuery, SaveSimilarPracticeSummary, SimilarPracticeHistory, SimilarPracticeSummary,
 };
@@ -123,6 +124,9 @@ pub(crate) async fn find_similar(
     id: Uuid,
     query: SimilarQuery,
 ) -> Result<SimilarPositions, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::find_similar(library, id, query).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     let target: Target = sqlx::query_as(&format!(
         "SELECT p.board,p.player,coalesce(m.source_match_id,m.id) AS source_match,
@@ -283,8 +287,7 @@ async fn score(
 }
 
 async fn checker_answer(state: &AppState, position: &Position) -> ApiResult<CheckerPracticeAnswer> {
-    let Some((best, engine, depth)) =
-        crate::learning::saved_checker_move(&state.pool, position).await?
+    let Some((best, engine, depth)) = crate::learning::saved_checker_move(state, position).await?
     else {
         return Err(ApiError::invalid(
             "The selected analysis has no supported checker answer for this position",
@@ -334,16 +337,38 @@ async fn nearest(
         if complete {
             return Ok(closest);
         }
-        match closest.peek() {
-            // Every unread position is farther than `band`, so none beats the 50th.
-            Some((worst, _)) if closest.len() == RESULT_LIMIT && *worst <= band => {
-                return Ok(closest);
-            }
-            // One more pass reaching exactly the current 50th distance is
-            // complete: that pass can only bring the 50th closer.
-            Some((worst, _)) if closest.len() == RESULT_LIMIT => band = (*worst).min(MAX_PIPS),
-            _ => band *= 4,
+        match next_band(&closest, band) {
+            Some(next) => band = next,
+            None => return Ok(closest),
         }
+    }
+}
+
+/// The band of the next pass after a pass over `band` found `closest`, or
+/// None when `closest` is final.
+fn next_band(closest: &BinaryHeap<(i32, Uuid)>, band: i32) -> Option<i32> {
+    match closest.peek() {
+        // Every unread position is farther than `band`, so none beats the 50th.
+        Some((worst, _)) if closest.len() == RESULT_LIMIT && *worst <= band => None,
+        // One more pass reaching exactly the current 50th distance is
+        // complete: that pass can only bring the 50th closer.
+        Some((worst, _)) if closest.len() == RESULT_LIMIT => Some((*worst).min(MAX_PIPS)),
+        _ => Some(band * 4),
+    }
+}
+
+/// Keep `candidate` among the 50 nearest occurrences to `origin` in `closest`.
+fn keep(
+    closest: &mut BinaryHeap<(i32, Uuid)>,
+    origin: &CheckerProfile,
+    candidate: &CheckerProfile,
+    id: Uuid,
+) {
+    let rank = (distance(origin, candidate), id);
+    if closest.len() < RESULT_LIMIT {
+        closest.push(rank);
+    } else if closest.peek().is_some_and(|worst| rank < *worst) {
+        *closest.peek_mut().expect("full heap") = rank;
     }
 }
 
@@ -416,14 +441,8 @@ async fn scan(
     while let Some((id, board, player)) =
         candidates.try_next().await.map_err(anyhow::Error::from)?
     {
-        let Some(candidate) = profile(&board, player) else {
-            continue;
-        };
-        let rank = (distance(origin, &candidate), id);
-        if closest.len() < RESULT_LIMIT {
-            closest.push(rank);
-        } else if closest.peek().is_some_and(|worst| rank < *worst) {
-            *closest.peek_mut().expect("full heap") = rank;
+        if let Some(candidate) = profile(&board, player) {
+            keep(&mut closest, origin, &candidate, id);
         }
     }
     Ok(closest)

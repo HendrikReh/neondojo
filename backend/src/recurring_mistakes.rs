@@ -35,6 +35,7 @@ pub use search::{
     DecisionSearchSort, LossDirection,
 };
 pub(crate) mod source;
+pub(crate) mod sqlite;
 use source::{SourceDecision, load, players};
 
 const MIN_RANKED_DECISIONS: usize = 30;
@@ -277,6 +278,9 @@ pub(crate) async fn list_mistakes_service(
 ) -> Result<Mistakes, crate::domain_error::DomainError> {
     let player = q.player.as_deref().map(validate_player).transpose()?;
     let loss = validate_loss(q.min_loss)?;
+    if let Some(library) = s.library() {
+        return sqlite::mistakes(library, q, player, loss).await;
+    }
     let players = players(&s.pool, q.database_id).await?;
     let mut result = Mistakes {
         players,
@@ -342,6 +346,16 @@ pub(crate) async fn list_unanalyzed_matches_service(
             "limit must be between 1 and 500",
         ));
     }
+    if let Some(library) = s.library() {
+        return Ok(sqlite::unanalyzed_matches(
+            library,
+            player,
+            database_id,
+            independent_only,
+            limit,
+        )
+        .await?);
+    }
     if let Some(database_id) = database_id {
         source::require_database(&s.pool, database_id).await?;
     }
@@ -360,6 +374,13 @@ pub(crate) async fn practice_mistakes_service(
 ) -> Result<MistakePractice, crate::domain_error::DomainError> {
     let player = validate_player(&q.player)?;
     let loss = validate_loss(q.min_loss)?;
+    if let Some(library) = s.library() {
+        let names = sqlite::names(library, player).await?;
+        let rows = sqlite::practice_rows(library, q.database_id, names.clone(), q.independent_only)
+            .await?;
+        let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
+        return Ok(MistakePractice { items });
+    }
     let names = player_scope::names(&s.pool, &player).await?;
     let mut rows = load(&s.pool, q.database_id, None, Some(&names)).await?;
     if q.independent_only {
@@ -502,7 +523,7 @@ pub(crate) async fn attempt_mistake_service(
     if evaluation.is_recomputed() {
         load_question(s, &input.reference).await?;
     }
-    history::record(&s.pool, &row, &evaluation).await?;
+    history::record(s, &row, &evaluation).await?;
     Ok(MistakeAttempt {
         evaluation,
         original: original_answer(row),
@@ -527,6 +548,19 @@ async fn load_question(s: &AppState, reference: &MistakeReference) -> ApiResult<
         return Err(ApiError::invalid(
             "game_no and decision_no must be positive",
         ));
+    }
+    if let Some(library) = s.library() {
+        let match_id = sqlite::reference_match(library, reference)
+            .await?
+            .ok_or_else(ApiError::missing)?;
+        return sqlite::load(library, None, Some(match_id), None)
+            .await?
+            .into_iter()
+            .find(|r| {
+                &r.question.reference == reference
+                    && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
+            })
+            .ok_or_else(ApiError::missing);
     }
     let match_id: Option<Uuid> = if let Some(job_id) = reference.job_id {
         sqlx::query_scalar("SELECT match_uuid FROM jobs WHERE id=$1 AND kind='match'")

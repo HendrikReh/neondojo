@@ -1,9 +1,19 @@
 use super::*;
 
+/// The deck `id`'s cards by the identity field of their Anki notes.
 pub(in crate::learning::anki) async fn deck_cards(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
 ) -> ApiResult<HashMap<String, Uuid>> {
+    let rows = match state.library() {
+        Some(library) => sqlite::deck_card_rows(library, id).await?,
+        None => deck_card_rows(&state.pool, id).await?,
+    };
+    identities(rows)
+}
+
+/// At most one more than [`MAX_CARDS`] cards of the deck `id`.
+async fn deck_card_rows(pool: &PgPool, id: Uuid) -> ApiResult<Vec<CardRow>> {
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     lock_deck(&mut tx, id).await?;
     let rows: Vec<CardRow> = sqlx::query_as(
@@ -15,6 +25,10 @@ pub(in crate::learning::anki) async fn deck_cards(
     .await
     .map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(rows)
+}
+
+fn identities(rows: Vec<CardRow>) -> ApiResult<HashMap<String, Uuid>> {
     let unsupported =
         || ApiError::invalid("Select a non-empty native NeonDojo deck with at most 1000 cards");
     if rows.is_empty()
