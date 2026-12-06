@@ -198,7 +198,7 @@ CREATE TABLE app_settings (
     CONSTRAINT app_settings_neongammon_play_depth_check CHECK ((play_engine <> 'neongammon') OR (play_plies IN (1, 2))),
     CONSTRAINT app_settings_tachiai_analysis_depth_check CHECK ((analysis_engine <> 'tachiai') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
     CONSTRAINT app_settings_tachiai_play_depth_check CHECK ((play_engine <> 'tachiai') OR ((play_plies >= 1) AND (play_plies <= 4))),
-    CONSTRAINT app_settings_puretd_analysis_depth_check CHECK ((analysis_engine <> 'puretd') OR ((analysis_plies >= 1) AND (analysis_plies <= 3))),
+    CONSTRAINT app_settings_puretd_analysis_depth_check CHECK ((analysis_engine <> 'puretd') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
     CONSTRAINT app_settings_puretd_play_depth_check CHECK ((play_engine <> 'puretd') OR ((play_plies >= 1) AND (play_plies <= 3))),
     CONSTRAINT app_settings_singleton_check CHECK (singleton),
     CONSTRAINT app_settings_tutor_threshold_check CHECK ((tutor_threshold > 0) AND (tutor_threshold <= 1)),

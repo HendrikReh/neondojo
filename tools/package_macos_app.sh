@@ -88,12 +88,12 @@ if [ ! -f "$logo_svg" ]; then
 fi
 
 # NeonGammon runs on the networks and bearoff database extracted from
-# the NeonGammon 4.1.1 wheel. Without --neongammon-assets or
+# the NeonGammon 5.0.0 wheel. Without --neongammon-assets or
 # NEONDOJO_NEONGAMMON_ASSETS, use the extracted assets in this checkout or a
 # parent checkout (worktrees live under target/worktrees). The app verifies
 # every file against the pinned digests when it loads them.
 neongammon_wheel_assets_candidates=(
-    "local-data/neongammon-4.1.1/assets"
+    "local-data/neongammon-5.0.0/assets"
 )
 if [ -z "$neongammon_assets" ]; then
     search_dir="$root"
@@ -117,8 +117,8 @@ if [ -n "$neongammon_assets" ]; then
         exit 1
     fi
 else
-    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
-    printf 'Extract NeonGammon 4.1.1 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
+    printf 'Note: NeonGammon 5.0.0 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
+    printf 'Extract NeonGammon 5.0.0 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 
 out_parent=$(dirname -- "$app_out")

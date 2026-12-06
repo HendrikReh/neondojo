@@ -43,7 +43,7 @@ The default checks cover formatting, workspace Clippy with warnings denied, work
 
 `--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
 
-`--neongammon` runs NeonGammon on the pinned 4.1.1 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-4.1.1/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 4.1.1 wheel](../neongammon-native.md#parity-with-the-411-wheel)
+`--neongammon` runs NeonGammon on the pinned 5.0.0 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 4.1.1 wheel](../neongammon-native.md#parity-with-the-411-wheel)
 
 `--tachiai` runs the [TachiAI checks against BGBlitz](#tachiai-checks-against-bgblitz) in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from `local-data/tachiai-oracle` of the main checkout; set `TACHIAI_ORACLE_DIR` to use another directory. It needs BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install).
 
@@ -98,6 +98,19 @@ local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
 The checker verifies links, anchors, images, logo, favicon, and links to repository files in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all 35 screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+
+#### Publish to GitHub Pages
+
+GitHub Actions is disabled on `HendrikReh/neondojo`, and the repository publishes the handbook from the orphan `gh-pages` branch via `tools/publish_docs.sh`:
+
+```sh
+tools/publish_docs.sh --dry-run                # build and run check_docs_site.py from origin/main
+tools/publish_docs.sh                          # verify locally, push gh-pages, and update GitHub Pages
+tools/publish_docs.sh --zip v2.0.0             # build target/local-release/NeonDojo-Handbook-2.0.0-<sha>.zip
+tools/publish_docs.sh --zip v2.0.0 --upload    # also attach the ZIP to GitHub Release v2.0.0
+```
+
+When GitHub Actions is disabled, `tools/publish_docs.sh` temporarily enables it only for the `pages-build-deployment` run and restores `actions/permissions.enabled = false` on exit, even if the deployment fails. Set `NEONDOJO_DOCS_PYTHON` to reuse another Python 3.12 environment with Zensical 0.1.4.
 
 ### Which Rust tests run by default
 

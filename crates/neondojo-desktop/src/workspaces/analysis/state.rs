@@ -455,7 +455,9 @@ pub enum DiceTabState {
     Failed {
         position_id: Uuid,
         engine: MatchAnalysisEngine,
-        error: String,
+        /// The engine's or backend's message; `None` when the job gave no usable reason,
+        /// so the view shows its own localized text.
+        error: Option<String>,
         manual_retry_only: bool,
     },
 }
@@ -636,7 +638,7 @@ impl DiceTabState {
                     *self = Self::Failed {
                         position_id,
                         engine,
-                        error: "Completed dice job returned invalid payload".to_string(),
+                        error: None,
                         manual_retry_only: true,
                     };
                 }
@@ -645,10 +647,7 @@ impl DiceTabState {
                 *self = Self::Failed {
                     position_id,
                     engine,
-                    error: job
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| "Dice calculation failed".to_string()),
+                    error: job.error.clone().filter(|e| !e.trim().is_empty()),
                     manual_retry_only: true,
                 };
             }
@@ -674,7 +673,7 @@ impl DiceTabState {
         *self = Self::Failed {
             position_id,
             engine,
-            error: error.into(),
+            error: Some(error.into()),
             manual_retry_only: true,
         };
     }
@@ -1260,27 +1259,6 @@ impl CompareEngineSlot {
             Self::Gnubg => "GNUbg",
             Self::NeonGammon => "NeonGammon",
         }
-    }
-}
-
-/// Formats a compact human-readable duration (e.g. `1m 24s`, `42s`, `< 1s`).
-pub fn format_eta_ms(ms: f64) -> String {
-    if !ms.is_finite() || ms < 0.0 {
-        return "—".to_string();
-    }
-    let total_secs = (ms / 1_000.0).ceil() as u64;
-    if total_secs == 0 {
-        return "< 1s".to_string();
-    }
-    let hours = total_secs / 3600;
-    let mins = (total_secs % 3600) / 60;
-    let secs = total_secs % 60;
-    if hours > 0 {
-        format!("{hours}h {mins}m")
-    } else if mins > 0 {
-        format!("{mins}m {secs:02}s")
-    } else {
-        format!("{secs}s")
     }
 }
 
