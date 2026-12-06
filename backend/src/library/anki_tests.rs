@@ -217,10 +217,29 @@ async fn anki(facade: &BackendFacade, t: &mut Transcript, folders: &Folders) {
     let zeta = deck_id(&listed, "Zeta");
     let alpha = deck_id(&listed, "alpha");
 
-    // Exports. Alpha holds two copies of a decision whose Anki notes
-    // collide: PostgreSQL fails that export too.
+    // Exports. Alpha holds a card and a separately stored copy of the same
+    // decision: its package holds one note for the pair.
     let rollouts = deck_id(&listed, "Rollouts");
-    export(facade, t, folders, "alpha", alpha).await;
+    let alpha_cards = record(
+        t,
+        "cards of alpha",
+        facade
+            .search_cards(
+                Some(alpha),
+                CardQuery {
+                    limit: Some(100),
+                    ..CardQuery::default()
+                },
+            )
+            .await,
+    )
+    .unwrap();
+    let alpha_notes = export(facade, t, folders, "alpha", alpha)
+        .await
+        .expect("alpha exports");
+    // The copy shares its card's note; the media list is the extra entry.
+    let decisions = alpha_cards.items.len() - 1;
+    assert_eq!(alpha_notes.len(), decisions + 1);
     let first = export(facade, t, folders, "Rollouts", rollouts)
         .await
         .unwrap();
