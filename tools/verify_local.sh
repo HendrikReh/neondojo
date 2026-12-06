@@ -6,7 +6,7 @@
 #   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
-#   tools/verify_local.sh --neongammon    run NeonGammon on the pinned 4.1.1 assets
+#   tools/verify_local.sh --neongammon    run NeonGammon on the pinned 5.0.0 assets
 #   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #

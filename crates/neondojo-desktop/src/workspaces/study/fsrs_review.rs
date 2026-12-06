@@ -1974,7 +1974,9 @@ pub fn open_pip_practice_modal(
                                 (w_txt.trim().parse::<i32>(), b_txt.trim().parse::<i32>())
                             else {
                                 st_ref.update(cx, |s, cx| {
-                                    s.error = Some("Enter integer pip counts (0–375).".into());
+                                    s.error = Some(
+                                        I18n::t(locale, "card-practice", "pipsInvalid").into(),
+                                    );
                                     cx.notify();
                                 });
                                 return;

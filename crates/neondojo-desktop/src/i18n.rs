@@ -7,7 +7,7 @@
 use gpui_kit::{
     App, AppContext, Entity, Global, SharedString, Window, component::input::InputState,
 };
-use neondojo::domain_error::DomainError;
+use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo_i18n::{AppError, I18n, Locale, Param};
 
 /// Creates an input whose placeholder follows live language changes.
@@ -162,12 +162,15 @@ pub fn format_error(cx: &App, error: &AppError) -> String {
 /// and `configuration-issue` catalogs when structured codes are present.
 pub fn format_domain_error(locale: Locale, error: &DomainError) -> String {
     crate::diagnostics::record_domain_error(error);
-    let base = error
+    let base = match error
         .body
         .code
         .as_deref()
         .and_then(|code| I18n::try_t(locale, "configuration-error", code))
-        .unwrap_or(error.body.error.as_str());
+    {
+        Some(translated) => translated.to_string(),
+        None => untranslated_domain_message(locale, error),
+    };
 
     let Some(issues) = error.body.issues.as_deref() else {
         return base.to_string();
@@ -199,10 +202,49 @@ pub fn format_domain_error(locale: Locale, error: &DomainError) -> String {
     format!("{base} {}", details.join(" · "))
 }
 
+/// Backend messages without a translated code are English. Outside English, a localized
+/// sentence for the error kind leads and the English message follows as the detail.
+fn untranslated_domain_message(locale: Locale, error: &DomainError) -> String {
+    let detail = error.body.error.trim();
+    if locale == Locale::En {
+        return detail.to_string();
+    }
+    let summary = I18n::t(locale, "domain-error", domain_error_kind_key(error.kind));
+    if detail.is_empty() {
+        return summary.to_string();
+    }
+    I18n::format(
+        locale,
+        "domain-error",
+        "withDetail",
+        &[
+            ("summary", Param::from(summary)),
+            ("detail", Param::from(detail)),
+        ],
+    )
+}
+
+fn domain_error_kind_key(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::BadRequest => "bad_request",
+        ErrorKind::Forbidden => "forbidden",
+        ErrorKind::NotFound => "not_found",
+        ErrorKind::MethodNotAllowed => "method_not_allowed",
+        ErrorKind::RequestTimeout => "request_timeout",
+        ErrorKind::Conflict => "conflict",
+        ErrorKind::PayloadTooLarge => "payload_too_large",
+        ErrorKind::UnsupportedMediaType => "unsupported_media_type",
+        ErrorKind::UnprocessableEntity => "unprocessable_entity",
+        ErrorKind::TooManyRequests => "too_many_requests",
+        ErrorKind::ServiceUnavailable => "service_unavailable",
+        ErrorKind::GatewayTimeout => "gateway_timeout",
+        ErrorKind::Internal => "internal",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use neondojo::domain_error::ErrorKind;
 
     #[test]
     fn formats_structured_domain_errors_in_en_and_de() {
@@ -220,5 +262,54 @@ mod tests {
             format_domain_error(Locale::De, &err),
             format_domain_error(Locale::En, &err)
         );
+    }
+
+    #[test]
+    fn uncoded_domain_errors_lead_with_a_localized_kind_outside_english() {
+        let err = DomainError::conflict("Deck name already exists");
+        assert_eq!(
+            format_domain_error(Locale::En, &err),
+            "Deck name already exists"
+        );
+        assert_eq!(
+            format_domain_error(Locale::De, &err),
+            "Eine andere Änderung ist dazwischengekommen. Details (englisch): Deck name already exists"
+        );
+        let blank = DomainError::new(ErrorKind::Internal, "  ");
+        assert_eq!(
+            format_domain_error(Locale::De, &blank),
+            "Ein interner Fehler ist aufgetreten."
+        );
+        // A code without a catalog entry is treated like no code.
+        let mut unknown = DomainError::missing();
+        unknown.body.code = Some("no_such_code".into());
+        assert!(format_domain_error(Locale::De, &unknown).starts_with("Das Element wurde"));
+    }
+
+    #[test]
+    fn every_error_kind_has_a_summary_in_both_locales() {
+        for kind in [
+            ErrorKind::BadRequest,
+            ErrorKind::Forbidden,
+            ErrorKind::NotFound,
+            ErrorKind::MethodNotAllowed,
+            ErrorKind::RequestTimeout,
+            ErrorKind::Conflict,
+            ErrorKind::PayloadTooLarge,
+            ErrorKind::UnsupportedMediaType,
+            ErrorKind::UnprocessableEntity,
+            ErrorKind::TooManyRequests,
+            ErrorKind::ServiceUnavailable,
+            ErrorKind::GatewayTimeout,
+            ErrorKind::Internal,
+        ] {
+            for locale in [Locale::En, Locale::De] {
+                let key = domain_error_kind_key(kind);
+                assert!(
+                    I18n::try_t(locale, "domain-error", key).is_some(),
+                    "{locale:?} {key}"
+                );
+            }
+        }
     }
 }

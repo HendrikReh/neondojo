@@ -36,8 +36,8 @@ pub(crate) const PACKAGE_VERSION: &str = "4.1.1";
 pub(crate) const ASSETS_ENV: &str = "NEONDOJO_NEONGAMMON_ASSETS";
 /// The assets inside `NeonDojo.app/Contents/Resources`.
 const BUNDLED_ASSETS: &str = "neongammon";
-/// The extracted 4.1.1 assets in a development checkout.
-const CHECKOUT_ASSETS: &[&str] = &["local-data/neongammon-4.1.1/assets"];
+/// The extracted 5.0.0 assets in a development checkout.
+const CHECKOUT_ASSETS: &[&str] = &["local-data/neongammon-5.0.0/assets"];
 const TOP_TWO_GAP: f64 = 0.010;
 const PROBABILITY_EPSILON: f64 = 1e-7;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(400);

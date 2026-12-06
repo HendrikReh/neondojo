@@ -523,7 +523,10 @@ impl Render for StudyTabView {
                                                     w.flashcards.as_mut(cx).transfer_error =
                                                         Some(format_domain_error(locale, &err));
                                                 }
-                                                Err(_) => {}
+                                                Err(err) => {
+                                                    w.flashcards.as_mut(cx).transfer_error =
+                                                        Some(err.to_string());
+                                                }
                                             }
                                             cx.notify();
                                         });
@@ -740,7 +743,10 @@ impl Render for StudyTabView {
                                                     w.flashcards.as_mut(cx).transfer_error =
                                                         Some(format_domain_error(locale, &err));
                                                 }
-                                                Err(_) => {}
+                                                Err(err) => {
+                                                    w.flashcards.as_mut(cx).transfer_error =
+                                                        Some(err.to_string());
+                                                }
                                             }
                                             cx.notify();
                                         });
@@ -766,28 +772,8 @@ impl Render for StudyTabView {
                         }),
                         on_delete_topic: Rc::new({
                             let ws = ws_entity.clone();
-                            move |id, _, cx| {
-                                let Some(facade) = StudyWorkspace::facade(cx) else {
-                                    return;
-                                };
-                                let task = TokioBridge::write(cx, move || async move {
-                                    facade.delete_card_topic(id).await
-                                });
-                                let ws2 = ws.clone();
-                                cx.spawn(async move |cx| {
-                                    if matches!(task.await, Ok(Ok(()))) {
-                                        cx.update(|cx| {
-                                            ws2.update(cx, |w, cx| {
-                                                w.flashcards
-                                                    .as_mut(cx)
-                                                    .saved_topics
-                                                    .retain(|t| t.id != id);
-                                                cx.notify();
-                                            });
-                                        });
-                                    }
-                                })
-                                .detach();
+                            move |id, window, cx| {
+                                ws.update(cx, |w, cx| w.confirm_delete_topic(id, window, cx))
                             }
                         }),
                         on_select_page: Rc::new({
@@ -981,7 +967,10 @@ impl Render for StudyTabView {
                                                     w.flashcards.as_mut(cx).transfer_error =
                                                         Some(format_domain_error(locale, &err));
                                                 }
-                                                Err(_) => {}
+                                                Err(err) => {
+                                                    w.flashcards.as_mut(cx).transfer_error =
+                                                        Some(err.to_string());
+                                                }
                                             }
                                             cx.notify();
                                         });
@@ -1026,6 +1015,10 @@ impl Render for StudyTabView {
                                     cx.notify();
                                 })
                             }
+                        }),
+                        on_retry_decks: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |_, cx| ws.update(cx, |w, cx| w.load_decks_and_cards(cx))
                         }),
                     };
                     render_flashcards_browser(
