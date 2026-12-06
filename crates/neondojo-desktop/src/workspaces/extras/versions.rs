@@ -377,6 +377,8 @@ impl Render for VersionInfoView {
         let (native_avail, native_details, fork) = self.native_info();
         let (tachiai_avail, tachiai_source) = self.tachiai_info();
         let (puretd_avail, puretd_version) = self.puretd_info();
+        // The details name PureTD's version as the copied report does.
+        let puretd_detail = listed_engine_diagnostics(self.engines.as_deref(), "puretd").version;
         let native_short = short_engine_version("neongammon", native_details.as_deref());
         // Both rows come from the engine list.
         let engines_checking = self.engines.is_none();
@@ -724,6 +726,11 @@ impl Render for VersionInfoView {
                                                     div()
                                                         .mono_font()
                                                         .child(format!("TachiAI: {s}")),
+                                                )
+                                            })
+                                            .when_some(puretd_detail.clone(), |d, s| {
+                                                d.child(
+                                                    div().mono_font().child(format!("PureTD: {s}")),
                                                 )
                                             })
                                             .when_some(fork_url.clone(), |d, url| {
