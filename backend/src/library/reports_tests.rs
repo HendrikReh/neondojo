@@ -74,23 +74,26 @@ fn review(analysed: bool) -> Value {
 /// A finished session's state.
 fn session(id: Uuid, version: i64) -> Value {
     let board = [0; 26];
-    json!({
-        "id": id, "version": version, "human_player": 0, "human_name": "Archive learner",
-        "match_length": 5, "bearoff_direction": "right",
-        "engine": {"id": "gnubg", "version": "saved engine", "plies": 1},
-        "phase": "match_over", "can_double": false, "legal_moves": [],
-        "history": [
-            {"player": 0, "dice": [3, 1], "notation": "8/5 6/5"},
-            {"player": 1, "dice": [], "notation": "double"},
-            {"player": 0, "dice": [], "notation": "take"},
-            {"player": 1, "dice": [4, 2], "notation": "8/4 6/4"}
-        ],
-        "scores": [5, 3], "game_no": 2, "winner": 0,
-        "position": {"id": id, "match_uuid": id, "ordinal": 0, "game_no": 2, "ply": 0,
-            "player": 0, "dice": [], "board": board, "position_id": "4HPwATDgc/ABMA",
-            "gnubg_match_id": "cAgAAAAAAAAA", "notation": ""},
-        "play_mode": "tutor", "review": review(true)
-    })
+    crate::play::test_session_json(
+        id,
+        json!({
+            "version": version, "human_player": 0, "human_name": "Archive learner",
+            "match_length": 5, "bearoff_direction": "right",
+            "engine": {"id": "gnubg", "version": "saved engine", "plies": 1},
+            "phase": "match_over", "can_double": false, "legal_moves": [],
+            "history": [
+                {"player": 0, "dice": [3, 1], "notation": "8/5 6/5"},
+                {"player": 1, "dice": [], "notation": "double"},
+                {"player": 0, "dice": [], "notation": "take"},
+                {"player": 1, "dice": [4, 2], "notation": "8/4 6/4"}
+            ],
+            "scores": [5, 3], "game_no": 2, "winner": 0,
+            "position": {"id": id, "match_uuid": id, "ordinal": 0, "game_no": 2, "ply": 0,
+                "player": 0, "dice": [], "board": board, "position_id": "4HPwATDgc/ABMA",
+                "gnubg_match_id": "cAgAAAAAAAAA", "notation": ""},
+            "play_mode": "tutor", "review": review(true)
+        }),
+    )
 }
 
 /// `state` saved as a session at `second` past the seed's start.
@@ -166,9 +169,9 @@ async fn seed_reports(pool: &PgPool) {
     unanalysed["review"] = review(false);
     unanalysed["review"]["first_attempt_rating"] = Value::Null;
     unanalysed["review"]["assisted"] = json!(false);
-    unanalysed["engine"] = json!({"id": "bgsage", "version": "NeonGammon 3.1.0", "plies": 2});
+    unanalysed["engine"] = json!({"id": "neongammon", "version": "NeonGammon 4.1.1", "plies": 2});
     unanalysed["opponent_name"] = json!("Sparring partner");
-    unanalysed.as_object_mut().unwrap().remove("play_mode");
+    unanalysed["play_mode"] = json!("competition");
     insert_session(pool, &unanalysed, "invalid sgf deliberately", 10).await;
     sqlx::query("UPDATE play_sessions SET library_match_id = $1 WHERE id = $2")
         .bind(UNNAMED_MATCH)

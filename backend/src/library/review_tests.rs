@@ -183,9 +183,6 @@ async fn seed_similar(pool: &PgPool, middle: Uuid) {
                 ),
                 ("original", "''::bytea".into()),
                 ("sgf", "''".into()),
-                ("moves_cataloged", "true".into()),
-                ("imported_analysis_loaded", "true".into()),
-                ("source_metadata_loaded", "true".into()),
             ],
         ),
         (
@@ -514,7 +511,7 @@ async fn reviews(facade: &BackendFacade, t: &mut Transcript, at: &Seeded, label:
         t,
         &format!("{label}: a game job"),
         at.results,
-        json!({"job_id": job(2), "limit": 15}),
+        json!({"analysis_id": format!("job:{}", job(2)), "limit": 15}),
     )
     .await;
     // Numbered pages before, while and after the hit sets are built.
@@ -570,16 +567,6 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             "a missing game",
             at.results,
             json!({"analysis_id": every, "game_no": 99, "page": 1}),
-        ),
-        (
-            "a job and another analysis",
-            at.results,
-            json!({"job_id": job(1), "analysis_id": format!("job:{}", job(2))}),
-        ),
-        (
-            "a game job and another game",
-            at.results,
-            json!({"job_id": job(2), "game_no": 3}),
         ),
         (
             "an unknown analysis",
@@ -910,8 +897,6 @@ fn covered(found: &Transcript) {
         ("an invalid player", "UnprocessableEntity"),
         ("game 0", "UnprocessableEntity"),
         ("a missing game", "NotFound"),
-        ("a job and another analysis", "UnprocessableEntity"),
-        ("a game job and another game", "UnprocessableEntity"),
         ("an unknown analysis", "UnprocessableEntity"),
         ("a match in a competition", "UnprocessableEntity"),
         ("a missing match", "NotFound"),

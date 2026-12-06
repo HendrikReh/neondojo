@@ -147,10 +147,8 @@ fn hits_fingerprint(
 ) -> ApiResult<String> {
     // PostgreSQL's `concat_ws` keeps empty parts; the SQLite the tests link
     // drops them, so the parts are joined here. None of them is NULL.
-    let parts: [String; 7] = db.query_row(
+    let parts: [String; 5] = db.query_row(
         "SELECT CAST(m.source_revision AS TEXT), m.format,
-             CASE WHEN m.moves_cataloged THEN 'true' ELSE 'false' END,
-             CASE WHEN m.imported_analysis_loaded THEN 'true' ELSE 'false' END,
              coalesce(n.revision, '0:0'),
              coalesce(i.revision, ''),
              coalesce((SELECT group_concat(g.game_no || ':' || CASE g.cube_enabled
@@ -169,8 +167,6 @@ fn hits_fingerprint(
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
             ])
         },
     )?;
@@ -283,21 +279,14 @@ pub(crate) async fn refresh_hits(
     let key = analysis_id.clone();
     let built = library
         .read(move |db| -> ApiResult<Option<Built>> {
-            let source: Option<(String, bool, bool)> = db
+            let format: Option<String> = db
                 .query_row(
-                    "SELECT format, moves_cataloged, imported_analysis_loaded
-                     FROM matches WHERE id = ?1",
+                    "SELECT format FROM matches WHERE id = ?1",
                     [Id(match_id)],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get::<_, Flag>(1)?.0,
-                            row.get::<_, Flag>(2)?.0,
-                        ))
-                    },
+                    |row| row.get(0),
                 )
                 .optional()?;
-            let Some((format, true, true)) = source else {
+            let Some(format) = format else {
                 return Ok(None);
             };
             let format =

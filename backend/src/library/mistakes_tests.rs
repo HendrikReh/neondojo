@@ -607,8 +607,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, events: Uuid) {
     refusals(facade, t, player).await;
     // Changes that leave index entries stale: a failed job chosen, a deleted
     // saved decision, the competition ended, a player renamed with spaces
-    // around the name, a cubeless game, an empty imported revision and a
-    // move catalog to rebuild.
+    // around the name, a cubeless game, and an empty imported revision.
     for sql in [
         format!(
             "UPDATE analysis_selections SET analysis_id = 'job:{}'
@@ -627,7 +626,6 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, events: Uuid) {
         "UPDATE imported_analysis_revisions SET revision = ''
          WHERE match_id = (SELECT id FROM matches WHERE filename = 'xg-rollout.xg')"
             .to_owned(),
-        "UPDATE matches SET moves_cataloged = false WHERE filename = 'xg-rollout.xg'".to_owned(),
     ] {
         execute_both(facade, &sql).await;
     }

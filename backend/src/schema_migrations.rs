@@ -82,5 +82,14 @@ mod tests {
         let first = MIGRATOR.iter().next().expect("baseline migration");
         assert_eq!(first.version, 1);
         assert!(MIGRATOR.iter().all(|m| m.checksum.len() == 48));
+        let versions: Vec<i64> = MIGRATOR.iter().map(|m| m.version).collect();
+        for pair in versions.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "migration versions must be strictly increasing: {} >= {}",
+                pair[0],
+                pair[1]
+            );
+        }
     }
 }
