@@ -248,74 +248,99 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         let on_notes = props.callbacks.on_open_move_notes.clone();
         let played_lbl = localize_decision(locale, &cube.decision.played);
         let best_lbl = localize_decision(locale, &cube.decision.best);
+        // An unevaluated decision has no best action and no loss to show.
+        let unavailable = super::state::review_unavailable(cube);
+        let headline = format!(
+            "{} #{} · {}: {}",
+            I18n::t(locale, "play", "cubeDecision"),
+            cube.decision.decision_no,
+            I18n::t(locale, "candidate", "played"),
+            played_lbl,
+        );
+        let headline = if unavailable {
+            format!(
+                "{headline} · {}",
+                I18n::t(locale, "app", "matchAnalysis.unavailable")
+            )
+        } else {
+            format!(
+                "{headline} · {}: {best_lbl}",
+                I18n::t(locale, "cube-context", "best")
+            )
+        };
         let sev =
             super::state::parse_severity(&cube.decision.severity).unwrap_or(MoveSeverity::None);
         let st = SeverityStyle::resolve(sev, &p);
 
-        root =
-            root.child(
-                div()
-                    .id("analysis-cube-comparison-banner")
-                    .test_support()
-                    .h_flex()
-                    .flex_wrap()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(6.0))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.accent)
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child(format!(
-                                        "{} #{} · {}: {} · {}: {}",
-                                        I18n::t(locale, "play", "cubeDecision"),
-                                        cube.decision.decision_no,
-                                        I18n::t(locale, "candidate", "played"),
-                                        played_lbl,
-                                        I18n::t(locale, "cube-context", "best"),
-                                        best_lbl
-                                    )),
-                            )
-                            .child(div().text_micro().tabular_nums().text_color(st.fg).child(
-                                format!(
+        root = root.child(
+            div()
+                .id("analysis-cube-comparison-banner")
+                .test_support()
+                .h_flex()
+                .flex_wrap()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(6.0))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.accent)
+                .child(
+                    div()
+                        .v_flex()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_label()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child(headline),
+                        )
+                        .child(if unavailable {
+                            div()
+                                .id("analysis-cube-banner-unavailable")
+                                .test_support()
+                                .text_micro()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "board-review", "cubeNotEvaluated"))
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("analysis-cube-banner-loss")
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(st.fg)
+                                .child(format!(
                                     "Δ -{}",
                                     format_decimal(locale, cube.decision.equity_loss, 3, 3)
-                                ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .child(
-                                ActionButton::new("cube-banner-notes")
-                                    .label(I18n::t(locale, "annotation", "moveNotes"))
-                                    .icon(ActionIconName::Notes)
-                                    .palette(p)
-                                    .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
-                            )
-                            .child(
-                                ActionButton::new("cube-banner-back")
-                                    .label(I18n::t(locale, "board-review", "returnToMove"))
-                                    .icon(ActionIconName::Back)
-                                    .palette(p)
-                                    .on_click(move |ev, w, cx| on_back(ev, w, cx)),
-                            ),
-                    ),
-            );
+                                ))
+                                .into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(
+                            ActionButton::new("cube-banner-notes")
+                                .label(I18n::t(locale, "annotation", "moveNotes"))
+                                .icon(ActionIconName::Notes)
+                                .palette(p)
+                                .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
+                        )
+                        .child(
+                            ActionButton::new("cube-banner-back")
+                                .label(I18n::t(locale, "board-review", "returnToMove"))
+                                .icon(ActionIconName::Back)
+                                .palette(p)
+                                .on_click(move |ev, w, cx| on_back(ev, w, cx)),
+                        ),
+                ),
+        );
     } else if matches!(
         props.active_target,
         Some(ActiveBoardTarget::RecordedCube { .. })

@@ -268,10 +268,16 @@ pub fn render_move_history_pane(
                             severity,
                             equity_loss,
                             evaluated,
+                            review_id,
                             ..
                         } => {
                             let player_idx = usize::try_from(*player).unwrap_or(0).min(1);
                             let is_selected = row.is_selected(active_target.as_ref());
+                            // The analysis holds this action without an
+                            // evaluation. The row shows the dash of a move
+                            // without one; the decision above the board says
+                            // so in words.
+                            let not_evaluated = review_id.is_some() && !*evaluated;
                             let unavailable = is_selected
                                 && matches!(
                                     active_target,
@@ -378,6 +384,7 @@ pub fn render_move_history_pane(
                                 div()
                                     .text_micro()
                                     .text_color(p.muted)
+                                    .when(not_evaluated, |el| el.child("—"))
                                     .when(unavailable, |el| {
                                         el.child(I18n::t(
                                             locale,

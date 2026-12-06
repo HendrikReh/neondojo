@@ -380,6 +380,18 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                             let on_pick = on_pick_cb.clone();
                             let rid = dec.id.clone();
                             let dno = dec.decision.decision_no;
+                            // An unevaluated decision has no best action and
+                            // no loss to show.
+                            let unavailable = super::state::review_unavailable(dec);
+                            let outcome = if unavailable {
+                                format!("· {}", I18n::t(locale, "app", "matchAnalysis.unavailable"))
+                            } else {
+                                format!(
+                                    "({}: {})",
+                                    I18n::t(locale, "cube-context", "best"),
+                                    localize_decision(locale, &dec.decision.best),
+                                )
+                            };
 
                             out.push(
                                 gpui_kit::base::Button::new(SharedString::from(format!(
@@ -401,28 +413,33 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                                 .cursor_pointer()
                                 .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
                                 .child(div().text_table().text_color(p.text).child(format!(
-                                    "G{} #{} · {} · {} ({}: {})",
+                                    "G{} #{} · {} · {} {outcome}",
                                     dec.game_no,
                                     dec.decision.decision_no,
                                     players[pidx],
                                     localize_decision(locale, &dec.decision.played),
-                                    I18n::t(locale, "cube-context", "best"),
-                                    localize_decision(locale, &dec.decision.best),
                                 )))
-                                .child(
-                                    div()
-                                        .px(px(6.0))
-                                        .py(px(2.0))
-                                        .rounded(px(4.0))
-                                        .bg(st.bg)
-                                        .text_micro()
-                                        .tabular_nums()
-                                        .text_color(st.fg)
-                                        .child(format!(
-                                            "-{}",
-                                            format_decimal(locale, dec.decision.equity_loss, 3, 3)
-                                        )),
-                                ),
+                                .when(!unavailable, |row| {
+                                    row.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(2.0))
+                                            .rounded(px(4.0))
+                                            .bg(st.bg)
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(st.fg)
+                                            .child(format!(
+                                                "-{}",
+                                                format_decimal(
+                                                    locale,
+                                                    dec.decision.equity_loss,
+                                                    3,
+                                                    3
+                                                )
+                                            )),
+                                    )
+                                }),
                             );
                         }
                         out
@@ -480,6 +497,28 @@ pub fn stats_uses_two_columns(inspector_width_px: f32) -> bool {
     inspector_width_px >= STATS_TWO_COLUMN_MIN_WIDTH
 }
 
+/// Decisions of both players the analysis holds without an evaluation, such
+/// as TachiAI's or PureTD's double with a dead cube and its answer.
+fn unavailable_decisions(
+    summary: &neondojo::analysis_statistics::catalog::CatalogAnalysisSummary,
+) -> i32 {
+    summary
+        .players
+        .iter()
+        .map(|player| player.unavailable)
+        .sum()
+}
+
+/// Whether the analysis leaves a game, a checker move or any decision
+/// without an evaluation.
+fn is_partial_coverage(
+    summary: &neondojo::analysis_statistics::catalog::CatalogAnalysisSummary,
+) -> bool {
+    summary.completed_games < summary.total_games
+        || summary.analyzed_moves < summary.total_moves
+        || unavailable_decisions(summary) > 0
+}
+
 fn format_partial_coverage_caption(
     locale: Locale,
     summary: &neondojo::analysis_statistics::catalog::CatalogAnalysisSummary,
@@ -505,6 +544,15 @@ fn format_partial_coverage_caption(
                 ("analyzed", summary.analyzed_moves.into()),
                 ("total", summary.total_moves.into()),
             ],
+        ));
+    }
+    let unavailable = unavailable_decisions(summary);
+    if unavailable > 0 {
+        details.push(I18n::format(
+            locale,
+            "review-statistics",
+            "unavailableDecisions",
+            &[("count", unavailable.into())],
         ));
     }
     let badge = I18n::t(locale, "review-statistics", "partialCoverage");
@@ -599,9 +647,7 @@ pub fn render_statistics_inspector(
             });
 
     if let Some(summary) = stats.summary.as_ref() {
-        let is_partial = summary.completed_games < summary.total_games
-            || summary.analyzed_moves < summary.total_moves;
-        if is_partial {
+        if is_partial_coverage(summary) {
             let caption = format_partial_coverage_caption(locale, summary);
             top_section = top_section.child(
                 div()
