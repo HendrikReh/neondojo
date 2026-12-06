@@ -64,6 +64,7 @@ pub struct RecurringMistakesState {
     pub unanalyzed: Vec<MatchSummary>,
     pub unanalyzed_open: bool,
     pub unanalyzed_loading: bool,
+    pub unanalyzed_error: Option<String>,
 }
 
 impl RecurringMistakesState {
@@ -88,6 +89,22 @@ impl RecurringMistakesState {
             unanalyzed: Vec::new(),
             unanalyzed_open: false,
             unanalyzed_loading: false,
+            unanalyzed_error: None,
+        }
+    }
+
+    /// Ends an unanalyzed-matches load; a failure is shown instead of an empty list.
+    pub fn finish_unanalyzed(&mut self, result: Result<Vec<MatchSummary>, String>) {
+        self.unanalyzed_loading = false;
+        match result {
+            Ok(items) => {
+                self.unanalyzed = items;
+                self.unanalyzed_error = None;
+            }
+            Err(message) => {
+                self.unanalyzed.clear();
+                self.unanalyzed_error = Some(message);
+            }
         }
     }
 
@@ -395,6 +412,12 @@ pub fn render_recurring_mistakes(
                         )
                     }),
             );
+        if let Some(err) = &state.unanalyzed_error {
+            un_box = un_box.child(
+                StatusBanner::new("study-unanalyzed-err", BannerKind::Error, err.clone())
+                    .palette(palette),
+            );
+        }
         for (idx, m) in state.unanalyzed.iter().take(30).enumerate() {
             let mid = m.id;
             let on_open = cb.on_open_match.clone();

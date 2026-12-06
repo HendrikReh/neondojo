@@ -1,4 +1,5 @@
-use super::Series;
+use super::{Series, sqlite};
+use crate::jobs::JobStore;
 use crate::play::engine_match::{DuelUnit, GameProgress};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
@@ -41,7 +42,7 @@ pub(super) async fn load(pool: &PgPool, series: &Series) -> sqlx::Result<Option<
 }
 
 pub(super) struct ProgressReporter<'a> {
-    pool: &'a PgPool,
+    store: JobStore<'a>,
     updates: Option<&'a broadcast::Sender<Uuid>>,
     series: &'a Series,
     token: Uuid,
@@ -53,14 +54,14 @@ pub(super) struct ProgressReporter<'a> {
 
 impl<'a> ProgressReporter<'a> {
     pub fn new(
-        pool: &'a PgPool,
+        store: JobStore<'a>,
         updates: Option<&'a broadcast::Sender<Uuid>>,
         series: &'a Series,
         token: Uuid,
         unit: DuelUnit,
     ) -> Self {
         Self {
-            pool,
+            store,
             updates,
             series,
             token,
@@ -112,7 +113,7 @@ impl<'a> ProgressReporter<'a> {
                 ),
             };
             store(
-                self.pool,
+                self.store,
                 self.updates,
                 self.series.id,
                 self.token,
@@ -151,15 +152,47 @@ fn estimate(
 }
 
 async fn store(
-    pool: &PgPool,
+    store: JobStore<'_>,
     updates: Option<&broadcast::Sender<Uuid>>,
     id: Uuid,
     token: Uuid,
     progress: LiveProgress,
 ) {
+    let write = async {
+        match store {
+            JobStore::Postgres(pool) => write_on_postgres(pool, id, token, progress)
+                .await
+                .map_err(anyhow::Error::from),
+            JobStore::Library(library) => {
+                sqlite::store_progress(library, id, token, progress).await
+            }
+        }
+    };
+    match tokio::time::timeout(WRITE_TIMEOUT, write).await {
+        Ok(Ok(true)) => {
+            if let Some(tx) = updates {
+                let _ = tx.send(id);
+            }
+        }
+        Ok(Ok(false)) => {}
+        Ok(Err(error)) => {
+            tracing::debug!(series = %id, %error, "Could not store live duel progress")
+        }
+        Err(_) => tracing::debug!(series = %id, "Timed out storing live duel progress"),
+    }
+}
+
+/// Write `progress` for the unit the lease `token` holds; whether it was
+/// written.
+pub(super) async fn write_on_postgres(
+    pool: &PgPool,
+    id: Uuid,
+    token: Uuid,
+    progress: LiveProgress,
+) -> sqlx::Result<bool> {
     // Lock the run before writing so cancellation or a new lease cannot race
     // a stale worker's upsert. A delayed progress write can be skipped.
-    let write = sqlx::query(
+    Ok(sqlx::query(
         "WITH owned AS MATERIALIZED (
              SELECT id,lease_until FROM engine_match_runs
              WHERE id=$1 AND lease_token=$2 AND status='running' AND completed_matches=$3-1 FOR UPDATE
@@ -181,19 +214,10 @@ async fn store(
     .bind(progress.score_a)
     .bind(progress.score_b)
     .bind(progress.estimated_remaining_seconds)
-    .execute(pool);
-    match tokio::time::timeout(WRITE_TIMEOUT, write).await {
-        Ok(Ok(result)) if result.rows_affected() > 0 => {
-            if let Some(tx) = updates {
-                let _ = tx.send(id);
-            }
-        }
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => {
-            tracing::debug!(series = %id, %error, "Could not store live duel progress")
-        }
-        Err(_) => tracing::debug!(series = %id, "Timed out storing live duel progress"),
-    }
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 #[cfg(test)]

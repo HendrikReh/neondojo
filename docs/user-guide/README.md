@@ -451,7 +451,7 @@ Details: [Study](../reference/study.md#study)
 - **Timed preview** shows the filtered cards with separate question and answer times.
 - Expand **Transfer practice and saved topics** below the search for these two tools:
 - **Transfer practice** checks whether a lesson transfers to new positions. It offers a baseline and a follow-up round of unseen decisions. Repeat the same topic after 7 to 14 days.
-- **Saved topics** stores a set of card filters for later.
+- **Saved topics** stores a set of card filters for later. Deleting one asks for confirmation first.
 - **Find duplicates** finds cards that are stored more than once.
 - **Anki**: **Download Anki deck** exports an `.apkg` file, and **Import NeonDojo Anki deck** reads such a file back into the selected deck. **Import Anki package** imports third-party decks. **Send to Anki** and **Sync Anki reviews** exchange cards and reviews with Anki Desktop through AnkiConnect. **Sync reviews automatically** keeps a deck in sync in the background, and **Anki sync** shows the status of each linked deck.
 

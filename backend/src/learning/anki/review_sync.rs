@@ -508,6 +508,11 @@ async fn reconcile(
     }
 
     let received = save_incoming(&mut tx, &incoming).await?;
+    let arrived = incoming
+        .iter()
+        .map(|(card, _, _)| *card)
+        .collect::<Vec<_>>();
+    seed_unrated(&mut tx, &ids, &arrived).await?;
     if received > 0 && auto_link.is_some() {
         sqlx::query(
             "UPDATE anki_auto_sync SET last_received_at=now(),
@@ -604,13 +609,8 @@ fn plan(
 }
 
 fn outgoing_review(id: i64, card: &str, row: &LocalReview) -> anyhow::Result<OutgoingReview> {
-    let rating = match row.rating.as_str() {
-        "again" => Rating::Again,
-        "hard" => Rating::Hard,
-        "good" => Rating::Good,
-        "easy" => Rating::Easy,
-        _ => anyhow::bail!("Invalid NeonDojo review rating"),
-    };
+    let rating = Rating::parse(&row.rating)
+        .ok_or_else(|| anyhow::anyhow!("Invalid NeonDojo review rating"))?;
     let kind = if row.previous_interval == 0 {
         Kind::Learning
     } else if row.interval >= 86400 {
@@ -674,6 +674,91 @@ async fn save_incoming(
     .await
     .map_err(anyhow::Error::from)?;
     Ok(count as usize)
+}
+
+/// The FSRS memory replayed for a card NeonDojo has not rated yet.
+struct Seed {
+    card: Uuid,
+    stability: f64,
+    difficulty: f64,
+    last_review: DateTime<Utc>,
+}
+
+/// The FSRS memory of each card in `reviews` (card, Anki review id, rating),
+/// received from Anki and ordered by card and review id.
+fn anki_seeds(reviews: Vec<(Uuid, i64, String)>) -> anyhow::Result<Vec<Seed>> {
+    let mut seeds = Vec::new();
+    let mut reviews = reviews.into_iter().peekable();
+    while let Some((card, id, rating)) = reviews.next() {
+        let mut history = vec![(id, parse_received(&rating)?)];
+        while let Some((_, id, rating)) = reviews.next_if(|(next, _, _)| *next == card) {
+            history.push((id, parse_received(&rating)?));
+        }
+        if let Some((memory, last_review)) = scheduler::replay_anki(&history)? {
+            seeds.push(Seed {
+                card,
+                stability: f64::from(memory.stability),
+                difficulty: f64::from(memory.difficulty),
+                last_review,
+            });
+        }
+    }
+    Ok(seeds)
+}
+
+fn parse_received(rating: &str) -> anyhow::Result<Rating> {
+    Rating::parse(rating).ok_or_else(|| anyhow::anyhow!("Invalid received Anki review rating"))
+}
+
+/// Give each of the synchronized `cards` that NeonDojo has not rated yet the
+/// FSRS memory of its Anki reviews: cards whose reviews `arrived` in this
+/// sync, and cards with Anki reviews but no memory yet. Their due dates stay.
+async fn seed_unrated(
+    connection: &mut sqlx::PgConnection,
+    cards: &[Uuid],
+    arrived: &[Uuid],
+) -> ApiResult<()> {
+    let reviews: Vec<(Uuid, i64, String)> = sqlx::query_as(
+        "SELECT a.card_id,a.review_id,a.rating FROM anki_received_reviews a
+         JOIN learning_cards c ON c.id=a.card_id
+         WHERE a.card_id=ANY($1) AND c.review_count=0
+           AND (c.stability IS NULL OR a.card_id=ANY($2))
+         ORDER BY a.card_id,a.review_id",
+    )
+    .bind(cards)
+    .bind(arrived)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(anyhow::Error::from)?;
+    let seeds = anki_seeds(reviews)?;
+    if seeds.is_empty() {
+        return Ok(());
+    }
+    let mut ids = Vec::with_capacity(seeds.len());
+    let mut stabilities = Vec::with_capacity(seeds.len());
+    let mut difficulties = Vec::with_capacity(seeds.len());
+    let mut last_reviews = Vec::with_capacity(seeds.len());
+    for seed in seeds {
+        ids.push(seed.card);
+        stabilities.push(seed.stability);
+        difficulties.push(seed.difficulty);
+        last_reviews.push(seed.last_review);
+    }
+    sqlx::query(
+        "UPDATE learning_cards c SET stability=s.stability,difficulty=s.difficulty,
+             last_review=s.last_review
+         FROM unnest($1::uuid[],$2::float8[],$3::float8[],$4::timestamptz[])
+             AS s(id,stability,difficulty,last_review)
+         WHERE c.id=s.id AND c.review_count=0",
+    )
+    .bind(ids)
+    .bind(stabilities)
+    .bind(difficulties)
+    .bind(last_reviews)
+    .execute(&mut *connection)
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(())
 }
 
 #[derive(Deserialize)]

@@ -21,7 +21,7 @@ impl BackendFacade {
     pub fn list_benchmarks(&self) -> FacadeFuture<'_, BenchmarkHistory> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            benchmarks::list_history(&self.state.pool).await
+            benchmarks::list_history(&self.state).await
         })
     }
 
@@ -62,21 +62,21 @@ impl BackendFacade {
     pub fn benchmark_status(&self) -> FacadeFuture<'_, BenchmarkStatus> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            benchmarks::read_status(&self.state.pool).await
+            benchmarks::read_status(&self.state).await
         })
     }
 
     pub fn list_engine_matches(&self, before: Option<Uuid>) -> FacadeFuture<'_, SeriesPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            engine_matches::list_series(&self.state.pool, before).await
+            engine_matches::list_series(&self.state, before).await
         })
     }
 
     pub fn get_engine_match(&self, id: Uuid, offset: i32) -> FacadeFuture<'_, SeriesDetails> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            engine_matches::series_details(&self.state.pool, id, offset).await
+            engine_matches::series_details(&self.state, id, offset).await
         })
     }
 
@@ -111,7 +111,7 @@ impl BackendFacade {
     pub fn engine_match_sgf(&self, id: Uuid, index: i32) -> FacadeFuture<'_, String> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            engine_matches::series_sgf(&self.state.pool, id, index).await
+            engine_matches::series_sgf(&self.state, id, index).await
         })
     }
 
@@ -122,7 +122,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, MatchSummary> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            engine_matches::series_library_match(&self.state.pool, id, index).await
+            engine_matches::series_library_match(&self.state, id, index).await
         })
     }
 

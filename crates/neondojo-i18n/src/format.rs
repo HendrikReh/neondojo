@@ -244,7 +244,10 @@ pub fn decompose_duration(milliseconds: f64) -> DecomposedDuration {
 }
 
 fn format_narrow_unit(locale: Locale, value: f64, unit: DurationUnit, max_digits: usize) -> String {
-    let num = format_decimal(locale, value, 0, max_digits);
+    narrow_unit_text(locale, &format_decimal(locale, value, 0, max_digits), unit)
+}
+
+fn narrow_unit_text(locale: Locale, num: &str, unit: DurationUnit) -> String {
     match (locale, unit) {
         (Locale::En, DurationUnit::Second) => format!("{num}s"),
         (Locale::En, DurationUnit::Minute) => format!("{num}m"),
@@ -272,6 +275,39 @@ pub fn format_benchmark_duration(locale: Locale, milliseconds: f64) -> String {
             format!("{major} {minor}")
         }
         _ => major,
+    }
+}
+
+/// Formats a remaining-time estimate: `< 1s`, `42s`, `1m 05s`, `1h 5m` in English and
+/// `< 1 Sek.`, `42 Sek.`, `1 Min. 05 Sek.`, `1h 5 Min.` in German. Seconds round up, and a
+/// negative or non-finite estimate shows a dash.
+#[must_use]
+pub fn format_eta(locale: Locale, milliseconds: f64) -> String {
+    if !milliseconds.is_finite() || milliseconds < 0.0 {
+        return "—".to_string();
+    }
+    let total_secs = (milliseconds / 1_000.0).ceil() as u64;
+    let unit = |value: String, unit| narrow_unit_text(locale, &value, unit);
+    if total_secs == 0 {
+        return format!("< {}", unit("1".into(), DurationUnit::Second));
+    }
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!(
+            "{} {}",
+            unit(hours.to_string(), DurationUnit::Hour),
+            unit(mins.to_string(), DurationUnit::Minute)
+        )
+    } else if mins > 0 {
+        format!(
+            "{} {}",
+            unit(mins.to_string(), DurationUnit::Minute),
+            unit(format!("{secs:02}"), DurationUnit::Second)
+        )
+    } else {
+        unit(secs.to_string(), DurationUnit::Second)
     }
 }
 

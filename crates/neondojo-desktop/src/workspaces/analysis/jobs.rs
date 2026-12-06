@@ -5,7 +5,7 @@
 //! cancels or drops running match/game/position analysis tracking, live
 //! `watch_job_events` subscriptions, or the 1-second monotonic ETA estimator.
 
-use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms};
+use super::state::{MonotonicRemainingTimer, TimerPhase};
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::tokio_bridge::TokioBridge;
@@ -641,7 +641,7 @@ impl MatchAnalysisJobEntity {
                     locale,
                     "analysis-remaining-time",
                     "estimated",
-                    &[("duration", format_eta_ms(ms).into())],
+                    &[("duration", neondojo_i18n::format_eta(locale, ms).into())],
                 )
             }),
             _ => None,

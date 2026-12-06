@@ -4,7 +4,9 @@
 //!
 //! Ply numbering is converted only at the `puretd-search` boundary:
 //! NeonDojo `1-ply` = PureTD `0-ply` (static net), `2-ply` = PureTD `1-ply`,
-//! `3-ply` = PureTD `2-ply`.
+//! `3-ply` = PureTD `2-ply`, and `4-ply` = PureTD `3-ply` cube analysis
+//! (`AnalysisPreset::Analysis3PlyCube`) with checker plays capped at `3-ply`
+//! (PureTD `2-ply`, `AnalysisPreset::Analysis2Ply`).
 //!
 //! Money games with the cube use PureTD's cubeful money network
 //! (`cubeful_money_512_512_256_256.bin`) for equity and `cubeless_prob5` for
@@ -20,7 +22,7 @@ use super::replay::{PreparedGame, PreparedMatch};
 use crate::backgammon::ids::{Field, MatchId};
 use crate::engine::{Analysis, Candidate, CubeEquities};
 use crate::match_analysis::{
-    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis,
+    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis, unavailable_decision,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use puretd_search::{
@@ -104,13 +106,15 @@ pub(crate) fn puretd_home() -> Option<PathBuf> {
 }
 
 /// Convert NeonDojo's unified ply numbering (`1` = static net, `2` = 1-roll,
-/// `3` = 2-roll) to PureTD's internal gnubg numbering (`0`, `1`, `2`).
+/// `3` = 2-roll, `4` = 3-roll cube) to PureTD's internal gnubg numbering
+/// (`0`, `1`, `2`, `3`).
 pub(crate) fn puretd_plies(neondojo_plies: i32) -> Result<u8> {
     match neondojo_plies {
         1 => Ok(0),
         2 => Ok(1),
         3 => Ok(2),
-        other => bail!("PureTD does not support {other}-ply (supported: 1..=3)"),
+        4 => Ok(3),
+        other => bail!("PureTD does not support {other}-ply (supported: 1..=4)"),
     }
 }
 
@@ -682,9 +686,11 @@ pub(crate) struct PureTdCubeChoice {
     pub take: bool,
 }
 
-/// Evaluate all legal checker plays for `dice` at `neondojo_plies` (`1..=3`),
+/// Evaluate all legal checker plays for `dice` at `neondojo_plies` (`1..=4`),
 /// returning candidates sorted best-first (or a single `"Cannot move"` entry on
-/// a forced pass).
+/// a forced pass). At NeonDojo `4-ply` (`AnalysisPreset::Analysis3PlyCube`),
+/// checker search is capped at PureTD `2-ply` (NeonDojo `3-ply`) and each
+/// candidate records its truthful `3-ply` depth.
 fn checker_plays(
     loaded: &LoadedPureTd,
     turn: &Turn,
@@ -694,6 +700,8 @@ fn checker_plays(
     preset_2ply: AnalysisPreset,
 ) -> Result<Vec<Scored>> {
     let depth = puretd_plies(neondojo_plies)?;
+    let checker_depth = depth.min(AnalysisPreset::Analysis3PlyCube.checker_max_depth());
+    let checker_neondojo_plies = neondojo_plies.min(3);
     let mut sc_p5 = loaded.prob5_match.new_scratch();
     let cancel = puretd_search::CancelToken::new();
 
@@ -705,7 +713,7 @@ fn checker_plays(
             } else {
                 (&loaded.prob5_cubeless, None)
             };
-            let moves = if depth == 2 {
+            let moves = if checker_depth == 2 {
                 eng.analyze_moves_streaming(
                     &turn.board,
                     dice,
@@ -717,7 +725,7 @@ fn checker_plays(
                 .map_err(search_err)?
             } else {
                 let mut sc = eng.new_scratch();
-                eng.analyze_moves(&turn.board, dice, cube_arg, depth, &mut sc)
+                eng.analyze_moves(&turn.board, dice, cube_arg, checker_depth, &mut sc)
                     .map_err(search_err)?
             };
             for m in moves {
@@ -738,7 +746,7 @@ fn checker_plays(
                         notation: text,
                         equity: m.score,
                         probabilities: probs.to_vec(),
-                        plies: Some(neondojo_plies),
+                        plies: Some(checker_neondojo_plies),
                     },
                     after: board_to_absolute(&m.play.resulting_state),
                 });
@@ -751,7 +759,7 @@ fn checker_plays(
                 &loaded.prob5_cubeless
             };
             let met = eng.met();
-            let moves = if depth == 2 {
+            let moves = if checker_depth == 2 {
                 eng.analyze_match_moves_streaming(
                     &turn.board,
                     dice,
@@ -762,7 +770,7 @@ fn checker_plays(
                 )
                 .map_err(search_err)?
             } else {
-                eng.analyze_match_moves_at_depth(&turn.board, dice, ctx, depth)
+                eng.analyze_match_moves_at_depth(&turn.board, dice, ctx, checker_depth)
                     .map_err(search_err)?
             };
             for m in moves {
@@ -780,7 +788,7 @@ fn checker_plays(
                         notation: text,
                         equity: eq,
                         probabilities: probs.to_vec(),
-                        plies: Some(neondojo_plies),
+                        plies: Some(checker_neondojo_plies),
                     },
                     after: board_to_absolute(&m.state),
                 });
@@ -791,7 +799,7 @@ fn checker_plays(
     if out.is_empty() {
         // Forced pass: turn switches to opponent with the board unchanged.
         let passed = turn.board.switched_turn();
-        let (equity, probs) = evaluate_successor(loaded, turn, &passed, depth, cubeful)?;
+        let (equity, probs) = evaluate_successor(loaded, turn, &passed, checker_depth, cubeful)?;
         out.push(Scored {
             candidate: Candidate {
                 rank: 0,
@@ -799,7 +807,7 @@ fn checker_plays(
                 notation: "Cannot move".into(),
                 equity,
                 probabilities: probs.to_vec(),
-                plies: Some(neondojo_plies),
+                plies: Some(checker_neondojo_plies),
             },
             after: turn.absolute,
         });
@@ -819,7 +827,18 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
 
     let (no_double, take, pass) = match turn.scoring {
         Scoring::Money { cube } => {
-            let ev = if depth == 2 {
+            let ev = if depth == 3 {
+                let mut sc = loaded.cubeful_money.new_scratch();
+                loaded
+                    .cubeful_money
+                    .analyze_cube_preset(
+                        &turn.board,
+                        cube,
+                        AnalysisPreset::Analysis3PlyCube,
+                        &mut sc,
+                    )
+                    .map_err(search_err)?
+            } else if depth == 2 {
                 loaded
                     .cubeful_money
                     .analyze_cube_streaming(
@@ -844,7 +863,12 @@ fn cube_equities(loaded: &LoadedPureTd, turn: &Turn, neondojo_plies: i32) -> Res
                 ctx.can_offer(),
                 "The player on roll cannot double at this match score"
             );
-            let dec = if depth == 2 {
+            let dec = if depth == 3 {
+                loaded
+                    .prob5_match
+                    .analyze_match_cube(&turn.board, ctx, AnalysisPreset::Analysis3PlyCube)
+                    .map_err(search_err)?
+            } else if depth == 2 {
                 loaded
                     .prob5_match
                     .analyze_match_cube_streaming(
@@ -890,6 +914,7 @@ fn cube_choice(
 ) -> Result<PureTdCubeChoice> {
     ensure!(turn.can_double, "The player on roll cannot double");
     let depth = puretd_plies(neondojo_plies)?;
+    ensure!(depth <= 2, "PureTD bot cube play supports 1..=3 ply");
     let cancel = puretd_search::CancelToken::new();
     match turn.scoring {
         Scoring::Money { cube } => {
@@ -1020,9 +1045,12 @@ fn with_played(
         AnalysisPreset::Analysis2Ply,
     )?;
     if !scored.iter().any(|s| s.after == after) {
-        let depth = puretd_plies(neondojo_plies)?;
+        let checker_depth =
+            puretd_plies(neondojo_plies)?.min(AnalysisPreset::Analysis3PlyCube.checker_max_depth());
+        let checker_neondojo_plies = neondojo_plies.min(3);
         let after_board = board_from_absolute(&after, 1 - turn.player)?;
-        let (equity, probs) = evaluate_successor(loaded, turn, &after_board, depth, cubeful)?;
+        let (equity, probs) =
+            evaluate_successor(loaded, turn, &after_board, checker_depth, cubeful)?;
         let notation = if after == turn.absolute {
             "Cannot move".into()
         } else {
@@ -1035,7 +1063,7 @@ fn with_played(
                 notation,
                 equity,
                 probabilities: probs.to_vec(),
-                plies: Some(neondojo_plies),
+                plies: Some(checker_neondojo_plies),
             },
             after,
         };
@@ -1449,14 +1477,24 @@ impl PureTdEngine {
             };
             if needs_cube {
                 let turn = Turn::decode(&event.position_id, &event.match_id)?;
-                let cube = self
-                    .run(move |loaded| cube_equities(loaded, &turn, plies))
-                    .await?;
                 let played = if checker {
                     "no double".into()
                 } else {
                     event.notation.to_ascii_lowercase()
                 };
+                if !checker && !turn.can_double {
+                    // A recorded double with a dead cube: importers keep it,
+                    // and PureTD's match cube model offers no double there.
+                    // The double and its answer stay unevaluated and the game
+                    // partial. Importers reject every other double
+                    // `can_double` refuses (the Crawford game, the opponent's
+                    // cube).
+                    decisions.push(unavailable_decision(event.player, "cube", &played));
+                    continue;
+                }
+                let cube = self
+                    .run(move |loaded| cube_equities(loaded, &turn, plies))
+                    .await?;
                 let response = matches!(played.as_str(), "take" | "drop");
                 let sign = if response { -1.0 } else { 1.0 };
                 let mut result = evaluated_cube_decision(
@@ -1927,8 +1965,9 @@ mod tests {
         assert_eq!(puretd_plies(1).unwrap(), 0);
         assert_eq!(puretd_plies(2).unwrap(), 1);
         assert_eq!(puretd_plies(3).unwrap(), 2);
+        assert_eq!(puretd_plies(4).unwrap(), 3);
         assert!(puretd_plies(0).is_err());
-        assert!(puretd_plies(4).is_err());
+        assert!(puretd_plies(5).is_err());
     }
 
     #[test]
@@ -2021,39 +2060,54 @@ mod tests {
         let engine = PureTdEngine::new(snapshot);
         assert!(engine.verify().await.unwrap().starts_with("PureTD"));
 
-        // Opening 3-1 in money play at 1-ply, 2-ply, and 3-ply: best move is 8/5 6/5!
+        // Opening 3-1 in money play at 1..=4 ply: best move is 8/5 6/5.
+        // At 4-ply (PureTD Analysis3PlyCube), checker plays cap at 3-ply (native 2-ply).
         let init = crate::backgammon::initial_board();
         let pid = ids::position_id(&init, 0);
         let money_mid = ids::match_id(0, [0, 0], 1, 3, false, true, 0, [3, 1]);
-        for plies in [1, 2, 3] {
+        let mut eq_3ply = None;
+        for plies in [1, 2, 3, 4] {
             let analysis = engine.analyze(&pid, &money_mid, plies, None).await.unwrap();
             assert_eq!(analysis.plies, plies);
             assert!(!analysis.candidates.is_empty());
             assert_eq!(analysis.candidates[0].notation, "8/5 6/5");
             assert_eq!(analysis.candidates[0].probabilities.len(), 6);
+            assert_eq!(analysis.candidates[0].plies, Some(plies.min(3)));
+            if plies == 3 {
+                eq_3ply = Some(analysis.candidates[0].equity);
+            } else if plies == 4 {
+                assert_eq!(Some(analysis.candidates[0].equity), eq_3ply);
+            }
         }
 
-        // Cube decision at opening position (money and 5a-3a match): never a double, pass == +1.0.
+        // Cube decision at opening position (money and 5a-3a match) at 2-ply and 4-ply:
+        // never a double, pass == +1.0.
         let cube_money_mid = ids::match_id(0, [0, 0], 1, 3, false, true, 0, [0, 0]);
-        let (_, _, cm) = engine
-            .cube_equities(&pid, &cube_money_mid, 2)
-            .await
-            .unwrap();
-        assert!((cm.pass - 1.0).abs() < 1e-9);
-        assert!(cm.no_double > cm.take);
+        for plies in [2, 4] {
+            let (_, reported, cm) = engine
+                .cube_equities(&pid, &cube_money_mid, plies)
+                .await
+                .unwrap();
+            assert_eq!(reported, plies);
+            assert!((cm.pass - 1.0).abs() < 1e-9);
+            assert!(cm.no_double > cm.take);
+        }
 
         let match_mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [3, 1]);
         let match_a = engine.analyze(&pid, &match_mid, 2, None).await.unwrap();
         assert_eq!(match_a.candidates[0].notation, "8/5 6/5");
         let cube_match_mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [0, 0]);
-        let (_, _, cmat) = engine
-            .cube_equities(&pid, &cube_match_mid, 2)
-            .await
-            .unwrap();
-        assert!((cmat.pass - 1.0).abs() < 1e-9);
-        assert!(cmat.no_double > cmat.take);
+        for plies in [2, 4] {
+            let (_, reported, cmat) = engine
+                .cube_equities(&pid, &cube_match_mid, plies)
+                .await
+                .unwrap();
+            assert_eq!(reported, plies);
+            assert!((cmat.pass - 1.0).abs() < 1e-9);
+            assert!(cmat.no_double > cmat.take);
+        }
 
-        // Forced pass (closed board with checker on bar, roll 6-6).
+        // Forced pass (closed board with checker on bar, roll 6-6), including 4-ply cap.
         let pass_a = engine
             .analyze_checker_choices("Y54pATDg28EBYA", "cAlnAQAAAAAE", 1, true)
             .await
@@ -2061,6 +2115,17 @@ mod tests {
         assert_eq!(pass_a.candidates.len(), 1);
         assert_eq!(pass_a.candidates[0].notation, "Cannot move");
         assert!(pass_a.candidates[0].path.is_none());
+        let pass_4 = engine
+            .analyze_checker_choices("Y54pATDg28EBYA", "cAlnAQAAAAAE", 4, true)
+            .await
+            .unwrap();
+        assert_eq!(pass_4.plies, 4);
+        assert_eq!(pass_4.candidates[0].plies, Some(3));
+        assert_eq!(pass_4.candidates[0].notation, "Cannot move");
+
+        // Bot play remains capped at 1..=3 ply.
+        assert!(engine.choose_checker(&pid, &money_mid, 4).await.is_err());
+        assert!(engine.choose_cube(&pid, &cube_money_mid, 4).await.is_err());
 
         // Short SGF game analysis (both checker and cube decisions) + played-move lookup.
         let sgf = "(;GM[6]FF[4]MI[length:7][ws:0][bs:0];W[31hefe];B[42qusu])";
@@ -2080,6 +2145,25 @@ mod tests {
                 .iter()
                 .any(|d| d.kind == "cube" && d.cube_evaluation.is_some()),
             "expected at least one cube decision in a 7-point match game"
+        );
+        let game4 = engine.analyze_game(sgf, 1, 4).await.unwrap();
+        assert!(
+            game4
+                .decisions
+                .iter()
+                .any(|d| d.kind == "cube" && d.cube_evaluation.is_some()),
+            "expected 4-ply cube decision in a 7-point match game"
+        );
+        let checkers4: Vec<_> = game4
+            .decisions
+            .iter()
+            .filter(|d| d.kind == "checker")
+            .collect();
+        assert_eq!(checkers4.len(), 2);
+        assert!(
+            checkers4
+                .iter()
+                .all(|d| d.checker_candidates.iter().all(|c| c.plies == Some(3)))
         );
 
         // Legal plays (used by live play tutor feedback) and analyze_played (practice grading).
@@ -2145,6 +2229,104 @@ mod tests {
         assert_eq!(rollout_vr_plies(true, Some(5)), 5);
         assert_eq!(rollout_vr_plies(true, Some(12)), 12);
         assert_eq!(rollout_vr_plies(true, Some(24)), 12);
+    }
+
+    /// A recorded double with a dead cube (the doubler's score plus the cube
+    /// reaches the match length) leaves that cube decision and its answer
+    /// unevaluated; every other decision of the game is analysed, the live
+    /// double as before. Both colours.
+    #[tokio::test]
+    async fn a_dead_cube_double_leaves_only_that_cube_action_unevaluated() {
+        let Some(_) = puretd_home() else {
+            return;
+        };
+        let engine = PureTdEngine::new(PureTdSnapshot::probe(2).await.unwrap());
+        // 3-point match. The trailer doubles a live cube (0 + 1 < 3), the
+        // leader takes and redoubles a dead cube (1 + 2 = 3).
+        let games = [
+            (
+                0,
+                "(;GM[6]MI[length:3][ws:1][bs:0];W[31hefe];B[double];W[take];B[42qusu]\
+                 ;W[double];B[take];W[31mjfe];B[63agad])",
+                [
+                    (0, "checker", "evaluated"),
+                    (1, "cube", "evaluated"),
+                    (0, "cube", "evaluated"),
+                    (1, "checker", "evaluated"),
+                    (0, "cube", "unavailable"),
+                    (1, "cube", "unavailable"),
+                    (0, "checker", "evaluated"),
+                    (1, "checker", "evaluated"),
+                ]
+                .as_slice(),
+            ),
+            (
+                1,
+                "(;GM[6]MI[length:3][ws:0][bs:1];B[31qtst];W[double];B[take];W[42hdfd]\
+                 ;B[double];W[drop])",
+                [
+                    (1, "checker", "evaluated"),
+                    (0, "cube", "evaluated"),
+                    (1, "cube", "evaluated"),
+                    (0, "checker", "evaluated"),
+                    (1, "cube", "unavailable"),
+                    (0, "cube", "unavailable"),
+                ]
+                .as_slice(),
+            ),
+        ];
+        for (leader, sgf, expected) in games {
+            let game = engine.analyze_game(sgf, 1, 1).await.unwrap();
+            let shape: Vec<_> = game
+                .decisions
+                .iter()
+                .map(|d| (d.player, d.kind.as_str(), d.evaluation_status.as_str()))
+                .collect();
+            assert_eq!(shape, expected, "leader {leader}");
+            for (index, decision) in game.decisions.iter().enumerate() {
+                assert_eq!(decision.decision_no, index as i32 + 1);
+                if decision.evaluation_status == "unavailable" {
+                    assert_eq!(decision.player == leader, decision.played == "double");
+                    assert_eq!((decision.played_equity, decision.best_equity), (None, None));
+                    assert_eq!(decision.equity_loss, 0.0);
+                    assert_eq!(decision.severity, "none");
+                    assert!(decision.cube_evaluation.is_none());
+                    assert!(decision.best.is_empty());
+                } else {
+                    assert!(
+                        crate::match_analysis::evaluated_equities(decision).is_some(),
+                        "leader {leader}: {decision:?}"
+                    );
+                }
+            }
+            // The live double is valued exactly as a cube decision alone.
+            let prepared = PreparedMatch::parse(sgf).unwrap();
+            let offer = prepared
+                .game(1)
+                .unwrap()
+                .events
+                .iter()
+                .find(|event| event.kind == "cube")
+                .unwrap();
+            let (_, _, cube) = engine
+                .cube_equities(&offer.position_id, &offer.match_id, 1)
+                .await
+                .unwrap();
+            let doubled = &game.decisions[1];
+            assert_eq!(doubled.played, "double");
+            let evaluation = doubled.cube_evaluation.as_ref().unwrap();
+            assert_eq!(
+                (
+                    evaluation.no_double,
+                    evaluation.double_take,
+                    evaluation.double_pass
+                ),
+                (cube.no_double, cube.take, cube.pass),
+                "leader {leader}"
+            );
+            let answer = game.decisions[2].cube_evaluation.as_ref().unwrap();
+            assert_eq!(answer.double_take, -cube.take, "leader {leader}");
+        }
     }
 
     #[tokio::test]

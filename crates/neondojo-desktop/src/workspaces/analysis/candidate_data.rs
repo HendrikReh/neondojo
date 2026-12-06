@@ -143,8 +143,8 @@ impl CheckerCandidate {
 
     pub fn unit_label(&self, locale: Locale) -> &'static str {
         match self.unit.as_str() {
-            "cubeful" => "Cubeful",
-            "cubeless" => "Cubeless",
+            "cubeful" => I18n::t(locale, "candidate", "cubefulUnit"),
+            "cubeless" => I18n::t(locale, "candidate", "cubelessUnit"),
             "normalized_cubeful" => I18n::t(locale, "candidate", "normalizedCubeful"),
             "mwc" => "MWC",
             _ => I18n::t(locale, "candidate", "unknownUnit"),

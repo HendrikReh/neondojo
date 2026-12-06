@@ -214,3 +214,49 @@ async fn concurrent_first_game_note_is_preserved_before_the_old_game_cascades(po
         "a successful first note save must survive source deletion"
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn saved_sources_lists_each_match_with_saved_positions_once_in_id_order(pool: PgPool) {
+    let mut imported = Vec::new();
+    for player in ["Ann", "Ben", "Cid", "Dee"] {
+        let sgf =
+            format!("(;GM[6]FF[4]PW[{player}]PB[Bob]MI[length:7][ws:0][bs:0];W[31hefe];B[42qusu])");
+        let result = store::import_match(
+            &pool,
+            &format!("{player}.sgf"),
+            "sgf",
+            sgf.as_bytes(),
+            &sgf,
+            &import::parse_sgf(&sgf).unwrap(),
+        )
+        .await
+        .unwrap();
+        imported.push(result.r#match.id);
+    }
+    // Two saved positions in the first match, one in the third, none in the
+    // others.
+    for (source, limit) in [(imported[0], 2_i64), (imported[2], 1)] {
+        sqlx::query(
+            "INSERT INTO saved_positions(position_uuid)
+             SELECT id FROM positions WHERE match_uuid=$1 ORDER BY id LIMIT $2",
+        )
+        .bind(source)
+        .bind(limit)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM saved_positions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, 3);
+    let mut sources = imported.clone();
+    sources.push(Uuid::new_v4());
+    let mut tx = pool.begin().await.unwrap();
+    let found = saved_sources(&mut tx, &sources).await.unwrap();
+    let mut expected = vec![imported[0], imported[2]];
+    expected.sort();
+    assert_eq!(found, expected);
+    assert!(saved_sources(&mut tx, &[]).await.unwrap().is_empty());
+}

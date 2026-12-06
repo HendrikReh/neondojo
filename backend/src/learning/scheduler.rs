@@ -1,5 +1,30 @@
 use super::*;
-use fsrs::{FSRS, MemoryState};
+use fsrs::{FSRS, FSRSItem, FSRSReview, MemoryState};
+
+/// The FSRS memory a card reaches through Anki `reviews`, given as Anki review
+/// ids (milliseconds since the epoch) with their ratings in chronological
+/// order, and the time of the last one. None without reviews.
+pub(super) fn replay_anki(
+    reviews: &[(i64, Rating)],
+) -> anyhow::Result<Option<(MemoryState, DateTime<Utc>)>> {
+    let mut last: Option<DateTime<Utc>> = None;
+    let mut items = Vec::with_capacity(reviews.len());
+    for &(id, rating) in reviews {
+        let at = DateTime::from_timestamp_millis(id)
+            .ok_or_else(|| anyhow::anyhow!("Anki review time is out of range"))?;
+        let delta_t = last.map_or(0, |previous| (at - previous).num_days().max(0) as u32);
+        items.push(FSRSReview {
+            rating: rating.fsrs(),
+            delta_t,
+        });
+        last = Some(at);
+    }
+    let Some(last) = last else {
+        return Ok(None);
+    };
+    let memory = FSRS::default().memory_state(FSRSItem { reviews: items }, None)?;
+    Ok(Some((memory, last)))
+}
 
 fn next(row: &CardRow, now: DateTime<Utc>) -> anyhow::Result<fsrs::NextStates> {
     let memory = row
@@ -99,6 +124,91 @@ mod tests {
         let result = rate(&row, Rating::Easy, later).unwrap();
         assert_eq!(result.due_at, later + chrono::Duration::seconds(p.easy));
         assert_eq!(result.version, 2);
+    }
+
+    #[test]
+    fn anki_history_replays_through_fsrs() {
+        assert!(replay_anki(&[]).unwrap().is_none());
+        let day = 86_400_000;
+        let first = 1_760_000_000_000;
+        // Two reviews on the first day, then one 3.5 days later: the gap
+        // counts as 3 whole days.
+        let history = [
+            (first, Rating::Again),
+            (first + 600_000, Rating::Good),
+            (first + 3 * day + day / 2, Rating::Easy),
+        ];
+        let (memory, last) = replay_anki(&history).unwrap().unwrap();
+        let expected = FSRS::default()
+            .memory_state(
+                FSRSItem {
+                    reviews: vec![
+                        FSRSReview {
+                            rating: 1,
+                            delta_t: 0,
+                        },
+                        FSRSReview {
+                            rating: 3,
+                            delta_t: 0,
+                        },
+                        FSRSReview {
+                            rating: 4,
+                            delta_t: 3,
+                        },
+                    ],
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(memory, expected);
+        assert_eq!(
+            last,
+            DateTime::from_timestamp_millis(first + 3 * day + day / 2).unwrap()
+        );
+    }
+
+    #[test]
+    fn card_rated_after_anki_reviews_continues_their_schedule() {
+        let day = 86_400_000;
+        let first = 1_760_000_000_000;
+        let history = [
+            (first, Rating::Good),
+            (first + 3 * day, Rating::Good),
+            (first + 12 * day, Rating::Good),
+        ];
+        let (memory, last) = replay_anki(&history).unwrap().unwrap();
+        let now = last + chrono::Duration::days(30);
+        let blank = CardRow {
+            id: Uuid::new_v4(),
+            version: 1,
+            payload: CardPayload::Anki(anki_flashcards::AnkiCard {
+                kind: anki_flashcards::KIND.into(),
+                prompt: String::new(),
+            }),
+            due_at: now,
+            review_count: 0,
+            anki_review_count: 3,
+            stability: None,
+            difficulty: None,
+            last_review: None,
+            tags: vec![],
+            tags_version: 0,
+        };
+        let seeded = CardRow {
+            stability: Some(f64::from(memory.stability)),
+            difficulty: Some(f64::from(memory.difficulty)),
+            last_review: Some(last),
+            ..blank
+        };
+        let p = previews(&seeded, now).unwrap();
+        let expected = FSRS::default().next_states(Some(memory), 0.9, 30).unwrap();
+        assert_eq!(p.good, seconds(expected.good.interval));
+        // Without the replay the card would restart at FSRS's first interval.
+        let fresh = FSRS::default().next_states(None, 0.9, 0).unwrap();
+        assert!(p.good > seconds(fresh.good.interval) * 5);
+        let result = rate(&seeded, Rating::Good, now).unwrap();
+        assert_eq!(result.review_count, 1);
+        assert_eq!(result.stability, expected.good.memory.stability as f64);
     }
 
     #[test]

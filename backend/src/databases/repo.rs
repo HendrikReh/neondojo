@@ -106,7 +106,7 @@ pub(super) async fn remove_database_content(
     if any_active(&mut tx, &ids).await? {
         return Err(conflict("Database has queued or running analyses"));
     }
-    for &match_id in &ids {
+    for match_id in crate::position_retention::saved_sources(&mut tx, &ids).await? {
         crate::position_retention::preserve(&mut tx, match_id).await?;
     }
     sqlx::query("DELETE FROM matches WHERE database_id=$1")
