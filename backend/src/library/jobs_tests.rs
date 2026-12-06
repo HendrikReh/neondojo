@@ -623,8 +623,8 @@ fn covered(found: &Transcript) {
 async fn job_queue_matches_postgres(pool: PgPool) {
     let (library, _) = compare_jobs(pool, MISSING_GNUBG).await;
 
-    // A library claims only the kinds it runs: a queued rollout stays
-    // queued there.
+    // A library claims every kind a worker runs, rollouts included, the
+    // oldest first.
     let state = library.facade.state();
     let rollout = Uuid::from_u128(0xd0ff);
     library
@@ -652,10 +652,10 @@ async fn job_queue_matches_postgres(pool: PgPool) {
     while let Some((job, _)) = crate::jobs::claim_for_test(state).await.unwrap() {
         claimed.push(job.kind);
     }
-    assert_eq!(claimed, ["analysis", "analysis"]);
+    assert_eq!(claimed, ["rollout", "analysis", "analysis"]);
     assert_eq!(
         library.facade.get_job(rollout).await.unwrap().status,
-        "queued"
+        "running"
     );
     library.close().await;
 }

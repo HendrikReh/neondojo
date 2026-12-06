@@ -21,7 +21,7 @@ impl BackendFacade {
     pub fn list_benchmarks(&self) -> FacadeFuture<'_, BenchmarkHistory> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            benchmarks::list_history(&self.state.pool).await
+            benchmarks::list_history(&self.state).await
         })
     }
 
@@ -62,7 +62,7 @@ impl BackendFacade {
     pub fn benchmark_status(&self) -> FacadeFuture<'_, BenchmarkStatus> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            benchmarks::read_status(&self.state.pool).await
+            benchmarks::read_status(&self.state).await
         })
     }
 

@@ -440,6 +440,27 @@ impl Rating {
             Self::Easy => "easy",
         }
     }
+
+    /// The rating stored as `value`.
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "again" => Some(Self::Again),
+            "hard" => Some(Self::Hard),
+            "good" => Some(Self::Good),
+            "easy" => Some(Self::Easy),
+            _ => None,
+        }
+    }
+
+    /// The rating on FSRS's scale from 1 (Again) to 4 (Easy).
+    fn fsrs(self) -> u32 {
+        match self {
+            Self::Again => 1,
+            Self::Hard => 2,
+            Self::Good => 3,
+            Self::Easy => 4,
+        }
+    }
 }
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ReviewCard {

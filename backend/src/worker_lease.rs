@@ -6,7 +6,7 @@ use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 pub(crate) const LEASE: Duration = Duration::from_secs(30);
-const RENEW_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const RENEW_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Owner {

@@ -57,16 +57,16 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
 }
 
 pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f64> {
-    let pool = &state.pool;
+    let store = crate::jobs::JobStore::of(state);
     let expected = reference_for(&run.engine_id, run.plies)?;
     ensure!(
         run.play_reference.as_ref() == Some(&expected),
         "Unsupported play benchmark protocol or reference version"
     );
     let turns: Vec<Turn> = serde_json::from_str(TURNS)?;
-    let engine = super::runner::saved_engine(pool, run).await?;
-    let startup = super::runner::prepare(pool, run, token, &engine).await?;
-    let saved = super::runner::saved_snapshot(pool, run.id).await?;
+    let engine = super::runner::saved_engine(store, run).await?;
+    let startup = super::runner::prepare(store, run, token, &engine).await?;
+    let saved = super::runner::saved_snapshot(store, run.id).await?;
     let rules = if let Some(saved) = saved {
         let snapshot: crate::settings::EngineSnapshot =
             serde_json::from_value(saved["engine"].clone())?;
@@ -79,7 +79,7 @@ pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -
         .version()
         .await
         .context("Benchmark engine changed or is unavailable")?;
-    super::runner::mark_started(pool, run.id, token).await?;
+    super::runner::mark_started(store, run.id, token).await?;
     let mut elapsed_ms = startup;
     for (index, turn) in turns.iter().enumerate() {
         let start = Instant::now();
@@ -113,9 +113,7 @@ pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -
             )
         })?;
         elapsed_ms += start.elapsed().as_secs_f64() * 1000.0;
-        let updated = sqlx::query("UPDATE benchmark_runs SET completed_turns=$3 WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()")
-            .bind(run.id).bind(token).bind(i32::try_from(index + 1)?).execute(pool).await?;
-        ensure!(updated.rows_affected() == 1, "Benchmark cancelled");
+        super::runner::record_turns(store, run.id, token, i32::try_from(index + 1)?).await?;
         state.notify_benchmark_update(run.id);
     }
     ensure!(

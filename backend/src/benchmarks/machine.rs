@@ -69,6 +69,13 @@ pub(super) async fn snapshot(pool: &PgPool) -> anyhow::Result<Machine> {
     Ok(tokio::task::spawn_blocking(move || collect(id)).await?)
 }
 
+/// [`snapshot`] on a library: the installation's identity, recorded on
+/// first use, and this machine's description.
+pub(super) async fn snapshot_in(library: &crate::sqlite_store::Store) -> anyhow::Result<Machine> {
+    let id = super::sqlite::ensure_machine(library).await?;
+    Ok(tokio::task::spawn_blocking(move || collect(id)).await?)
+}
+
 /// [`current`] on the store a job or estimate runs on.
 pub(super) async fn current_in(
     store: crate::jobs::JobStore<'_>,
