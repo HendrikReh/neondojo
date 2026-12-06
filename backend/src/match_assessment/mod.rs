@@ -1,6 +1,7 @@
 //! Assessments own their queue because the source is a saved report, not a library match.
 mod evidence;
 mod openai;
+mod sqlite;
 pub use openai::{
     AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL, ReasoningEffort,
 };
@@ -194,7 +195,7 @@ pub(crate) async fn get_assessment_service(
     id: Uuid,
     language: ConfigurationLocale,
 ) -> Result<AssessmentState, DomainError> {
-    let (session, _) = crate::study::report_checkpoint(&state.pool, id).await?;
+    let (session, _) = crate::study::report_checkpoint(state, id).await?;
     let language = crate::configuration::validation::enum_string(&language);
     Ok(load(state, id, &session, &language).await?)
 }
@@ -218,7 +219,7 @@ pub(crate) async fn start_assessment_service(
     language: ConfigurationLocale,
     report_version: i64,
 ) -> Result<AssessmentState, DomainError> {
-    let (session, _) = crate::study::report_checkpoint(&state.pool, id).await?;
+    let (session, _) = crate::study::report_checkpoint(state, id).await?;
     if session.version != report_version {
         return Err(DomainError::conflict("Learning report version changed"));
     }
@@ -248,6 +249,23 @@ pub(crate) async fn start_assessment_service(
     let provider = state.assessment_provider();
     if !provider.configured() {
         return Err(DomainError::unavailable("AI provider is not configured"));
+    }
+    if let Some(library) = state.library() {
+        sqlite::queue(
+            library,
+            sqlite::Request {
+                report_id: id,
+                report_version: session.version,
+                language: language.clone(),
+                model: provider.model().to_owned(),
+                base_url: provider.base_url().to_owned(),
+                reasoning_effort: provider.reasoning_effort(),
+            },
+        )
+        .await?;
+        state.assessment_wake.notify_one();
+        state.notify_assessment_update(id);
+        return Ok(load(state, id, &session, &language).await?);
     }
     sqlx::query(
         "INSERT INTO match_assessments
@@ -298,21 +316,25 @@ async fn load(
     session: &PlaySession,
     language: &str,
 ) -> ApiResult<AssessmentState> {
-    let row = sqlx::query_as::<_, JobRow>(
-        "SELECT status,model,reasoning_effort,error_code,result FROM match_assessments
-         WHERE report_id=$1 AND report_version=$2 AND language=$3 AND prompt_version=$4",
-    )
-    .bind(id)
-    .bind(session.version)
-    .bind(language)
-    .bind(PROMPT_VERSION)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
+    let job = match state.library() {
+        Some(library) => sqlite::job(library, id, session, language).await?,
+        None => sqlx::query_as::<_, JobRow>(
+            "SELECT status,model,reasoning_effort,error_code,result FROM match_assessments
+             WHERE report_id=$1 AND report_version=$2 AND language=$3 AND prompt_version=$4",
+        )
+        .bind(id)
+        .bind(session.version)
+        .bind(language)
+        .bind(PROMPT_VERSION)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(anyhow::Error::from)?
+        .map(Into::into),
+    };
     Ok(AssessmentState {
         availability: availability(&state.assessment_provider(), session),
         abbreviated_match: session.match_forfeited,
-        job: row.map(Into::into),
+        job,
     })
 }
 
@@ -349,7 +371,10 @@ pub async fn worker(state: AppState) {
     }
 }
 
-async fn run_one(state: &AppState) -> anyhow::Result<bool> {
+pub(crate) async fn run_one(state: &AppState) -> anyhow::Result<bool> {
+    if let Some(library) = state.library() {
+        return run_one_on_library(state, library).await;
+    }
     // An expired request may already have been billed. Retry only on explicit user action.
     sqlx::query(
         "UPDATE match_assessments SET status='failed',error_code='interrupted',
@@ -400,6 +425,51 @@ async fn run_one(state: &AppState) -> anyhow::Result<bool> {
             saved
         }
         Err(code) => save(&state.pool, job.id, token, "failed", None, Some(code)).await,
+    };
+    state.notify_assessment_update(job.report_id);
+    saved?;
+    Ok(true)
+}
+
+/// [`run_one`] on a library. Its reads and writes have no transient errors
+/// to wait out: a failed read of the report fails the job, a failed write
+/// ends the attempt with its error.
+async fn run_one_on_library(
+    state: &AppState,
+    library: &crate::sqlite_store::Store,
+) -> anyhow::Result<bool> {
+    let token = Uuid::new_v4();
+    let Some(job) = sqlite::claim(library, token).await? else {
+        return Ok(false);
+    };
+    state.notify_assessment_update(job.report_id);
+    let provider = state.assessment_provider();
+    let outcome = if !provider.configured() || provider.base_url() != job.provider_base_url {
+        Err("not_configured")
+    } else {
+        match crate::study::sqlite_report_checkpoint(library, job.report_id).await {
+            Ok(Some((session, _))) if session.version != job.report_version => {
+                Err("source_unavailable")
+            }
+            Ok(Some((session, sgf))) => execute(&provider, &job, session, sgf).await,
+            Ok(None) => Err("source_unavailable"),
+            Err(error) => {
+                tracing::error!(job = %job.id, %error, "Could not load the report for an AI assessment");
+                Err("source_unavailable")
+            }
+        }
+    };
+    let saved = match outcome {
+        Ok(output) => {
+            let saved =
+                sqlite::save(library, job.id, token, "completed", Some(&output), None).await;
+            if !matches!(saved, Ok(true)) {
+                // Logs never carry response text, so only the job is named.
+                tracing::error!(job = %job.id, "Could not save the AI assessment result");
+            }
+            saved
+        }
+        Err(code) => sqlite::save(library, job.id, token, "failed", None, Some(code)).await,
     };
     state.notify_assessment_update(job.report_id);
     saved?;

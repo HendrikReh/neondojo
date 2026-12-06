@@ -1,6 +1,11 @@
-use super::{EngineCost, SageSnapshot};
-use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use super::neongammon::{
+    CheckerScope, CubeScope, NeonGammonCheckerCandidate, NeonGammonCubeDecision,
+    NeonGammonCubeEvaluation, NeonGammonDifficulty, NeonGammonOpponentCube,
+    NeonGammonRolloutRequest, NeonGammonSnapshot, RolloutEvaluation,
+};
+use super::{EngineCost, context};
+use crate::engine::cpu::{CpuPermit, HostCpuBudget, Workload};
+use anyhow::{Context as _, Result, ensure};
 use std::time::Duration;
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -12,13 +17,97 @@ use tokio::sync::{Mutex, MutexGuard};
 static GENERAL: Mutex<Option<Worker>> = Mutex::const_new(None);
 static PLAY: Mutex<Option<Worker>> = Mutex::const_new(None);
 static INTERACTIVE: Mutex<Option<Worker>> = Mutex::const_new(None);
-/// Installation checks run one at a time, each in its own process. They wait
+/// Installation checks run one at a time, each in its own runtime. They wait
 /// for none of these workers, so a game analysis does not delay a new match, the
 /// engine list or the submission of another analysis.
 static PROBE: Mutex<()> = Mutex::const_new(());
-use crate::engine::cpu::{CpuPermit, HostCpuBudget, Workload};
 
-async fn acquire_threads(profile: &SageSnapshot, workload: Workload) -> Result<CpuPermit<'static>> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Identity {
+    pub package_version: String,
+    pub artifact_fingerprint: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CheckerRequest {
+    pub board: [i32; 26],
+    pub dice: [i32; 2],
+    pub context: context::Context,
+    pub scope: CheckerScope,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CubeRequest {
+    pub board: [i32; 26],
+    pub context: context::Context,
+    pub scope: CubeScope,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct OpponentCheckerRequest {
+    pub board: [i32; 26],
+    pub dice: [i32; 2],
+    pub context: context::Context,
+    pub difficulty: NeonGammonDifficulty,
+    pub seed: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct OpponentCubeRequest {
+    pub board: [i32; 26],
+    pub context: context::Context,
+    pub difficulty: NeonGammonDifficulty,
+    pub seed: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ResignationRequest {
+    pub board: [i32; 26],
+    pub dice: [i32; 2],
+    pub context: context::Context,
+    pub level: i32,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ResignationResponse {
+    pub accept: bool,
+    pub continuation: f64,
+    pub offered: f64,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Request {
+    Identity,
+    BeginBatch,
+    EndBatch,
+    Checker(CheckerRequest),
+    CheckerBatch(Vec<CheckerRequest>),
+    Cube(CubeRequest),
+    CubeBatch(Vec<CubeRequest>),
+    OpponentChecker(OpponentCheckerRequest),
+    OpponentCube(OpponentCubeRequest),
+    Resignation(ResignationRequest),
+    Rollout(NeonGammonRolloutRequest),
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Response {
+    Identity(Identity),
+    Checker(Vec<NeonGammonCheckerCandidate>),
+    CheckerBatch(Vec<Vec<NeonGammonCheckerCandidate>>),
+    CubeEvaluation(NeonGammonCubeEvaluation),
+    CubeDecision(NeonGammonCubeDecision),
+    CubeBatch(Vec<NeonGammonCubeEvaluation>),
+    OpponentChecker([i32; 26]),
+    OpponentCube(NeonGammonOpponentCube),
+    Resignation(ResignationResponse),
+    Rollout(RolloutEvaluation),
+}
+
+async fn acquire_threads(
+    profile: &NeonGammonSnapshot,
+    workload: Workload,
+) -> Result<CpuPermit<'static>> {
     HostCpuBudget::host()
         .await
         .acquire(profile.threads, workload)
@@ -65,16 +154,15 @@ async fn reap_other_runtime(slot: &mut Option<Worker>) -> Result<()> {
 
 struct Worker {
     transport: Transport,
-    profile: SageSnapshot,
+    profile: NeonGammonSnapshot,
     runtime_id: tokio::runtime::Id,
-    next_id: u64,
 }
 
 /// The engine in process; tests substitute a scripted fake. The worker is
 /// discarded after an error.
 enum Transport {
-    /// Empty before the handshake and while a request runs on a blocking
-    /// thread: a cancelled request leaves the worker without a runtime.
+    /// Empty while a request runs on a blocking thread: a cancelled request
+    /// leaves the worker without a runtime.
     Native(Option<Box<super::native::Runtime>>),
     #[cfg(all(test, unix))]
     Fake(Box<tests::FakeTransport>),
@@ -91,7 +179,7 @@ impl Drop for CancelOnDrop {
 }
 
 impl Worker {
-    async fn checkout(slot: &mut Option<Self>, profile: &SageSnapshot) -> Result<Self> {
+    async fn checkout(slot: &mut Option<Self>, profile: &NeonGammonSnapshot) -> Result<Self> {
         match slot.take() {
             Some(worker)
                 if worker.profile == *profile
@@ -108,62 +196,139 @@ impl Worker {
         }
     }
 
-    async fn start(profile: &SageSnapshot) -> Result<Self> {
+    async fn start_initialized(profile: &NeonGammonSnapshot) -> Result<(Self, Identity)> {
+        let runtime_id = tokio::runtime::Handle::current().id();
         #[cfg(all(test, unix))]
-        let transport = match tests::FakeTransport::start(profile) {
-            Some(fake) => Transport::Fake(Box::new(fake)),
-            None => Transport::Native(None),
+        if let Some((fake, identity)) = tests::FakeTransport::initialize(profile)? {
+            return Ok((
+                Self {
+                    transport: Transport::Fake(Box::new(fake)),
+                    profile: profile.clone(),
+                    runtime_id,
+                },
+                identity,
+            ));
+        }
+        let owned_profile = profile.clone();
+        let (runtime, identity) =
+            tokio::task::spawn_blocking(move || super::native::Runtime::initialize(&owned_profile))
+                .await
+                .context("NeonGammon (native) stopped unexpectedly")?
+                .map_err(|error| anyhow::anyhow!("NeonGammon: {error:#}"))?;
+        Ok((
+            Self {
+                transport: Transport::Native(Some(Box::new(runtime))),
+                profile: profile.clone(),
+                runtime_id,
+            },
+            identity,
+        ))
+    }
+
+    async fn initialize(profile: &NeonGammonSnapshot) -> Result<Self> {
+        let (worker, identity) = Self::start_initialized(profile).await?;
+        validate_identity(profile, &identity)?;
+        Ok(worker)
+    }
+
+    /// Ends the worker. A request still running on a blocking thread
+    /// finishes there without a worker to return to.
+    async fn shutdown(self) -> Result<()> {
+        drop(self);
+        Ok(())
+    }
+
+    async fn exchange(&mut self, request: Request) -> Result<(Response, Option<EngineCost>)> {
+        self.exchange_reporting(request, |_| async { Ok(()) }).await
+    }
+
+    async fn exchange_reporting<F, Fut>(
+        &mut self,
+        request: Request,
+        mut progress: F,
+    ) -> Result<(Response, Option<EngineCost>)>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let total = match &request {
+            Request::Rollout(req) => Some(u64::from(req.trials)),
+            _ => None,
         };
-        #[cfg(not(all(test, unix)))]
-        let transport = Transport::Native(None);
-        Ok(Self {
-            transport,
-            profile: profile.clone(),
-            runtime_id: tokio::runtime::Handle::current().id(),
-            next_id: 1,
-        })
+        let terminal_checker = terminal_checker(&request);
+        let (response, cost, last) = match &mut self.transport {
+            Transport::Native(runtime) => {
+                native_exchange(runtime, request, total, &mut progress).await?
+            }
+            #[cfg(all(test, unix))]
+            Transport::Fake(fake) => fake.exchange(request, total, &mut progress).await?,
+        };
+        let rollout_trials = match &response {
+            Response::Rollout(eval) => Some(eval.trials),
+            _ => None,
+        };
+        ensure!(
+            total.is_none_or(|total| last == total)
+                || (terminal_checker && last == 0 && rollout_trials == Some(0)),
+            "Incomplete rollout progress"
+        );
+        Ok((response, cost))
+    }
+
+    async fn validated_exchange(
+        &mut self,
+        request: Request,
+    ) -> Result<(Response, Option<EngineCost>)> {
+        let (response, cost) = self.exchange(request.clone()).await?;
+        // Reject invalid semantic results before either a single request or a
+        // game block can reuse this worker.
+        validate_response(&self.profile, &request, &response)?;
+        Ok((response, cost))
+    }
+
+    /// The limit starts once the CPU seats are reserved: waiting behind other
+    /// analyses is not engine work.
+    async fn batch_exchange(
+        self,
+        request: Request,
+        timeout: Duration,
+        timed_out: &'static str,
+    ) -> Result<(Self, (Response, Option<EngineCost>))> {
+        let _threads = acquire_threads(&self.profile, Workload::Background).await?;
+        // The worker is dropped before its reservation if an exchange fails,
+        // times out or is cancelled.
+        let mut worker = self;
+        let result = tokio::time::timeout(timeout, worker.validated_exchange(request))
+            .await
+            .context(timed_out)??;
+        Ok((worker, result))
     }
 }
 
-/// One request to the native runtime on a blocking thread, with the
-/// progress checks. Dropping the request cancels a rollout; other
-/// work runs to its end on its thread, without a worker to return to.
+/// One request to the native runtime on a blocking thread, with progress checks.
+/// Dropping the request cancels a rollout; other work runs to its end on its
+/// thread, without a worker to return to.
 async fn native_exchange<F, Fut>(
     slot: &mut Option<Box<super::native::Runtime>>,
-    profile: &SageSnapshot,
-    request: Value,
+    request: Request,
     total: Option<u64>,
     progress: &mut F,
-) -> Result<(Value, Option<EngineCost>, u64)>
+) -> Result<(Response, Option<EngineCost>, u64)>
 where
     F: FnMut(u32) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
-    let initialize = request["operation"] == "initialize";
-    let runtime = slot.take();
-    ensure!(
-        runtime.is_some() != initialize,
-        if initialize {
-            "NeonGammon worker already initialized"
-        } else {
-            "NeonGammon handshake required"
-        }
-    );
+    let mut runtime = slot.take().context("NeonGammon worker is unavailable")?;
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let _cancel_on_drop = CancelOnDrop(cancel.clone());
     let (frames, mut received) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
-    let profile = profile.clone();
-    let mut task = tokio::task::spawn_blocking(move || match runtime {
-        None => super::native::Runtime::initialize(&profile)
-            .map(|(runtime, identity)| (Box::new(runtime), identity, None)),
-        Some(mut runtime) => {
-            let report = |done, total| {
-                let _ = frames.send((done, total));
-            };
-            runtime
-                .dispatch(&request, &report, &cancel)
-                .map(|(result, cost)| (runtime, result, cost))
-        }
+    let mut task = tokio::task::spawn_blocking(move || {
+        let report = |done, total| {
+            let _ = frames.send((done, total));
+        };
+        runtime
+            .dispatch(&request, &report, &cancel)
+            .map(|(response, cost)| (runtime, response, cost))
     });
     let mut last = 0;
     let outcome = loop {
@@ -181,117 +346,36 @@ where
             joined = &mut task => break joined.context("NeonGammon stopped unexpectedly")?,
         }
     };
-    let (runtime, result, cost) =
+    let (runtime, response, cost) =
         outcome.map_err(|error| anyhow::anyhow!("NeonGammon: {error:#}"))?;
     *slot = Some(runtime);
-    Ok((result, cost, last))
-}
-
-impl Worker {
-    async fn initialize(profile: &SageSnapshot) -> Result<Self> {
-        let mut worker = Self::start(profile).await?;
-        let (identity, _) = worker
-            .exchange(json!({"operation":"initialize", "profile":profile}))
-            .await?;
-        validate_identity(profile, &identity)?;
-        Ok(worker)
-    }
-
-    /// Ends the worker. A request still running on a blocking thread
-    /// finishes there without a worker to return to.
-    async fn shutdown(self) -> Result<()> {
-        drop(self);
-        Ok(())
-    }
-
-    async fn exchange(&mut self, request: Value) -> Result<(Value, Option<EngineCost>)> {
-        self.exchange_reporting(request, |_| async { Ok(()) }).await
-    }
-
-    async fn exchange_reporting<F, Fut>(
-        &mut self,
-        mut request: Value,
-        mut progress: F,
-    ) -> Result<(Value, Option<EngineCost>)>
-    where
-        F: FnMut(u32) -> Fut,
-        Fut: std::future::Future<Output = Result<()>>,
-    {
-        let total = match request["operation"].as_str() {
-            Some("rollout_checker" | "rollout_cube") => request["trials"].as_u64(),
-            _ => None,
-        };
-        let terminal_checker = terminal_checker(&request);
-        let id = self.next_id;
-        self.next_id = id
-            .checked_add(1)
-            .context("NeonGammon request ID exhausted")?;
-        request["id"] = json!(id);
-        let (result, cost, last) = match &mut self.transport {
-            Transport::Native(runtime) => {
-                native_exchange(runtime, &self.profile, request, total, &mut progress).await?
-            }
-            #[cfg(all(test, unix))]
-            Transport::Fake(fake) => fake.exchange(request, total, &mut progress).await?,
-        };
-        ensure!(
-            total.is_none_or(|total| last == total)
-                || (terminal_checker && last == 0 && result["trials"] == 0),
-            "Incomplete rollout progress"
-        );
-        Ok((result, cost))
-    }
-
-    async fn validated_exchange(&mut self, payload: Value) -> Result<(Value, Option<EngineCost>)> {
-        let (result, cost) = self.exchange(payload.clone()).await?;
-        // Framing alone is insufficient: reject invalid typed results before
-        // either a single request or a game block can reuse this worker.
-        validate_payload(&self.profile, &payload, &result)?;
-        Ok((result, cost))
-    }
-
-    /// The limit starts once the CPU seats are reserved: waiting behind other
-    /// analyses is not engine work.
-    async fn batch_exchange(
-        self,
-        payload: Value,
-        timeout: Duration,
-        timed_out: &'static str,
-    ) -> Result<(Self, (Value, Option<EngineCost>))> {
-        let _threads = acquire_threads(&self.profile, Workload::Background).await?;
-        // The worker is dropped before its reservation if an exchange fails,
-        // times out or is cancelled.
-        let mut worker = self;
-        let result = tokio::time::timeout(timeout, worker.validated_exchange(payload))
-            .await
-            .context(timed_out)??;
-        Ok((worker, result))
-    }
+    Ok((response, cost, last))
 }
 
 /// Exclusive game-scoped ownership. Callers keep provisional results private
 /// until finish succeeds and hold the shared engine gate throughout this scope.
-/// Dropping an unfinished block kills/reaps its worker rather than caching it.
+/// Dropping an unfinished block reaps its worker rather than caching it.
 pub(crate) struct VerifiedBatch<'a> {
     worker: Option<Worker>,
     cache: MutexGuard<'a, Option<Worker>>,
 }
 
 impl<'a> VerifiedBatch<'a> {
-    pub(super) async fn begin(profile: &SageSnapshot) -> Result<Self> {
+    pub(super) async fn begin(profile: &NeonGammonSnapshot) -> Result<Self> {
         Self::begin_in(&GENERAL, profile).await
     }
 
-    async fn begin_in(slot: &'a Mutex<Option<Worker>>, profile: &SageSnapshot) -> Result<Self> {
+    async fn begin_in(
+        slot: &'a Mutex<Option<Worker>>,
+        profile: &NeonGammonSnapshot,
+    ) -> Result<Self> {
         let mut cache = slot.lock().await;
-        // Time the start and handshake, not the wait for CPU behind other analyses.
+        // Time the start and initialization, not the wait for CPU behind other analyses.
         let _threads = acquire_threads(profile, Workload::Background).await?;
         let worker = tokio::time::timeout(Duration::from_secs(120), async {
             reap_other_runtime(&mut cache).await?;
             let mut worker = Worker::checkout(&mut cache, profile).await?;
-            worker
-                .validated_exchange(json!({"operation":"begin_batch"}))
-                .await?;
+            worker.validated_exchange(Request::BeginBatch).await?;
             Ok::<_, anyhow::Error>(worker)
         })
         .await
@@ -304,14 +388,17 @@ impl<'a> VerifiedBatch<'a> {
 
     pub(super) async fn request_costed(
         &mut self,
-        payload: Value,
+        request: Request,
         timeout: Duration,
-    ) -> Result<(Value, Option<EngineCost>)> {
+    ) -> Result<(Response, Option<EngineCost>)> {
         let worker = self.worker.take().context("NeonGammon batch was aborted")?;
         ensure!(
             matches!(
-                payload["operation"].as_str(),
-                Some("checker" | "cube" | "checker_batch" | "cube_batch_nply")
+                request,
+                Request::Checker(_)
+                    | Request::Cube(_)
+                    | Request::CheckerBatch(_)
+                    | Request::CubeBatch(_)
             ),
             "Unsupported NeonGammon game operation"
         );
@@ -319,7 +406,7 @@ impl<'a> VerifiedBatch<'a> {
         // is cancelled while its caller still retains the batch object.
         let (worker, result) = worker
             .batch_exchange(
-                payload,
+                request,
                 timeout,
                 "NeonGammon evaluation timed out; worker terminated",
             )
@@ -332,7 +419,7 @@ impl<'a> VerifiedBatch<'a> {
         let worker = self.worker.take().context("NeonGammon batch was aborted")?;
         let (worker, _) = worker
             .batch_exchange(
-                json!({"operation":"end_batch"}),
+                Request::EndBatch,
                 Duration::from_secs(120),
                 "NeonGammon final integrity check timed out; worker terminated",
             )
@@ -345,12 +432,12 @@ impl<'a> VerifiedBatch<'a> {
 /// Each running duel owns its workers across a series (or single match). Equal
 /// immutable profiles share one worker, including a single integrity boundary.
 pub(crate) struct DuelWorkers<'a> {
-    profiles: [Option<&'a SageSnapshot>; 2],
+    profiles: [Option<&'a NeonGammonSnapshot>; 2],
     slots: [Mutex<Option<Worker>>; 2],
 }
 
 impl<'a> DuelWorkers<'a> {
-    pub(crate) fn new(profiles: [Option<&'a SageSnapshot>; 2]) -> Self {
+    pub(crate) fn new(profiles: [Option<&'a NeonGammonSnapshot>; 2]) -> Self {
         Self {
             profiles,
             slots: Default::default(),
@@ -440,29 +527,31 @@ pub(crate) async fn shutdown_workers() {
 }
 
 pub(super) async fn request(
-    profile: &SageSnapshot,
-    payload: Value,
+    profile: &NeonGammonSnapshot,
+    payload: Request,
     timeout: Duration,
     slot: Slot,
-) -> Result<Value> {
+) -> Result<Response> {
     Ok(request_costed(profile, payload, timeout, slot).await?.0)
 }
 
 /// A single request together with the engine cost the worker measured.
 pub(super) async fn request_costed(
-    profile: &SageSnapshot,
-    payload: Value,
+    profile: &NeonGammonSnapshot,
+    payload: Request,
     timeout: Duration,
     slot: Slot,
-) -> Result<(Value, Option<EngineCost>)> {
-    let operation = payload["operation"].as_str();
+) -> Result<(Response, Option<EngineCost>)> {
     ensure!(
         matches!(
-            operation,
-            Some("identity" | "checker" | "cube" | "resignation")
+            payload,
+            Request::Identity | Request::Checker(_) | Request::Cube(_) | Request::Resignation(_)
         ) || matches!(
-            (slot, operation),
-            (Slot::Play, Some("opponent_checker" | "opponent_cube"))
+            (slot, &payload),
+            (
+                Slot::Play,
+                Request::OpponentChecker(_) | Request::OpponentCube(_)
+            )
         ),
         "Unsupported NeonGammon single-request operation"
     );
@@ -493,42 +582,38 @@ pub(super) async fn request_costed(
 
 async fn exchange_cached(
     cache: &mut Option<Worker>,
-    profile: &SageSnapshot,
-    payload: Value,
-) -> Result<(Value, Option<EngineCost>)> {
+    profile: &NeonGammonSnapshot,
+    payload: Request,
+) -> Result<(Response, Option<EngineCost>)> {
     reap_other_runtime(cache).await?;
-    // Own the worker while awaiting I/O so cancellation discards its stream.
+    // Own the worker while awaiting so cancellation discards it.
     let mut worker = Worker::checkout(cache, profile).await?;
     let result = worker.validated_exchange(payload).await?;
     *cache = Some(worker);
     Ok(result)
 }
 
-fn terminal_checker(payload: &Value) -> bool {
-    payload["operation"] == "rollout_checker"
-        && serde_json::from_value::<[i32; 26]>(payload["board"].clone())
-            .is_ok_and(|board| board[1..].iter().all(|n| *n <= 0))
+fn terminal_checker(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Rollout(req) if req.checker && req.board[1..].iter().all(|n| *n <= 0)
+    )
 }
 
 pub(super) async fn rollout<F, Fut>(
-    profile: &SageSnapshot,
-    payload: Value,
+    profile: &NeonGammonSnapshot,
+    request: NeonGammonRolloutRequest,
     progress: F,
-) -> Result<super::RolloutEvaluation>
+) -> Result<RolloutEvaluation>
 where
     F: FnMut(u32) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
-    let allow_beaver = payload["beaver"] == true;
+    let allow_beaver = request.beaver;
+    let count = if request.checker { 1 } else { 3 };
+    let trials = u64::from(request.trials);
+    let payload = Request::Rollout(request);
     let terminal = terminal_checker(&payload);
-    let count = match payload["operation"].as_str() {
-        Some("rollout_checker") => 1,
-        Some("rollout_cube") => 3,
-        _ => anyhow::bail!("Unsupported rollout operation"),
-    };
-    let trials = payload["trials"]
-        .as_u64()
-        .context("Invalid rollout trials")?;
     let min_threads = u32::try_from(super::EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
     let mut rollout_profile = profile.clone();
     rollout_profile.threads = HostCpuBudget::host()
@@ -541,8 +626,10 @@ where
         tokio::time::timeout(Duration::from_secs(1800), async {
             reap_other_runtime(&mut cache).await?;
             let mut worker = Worker::checkout(&mut cache, &rollout_profile).await?;
-            let (result, _) = worker.exchange_reporting(payload, progress).await?;
-            let result: super::RolloutEvaluation = serde_json::from_value(result)?;
+            let (response, _) = worker.exchange_reporting(payload, progress).await?;
+            let Response::Rollout(result) = response else {
+                anyhow::bail!("Invalid rollout response");
+            };
             ensure!(
                 (u64::from(result.trials) == trials
                     || (terminal && result.trials == 0 && result.errors == [Some(0.)]))
@@ -568,19 +655,9 @@ where
     .await
 }
 
-pub(super) async fn probe(profile: &SageSnapshot) -> Result<Value> {
-    probe_operation(profile, false).await
-}
-
-pub(super) async fn probe_rollouts(profile: &SageSnapshot) -> Result<super::RolloutCapabilities> {
-    Ok(serde_json::from_value(
-        probe_operation(profile, true).await?,
-    )?)
-}
-
-// Installation checks have their own worker so queue submission does not wait for a
-// running rollout to release the general worker.
-async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value> {
+// Installation checks have their own runtime so queue submission does not wait
+// for a running rollout to release the general worker.
+pub(super) async fn probe(profile: &NeonGammonSnapshot) -> Result<Identity> {
     crate::engine::with_shared_access(async {
         tokio::time::timeout(Duration::from_secs(120), async {
             let _single = PROBE.lock().await;
@@ -594,18 +671,9 @@ async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value
             let _threads = budget
                 .acquire(probe_profile.threads, Workload::Foreground)
                 .await?;
-            let mut worker = Worker::start(&probe_profile).await?;
-            let (identity, _) = worker
-                .exchange(json!({"operation":"initialize", "profile":probe_profile}))
-                .await?;
-            let result = if rollouts {
-                validate_identity(profile, &identity)?;
-                worker.exchange(json!({"operation":"probe_rollouts"})).await?.0
-            } else {
-                identity
-            };
+            let (worker, identity) = Worker::start_initialized(&probe_profile).await?;
             worker.shutdown().await?;
-            Ok(result)
+            Ok(identity)
         })
         .await
         .context("NeonGammon installation check timed out, including the wait for another check and the CPU budget")?
@@ -615,7 +683,7 @@ async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value
 
 /// Start a genuinely cold worker while respecting the same application gate.
 /// The old worker ends before the new one is initialized.
-pub(super) async fn restart(profile: &SageSnapshot) -> Result<()> {
+pub(super) async fn restart(profile: &NeonGammonSnapshot) -> Result<()> {
     crate::engine::with_shared_access(async {
         let mut cache = GENERAL.lock().await;
         let _threads = acquire_threads(profile, Workload::Background).await?;
@@ -635,9 +703,8 @@ pub(super) async fn restart(profile: &SageSnapshot) -> Result<()> {
 }
 
 /// Prepare the exact saved play profile. Checkout validates the identity and
-/// thread budget on a cold start. Every subsequent evaluation still performs
-/// the usual before/after integrity checks.
-pub(super) async fn warm_play(profile: &SageSnapshot) -> Result<()> {
+/// thread budget on a cold start.
+pub(super) async fn warm_play(profile: &NeonGammonSnapshot) -> Result<()> {
     crate::engine::with_shared_access(async {
         let mut cache = PLAY.lock().await;
         tokio::time::timeout(Duration::from_secs(120), async {
@@ -659,130 +726,125 @@ pub(super) async fn warm_play(profile: &SageSnapshot) -> Result<()> {
     .await
 }
 
-fn validate_payload(profile: &SageSnapshot, request: &Value, result: &Value) -> Result<()> {
-    match request.get("operation").and_then(Value::as_str) {
-        Some("identity" | "begin_batch" | "end_batch") => validate_identity(profile, result),
-        Some(operation @ ("checker_batch" | "cube_batch_nply")) => {
-            let rows = request["rows"]
-                .as_array()
-                .context("Missing NeonGammon batch rows")?;
+fn validate_checker_candidates(
+    req: &CheckerRequest,
+    candidates: &[NeonGammonCheckerCandidate],
+) -> Result<()> {
+    ensure!(
+        !candidates.is_empty(),
+        "NeonGammon returned no checker candidates"
+    );
+    for candidate in candidates {
+        super::validate_evaluation(candidate.equity, &candidate.probabilities)?;
+        context::from_neongammon(&candidate.board, 0)?;
+        if candidate.board == req.board {
+            ensure!(
+                candidate.notation.is_empty(),
+                "Invalid forced-pass notation"
+            );
+            let absolute = context::from_neongammon(&req.board, 0)?;
+            crate::backgammon::apply_checker_turn(&absolute, 0, req.dice, &[])?;
+        } else {
+            ensure!(
+                !candidate.notation.is_empty(),
+                "NeonGammon omitted checker notation"
+            );
+        }
+    }
+    if let CheckerScope::Played(forced) = req.scope {
+        ensure!(
+            candidates.iter().any(|candidate| candidate.board == forced),
+            "NeonGammon omitted the played candidate"
+        );
+    }
+    Ok(())
+}
+
+fn validate_cube_evaluation(cube: &NeonGammonCubeEvaluation) -> Result<()> {
+    for equity in [cube.no_double, cube.take, cube.pass] {
+        super::validate_evaluation(equity, &cube.probabilities)?;
+    }
+    Ok(())
+}
+
+fn validate_response(
+    profile: &NeonGammonSnapshot,
+    request: &Request,
+    response: &Response,
+) -> Result<()> {
+    match (request, response) {
+        (Request::Identity | Request::BeginBatch | Request::EndBatch, Response::Identity(id)) => {
+            validate_identity(profile, id)
+        }
+        (Request::Checker(req), Response::Checker(candidates)) => {
+            validate_checker_candidates(req, candidates)
+        }
+        (Request::CheckerBatch(rows), Response::CheckerBatch(values)) => {
             ensure!(
                 !rows.is_empty() && rows.len() <= 64,
                 "Invalid NeonGammon batch size"
             );
-            if rows.len() > 1 && result == &json!({"split":true}) {
-                return Ok(());
-            }
-            let values = result
-                .as_array()
-                .context("Invalid NeonGammon batch response")?;
             ensure!(
                 rows.len() == values.len(),
                 "Incomplete NeonGammon batch response"
             );
-            let action = if operation == "checker_batch" {
-                "checker"
-            } else {
-                "cube"
-            };
-            for (row, value) in rows.iter().zip(values) {
+            for (row, candidates) in rows.iter().zip(values) {
+                validate_checker_candidates(row, candidates)?;
+            }
+            Ok(())
+        }
+        (
+            Request::Cube(CubeRequest {
+                scope: CubeScope::Decision,
+                ..
+            }),
+            Response::CubeDecision(decision),
+        ) => decision.validate(),
+        (
+            Request::Cube(CubeRequest {
+                scope: CubeScope::Evaluation,
+                ..
+            }),
+            Response::CubeEvaluation(cube),
+        ) => validate_cube_evaluation(cube),
+        (Request::CubeBatch(rows), Response::CubeBatch(values)) => {
+            ensure!(
+                !rows.is_empty() && rows.len() <= 64,
+                "Invalid NeonGammon batch size"
+            );
+            ensure!(
+                rows.len() == values.len(),
+                "Incomplete NeonGammon batch response"
+            );
+            for (row, cube) in rows.iter().zip(values) {
                 ensure!(
-                    row["operation"] == action,
+                    matches!(row.scope, CubeScope::Evaluation),
                     "Invalid NeonGammon batch action"
                 );
-                validate_payload(profile, row, value)?;
+                validate_cube_evaluation(cube)?;
             }
             Ok(())
         }
-        Some("checker") => {
-            let candidates: Vec<super::SageCheckerCandidate> =
-                serde_json::from_value(result.clone())
-                    .context("Invalid NeonGammon checker response")?;
+        (Request::OpponentChecker(_), Response::OpponentChecker(board)) => {
+            context::from_neongammon(board, 0)?;
+            Ok(())
+        }
+        (Request::OpponentCube(_), Response::OpponentCube(_)) => Ok(()),
+        (Request::Resignation(_), Response::Resignation(res)) => {
             ensure!(
-                !candidates.is_empty(),
-                "NeonGammon returned no checker candidates"
+                res.continuation.is_finite() && res.offered.is_finite(),
+                "NeonGammon returned invalid resignation equity"
             );
-            let before = request
-                .get("board")
-                .map(|board| serde_json::from_value::<[i32; 26]>(board.clone()))
-                .transpose()?;
-            for candidate in &candidates {
-                super::validate_evaluation(candidate.equity, &candidate.probabilities)?;
-                super::context::from_sage(&candidate.board, 0)?;
-                if let Some(before) = before {
-                    if candidate.board == before {
-                        ensure!(
-                            candidate.notation.is_empty(),
-                            "Invalid forced-pass notation"
-                        );
-                        let absolute = super::context::from_sage(&before, 0)?;
-                        let dice = serde_json::from_value::<[i32; 2]>(request["dice"].clone())?;
-                        crate::backgammon::apply_checker_turn(&absolute, 0, dice, &[])?;
-                    } else {
-                        ensure!(
-                            !candidate.notation.is_empty(),
-                            "NeonGammon omitted checker notation"
-                        );
-                    }
-                }
-            }
-            if let Some(forced) = request.get("force_board").filter(|value| !value.is_null()) {
-                let forced: [i32; 26] = serde_json::from_value(forced.clone())?;
-                ensure!(
-                    candidates.iter().any(|candidate| candidate.board == forced),
-                    "NeonGammon omitted the played candidate"
-                );
-            }
             Ok(())
         }
-        Some("cube") if request.get("decision_only") == Some(&Value::Bool(true)) => {
-            serde_json::from_value::<super::SageCubeDecision>(result.clone())
-                .context("Invalid NeonGammon cube decision response")?
-                .validate()
-        }
-        Some("cube") => {
-            let cube: super::SageCubeEvaluation = serde_json::from_value(result.clone())
-                .context("Invalid NeonGammon cube response")?;
-            for equity in [cube.no_double, cube.take, cube.pass] {
-                super::validate_evaluation(equity, &cube.probabilities)?;
-            }
-            Ok(())
-        }
-        Some("opponent_checker") => {
-            let board: [i32; 26] = serde_json::from_value(result.clone())
-                .context("Invalid NeonGammon opponent board")?;
-            super::context::from_sage(&board, 0)?;
-            Ok(())
-        }
-        Some("opponent_cube") => {
-            serde_json::from_value::<super::SageOpponentCube>(result.clone())
-                .context("Invalid NeonGammon opponent cube response")?;
-            Ok(())
-        }
-        Some("resignation") => {
-            ensure!(
-                result.get("accept").and_then(Value::as_bool).is_some(),
-                "NeonGammon omitted resignation decision"
-            );
-            for field in ["continuation", "offered"] {
-                ensure!(
-                    result
-                        .get(field)
-                        .and_then(Value::as_f64)
-                        .is_some_and(f64::is_finite),
-                    "NeonGammon returned invalid resignation equity"
-                );
-            }
-            Ok(())
-        }
-        _ => anyhow::bail!("Unsupported NeonGammon response operation"),
+        _ => anyhow::bail!("Mismatched NeonGammon response for request"),
     }
 }
 
-pub(super) fn validate_identity(profile: &SageSnapshot, identity: &Value) -> Result<()> {
+pub(super) fn validate_identity(profile: &NeonGammonSnapshot, identity: &Identity) -> Result<()> {
     ensure!(
-        identity["package_version"].as_str() == Some(&profile.package_version)
-            && identity["artifact_fingerprint"].as_str() == Some(&profile.artifact_fingerprint),
+        identity.package_version == profile.package_version
+            && identity.artifact_fingerprint == profile.artifact_fingerprint,
         "NeonGammon installation differs from the immutable job snapshot"
     );
     Ok(())

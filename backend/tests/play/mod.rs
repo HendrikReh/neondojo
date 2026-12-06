@@ -155,9 +155,6 @@ async fn assert_library_checkpoint(pool: &PgPool, app: &axum::Router, session: &
         .unwrap();
     assert_eq!(row["position_count"].as_i64().unwrap(), count);
     assert!(row["played_on"].as_str().is_some());
-    neondojo::move_catalog::ensure_catalog(pool, match_id)
-        .await
-        .unwrap();
 }
 
 #[allow(clippy::too_many_arguments)] // Explicit native fixture parameters keep test scenarios readable.

@@ -81,9 +81,9 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
                  SET gnubg_path = '/source/gnubg',
                      gnubg_version = 'source-ver',
                      gnubg_threads = 2,
-                     open_sage_threads = 3,
+                     neongammon_threads = 3,
                      gnubg_play_threads = 2,
-                     open_sage_play_threads = 2,
+                     neongammon_play_threads = 2,
                      parallel_analysis_jobs = 1",
                 [],
             )?;
@@ -129,8 +129,9 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
                     "INSERT INTO jobs (
                          id, match_uuid, kind, plies, status, progress, attempts,
                          lease_token, lease_until, created_at, updated_at, total_games,
-                         completed_games, source_revision, engine_config
-                     ) VALUES (?1, ?2, 'match', 2, ?3, 50, 1, ?4, ?5, ?6, ?6, 2, 1, 0, ?7)",
+                         completed_games, source_revision, engine_config, engine_snapshot
+                     ) VALUES (?1, ?2, 'match', 2, ?3, 50, 1, ?4, ?5, ?6, ?6, 2, 1, 0, ?7,
+                         '{\"engine_id\":\"neongammon\",\"gnubg_path\":\"\"}')",
                     params![
                         Id(job_id),
                         Id(match_id),
@@ -261,9 +262,9 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
                  SET gnubg_path = '/dest/gnubg',
                      gnubg_version = 'dest-ver',
                      gnubg_threads = 6,
-                     open_sage_threads = 8,
+                     neongammon_threads = 8,
                      gnubg_play_threads = 4,
-                     open_sage_play_threads = 4,
+                     neongammon_play_threads = 4,
                      parallel_analysis_jobs = 3",
                 [],
             )?;
@@ -310,8 +311,8 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
         .read(move |db| -> Result<()> {
             // Host app_settings preserved.
             let host_app = db.query_row(
-                "SELECT gnubg_path, gnubg_version, gnubg_threads, open_sage_threads,
-                        gnubg_play_threads, open_sage_play_threads, parallel_analysis_jobs
+                "SELECT gnubg_path, gnubg_version, gnubg_threads, neongammon_threads,
+                        gnubg_play_threads, neongammon_play_threads, parallel_analysis_jobs
                  FROM app_settings LIMIT 1",
                 [],
                 |row| {

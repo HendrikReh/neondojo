@@ -19,7 +19,7 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the two SQLite s
   cargo test -p neondojo --test integration <module>::
   ```
 
-  Watch for substring overlaps: `play::` also selects `open_sage_play::`, and `settings::` also selects `open_sage_settings::`. Exclude overlaps with `-- --skip open_sage_play::` (or use `cargo nextest run -E 'binary(integration) & test(/^play::/)'`).
+  Watch for substring overlaps: `play::` also selects `neongammon_play::`, and `settings::` also selects `neongammon_settings::`. Exclude overlaps with `-- --skip neongammon_play::` (or use `cargo nextest run -E 'binary(integration) & test(/^play::/)'`).
 - Because all integration test modules share one process, pass `-- --test-threads=1` when running tests that need exclusive access to a process-wide resource (such as the NeonGammon worker).
 - Reuse shared HTTP helpers from [backend/tests/support/mod.rs](tests/support/mod.rs) (`use crate::support;`).
 - These tests drive the Axum router on PostgreSQL and stay until the REST API is retired. A ported area proves parity with scenarios over `BackendFacade` instead. [Parity](#main-app-sqlite-store)

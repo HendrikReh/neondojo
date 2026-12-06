@@ -137,14 +137,6 @@ async fn imported_faces_share_media_and_preserve_http_documents(pool: PgPool) {
         .unwrap();
     assert_eq!(media.content_type, "image/gif");
     assert_eq!(media.bytes, image);
-    assert_eq!(
-        facade
-            .get_anki_media_blob(&package.to_ascii_uppercase(), "board.gif")
-            .await
-            .unwrap()
-            .bytes,
-        image
-    );
 }
 
 #[sqlx::test(migrations = "./migrations")]

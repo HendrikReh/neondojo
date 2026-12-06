@@ -26,7 +26,7 @@ fn record_error<'a>(
 /// Resolves the distinct references. The route emits the items in request order,
 /// including duplicates, after it has written the corresponding cards.
 pub(in crate::learning) async fn decision_cards(
-    pool: &PgPool,
+    state: &AppState,
     references: &[MistakeReference],
 ) -> ApiResult<DecisionCards> {
     let mut native: BTreeMap<Uuid, BTreeMap<i32, Vec<&MistakeReference>>> = BTreeMap::new();
@@ -45,7 +45,7 @@ pub(in crate::learning) async fn decision_cards(
     }
     let mut output = DecisionCards::new();
     for (job, games) in native {
-        let analysis = match MatchCardSource::load(pool, job).await {
+        let analysis = match MatchCardSource::load(state, job).await {
             Ok(analysis) => analysis,
             Err(error) => {
                 record_error(&mut output, games.values().flatten().copied(), error)?;
@@ -55,7 +55,7 @@ pub(in crate::learning) async fn decision_cards(
         for (game_no, requested) in games {
             let decisions: BTreeSet<i32> = requested.iter().map(|r| r.decision_no).collect();
             match analysis
-                .cards(pool, Some(game_no), move |d| {
+                .cards(state, Some(game_no), move |d| {
                     decisions.contains(&d.decision_no)
                 })
                 .await
@@ -81,14 +81,20 @@ pub(in crate::learning) async fn decision_cards(
         return Ok(output);
     }
 
-    let owners: Vec<(Uuid, Uuid, i32)> =
-        sqlx::query_as("SELECT id, match_uuid, game_no FROM imported_analyses WHERE id = ANY($1)")
-            .bind(imported.keys().copied().collect::<Vec<_>>())
-            .fetch_all(pool)
-            .await
-            .map_err(anyhow::Error::from)?;
+    let ids: Vec<_> = imported.keys().copied().collect();
+    let owners: Vec<(Uuid, Uuid, i32)> = match state.library() {
+        Some(library) => super::sqlite::imported_owners(library, ids).await?,
+        None => sqlx::query_as(
+            "SELECT id, match_uuid, game_no FROM imported_analyses WHERE id = ANY($1)",
+        )
+        .bind(ids)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(anyhow::Error::from)?,
+    };
     for ((match_id, game_no), ids) in imported_groups(owners) {
-        let result = imported_decision_cards(pool, match_id, Some(game_no), None, Some(&ids)).await;
+        let result =
+            imported_decision_cards(state, match_id, Some(game_no), None, Some(&ids)).await;
         collect_imported_group(&mut output, &imported, &ids, game_no, result)?;
     }
     Ok(output)

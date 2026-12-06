@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyWindowHandle, Bounds, TestAppContext, WindowBounds, WindowOptions, size, test::TestWindowExt,
 };
 use neondojo::api::MatchAnalysisEngine;
-use neondojo::engines::SageDifficulty;
+use neondojo::engines::NeonGammonDifficulty;
 use neondojo_i18n::Locale;
 use std::{
     cell::Cell,
@@ -55,7 +55,6 @@ fn neongammon_with_presets() -> EngineInfo {
         id: "neongammon".into(),
         name: "NeonGammon".into(),
         plies: vec![1, 2, 3, 4],
-        difficulty_presets: Some(true),
         available: true,
         version: None,
         fork: None,
@@ -170,10 +169,10 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
             }
         }
         for (index, preset) in [
-            SageDifficulty::Beginner,
-            SageDifficulty::Casual,
-            SageDifficulty::Intermediate,
-            SageDifficulty::FullStrength,
+            NeonGammonDifficulty::Beginner,
+            NeonGammonDifficulty::Casual,
+            NeonGammonDifficulty::Intermediate,
+            NeonGammonDifficulty::FullStrength,
         ]
         .into_iter()
         .enumerate()
@@ -200,29 +199,6 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
         assert_eq!(
             (req.play_plies, req.play_top_two, req.play_difficulty),
             (Some(2), Some(true), None)
-        );
-
-        play.update(cx, |ws, cx| {
-            ws.engines[0].plies = vec![2, 3, 4];
-            ws.setup_choices.reconcile_strength(&ws.engines);
-            cx.notify();
-        });
-        window.render_frame(cx);
-        assert_strengths(window, &["2-ply", top_two, full], top_two);
-        window.within(strengths).click(2usize, cx);
-        play.update(cx, |ws, cx| {
-            ws.engines[0].difficulty_presets = Some(false);
-            assert!(ws.setup_choices.to_create_request(&ws.engines).is_none());
-            ws.setup_choices.reconcile_strength(&ws.engines);
-            cx.notify();
-        });
-        window.render_frame(cx);
-        assert_strengths(window, &["2-ply", top_two], "2-ply");
-        let ws = play.read(cx);
-        let req = ws.setup_choices.to_create_request(&ws.engines).unwrap();
-        assert_eq!(
-            (req.play_plies, req.play_top_two, req.play_difficulty),
-            (Some(2), Some(false), None)
         );
 
         play.update(cx, |ws, cx| {
@@ -668,56 +644,20 @@ fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
+async fn new_match_explains_unavailable_engine_and_accepts_supported_strengths(
     cx: &mut TestAppContext,
 ) {
-    use neondojo::engines::SageDifficulty;
+    use neondojo::engines::NeonGammonDifficulty;
 
     let (window, play) = open_play(cx);
     for locale in Locale::LANGUAGES {
-        let (unavailable, unsupported, missing_one, missing_three) = match locale {
-            Locale::En => (
-                "NeonGammon is unavailable because its networks are missing.",
-                "does not support difficulty presets",
-                "Beginner, Casual, and Intermediate requires verified 1-ply",
-                "Full Strength requires verified 3-ply",
-            ),
-            Locale::De => (
-                "NeonGammon ist nicht verfügbar, weil seine Netze fehlen.",
-                "unterstützt keine Spielstufen",
-                "Einstieg, Hobby und Fortgeschritten muss die Suchtiefe 1-ply",
-                "Volle Stärke muss die Suchtiefe 3-ply",
-            ),
+        let unavailable = match locale {
+            Locale::En => "NeonGammon is unavailable because its networks are missing.",
+            Locale::De => "NeonGammon ist nicht verfügbar, weil seine Netze fehlen.",
         };
-        for (available, presets, depths, explanation, beginner, full) in [
-            (false, Some(false), vec![], Some(unavailable), false, false),
-            (
-                true,
-                Some(false),
-                vec![1, 2, 3],
-                Some(unsupported),
-                false,
-                false,
-            ),
-            (true, Some(true), vec![2, 3], Some(missing_one), false, true),
-            (
-                true,
-                Some(true),
-                vec![1, 2],
-                Some(missing_three),
-                true,
-                false,
-            ),
-            (
-                true,
-                Some(true),
-                vec![1, 3],
-                Some(I18n::t(locale, "play", "fullStrengthRequiresCubeDepth")),
-                true,
-                false,
-            ),
-            (true, Some(true), vec![1, 2, 3], None, true, true),
-            (true, None, vec![1, 2, 3], None, true, true),
+        for (available, depths, explanation, beginner, full) in [
+            (false, vec![], Some(unavailable), false, false),
+            (true, vec![1, 2, 3, 4], None, true, true),
         ] {
             let top_two_supported = available && depths.contains(&2);
             cx.update_window(window, |_, window, cx| {
@@ -731,7 +671,6 @@ async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
                         version: None,
                         fork: None,
                         plies: depths,
-                        difficulty_presets: presets,
                         max_parallel_threads: None,
                     }];
                     cx.notify();
@@ -759,8 +698,8 @@ async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
                     .filter(|radio| radio.path().contains(&strengths.into()))
                     .collect();
                 for (key, preset, supported) in [
-                    ("beginner", SageDifficulty::Beginner, beginner),
-                    ("full_strength", SageDifficulty::FullStrength, full),
+                    ("beginner", NeonGammonDifficulty::Beginner, beginner),
+                    ("full_strength", NeonGammonDifficulty::FullStrength, full),
                 ] {
                     let label = I18n::t(locale, "play", key);
                     let index = radios

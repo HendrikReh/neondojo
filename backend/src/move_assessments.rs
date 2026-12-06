@@ -19,8 +19,6 @@ mod sqlite;
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct MoveAssessmentQuery {
     pub game_no: i32,
-    /// Legacy explicit job identity; use analysis_id for native and imported results.
-    pub job_id: Option<Uuid>,
     pub analysis_id: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -45,7 +43,6 @@ pub struct MoveAssessment {
 pub struct GameMoveAssessments {
     pub match_id: Uuid,
     pub game_no: i32,
-    pub job_id: Option<Uuid>,
     pub analysis_id: Option<String>,
     pub items: Vec<MoveAssessment>,
 }
@@ -60,33 +57,14 @@ pub(crate) async fn load_move_assessments(
     if query.game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    let legacy = query.job_id.map(|id| format!("job:{id}"));
-    if query.analysis_id.is_some()
-        && legacy
-            .as_ref()
-            .is_some_and(|id| Some(id) != query.analysis_id.as_ref())
-    {
-        return Err(DomainError::invalid(
-            "analysis_id and job_id must identify the same result",
-        ));
-    }
     if let Some(library) = state.library() {
-        return sqlite::move_assessments(library, id, query, legacy).await;
+        return sqlite::move_assessments(library, id, query).await;
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     require_cataloged_on(state, &mut tx, id).await?;
-    let selected = crate::analysis_catalog::resolve_selection_on(
-        &mut tx,
-        id,
-        query.analysis_id.as_deref().or(legacy.as_deref()),
-    )
-    .await?;
-    if query.job_id.is_some()
-        && let Some(crate::analysis_catalog::SelectedAnalysis::Job(job)) = &selected
-        && job.game_no.is_some_and(|game| game != query.game_no)
-    {
-        return Err(DomainError::invalid("Job belongs to another game"));
-    }
+    let selected =
+        crate::analysis_catalog::resolve_selection_on(&mut tx, id, query.analysis_id.as_deref())
+            .await?;
     let analysis_id = selected.as_ref().map(|s| s.id());
     let mut items = Vec::new();
     if let Some(ref key) = analysis_id {
@@ -117,7 +95,6 @@ pub(crate) async fn load_move_assessments(
     Ok(GameMoveAssessments {
         match_id: id,
         game_no: query.game_no,
-        job_id: query.job_id,
         analysis_id,
         items,
     })

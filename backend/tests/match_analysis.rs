@@ -93,14 +93,21 @@ async fn match_analysis_history_includes_both_providers_for_the_current_full_mat
         .execute(&pool)
         .await
         .unwrap();
-    let gnu = store::create_match_job(&pool, match_id, 3, 1)
+    let gnu = store::create_match_job(&pool, match_id, 3, 1, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     let sage = uuid::Uuid::new_v4();
-    let game = store::create_match_job_scoped(&pool, match_id, 3, 1, Some(1))
-        .await
-        .unwrap();
-    let stale = store::create_match_job(&pool, match_id, 2, 1)
+    let game = store::create_match_job_scoped(
+        &pool,
+        match_id,
+        3,
+        1,
+        Some(1),
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
+    let stale = store::create_match_job(&pool, match_id, 2, 1, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     sqlx::query("UPDATE jobs SET source_revision=0 WHERE id=$1")
@@ -108,7 +115,7 @@ async fn match_analysis_history_includes_both_providers_for_the_current_full_mat
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_snapshot) VALUES($1,$2,'match',3,'completed',1,1,$3)")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot) VALUES($1,$2,'match',3,'completed',1,1,'neongammon:3',$3)")
         .bind(sage)
         .bind(match_id)
         .bind(json!({"engine_id":"neongammon","gnubg_path":"gnubg"}))
@@ -308,24 +315,6 @@ async fn full_match_analysis_is_persisted_paginated_and_replayable(pool: PgPool)
         statistics["games"][1]["summary"]
     );
     assert_eq!(comparison[0]["game_summary"]["analyzed_moves"], 2);
-    sqlx::query("UPDATE match_analysis_games SET summary=NULL WHERE job_id=$1 AND game_no=2")
-        .bind(job.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let (status, legacy) = call(
-        app.clone(),
-        "GET",
-        &format!("{endpoint}/jobs?game_no=2"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 200, "{legacy}");
-    assert_eq!(
-        legacy[0]["game_summary"]["players"],
-        comparison[0]["game_summary"]["players"]
-    );
-    assert!(legacy[0]["game_summary"]["performance_rating"].is_null());
     let (_, first) = call(
         app.clone(),
         "GET",
@@ -476,7 +465,8 @@ async fn heartbeat_renews_lease_during_a_long_game(pool: PgPool) {
     )
     .await
     .unwrap();
-    let job = store::create_match_job(&pool, imported.r#match.id, 1, 1)
+    let snapshot = neondojo::settings::EngineSnapshot::gnubg(binary.to_string_lossy().into_owned());
+    let job = store::create_match_job(&pool, imported.r#match.id, 1, 1, &snapshot)
         .await
         .unwrap();
     let state = api::AppState::new(

@@ -512,17 +512,12 @@ pub struct VersionInfo {
     pub release: &'static str,
     /// Full build commit ID, or an empty string when it is unavailable.
     pub commit: &'static str,
-    /// The build commit, as in `commit`; kept for earlier clients.
-    #[schema(deprecated)]
-    pub version: &'static str,
 }
 
 pub fn version_info() -> VersionInfo {
-    let commit = env!("NEONDOJO_GIT_COMMIT");
     VersionInfo {
         release: env!("CARGO_PKG_VERSION"),
-        commit,
-        version: commit,
+        commit: env!("NEONDOJO_GIT_COMMIT"),
     }
 }
 

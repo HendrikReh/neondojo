@@ -205,10 +205,6 @@ pub(super) fn read_cube_limit(input: &[u8]) -> Result<i32> {
     }
 }
 
-pub(super) fn read_match_context(input: &[u8]) -> Result<MatchContext> {
-    Ok(decode(input)?.match_context())
-}
-
 const STANDARD_INITIAL_POINTS: [i32; 28] = [
     2, 0, 0, 0, 0, -5, 0, -3, 0, 0, 0, 5, -5, 0, 0, 0, 3, 0, 5, 0, 0, 0, 0, -2, 0, 0, 0, 0,
 ];

@@ -658,9 +658,9 @@ struct HostAppSettings {
     gnubg_path: String,
     gnubg_version: Option<String>,
     gnubg_threads: Option<i64>,
-    open_sage_threads: Option<i64>,
+    neongammon_threads: Option<i64>,
     gnubg_play_threads: Option<i64>,
-    open_sage_play_threads: Option<i64>,
+    neongammon_play_threads: Option<i64>,
     parallel_analysis_jobs: Option<i64>,
 }
 
@@ -683,8 +683,8 @@ fn load_host_settings(host_path: &Path) -> Result<HostSettings> {
     let host = sqlite_store::open_reader(host_path, &SCHEMA)?;
     let app = host
         .query_row(
-            "SELECT gnubg_path, gnubg_version, gnubg_threads, open_sage_threads,
-                    gnubg_play_threads, open_sage_play_threads, parallel_analysis_jobs
+            "SELECT gnubg_path, gnubg_version, gnubg_threads, neongammon_threads,
+                    gnubg_play_threads, neongammon_play_threads, parallel_analysis_jobs
              FROM app_settings LIMIT 1",
             [],
             |row| {
@@ -692,9 +692,9 @@ fn load_host_settings(host_path: &Path) -> Result<HostSettings> {
                     gnubg_path: row.get(0)?,
                     gnubg_version: row.get(1)?,
                     gnubg_threads: row.get(2)?,
-                    open_sage_threads: row.get(3)?,
+                    neongammon_threads: row.get(3)?,
                     gnubg_play_threads: row.get(4)?,
-                    open_sage_play_threads: row.get(5)?,
+                    neongammon_play_threads: row.get(5)?,
                     parallel_analysis_jobs: row.get(6)?,
                 })
             },
@@ -775,17 +775,17 @@ fn preserve_host_settings(
                  gnubg_path = ?1,
                  gnubg_version = ?2,
                  gnubg_threads = ?3,
-                 open_sage_threads = ?4,
+                 neongammon_threads = ?4,
                  gnubg_play_threads = ?5,
-                 open_sage_play_threads = ?6,
+                 neongammon_play_threads = ?6,
                  parallel_analysis_jobs = ?7",
             params![
                 app.gnubg_path,
                 app.gnubg_version,
                 app.gnubg_threads,
-                app.open_sage_threads,
+                app.neongammon_threads,
                 app.gnubg_play_threads,
-                app.open_sage_play_threads,
+                app.neongammon_play_threads,
                 app.parallel_analysis_jobs,
             ],
         )?;
@@ -795,9 +795,9 @@ fn preserve_host_settings(
                  gnubg_path = ?1,
                  gnubg_version = NULL,
                  gnubg_threads = NULL,
-                 open_sage_threads = NULL,
+                 neongammon_threads = NULL,
                  gnubg_play_threads = NULL,
-                 open_sage_play_threads = NULL,
+                 neongammon_play_threads = NULL,
                  parallel_analysis_jobs = NULL",
             [gnubg_path],
         )?;

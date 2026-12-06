@@ -5,6 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 
 const MAX_SELECTION: usize = 200;
 
+/// The duplicates page size.
+pub(super) const DUPLICATES: usize = 50;
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MoveCards {
@@ -108,6 +111,20 @@ pub struct ResolveDuplicate {
     pub keep_version: i64,
     pub delete_id: Uuid,
     pub delete_version: i64,
+}
+
+/// The identity two cards share when one may replace the other.
+pub(super) fn duplicate_identity(keep: &CardPayload, delete: &CardPayload) -> ApiResult<String> {
+    let identity = |payload: &CardPayload| payload.decision().map(card_signature);
+    let (identity, removed_identity) = identity(keep)
+        .zip(identity(delete))
+        .ok_or_else(|| ApiError::invalid("Anki cards are not compared for duplicates"))?;
+    if identity != removed_identity {
+        return Err(ApiError::invalid(
+            "These cards have different match contexts or question types",
+        ));
+    }
+    Ok(identity)
 }
 
 fn validate_selection(ids: &[Uuid]) -> ApiResult<()> {
@@ -226,6 +243,11 @@ pub(super) async fn add_deck_cards(
     Json(body): Json<AddDeckCards>,
 ) -> ApiResult<Json<AddDeckCardsResult>> {
     validate_selection(&body.card_ids)?;
+    if let Some(library) = state.library() {
+        return Ok(Json(
+            super::sqlite::add_deck_cards(library, id, body).await?,
+        ));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     lock_deck_version(&mut tx, id, body.expected_version).await?;
     let cards: Vec<Uuid> = sqlx::query_scalar(
@@ -260,6 +282,11 @@ pub(super) async fn move_cards(
     if source_id == body.target_id {
         return Err(ApiError::invalid("Choose a different target deck"));
     }
+    if let Some(library) = state.library() {
+        return Ok(Json(
+            super::sqlite::move_cards(library, source_id, body).await?,
+        ));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let mut decks = [
         (source_id, body.source_version),
@@ -291,6 +318,10 @@ pub(super) async fn remove_cards(
     Json(body): Json<RemoveCards>,
 ) -> ApiResult<StatusCode> {
     validate_selection(&body.card_ids)?;
+    if let Some(library) = state.library() {
+        super::sqlite::remove_cards(library, id, body).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     lock_deck_version(&mut tx, id, body.expected_version).await?;
     remove_memberships(&mut tx, id, &body.card_ids).await?;
@@ -329,6 +360,10 @@ pub(super) async fn delete_cards(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    if let Some(library) = state.library() {
+        super::sqlite::delete_cards(library, body, expected_memberships, decks).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     lock_decks(&mut tx, &decks).await?;
     let versions: HashMap<Uuid, i64> = sqlx::query_as::<_, (Uuid, i64)>(
@@ -375,8 +410,13 @@ pub(super) async fn duplicates(
     State(state): State<AppState>,
     Query(query): Query<DuplicateQuery>,
 ) -> ApiResult<Json<DuplicatePage>> {
-    const LIMIT: usize = 50;
+    const LIMIT: usize = DUPLICATES;
     let offset = crate::search::page_offset(query.page, query.after.is_some(), LIMIT as i64)?;
+    if let Some(library) = state.library() {
+        return Ok(Json(
+            super::sqlite::duplicates(library, query.after, offset).await?,
+        ));
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     #[derive(FromRow)]
     struct Entry {
@@ -511,6 +551,10 @@ pub(super) async fn resolve_duplicate(
             "Select two different cards with current versions",
         ));
     }
+    if let Some(library) = state.library() {
+        super::sqlite::resolve_duplicate(library, body).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let affected = memberships(&mut tx, body.delete_id).await?;
     // Same lock order as moves and deck writes, followed by signature order as in export.
@@ -546,15 +590,7 @@ pub(super) async fn resolve_duplicate(
     {
         return Err(changed());
     }
-    let identity = |card: &Candidate| card.payload.decision().map(card_signature);
-    let (identity, removed_identity) = identity(keep)
-        .zip(identity(delete))
-        .ok_or_else(|| ApiError::invalid("Anki cards are not compared for duplicates"))?;
-    if identity != removed_identity {
-        return Err(ApiError::invalid(
-            "These cards have different match contexts or question types",
-        ));
-    }
+    let identity = duplicate_identity(&keep.payload, &delete.payload)?;
     sqlx::query(
         "INSERT INTO deck_cards(deck_id,card_id)
          SELECT deck_id,$1 FROM deck_cards WHERE card_id=$2 ON CONFLICT DO NOTHING",

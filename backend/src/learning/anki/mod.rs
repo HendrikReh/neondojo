@@ -6,6 +6,7 @@ mod deck_export;
 pub mod flashcards;
 pub(super) mod import;
 pub(super) mod review_sync;
+mod sqlite;
 
 pub(super) use deck_export::build_deck_package;
 

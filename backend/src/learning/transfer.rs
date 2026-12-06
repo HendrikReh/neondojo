@@ -2,6 +2,8 @@ use super::*;
 use crate::{game_plan::GamePlan, recurring_mistakes::source};
 use std::collections::{HashMap, HashSet};
 
+mod sqlite;
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferRequest {
@@ -59,6 +61,13 @@ pub(super) async fn start(
     {
         return Err(ApiError::invalid("Choose a valid exact player name"));
     }
+    if let Some(library) = state.library() {
+        let (player, candidates, trained) =
+            sqlite::candidates(library, body.player.clone(), body.database_id).await?;
+        let questions = questions(candidates, &player, &body, &trained);
+        let round = sqlite::start(library, body, questions).await?;
+        return Ok((StatusCode::CREATED, Json(round)));
+    }
     let player = crate::player_scope::names(&state.pool, &body.player).await?;
     let candidates = source::load(&state.pool, body.database_id, None, Some(&player)).await?;
     // Filtering and validating candidates reads no seen list, so it runs
@@ -79,13 +88,54 @@ pub(super) async fn start(
     .map_err(anyhow::Error::from)?
     .into_iter()
     .collect();
+    let questions = questions(candidates, &player, &body, &trained_matches);
+    let signatures: Vec<_> = questions.iter().map(card_signature).collect();
+    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    // Concurrent starts must not pick the same unseen positions: hold the
+    // lock from reading the seen list until this round's positions are
+    // recorded. Only transfer starts write that list.
+    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::TRANSFER_PRACTICE_SELECTION)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let seen: HashSet<String> = sqlx::query_scalar(
+        "SELECT signature FROM transfer_practice_seen WHERE signature=ANY($1)
+         UNION SELECT signature FROM learning_cards WHERE signature=ANY($1)",
+    )
+    .bind(signatures)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(anyhow::Error::from)?
+    .into_iter()
+    .collect();
+    let selected = choose(questions, seen, body.kind)?;
+    let selected_signatures: Vec<_> = selected.iter().map(card_signature).collect();
+    sqlx::query("INSERT INTO transfer_practice_seen(signature) SELECT unnest($1::text[])")
+        .bind(selected_signatures)
+        .execute(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let metadata = serde_json::to_value(body).map_err(anyhow::Error::from)?;
+    Ok((
+        StatusCode::CREATED,
+        rounds::start_transfer(tx, metadata, selected).await?,
+    ))
+}
+
+/// The questions of the candidates `candidates` in the request's scope,
+/// leaving out matches with cards (`trained`), in random order.
+fn questions(
+    candidates: Vec<source::SourceDecision>,
+    player: &[String],
+    body: &TransferRequest,
+    trained: &HashSet<Uuid>,
+) -> Vec<CardContent> {
     let mut questions = Vec::new();
     for row in candidates
         .into_iter()
-        .filter(|row| row.in_scope(&player, Some(body.game_plan)))
+        .filter(|row| row.in_scope(player, Some(body.game_plan)))
     {
         let q = row.question;
-        if q.kind != body.kind.as_str() || trained_matches.contains(&q.position.match_uuid) {
+        if q.kind != body.kind.as_str() || trained.contains(&q.position.match_uuid) {
             continue;
         }
         let (Some(job), Some(plies), Some(original)) =
@@ -113,24 +163,17 @@ pub(super) async fn start(
         }
     }
     questions.sort_by_cached_key(|_| Uuid::new_v4());
-    let signatures: Vec<_> = questions.iter().map(card_signature).collect();
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Concurrent starts must not pick the same unseen positions: hold the
-    // lock from reading the seen list until this round's positions are
-    // recorded. Only transfer starts write that list.
-    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::TRANSFER_PRACTICE_SELECTION)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let mut seen: HashSet<String> = sqlx::query_scalar(
-        "SELECT signature FROM transfer_practice_seen WHERE signature=ANY($1)
-         UNION SELECT signature FROM learning_cards WHERE signature=ANY($1)",
-    )
-    .bind(signatures)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?
-    .into_iter()
-    .collect();
+    questions
+}
+
+/// The round's questions: up to ten unseen checker plays, or up to five of
+/// each cube answer, in random order. `seen` holds the signatures already
+/// practised or in a deck.
+fn choose(
+    questions: Vec<CardContent>,
+    mut seen: HashSet<String>,
+    kind: CardKind,
+) -> ApiResult<Vec<CardContent>> {
     let mut groups: HashMap<String, Vec<CardContent>> = HashMap::new();
     for card in questions {
         let decision = card
@@ -150,10 +193,10 @@ pub(super) async fn start(
             }
         }
     }
-    let mut selected = if matches!(body.kind, CardKind::Checker) {
+    let mut selected = if matches!(kind, CardKind::Checker) {
         groups.remove("checker").unwrap_or_default()
     } else {
-        let (left, right) = if matches!(body.kind, CardKind::CubeOffer) {
+        let (left, right) = if matches!(kind, CardKind::CubeOffer) {
             ("double", "no double")
         } else {
             ("take", "drop")
@@ -172,23 +215,16 @@ pub(super) async fn start(
         ));
     }
     selected.sort_by_cached_key(|_| Uuid::new_v4());
-    let selected_signatures: Vec<_> = selected.iter().map(card_signature).collect();
-    sqlx::query("INSERT INTO transfer_practice_seen(signature) SELECT unnest($1::text[])")
-        .bind(selected_signatures)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let metadata = serde_json::to_value(body).map_err(anyhow::Error::from)?;
-    Ok((
-        StatusCode::CREATED,
-        rounds::start_transfer(tx, metadata, selected).await?,
-    ))
+    Ok(selected)
 }
 
 #[utoipa::path(get,path="/api/study/transfer-rounds",operation_id="list_transfer_rounds",responses((status=200,body=Vec<TransferSummary>)),tag="Learning")]
 pub(super) async fn history(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<TransferSummary>>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(sqlite::history(library).await?));
+    }
     let rows = sqlx::query_as("SELECT r.id,r.transfer AS scope,r.completed_at,
         greatest(0,extract(epoch FROM r.completed_at - r.started_at)::bigint) AS duration_seconds,
         count(*) FILTER (WHERE i.result#>>'{evaluation,verdict}' IN ('best','playable','error')) AS scored,

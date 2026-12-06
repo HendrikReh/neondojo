@@ -1385,7 +1385,6 @@ impl AnalysisWorkspace {
                     match_id,
                     MoveAssessmentQuery {
                         game_no,
-                        job_id: None,
                         analysis_id,
                     },
                 )
@@ -2057,7 +2056,6 @@ impl AnalysisWorkspace {
             self.cube_loading = true;
         }
         let mut query = ReviewQuery {
-            job_id: None,
             analysis_id: self.catalog_selected_id.clone(),
             game_no: self.cube_filter.game_no,
             player: self.cube_filter.player,
@@ -2761,7 +2759,6 @@ impl AnalysisWorkspace {
             match_id: self.match_id,
             game_no: self.current_game_no,
             position_id: Some(position_id),
-            job_id: None,
             min_loss: None,
             player: None,
             tags: Vec::new(),
@@ -2802,7 +2799,6 @@ impl AnalysisWorkspace {
                 match_id: self.match_id,
                 game_no: None,
                 position_id: None,
-                job_id: None,
                 min_loss: Some(0.04),
                 player: None,
                 tags: Vec::new(),

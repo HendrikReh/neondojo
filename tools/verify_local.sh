@@ -160,57 +160,54 @@ standalone_gpui() {
     decision_review::tests:: -- --test-threads=1
 }
 
-# Installs the hash-locked wheels into a reusable environment under target/;
-# NeonGammon loads its networks and bearoff database from the
-# wheel's assets. The release wheel lives in the private NeonGammon repository, which pip
-# cannot read. The wheels come from the local installation in
+# Verifies the hash-locked release wheel and extracts its assets directly
+# into a reusable directory under target/ (no Python venv or NumPy required).
+# The release wheel lives in the private NeonGammon repository and comes from
 # local-data/neongammon-<version>/wheels or, failing that, from the
-# authenticated GitHub CLI. Pip installs offline and checks every hash.
-install_neongammon() {
-  local requirements="$1" venv="$2" pin="$3" wheels local_lock
-  wheels="$main_checkout/local-data/neongammon-$pin/wheels"
-  if ! ls "$wheels"/neongammon-"$pin"-cp312-*.whl >/dev/null 2>&1; then
-    wheels="$venv.wheels"
-    mkdir -p "$wheels"
+# authenticated GitHub CLI.
+extract_neongammon_assets() {
+  local manifest="$1" assets_dir="$2" pin="$3" wheel_name="$4" wheel_dir wheel
+  wheel_dir="$main_checkout/local-data/neongammon-$pin/wheels"
+  wheel="$wheel_dir/$wheel_name"
+  if [ ! -f "$wheel" ]; then
+    wheel_dir="$assets_dir.wheels"
+    mkdir -p "$wheel_dir"
+    wheel="$wheel_dir/$wheel_name"
     if ! gh release download "v$pin" --repo HendrikReh/neongammon \
-        --pattern '*-cp312-cp312-*_arm64.whl' --dir "$wheels" --skip-existing; then
+        --pattern "$wheel_name" --dir "$wheel_dir" --skip-existing; then
       echo "No NeonGammon $pin wheel in $main_checkout/local-data/neongammon-$pin/wheels, and gh could not download it." >&2
-      echo "Install it as described in docs/open-sage-local.md, or set NEONDOJO_NEONGAMMON_ASSETS." >&2
+      echo "Extract it as described in docs/neongammon-native.md, or set NEONDOJO_NEONGAMMON_ASSETS." >&2
       return 1
     fi
   fi
-  local_lock="$(mktemp)"
-  sed '/^--find-links /d' "$requirements" > "$local_lock"
-  rm -rf "$venv"
-  python3.12 -m venv "$venv"
-  if ! "$venv/bin/python" -m pip install --quiet --only-binary=:all: --require-hashes \
-      --find-links "$wheels" -r "$local_lock"; then
-    rm -rf "$venv" "$local_lock"
-    return 1
-  fi
-  rm -f "$local_lock"
-  cp "$requirements" "$venv/verified-requirements"
+  python3 "$root/tools/neongammon/extract_assets.py" \
+    --manifest "$manifest" --wheel "$wheel" --output "$assets_dir"
 }
 
 # Runs NeonGammon on the pinned assets: the live analysis test and
 # the comparison with the recorded wheel answers. The assets'
 # digests are checked when the engine loads them.
 check_neongammon() {
-  local requirements=tools/open-sage/requirements-macos-arm64.lock
+  local manifest=tools/neongammon/wheel-macos-arm64.sha256
   local assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
-  local key venv pin
-  pin=$(sed -n 's/^neongammon==\([^ ]*\).*/\1/p' "$requirements")
+  local key pin wheel_name
+  wheel_name=$(awk '!/^#/ && NF == 2 { print $2; exit }' "$manifest")
+  pin=$(printf '%s\n' "$wheel_name" | sed -n 's/^neongammon-\([^-]*\)-.*/\1/p')
   if [ -z "$assets" ]; then
-    key=$(shasum -a 256 "$requirements" | cut -c 1-12)
-    venv="$root/target/neongammon-$key"
-    if ! cmp -s "$requirements" "$venv/verified-requirements"; then
-      install_neongammon "$requirements" "$venv" "$pin"
+    if [ -d "$main_checkout/local-data/neongammon-$pin/assets" ] \
+        && cmp -s "$manifest" "$main_checkout/local-data/neongammon-$pin/assets/verified-manifest"; then
+      assets="$main_checkout/local-data/neongammon-$pin/assets"
+    else
+      key=$(shasum -a 256 "$manifest" | cut -c 1-12)
+      assets="$root/target/neongammon-$key/assets"
+      if ! cmp -s "$manifest" "$assets/verified-manifest"; then
+        extract_neongammon_assets "$manifest" "$assets" "$pin" "$wheel_name"
+      fi
     fi
-    assets="$venv/lib/python3.12/site-packages/neongammon/_assets"
   fi
   env DATABASE_URL="$database_url" NEONDOJO_NEONGAMMON_ASSETS="$assets" \
     cargo test --locked --release -p neondojo --test integration -- \
-    open_sage::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
+    neongammon::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
     cargo test --locked --release -p neondojo --lib -- \
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored

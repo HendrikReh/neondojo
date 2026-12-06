@@ -111,6 +111,9 @@ pub(super) fn tags(values: Vec<String>) -> ApiResult<BTreeSet<String>> {
 
 #[utoipa::path(get,path="/api/cards/tags",responses((status=200,body=Vec<String>)),tag="Learning")]
 pub(super) async fn suggest_tags(State(state): State<AppState>) -> ApiResult<Json<Vec<String>>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(super::sqlite::suggest_tags(library).await?));
+    }
     let tags = sqlx::query_scalar("SELECT DISTINCT tag FROM learning_cards c CROSS JOIN LATERAL unnest(c.tags) tag ORDER BY tag LIMIT 500")
         .fetch_all(&state.pool).await.map_err(anyhow::Error::from)?;
     Ok(Json(tags))
@@ -139,6 +142,11 @@ pub(super) async fn edit_tags(
             ));
         }
     }
+    if let Some(library) = state.library() {
+        return Ok(Json(
+            super::sqlite::edit_tags(library, expected, add, remove).await?,
+        ));
+    }
     let ids: Vec<_> = expected.keys().copied().collect();
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let mut cards: Vec<CardTags> = sqlx::query_as("SELECT id,tags,tags_version FROM learning_cards WHERE id=ANY($1) ORDER BY signature COLLATE \"C\" FOR UPDATE")
@@ -156,12 +164,13 @@ pub(super) async fn edit_tags(
     Ok(Json(cards))
 }
 
-pub(super) async fn update_card(
-    connection: &mut sqlx::PgConnection,
-    card: &mut CardTags,
+/// The tags of `card` after adding `add` and removing `remove`, sorted; none
+/// when they stay the same.
+pub(super) fn next_tags(
+    card: &CardTags,
     add: &BTreeSet<String>,
     remove: &BTreeSet<String>,
-) -> ApiResult<()> {
+) -> ApiResult<Option<Vec<String>>> {
     let mut next: BTreeSet<_> = card.tags.iter().cloned().collect();
     next.retain(|tag| !remove.contains(tag));
     next.extend(add.iter().cloned());
@@ -169,7 +178,16 @@ pub(super) async fn update_card(
         return Err(ApiError::invalid("At most 30 tags are allowed per card"));
     }
     let next: Vec<_> = next.into_iter().collect();
-    if next != card.tags {
+    Ok((next != card.tags).then_some(next))
+}
+
+pub(super) async fn update_card(
+    connection: &mut sqlx::PgConnection,
+    card: &mut CardTags,
+    add: &BTreeSet<String>,
+    remove: &BTreeSet<String>,
+) -> ApiResult<()> {
+    if let Some(next) = next_tags(card, add, remove)? {
         *card = sqlx::query_as("UPDATE learning_cards SET tags=$2,tags_version=tags_version+1 WHERE id=$1 RETURNING id,tags,tags_version")
             .bind(card.id).bind(next).fetch_one(connection).await.map_err(anyhow::Error::from)?;
     }
@@ -178,6 +196,9 @@ pub(super) async fn update_card(
 
 #[utoipa::path(get,path="/api/study/card-topics",responses((status=200,body=Vec<CardTopic>)),tag="Learning")]
 pub(super) async fn list_topics(State(state): State<AppState>) -> ApiResult<Json<Vec<CardTopic>>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(super::sqlite::list_topics(library).await?));
+    }
     let topics = sqlx::query_as("SELECT * FROM card_topics ORDER BY lower(name),id LIMIT 200")
         .fetch_all(&state.pool)
         .await
@@ -199,6 +220,10 @@ pub(super) async fn save_topic(
     let filter = body.filter.validate()?;
     if filter.after.is_some() || filter.limit.is_some() {
         return Err(ApiError::invalid("Saved topics cannot contain pagination"));
+    }
+    if let Some(library) = state.library() {
+        let topic = super::sqlite::save_topic(library, name.to_owned(), filter).await?;
+        return Ok((StatusCode::CREATED, Json(topic)));
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Concurrent saves must not both pass the limit. Deletes only lower the
@@ -227,6 +252,10 @@ pub(super) async fn delete_topic(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
+    if let Some(library) = state.library() {
+        super::sqlite::delete_topic(library, id).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let deleted = sqlx::query("DELETE FROM card_topics WHERE id=$1")
         .bind(id)
         .execute(&state.pool)

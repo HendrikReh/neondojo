@@ -96,20 +96,22 @@ mod tests {
 
     fn session(human: i32) -> PlaySession {
         let id = uuid::Uuid::new_v4();
-        let mut session = serde_json::from_value::<PlaySession>(json!({
-            "id": id, "version": 4, "human_player": human, "human_name": "Human",
-            "match_length": 7, "bearoff_direction": "right",
-            "engine": {"id": "gnubg", "version": "test", "plies": 1},
-            "position": {
-                "id": id, "match_uuid": id, "ordinal": 0, "game_no": 2, "ply": 0,
-                "player": human, "dice": [3, 1], "board": vec![0; 26],
-                "position_id": "", "gnubg_match_id": "", "notation": ""
-            },
-            "phase": "move", "can_double": true,
-            "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
-            "history": [{"player": 0, "dice": [3, 1], "notation": "8/5 6/5"}],
-            "scores": [0, 2], "game_no": 2, "winner": null
-        }))
+        let mut session = serde_json::from_value::<PlaySession>(crate::play::test_session_json(
+            id,
+            json!({
+                "version": 4, "human_player": human,
+                "match_length": 7,
+                "position": {
+                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 2, "ply": 0,
+                    "player": human, "dice": [3, 1], "board": vec![0; 26],
+                    "position_id": "", "gnubg_match_id": "", "notation": ""
+                },
+                "phase": "move", "can_double": true,
+                "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
+                "history": [{"player": 0, "dice": [3, 1], "notation": "8/5 6/5"}],
+                "scores": [0, 2], "game_no": 2
+            }),
+        ))
         .unwrap();
         assert!(!session.match_forfeited);
         session.pending_decision = Some(super::super::feedback::empty_decision(Vec::new()));

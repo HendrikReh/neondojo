@@ -35,13 +35,6 @@ pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -
     if positions.is_empty() {
         return Ok(());
     }
-    // Early imports may still have no game catalog. Recover their rules before
-    // the deletion removes the only copy of the SGF.
-    let uncataloged: Option<String> = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1 AND sgf<>'' AND NOT EXISTS(SELECT FROM match_games WHERE match_uuid=$1)")
-        .bind(source).fetch_optional(&mut **tx).await?;
-    if let Some(sgf) = uncataloged {
-        crate::store::catalog_source_games(tx, source, sgf).await?;
-    }
     // Game annotation PUT locks only its game target, not the parent match.
     // Serialize it before cloning/retargeting so a successful first save cannot
     // land on the old game after the annotation move and disappear in its cascade.
@@ -81,12 +74,11 @@ pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -
         max_cube_value = max_cube_value.or(derived_max_cube);
     }
     let host = Uuid::new_v4();
-    sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,created_at,database_id,display_name,played_on,tournament,round,place,result_state,white_score,black_score,metadata_version,moves_cataloged,games_cataloged,source_metadata_loaded,imported_analysis_loaded,collection_only,source_match_id,source_match_no,source_database_id,source_database_name,play_mode,play_assisted,play_human_side,source_revision,import_warnings,beaver_enabled,max_cube_value) SELECT $2,m.filename,m.format,$3,m.white,m.black,m.match_length,$4,''::bytea,'',m.created_at,$5,m.display_name,m.played_on,m.tournament,m.round,m.place,m.result_state,m.white_score,m.black_score,m.metadata_version,true,true,true,true,true,m.id,m.match_no,m.database_id,d.name,m.play_mode,m.play_assisted,m.play_human_side,m.source_revision,m.import_warnings,$6,$7 FROM matches m JOIN databases d ON d.id=m.database_id WHERE m.id=$1")
+    sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,created_at,database_id,display_name,played_on,tournament,round,place,result_state,white_score,black_score,metadata_version,collection_only,source_match_id,source_match_no,source_database_id,source_database_name,play_mode,play_assisted,play_human_side,source_revision,import_warnings,beaver_enabled,max_cube_value) SELECT $2,m.filename,m.format,$3,m.white,m.black,m.match_length,$4,''::bytea,'',m.created_at,$5,m.display_name,m.played_on,m.tournament,m.round,m.place,m.result_state,m.white_score,m.black_score,m.metadata_version,true,m.id,m.match_no,m.database_id,d.name,m.play_mode,m.play_assisted,m.play_human_side,m.source_revision,m.import_warnings,$6,$7 FROM matches m JOIN databases d ON d.id=m.database_id WHERE m.id=$1")
         .bind(source).bind(host).bind(format!("saved:{host}")).bind(positions.len() as i32).bind(COLLECTION_DATABASE_ID).bind(beaver_enabled).bind(max_cube_value).execute(&mut **tx).await?;
 
-    // Clone just the games needed by the retained occurrences. Legacy rows with
-    // no game catalog still have their exact score/cube context in GNU IDs.
-    sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) SELECT $2,p.game_no,count(*)::integer,coalesce(max(g.white_score),max(p.source_white_score),0),coalesce(max(g.black_score),max(p.source_black_score),0),coalesce(bool_or(g.crawford),bool_or(p.source_crawford),false),bool_and(g.cube_enabled) FROM positions p LEFT JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no WHERE p.id=ANY($1) GROUP BY p.game_no")
+    // Clone just the games needed by the retained occurrences.
+    sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) SELECT $2,g.game_no,count(*)::integer,g.white_score,g.black_score,g.crawford,g.cube_enabled FROM positions p JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no WHERE p.id=ANY($1) GROUP BY g.game_no,g.white_score,g.black_score,g.crawford,g.cube_enabled")
         .bind(&positions).bind(host).execute(&mut **tx).await?;
     sqlx::query("UPDATE annotations a SET game_uuid=new.id FROM match_games old JOIN match_games new ON new.match_uuid=$2 AND new.game_no=old.game_no WHERE old.match_uuid=$1 AND a.game_uuid=old.id")
         .bind(source).bind(host).execute(&mut **tx).await?;

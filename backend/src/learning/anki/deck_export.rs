@@ -17,6 +17,23 @@ pub(in crate::learning) async fn build_deck_package(
                 "Two exports are already in progress".into(),
             )
         })?;
+    if let Some(library) = state.library() {
+        let (name, cards) = super::sqlite::export_cards(library, id).await?;
+        let (mut prepared, permit) = tokio::task::spawn_blocking(move || {
+            apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+        let exports = prepared
+            .iter()
+            .map(|card| (card.id, card.fingerprint(), card.modified))
+            .collect();
+        let modified = super::sqlite::record_exports(library, exports).await?;
+        for (card, modified) in prepared.iter_mut().zip(modified) {
+            card.modified = modified;
+        }
+        return package(id, name, prepared, permit).await;
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Hold a shared deck lock so concurrent moves or duplicate cleanup cannot
     // change its membership between reading IDs and locking the export cards.
@@ -80,6 +97,15 @@ pub(in crate::learning) async fn build_deck_package(
             .bind(card.id).bind(fingerprint).bind(Utc::now().timestamp()).fetch_one(&mut *tx).await.map_err(anyhow::Error::from)?;
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
+    package(id, name, prepared, permit).await
+}
+
+async fn package(
+    id: Uuid,
+    name: String,
+    prepared: Vec<apkg::ExportCard>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> ApiResult<Vec<u8>> {
     Ok(tokio::task::spawn_blocking(move || {
         // Cancellation of the HTTP request must not release the CPU slot before ZIP work ends.
         let _permit = permit;
