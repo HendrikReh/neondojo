@@ -169,6 +169,9 @@ pub(crate) async fn load_review(
     id: Uuid,
     query: ReviewQuery,
 ) -> ApiResult<ReviewDecisionPage> {
+    if let Some(library) = state.library() {
+        return sqlite::review(library, id, query).await;
+    }
     let (limit, offset) = review_bounds(&query, 100)?;
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     require_cataloged_on(state, &mut tx, id).await?;

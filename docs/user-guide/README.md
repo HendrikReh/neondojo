@@ -451,7 +451,7 @@ Details: [Study](../reference/study.md#study)
 - **Timed preview** shows the filtered cards with separate question and answer times.
 - Expand **Transfer practice and saved topics** below the search for these two tools:
 - **Transfer practice** checks whether a lesson transfers to new positions. It offers a baseline and a follow-up round of unseen decisions. Repeat the same topic after 7 to 14 days.
-- **Saved topics** stores a set of card filters for later.
+- **Saved topics** stores a set of card filters for later. Deleting one asks for confirmation first.
 - **Find duplicates** finds cards that are stored more than once.
 - **Anki**: **Download Anki deck** exports an `.apkg` file, and **Import NeonDojo Anki deck** reads such a file back into the selected deck. **Import Anki package** imports third-party decks. **Send to Anki** and **Sync Anki reviews** exchange cards and reviews with Anki Desktop through AnkiConnect. **Sync reviews automatically** keeps a deck in sync in the background, and **Anki sync** shows the status of each linked deck.
 
@@ -873,7 +873,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | --- | --- |
 | NeonDojo cannot connect to the library | Start PostgreSQL. If you use the bundled database, run `docker compose up -d --wait db` from the checkout. In the connection banner choose **Try again**, check the database name and port in the URI, then choose **Try again** to reconnect. [Database setup](https://github.com/HendrikReh/neondojo/blob/main/README.md#database-and-engine) |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
-| NeonGammon is unavailable or a preset is disabled | NeonGammon runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source extract the NeonGammon 4.1.1 assets and rebuild. Presets need NeonGammon to be available. [NeonGammon](../neongammon-native.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
+| NeonGammon is unavailable or a preset is disabled | NeonGammon runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source extract the NeonGammon 5.0.0 assets and rebuild. Presets need NeonGammon to be available. [NeonGammon](../neongammon-native.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
 | TachiAI is unavailable | TachiAI reads its weights from BGBlitz. Install BGBlitz in `/Applications/BGBlitz`, or set `NEONDOJO_BGBLITZ_HOME` to its folder before starting NeonDojo. [TachiAI](../reference/settings.md#tachiai) |
 | A move shows a dash instead of a loss | The displayed analysis does not cover this position. Analyze the numbered game under **Analysis options**, or choose a saved result that covers the decision under **Displayed analysis**. |
 | No PR is shown | PR needs a **complete** native GNUbg analysis of the match. Imported, NeonGammon and partial analyses don't supply PR. Bot matches played with learning aids show no PR. |

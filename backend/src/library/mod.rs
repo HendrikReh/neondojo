@@ -13,7 +13,13 @@ pub mod transfer;
 #[cfg(test)]
 mod actions_tests;
 #[cfg(test)]
+mod anki_sync_tests;
+#[cfg(test)]
+mod anki_tests;
+#[cfg(test)]
 mod browse_tests;
+#[cfg(test)]
+mod cards_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
@@ -23,6 +29,8 @@ mod jobs_tests;
 #[cfg(test)]
 mod match_analysis_tests;
 #[cfg(test)]
+mod mistakes_tests;
+#[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
 pub(crate) mod parity;
@@ -31,7 +39,15 @@ mod players_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
+mod reports_tests;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod rounds_tests;
+#[cfg(test)]
 mod statistics_tests;
+#[cfg(test)]
+mod study_tests;
 #[cfg(test)]
 mod tests;
 

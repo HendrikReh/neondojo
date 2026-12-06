@@ -42,7 +42,17 @@ pub struct SimilarPracticeSummary {
 }
 
 impl SimilarPracticeSummary {
-    fn with_average(mut self) -> Self {
+    /// Whether a stored round is the same as `round`, the one being saved.
+    pub(super) fn same_round(&self, round: &Self) -> bool {
+        self.completed_at == round.completed_at
+            && self.total_positions == round.total_positions
+            && self.scored_moves == round.scored_moves
+            && self.missed_moves == round.missed_moves
+            && self.total_equity_loss == round.total_equity_loss
+            && self.is_retry == round.is_retry
+    }
+
+    pub(super) fn with_average(mut self) -> Self {
         self.average_equity_loss = self.total_equity_loss / f64::from(self.scored_moves);
         self
     }
@@ -93,6 +103,20 @@ pub(crate) async fn save_similar_practice_summary_service(
     }
     let scored = round.losses.len() as i32;
     let missed = round.losses.iter().filter(|loss| **loss > 0.0).count() as i32;
+    let summary = SimilarPracticeSummary {
+        id: round.id,
+        completed_at,
+        total_positions: round.total_positions,
+        scored_moves: scored,
+        missed_moves: missed,
+        total_equity_loss: total,
+        average_equity_loss: 0.0,
+        is_retry: round.is_retry,
+    };
+    if let Some(library) = state.library() {
+        let saved = super::sqlite::save_summary(library, summary).await?;
+        return Ok(saved.with_average());
+    }
     sqlx::query("INSERT INTO similar_practice_summaries(id,completed_at,total_positions,scored_moves,missed_moves,total_equity_loss,is_retry)
                  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING")
         .bind(round.id).bind(completed_at).bind(round.total_positions).bind(scored).bind(missed).bind(total).bind(round.is_retry)
@@ -104,19 +128,15 @@ pub(crate) async fn save_similar_practice_summary_service(
     .fetch_one(&state.pool)
     .await
     .map_err(anyhow::Error::from)?;
-    if saved.completed_at != completed_at
-        || saved.total_positions != round.total_positions
-        || saved.scored_moves != scored
-        || saved.missed_moves != missed
-        || saved.total_equity_loss != total
-        || saved.is_retry != round.is_retry
-    {
-        return Err(DomainError::conflict(
-            "This practice round was already saved with a different summary",
-        ));
+    if !saved.same_round(&summary) {
+        return Err(DomainError::conflict(SAVED_DIFFERENTLY));
     }
     Ok(saved.with_average())
 }
+
+/// A retried save of a round that was saved with another summary.
+pub(super) const SAVED_DIFFERENTLY: &str =
+    "This practice round was already saved with a different summary";
 
 #[utoipa::path(post, path="/api/study/similar-practice",request_body=SaveSimilarPracticeSummary,
     responses((status=200,body=SimilarPracticeSummary),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Study")]
@@ -133,11 +153,15 @@ pub(crate) async fn list_similar_practice_history_service(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SimilarPracticeHistory, DomainError> {
-    let mut items: Vec<SimilarPracticeSummary> = sqlx::query_as(&format!(
+    let mut items: Vec<SimilarPracticeSummary> = if let Some(library) = state.library() {
+        super::sqlite::summaries(library, before, PAGE_SIZE + 1).await?
+    } else {
+        sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM similar_practice_summaries
          WHERE $1::uuid IS NULL OR (completed_at,id) < (SELECT completed_at,id FROM similar_practice_summaries WHERE id=$1)
          ORDER BY completed_at DESC,id DESC LIMIT $2"
-    )).bind(before).bind((PAGE_SIZE + 1) as i64).fetch_all(&state.pool).await.map_err(anyhow::Error::from)?;
+    )).bind(before).bind((PAGE_SIZE + 1) as i64).fetch_all(&state.pool).await.map_err(anyhow::Error::from)?
+    };
     let next_cursor = if items.len() > PAGE_SIZE {
         items.truncate(PAGE_SIZE);
         items.last().map(|item| item.id)

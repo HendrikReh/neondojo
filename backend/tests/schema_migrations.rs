@@ -253,8 +253,8 @@ async fn rename_neongammon_native_label_normalizes_saved_records(pool: PgPool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_snapshot,result)
-         VALUES($1,'match',$2,2,'completed','{\"engine_id\":\"neongammon\"}','{\"engine\":\"NeonGammon (native) 4.1.0; model abcd\"}')",
+        "INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_config,engine_snapshot,result)
+         VALUES($1,'match',$2,2,'completed','neongammon-2ply','{\"engine_id\":\"neongammon\"}','{\"engine\":\"NeonGammon (native) 4.1.0; model abcd\"}')",
     )
     .bind(job_id)
     .bind(match_id)

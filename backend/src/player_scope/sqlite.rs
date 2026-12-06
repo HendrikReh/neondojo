@@ -3,10 +3,9 @@
 //! PostgreSQL uses `lower(btrim(...))`; both fold with Unicode case rules and
 //! trim spaces only.
 //!
-//! The names, choices and "me" resolve as on PostgreSQL. Their callers, the
-//! mistake statistics, the decision search and transfer practice, move to
-//! the library with the analysis and study ports; until then only the parity
-//! tests call them.
+//! The names, choices and "me" resolve as on PostgreSQL. The recurring
+//! mistakes and the decision search use them on a library; transfer practice
+//! moves with the study port.
 
 use crate::{
     player_directory::sqlite::DISPLAY_NAME,
@@ -39,10 +38,6 @@ pub(crate) fn sides(virtual_profile: bool, rated_only: bool) -> &'static str {
 
 /// The lowercase match names that belong to the chosen player; see
 /// [`names`](super::names).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called once the mistake statistics port")
-)]
 pub(crate) fn names(db: &Connection, player: &str) -> rusqlite::Result<Vec<String>> {
     let player = player.trim().to_lowercase();
     let virtual_id: Option<Id> = db
@@ -93,10 +88,6 @@ pub(crate) fn names(db: &Connection, player: &str) -> rusqlite::Result<Vec<Strin
 
 /// Each match name replaced by its profile's display name, in name order;
 /// see [`display_names`](super::display_names).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called once the mistake statistics port")
-)]
 pub(crate) fn display_names(db: &Connection, names: &[String]) -> rusqlite::Result<Vec<String>> {
     db.prepare(&format!(
         "WITH aliases AS MATERIALIZED (
@@ -113,10 +104,6 @@ pub(crate) fn display_names(db: &Connection, names: &[String]) -> rusqlite::Resu
 
 /// The player choices for match names that occur in the chosen matches;
 /// see [`choices`](super::choices).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called once the mistake statistics port")
-)]
 pub(crate) fn choices(db: &Connection, names: &[String]) -> rusqlite::Result<Vec<String>> {
     let lowercase: Vec<String> = names
         .iter()
@@ -139,10 +126,6 @@ pub(crate) fn choices(db: &Connection, names: &[String]) -> rusqlite::Result<Vec
 }
 
 /// The choice that stands for "me"; see [`my_choice`](super::my_choice).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called once the mistake statistics port")
-)]
 pub(crate) fn my_choice(
     db: &Connection,
     configured: Option<String>,
