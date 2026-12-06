@@ -261,7 +261,7 @@ mod tests {
         migrate_through(&pool, 96).await;
         let (cube, _) = legacy_source(SOURCE);
         let (cubeless, _) = legacy_source(CUBELESS_SOURCE);
-        let sgf = format!("{cube}{cubeless}{cubeless}");
+        let sgf = format!("{cube}{cubeless}");
         let id = insert_historical_match(&pool, "older-duel.sgf", &sgf).await;
         for record in crate::imported_analysis::extract(&sgf).unwrap() {
             let game = record.game_no;
@@ -272,12 +272,6 @@ mod tests {
             legacy["candidates"][0]["equity_kind"] = json!("cubeful");
             insert_opening_checker(&pool, id, game, &legacy).await;
         }
-        // Model a cube rule that migration 0095 marked for replay.
-        sqlx::query("UPDATE match_games SET cube_enabled=NULL WHERE match_uuid=$1 AND game_no=3")
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
         sqlx::query(
             "INSERT INTO imported_analysis_projections (imported_analysis_id,revision,projection)
             SELECT id,2,'{}' FROM imported_analyses WHERE match_uuid=$1",
@@ -303,15 +297,9 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(cached, vec![before[0].0, before[2].0]);
+        assert_eq!(cached, vec![before[0].0]);
 
         crate::schema_migrations::run(&pool).await.unwrap();
-        crate::schema_migrations::resolve_game_cube_rules(
-            &pool,
-            &tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
         let after: Vec<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
             "SELECT id,data FROM imported_analyses WHERE match_uuid=$1 ORDER BY game_no",
         )
@@ -319,7 +307,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(after.len(), 3);
+        assert_eq!(after.len(), 2);
         assert_eq!(after[0], before[0]);
         for (original, repaired) in before[1..].iter().zip(&after[1..]) {
             let (original_id, mut expected) = original.clone();

@@ -1,4 +1,4 @@
-//! Database sidebar (`DatabaseSidebar.tsx`) showing `All databases`, all user
+//! Database sidebar showing `All databases`, all user
 //! databases, and the 4 protected system databases (`Unsorted`, `Bot Matches`,
 //! `Paused Matches`, `Engine Duels`) with match counts and CRUD / Empty rules.
 

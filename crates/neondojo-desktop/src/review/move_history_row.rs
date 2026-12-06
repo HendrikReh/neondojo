@@ -1,4 +1,4 @@
-//! Reusable move history row (`MoveHistoryContent.tsx`).
+//! Reusable move history row.
 //!
 //! Displays ply number, localized compact notation, player marker, optional
 //! player name, dice roll, right-aligned 3-decimal equity loss, and

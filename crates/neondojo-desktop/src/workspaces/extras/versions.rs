@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 use neondojo::api::VersionInfo as BackendVersionInfo;
 use neondojo::settings::EngineInfo;
-use neondojo_i18n::{I18n, Locale};
+use neondojo_i18n::I18n;
 
 pub const NEONDOJO_GITHUB_URL: &str = "https://github.com/HendrikReh/neondojo";
 
@@ -102,68 +102,6 @@ pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<St
             t.chars().next().is_some_and(|c| c.is_ascii_digit()) && t.contains('.')
         })?;
     Some(token.to_string())
-}
-
-/// Formats multi-line diagnostics for the system clipboard, matching `VersionInfo.tsx`.
-#[allow(clippy::too_many_arguments)]
-pub fn format_diagnostics_clipboard(
-    locale: Locale,
-    app_release: &str,
-    app_commit: Option<&str>,
-    gnubg_details: Option<&str>,
-    gnubg_available: bool,
-    neongammon_details: Option<&str>,
-    neongammon_available: bool,
-    fork_url: Option<&str>,
-) -> String {
-    let unavailable = I18n::t(locale, "app", "versions.unavailable");
-    let available = I18n::t(locale, "version-info", "available");
-    let mut lines = vec![
-        format!(
-            "{}: {}",
-            I18n::t(locale, "version-info", "appVersion"),
-            if app_release.is_empty() {
-                unavailable
-            } else {
-                app_release
-            }
-        ),
-        format!(
-            "{}: {}",
-            I18n::t(locale, "version-info", "appCommit"),
-            app_commit.filter(|c| !c.is_empty()).unwrap_or(unavailable)
-        ),
-        format!(
-            "GNU Backgammon: {}",
-            gnubg_details
-                .filter(|d| !d.trim().is_empty())
-                .map(redact_postgres_uri)
-                .unwrap_or_else(|| if gnubg_available {
-                    available.to_string()
-                } else {
-                    unavailable.to_string()
-                })
-        ),
-        format!(
-            "NeonGammon: {}",
-            neongammon_details
-                .filter(|d| !d.trim().is_empty())
-                .map(redact_postgres_uri)
-                .unwrap_or_else(|| if neongammon_available {
-                    available.to_string()
-                } else {
-                    unavailable.to_string()
-                })
-        ),
-    ];
-    if let Some(url) = fork_url {
-        lines.push(format!(
-            "{}: {}",
-            I18n::t(locale, "app", "versions.openSageFork"),
-            redact_postgres_uri(url)
-        ));
-    }
-    lines.join("\n")
 }
 
 #[derive(Debug, Clone)]
@@ -938,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_short_engine_version_and_formats_diagnostics_clipboard() {
+    fn extracts_short_engine_version() {
         assert_eq!(
             short_engine_version("gnubg", Some("GNU Backgammon 1.08.003 (macOS)")).as_deref(),
             Some("1.08.003")
@@ -952,20 +890,5 @@ mod tests {
             crate::review::engine_display_name("neongammon"),
             "NeonGammon (native)"
         );
-        let clip = format_diagnostics_clipboard(
-            Locale::En,
-            "1.4.2",
-            Some("abcdef123456"),
-            Some("GNU Backgammon 1.08.003"),
-            true,
-            Some("NeonGammon (native) 4.1.0"),
-            true,
-            Some("https://github.com/HendrikReh/neongammon/commit/81aec61"),
-        );
-        assert!(clip.contains("NeonDojo version: 1.4.2"));
-        assert!(clip.contains("NeonDojo commit: abcdef123456"));
-        assert!(clip.contains("GNU Backgammon: GNU Backgammon 1.08.003"));
-        assert!(clip.contains("NeonGammon: NeonGammon (native) 4.1.0"));
-        assert!(clip.contains("https://github.com/HendrikReh/neongammon/commit/81aec61"));
     }
 }

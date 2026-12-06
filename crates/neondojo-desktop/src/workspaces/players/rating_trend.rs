@@ -1,4 +1,4 @@
-//! Custom GPUI `canvas()` Rating Trend chart (`PlayerRatingTrend.tsx`).
+//! Custom GPUI `canvas()` Rating Trend chart.
 //!
 //! Draws:
 //! - Decision-weighted 10-match rolling total PR solid curve (`palette.accent`)
@@ -26,7 +26,7 @@ use neondojo::player_directory::PlayerRatingPoint;
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
 use std::sync::{Arc, Mutex};
 
-/// Rolling window size in matches matching `PlayerRatingTrend.tsx`.
+/// Rolling window size in matches for the rating trend average.
 pub const RATING_WINDOW: usize = 10;
 
 /// Computes the decision-weighted rolling average PR over up to `window` recent matches.

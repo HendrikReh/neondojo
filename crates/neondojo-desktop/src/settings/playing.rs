@@ -1,4 +1,4 @@
-//! Settings → Playing section (`PlaySettingsSection.tsx`).
+//! Settings → Playing section.
 //!
 //! Covers Play engine, strength/ply (plus NeonGammon 2-ply top-2 re-evaluation),
 //! default play mode (Competition / Training / Coach / Tutor), Tutor threshold

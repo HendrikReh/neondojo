@@ -188,7 +188,7 @@ pub fn database_display_name(db: &Database, locale: Locale) -> String {
     I18n::t(locale, "library", key).to_string()
 }
 
-/// Builds the sidebar tooltip for a database matching `DatabaseSidebar.tsx`.
+/// Builds the sidebar tooltip for a database.
 pub fn database_tooltip(db: &Database, locale: Locale) -> Option<String> {
     let description = db.description.trim();
     let repeats_name = description.eq_ignore_ascii_case(db.name.trim());
@@ -220,8 +220,6 @@ pub fn database_tooltip(db: &Database, locale: Locale) -> Option<String> {
 }
 
 /// Returns true when a match represents an unfinished Competition play session.
-///
-/// Mirrors `library-match-summary.ts::isUnfinishedCompetition`.
 pub fn is_unfinished_competition(m: &DatabaseMatch) -> bool {
     m.play_mode == Some(PlayMode::Competition)
         && m.play_session_id.is_some()
@@ -459,7 +457,7 @@ pub enum LibraryDataColumn {
 }
 
 impl LibraryDataColumn {
-    /// Canonical order of all 15 data columns (matching `library-columns.ts`).
+    /// Canonical order of all 15 data columns.
     pub const ALL: &'static [Self] = &[
         Self::Id,
         Self::White,

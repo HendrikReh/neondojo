@@ -1,6 +1,6 @@
 use super::{
-    ArchiveSchema, BackupContents, MAX_ARCHIVE_BYTES, MAX_DATA_BYTES, Manifest, columns, relation,
-    schema, sequences, transfer_settings,
+    BackupContents, MAX_ARCHIVE_BYTES, MAX_DATA_BYTES, Manifest, TABLES, columns, relation, schema,
+    sequences, transfer_settings,
 };
 use crate::api::{ApiError, ApiResult};
 use anyhow::{Context, Result, ensure};
@@ -29,7 +29,6 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MANIFEST: &str = "manifest.json";
 const MAX_MANIFEST_BYTES: u64 = 8192;
-const LEGACY_FORMAT: u32 = 1;
 const FORMAT: u32 = 2;
 const SUMMARY_TABLES: [&str; 3] = ["matches", "saved_positions", "learning_cards"];
 
@@ -94,8 +93,8 @@ async fn stream_snapshot(
         .await?;
     transfer_settings(&mut tx).await?;
     let schema = schema(&mut tx).await?;
-    for table in schema.current_layout.tables() {
-        let columns = columns(&mut tx, table, schema.current_layout).await?;
+    for table in TABLES {
+        let columns = columns(&mut tx, table).await?;
         outgoing.send(ExportEntry::Table(table)).await?;
         let mut stream = tx
             .copy_out_raw(&format!(
@@ -125,7 +124,7 @@ async fn stream_snapshot(
     outgoing
         .send(ExportEntry::Finish(Manifest {
             format: FORMAT,
-            schema: schema.current,
+            schema,
             sequences: next_values,
             created_at: Some(created_at),
         }))
@@ -207,9 +206,9 @@ pub(super) struct Checked {
     pub contents: Option<BackupContents>,
 }
 
-// Format 1 table exports use catalog column order. The 12th COPY field
-// is database_id, introduced by migration 0009. Collection-only hosts
-// carry saved positions and do not appear in the match library.
+// Table exports use catalog column order. The 12th COPY field
+// is database_id. Collection-only hosts carry saved positions and do not
+// appear in the match library.
 struct MatchCounter {
     column: usize,
     prefix: usize,
@@ -275,7 +274,7 @@ struct Scanned<W> {
 // different schema, only the entries needed for the summary are inspected.
 async fn scan<W: Write + Send + 'static>(
     file: File,
-    fingerprint: ArchiveSchema,
+    fingerprint: String,
     destination: impl FnOnce() -> io::Result<W> + Send + 'static,
     permit: Arc<OwnedSemaphorePermit>,
     summarize: bool,
@@ -304,12 +303,11 @@ async fn scan<W: Write + Send + 'static>(
             Ok(manifest)
         })()
         .map_err(|_| ApiError::invalid("Invalid NeonDojo backup manifest"))?;
-        if !matches!(manifest.format, LEGACY_FORMAT | FORMAT) {
+        if manifest.format != FORMAT {
             return Err(ApiError::invalid("Unsupported NeonDojo backup format"));
         }
-        let layout = fingerprint.layout(&manifest.schema);
-        let compatible = layout.is_some();
-        if layout.is_some_and(|layout| archive.len() != layout.tables().len() + 1) {
+        let compatible = manifest.schema == fingerprint;
+        if compatible && archive.len() != TABLES.len() + 1 {
             return Err(ApiError::invalid(
                 "Backup has a missing or unexpected entry",
             ));
@@ -318,8 +316,8 @@ async fn scan<W: Write + Send + 'static>(
         if !compatible && !summarize {
             return Err(super::schema_mismatch());
         }
-        let tables: &[&str] = if let Some(layout) = layout {
-            layout.tables()
+        let tables: &[&str] = if compatible {
+            TABLES
         } else if SUMMARY_TABLES
             .iter()
             .all(|table| archive.index_for_name(&entry(table)).is_some())
@@ -402,7 +400,7 @@ async fn scan<W: Write + Send + 'static>(
 
 pub(super) async fn check(
     file: File,
-    fingerprint: ArchiveSchema,
+    fingerprint: String,
     permit: Arc<OwnedSemaphorePermit>,
 ) -> ApiResult<Checked> {
     Ok(scan(file, fingerprint, || Ok(io::sink()), permit, true)
@@ -412,7 +410,7 @@ pub(super) async fn check(
 
 pub(super) async fn prepare(
     file: File,
-    fingerprint: ArchiveSchema,
+    fingerprint: String,
     permit: Arc<OwnedSemaphorePermit>,
 ) -> ApiResult<Prepared> {
     let Scanned {

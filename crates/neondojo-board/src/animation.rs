@@ -1,9 +1,7 @@
 //! Frame-accurate board animation state machine driven by `Instant` and GPUI's
 //! `window.request_animation_frame()` with 0% idle GPU usage.
 //!
-//! Matches the exact timing, easing, reduced-motion, and sound-dispatch rules
-//! from `web/src/shared/board/play-animation.ts`, `usePlayAnimation.ts`, and
-//! `workspaces/play/play.css`.
+//! Timing, easing, reduced-motion, and sound-dispatch rules for board animations.
 
 use crate::audio::{PlaySoundKind, checker_sound};
 use crate::geometry::{CheckerMotion, apply_absolute_steps};
@@ -31,10 +29,8 @@ pub const REDUCED_MOTION_FADE_MS: u64 = 80;
 /// Reduced-motion checker pause (`10 ms`).
 pub const REDUCED_CHECKER_PAUSE_MS: u64 = 10;
 
-/// Consumption state for a single physical die on the board.
-///
-/// Mirrors `PlayDice.tsx` (`false`/0 unused, `0.5` half-used double, `true`/1
-/// fully used).
+/// Consumption state for a single physical die on the board
+/// (unused, half-used double, or fully used).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DieUsage {
     #[default]
@@ -128,7 +124,7 @@ impl DieUsage {
     }
 
     /// Computes `[die_0_usage, die_1_usage]` from the active dice and played
-    /// step dice list (`usePlayTurn.ts:68-70`).
+    /// step dice list.
     pub fn for_turn(dice: &[u8], played_dice: &[u8]) -> [Self; 2] {
         if dice.len() < 2 {
             return [Self::Unused, Self::Unused];
@@ -212,7 +208,7 @@ impl PlayFrame {
 
 /// Builds a `CheckerFrame` for a single step `(from, to)` by `player`,
 /// automatically adding the simultaneous opponent blot-to-bar motion when a hit
-/// occurs (`play-animation.ts::checkerFrame`).
+/// occurs.
 pub fn checker_frame(
     board: &[i32; 26],
     from: i32,
@@ -242,7 +238,7 @@ pub fn checker_frame(
 }
 
 /// Reverses a `CheckerFrame` for silent undo animation, including restoring any
-/// hit blot from the bar (`play-animation.ts::reverseFrame`).
+/// hit blot from the bar.
 pub fn reverse_frame(frame: &CheckerFrame) -> CheckerFrame {
     CheckerFrame {
         before: frame.after,
@@ -262,8 +258,7 @@ pub fn reverse_frame(frame: &CheckerFrame) -> CheckerFrame {
     }
 }
 
-/// Deterministic synthetic dice faces during rolling ticks
-/// (`usePlayAnimation.ts:142`).
+/// Deterministic synthetic dice faces during rolling ticks.
 pub const fn rolling_faces_for_tick(tick: usize) -> [u8; 2] {
     [
         (((tick * 3 + 1) % 6) + 1) as u8,

@@ -357,7 +357,7 @@ pub fn open_modal_dialog<B, F>(
     });
 }
 
-/// Convenience wrapper matching `LibraryDialog.tsx` (standard width, centered,
+/// Convenience wrapper for standard library dialogs (standard width, centered,
 /// NeonDojo header + footer strip).
 pub fn open_library_dialog<B, F>(
     window: &mut Window,

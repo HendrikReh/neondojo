@@ -19,7 +19,7 @@ impl Locale {
     pub const DEFAULT: Self = Self::En;
 
     /// Supported languages ordered alphabetically by their native display name
-    /// (`Deutsch`, `English`), matching the web client's language picker.
+    /// (`Deutsch`, `English`).
     pub const LANGUAGES: [Self; 2] = [Self::De, Self::En];
 
     /// Parses a locale code, falling back to [`Locale::En`] for unknown values.
