@@ -1,4 +1,4 @@
-//! Unified NeonDojo action button mirroring `web/src/shared/ui/ActionButton.tsx`.
+//! Unified NeonDojo action button.
 //!
 //! Preserves exact hit-target sizes (`44×44` compact icon buttons, `26×26` dense
 //! Analysis navigation buttons), outlined vs solid danger variants, inline
@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// Visual emphasis variants matching `ActionButton.tsx` and `base.css`.
+/// Visual emphasis variants for [`ActionButton`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ActionButtonVariant {
     #[default]

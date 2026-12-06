@@ -1,6 +1,6 @@
 //! Native GPUI Live Play workspace (`PlayWorkspace`).
 //!
-//! Full desktop parity with `web/src/workspaces/play/`:
+//! Live Play workspace features:
 //! - Non-modal empty-state `PlaySetupDialog` preserving the **Play empty-state
 //!   focus exception** (never steals focus from shell header tabs).
 //! - Single-flight `PlaySessionEntity` (abortable `InitialLoad` via `ReadTask`,
@@ -2912,7 +2912,7 @@ pub(crate) mod tests {
         use setup_dialog::MatchStrength;
         let engines = [EngineInfo {
             id: "neongammon".into(),
-            name: "NeonGammon (native)".into(),
+            name: "NeonGammon".into(),
             available: true,
             plies: vec![1, 2, 3, 4],
             difficulty_presets: Some(true),

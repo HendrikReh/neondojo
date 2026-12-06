@@ -120,7 +120,7 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     assert_eq!(engines[0]["plies"], json!([1, 2, 3, 4, 5]));
     assert_eq!(engines.as_array().unwrap().len(), 4, "{engines}");
     assert_eq!(engines[1]["id"], "neongammon");
-    assert_eq!(engines[1]["name"], "NeonGammon (native)");
+    assert_eq!(engines[1]["name"], "NeonGammon");
     assert_eq!(engines[2]["id"], "tachiai");
     assert_eq!(engines[3]["id"], "puretd");
     // The bundled assets need no installation; a checkout may lack them.

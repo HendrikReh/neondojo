@@ -178,7 +178,7 @@ where
                 last = done;
                 progress(u32::try_from(done)?).await?;
             }
-            joined = &mut task => break joined.context("NeonGammon (native) stopped unexpectedly")?,
+            joined = &mut task => break joined.context("NeonGammon stopped unexpectedly")?,
         }
     };
     let (runtime, result, cost) =

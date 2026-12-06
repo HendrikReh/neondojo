@@ -1,7 +1,7 @@
-//! Settings → Engines section (`EngineSettingsSection.tsx`).
+//! Settings → Engines section.
 //!
 //! Covers host-local GNUbg executable path & check (`check_gnubg`), 4 thread
-//! limits, and parallel analysis jobs (`1..=8`). NeonGammon (native) runs in
+//! limits, and parallel analysis jobs (`1..=8`). NeonGammon runs in
 //! process and needs no installation.
 
 use crate::i18n::current_locale;

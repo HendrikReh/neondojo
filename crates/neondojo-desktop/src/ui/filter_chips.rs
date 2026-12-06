@@ -1,4 +1,4 @@
-//! Active filter chip strip (`AppliedFilterChips.tsx`).
+//! Active filter chip strip.
 //!
 //! Renders removable chips with `28px` minimum height, `300px` maximum width
 //! with text truncation, and a `12px` close icon.

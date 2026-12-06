@@ -88,7 +88,7 @@ impl EnginePurpose {
     pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
         &[
             (MatchAnalysisEngine::Gnubg, "GNUbg"),
-            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
             (MatchAnalysisEngine::Tachiai, "TachiAI"),
             (MatchAnalysisEngine::Puretd, "PureTD"),
         ]
@@ -148,7 +148,7 @@ pub(crate) fn engine_radios(
 
 /// The engines that roll out positions.
 pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
-    (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+    (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
     (MatchAnalysisEngine::Tachiai, "TachiAI"),
     (MatchAnalysisEngine::Puretd, "PureTD"),
 ];

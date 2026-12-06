@@ -289,12 +289,6 @@ fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()>
     if state.library().is_some() {
         return workers;
     }
-    // Read the game cube rules migration 0095 left unknown without delaying
-    // the start; shutdown stops it between matches.
-    let replay = state.clone();
-    state
-        .background_tasks
-        .spawn(async move { crate::schema_migrations::replay_game_cube_rules(&replay).await });
     workers.spawn(crate::browse_indexes::worker(state.clone()));
     workers.spawn(crate::engine_matches::worker(state.clone()));
     workers.spawn(crate::learning::anki_sync_worker(state.clone()));

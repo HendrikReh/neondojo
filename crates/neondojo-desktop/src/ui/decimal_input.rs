@@ -1,4 +1,4 @@
-//! Locale-aware decimal input mirroring `web/src/shared/format/decimal-input.ts`.
+//! Locale-aware decimal input.
 //!
 //! Accepts both `,` and `.` as decimal separators, renders with the active
 //! language's decimal separator and tabular numerals, exposes dot-decimal

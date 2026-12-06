@@ -1,5 +1,4 @@
-//! Extras → Engine Duels (`EngineMatchWorkspace.tsx`, `EngineSeriesSetup.tsx`,
-//! `EngineSeriesResults.tsx`).
+//! Extras → Engine Duels.
 //!
 //! Features:
 //! - Master-detail series list with active-first sorting and cursor pagination
@@ -2297,7 +2296,7 @@ mod tests {
             },
             DuelEngineOption {
                 id: "neongammon".into(),
-                name: "NeonGammon (native)".into(),
+                name: "NeonGammon".into(),
                 available: true,
                 plies: vec![2, 3, 4],
             },
@@ -2315,7 +2314,7 @@ mod tests {
             assert_eq!(
                 window
                     .within(b_engine)
-                    .find_by_label("NeonGammon (native)")
+                    .find_by_label("NeonGammon")
                     .checked(),
                 Some(true)
             );
@@ -2348,7 +2347,7 @@ mod tests {
             assert_eq!(
                 window
                     .within(a_engine)
-                    .find_by_label("NeonGammon (native)")
+                    .find_by_label("NeonGammon")
                     .disabled(),
                 Some(true)
             );

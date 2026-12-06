@@ -677,7 +677,7 @@ async fn decision_gets_report_a_stale_index_on_read_only_connections(pool: PgPoo
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn upgraded_nocube_sgf_rebuilds_derived_indexes_without_cube_decisions(pool: PgPool) {
+async fn nocube_sgf_builds_decision_index_without_cube_decisions(pool: PgPool) {
     let sgf = "(;FF[4]GM[6]CA[UTF-8]AP[GNU Backgammon:1.08.003]MI[length:0][game:0][ws:0][bs:0]PW[Alice]PB[Bob]RU[NoCube];W[31hefe];B[42qusu])";
     let parsed = neondojo::import::parse_sgf(sgf).unwrap();
     let imported = store::import_match(&pool, "nocube.sgf", "sgf", sgf.as_bytes(), sgf, &parsed)
@@ -685,37 +685,6 @@ async fn upgraded_nocube_sgf_rebuilds_derived_indexes_without_cube_decisions(poo
         .unwrap();
     let match_id = imported.r#match.id;
 
-    // Simulate a pre-0095/0097 upgraded match whose game cube rule was left
-    // unresolved (NULL) while stale decision_index and projection rows existed.
-    sqlx::query("UPDATE match_games SET cube_enabled=NULL WHERE match_uuid=$1")
-        .bind(match_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    prepare_decision_index(&pool).await;
-    sqlx::query("DELETE FROM decision_index WHERE match_id=$1")
-        .bind(match_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO decision_index(match_id,seq,game_no,decision_no,player_name,question_kind,game_plan,mistake_kind,equity_loss,match_length,cube_value,cube_owner,played_on,hit)
-         VALUES($1,0,1,1,'bob','cube_offer','holding','blunder',0.25,0,1,'centered','2026-01-01','{}'::jsonb)",
-    )
-    .bind(match_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    // Resolving cube rules invalidates the stale derived rows; rebuilding the
-    // decision index produces zero cube decisions for the NoCube game.
-    neondojo::schema_migrations::run(&pool).await.unwrap();
-    neondojo::schema_migrations::resolve_game_cube_rules(
-        &pool,
-        &tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
     let cube_enabled: bool = sqlx::query_scalar(
         "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 AND game_no=1",
     )
@@ -724,13 +693,6 @@ async fn upgraded_nocube_sgf_rebuilds_derived_indexes_without_cube_decisions(poo
     .await
     .unwrap();
     assert!(!cube_enabled);
-    let stale_after_resolve: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM decision_index_matches WHERE match_id=$1")
-            .bind(match_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(stale_after_resolve, 0);
 
     prepare_decision_index(&pool).await;
     let cube_decisions: i64 = sqlx::query_scalar(
@@ -742,6 +704,6 @@ async fn upgraded_nocube_sgf_rebuilds_derived_indexes_without_cube_decisions(poo
     .unwrap();
     assert_eq!(
         cube_decisions, 0,
-        "rebuilt NoCube decision_index must contain zero cube decisions"
+        "NoCube decision_index must contain zero cube decisions"
     );
 }

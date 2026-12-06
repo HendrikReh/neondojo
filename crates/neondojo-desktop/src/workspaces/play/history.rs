@@ -1,6 +1,6 @@
 //! Play match move history panel and version-pinned history review toolbar.
 //!
-//! Mirrors `PlayHistory.tsx`, `PlayHistoryReviewToolbar.tsx`, and `usePlayReview.ts`:
+//! Responsibilities:
 //! - Reuses `crate::review::move_history_row::MoveHistoryRow` and `PreviewBoardControls`.
 //! - Maps `rated_decisions(&session.decisions)` preferring checker decisions over
 //!   cube decisions at the same `history_index`.
@@ -96,7 +96,7 @@ pub fn should_autofocus_history(
     prev_results != next_results
 }
 
-/// Version-pinned historical turn inspection state (`usePlayReview.ts`).
+/// Version-pinned historical turn inspection state.
 #[derive(Debug, Clone)]
 pub struct PlayHistoryReviewState {
     selected: Option<(Uuid, i64, usize)>,
@@ -233,7 +233,7 @@ fn is_checker_decision(decision: &PlayDecision) -> bool {
 }
 
 /// Maps each `history_index` to its rating decision, preferring checker play
-/// over cube decision on the same row (`PlayHistory.tsx::ratedDecisions`).
+/// over cube decision on the same row.
 pub fn rated_decisions(decisions: &[PlayDecision]) -> HashMap<usize, &PlayDecision> {
     let mut rated: HashMap<usize, &PlayDecision> = HashMap::new();
     for decision in decisions {
@@ -258,9 +258,7 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         return "GNUbg".to_string();
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("neongammon (native)") {
-        "NeonGammon (native)".to_string()
-    } else if lower.contains("neongammon") || lower.contains("sage") {
+    if lower.contains("neongammon") || lower.contains("sage") {
         "NeonGammon".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()
@@ -571,7 +569,7 @@ pub fn render_play_history_panel(
         .into_any_element()
 }
 
-/// Renders the version-pinned board-top review toolbar (`PlayHistoryReviewToolbar.tsx`).
+/// Renders the version-pinned board-top review toolbar.
 #[allow(clippy::too_many_arguments)]
 pub fn render_play_history_review_toolbar(
     review: &PlayHistoryReviewState,
@@ -704,8 +702,12 @@ mod tests {
             "NeonGammon"
         );
         assert_eq!(
+            short_engine_label(Some("NeonGammon 4.1.0; model abcd")),
+            "NeonGammon"
+        );
+        assert_eq!(
             short_engine_label(Some("NeonGammon (native) 4.1.0; model abcd")),
-            "NeonGammon (native)"
+            "NeonGammon"
         );
         assert_eq!(short_engine_label(Some("gnubg 1.08.003")), "GNUbg");
     }

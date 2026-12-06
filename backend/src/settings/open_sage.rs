@@ -1,4 +1,4 @@
-//! NeonGammon (native) profiles: the bundled assets checked at a depth and
+//! NeonGammon profiles: the bundled assets checked at a depth and
 //! thread count. The engine needs no installation.
 use super::*;
 use crate::engines::{SageEngine, SageSnapshot};
@@ -54,7 +54,7 @@ pub(super) async fn verify_settings(
     for (plies, threads) in profiles {
         verified_profile(plies, threads)
             .await
-            .context("NeonGammon (native) check failed")?;
+            .context("NeonGammon check failed")?;
     }
     Ok(())
 }

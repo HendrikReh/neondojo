@@ -2,7 +2,7 @@
 //! declares `mod support;`; not every target needs every helper.
 #![allow(dead_code)]
 mod historical_schema;
-pub use historical_schema::{insert_historical_match, insert_opening_checker, migrate_through};
+use historical_schema::insert_opening_checker;
 
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
@@ -22,7 +22,7 @@ pub fn app(pool: &PgPool, engine: &str) -> Router {
     api::router(AppState::new(pool.clone(), Engine::new(engine.into())))
 }
 
-/// Selects GNUbg for analysis and play. NeonGammon (native) is the default
+/// Selects GNUbg for analysis and play. NeonGammon is the default
 /// engine of a new library (migration 0113); tests of GNUbg behavior select
 /// GNUbg first. Reading the settings creates them with the app's GNUbg path.
 pub async fn use_gnubg(app: &Router, pool: &PgPool) {

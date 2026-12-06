@@ -75,7 +75,7 @@ pub(crate) fn assets() -> Result<Arc<Assets>> {
         return Ok(assets.clone());
     }
     let dir = assets_dir().context(
-        "NeonGammon (native) assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS",
+        "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS",
     )?;
     let assets = Arc::new(
         Assets::load(&dir)

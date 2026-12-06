@@ -1,4 +1,4 @@
-//! Cross-workspace typed event bus replacing React prop drilling and stringified revision counters.
+//! Cross-workspace typed event bus for desktop workspaces and dialogs.
 
 use crate::settings::draft_guard::SettingsCategory;
 use crate::shell::AppNotice;

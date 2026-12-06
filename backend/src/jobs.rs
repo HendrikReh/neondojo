@@ -23,7 +23,7 @@ pub const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(20);
 
 /// Error of a job the user cancelled. Cancelling uses the existing `failed`
 /// state, as a database restore or an advancing match already do when they
-/// stop a job; the frontend recognizes this text and labels it as cancelled.
+/// stop a job; the desktop client recognizes this text and labels it as cancelled.
 pub const CANCELLED_ERROR: &str = "Cancelled by user";
 
 /// Error of a job that a database restore stopped or found unfinished.

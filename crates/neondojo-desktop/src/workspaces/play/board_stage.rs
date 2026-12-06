@@ -119,7 +119,7 @@ impl Default for PlayStageSnapshot {
 }
 
 /// Returns the opponent's most recent dice roll in the current game so it stays
-/// dimmed on their half of the board until the active player rolls (`PlayBoardStage.tsx:71`).
+/// dimmed on their half of the board until the active player rolls.
 pub fn last_bot_roll(session: &PlaySession) -> Option<(u8, [u8; 2])> {
     if !matches!(session.phase, PlayPhase::Roll) {
         return None;
