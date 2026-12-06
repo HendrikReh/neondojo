@@ -23,6 +23,8 @@ mod cards_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod duels_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod jobs_tests;

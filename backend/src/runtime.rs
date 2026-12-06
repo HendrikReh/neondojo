@@ -211,6 +211,7 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             // so every running job was interrupted: resume it now instead of
             // after its lease.
             crate::jobs::sqlite::recover_interrupted(library.store()).await?;
+            crate::engine_matches::recover_interrupted(library.store()).await?;
             Ok(Opened::Library(library))
         }
     }
@@ -408,6 +409,9 @@ mod tests {
             // So do the analysis jobs, with their worker.
             let job = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
             assert_eq!(job.kind, crate::domain_error::ErrorKind::NotFound);
+            // So do the engine duels.
+            let duels = facade.list_engine_matches(None).await.unwrap();
+            assert!(duels.runs.is_empty() && duels.next_cursor.is_none());
             // An area that has not moved there says so.
             let Err(unported) = facade.list_benchmarks().await else {
                 panic!("benchmarks run on PostgreSQL only");
