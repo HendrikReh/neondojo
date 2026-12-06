@@ -16355,7 +16355,7 @@
               "string",
               "null"
             ],
-            "description": "The engine that rolls out: `neongammon` (NeonGammon (native), the default), `tachiai` or `puretd`."
+            "description": "The engine that rolls out: `neongammon` (NeonGammon, the default), `tachiai` or `puretd`."
           },
           "move_id": {
             "type": [

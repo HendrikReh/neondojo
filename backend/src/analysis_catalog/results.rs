@@ -186,11 +186,14 @@ pub(super) fn position_job_analysis(
     // Historical NeonGammon results record the applied mode in their engine identity.
     let engine_rule = || {
         let snapshot = job.engine_snapshot.neongammon.as_ref()?;
+        let normalized = analysis
+            .engine
+            .strip_prefix("NeonGammon (native) ")
+            .map(|rest| format!("NeonGammon {rest}"));
+        let engine = normalized.as_deref().unwrap_or(&analysis.engine);
         [("cubeful", true), ("cubeless", false)]
             .into_iter()
-            .find_map(|(mode, enabled)| {
-                (analysis.engine == snapshot.describe(mode)).then_some(enabled)
-            })
+            .find_map(|(mode, enabled)| (engine == snapshot.describe(mode)).then_some(enabled))
     };
     let unit = NativeCheckerEquityKind::from_rules(
         analysis.cube_enabled.or_else(engine_rule),

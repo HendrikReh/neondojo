@@ -1169,7 +1169,7 @@ SELECT m.id AS match_id,
      JOIN match_analysis_games c ON c.job_id = a.job_id AND c.game_no = a.game_no
      WHERE a.job_id = j.id AND (j.game_no IS NULL OR a.game_no = j.game_no) AND a.kind = 'cube') AS cube_count,
     coalesce(nullif(CAST(j.result ->> 'engine' AS TEXT), ''),
-        CASE j.engine_snapshot ->> 'engine_id' WHEN 'neongammon' THEN 'NeonGammon (native)' WHEN 'tachiai' THEN 'TachiAI' WHEN 'puretd' THEN 'PureTD' ELSE 'GNU Backgammon' END) AS engine,
+        CASE j.engine_snapshot ->> 'engine_id' WHEN 'neongammon' THEN 'NeonGammon' WHEN 'tachiai' THEN 'TachiAI' WHEN 'puretd' THEN 'PureTD' ELSE 'GNU Backgammon' END) AS engine,
     j.plies || '-ply cubeful' AS depth,
     j.game_no AS game_no,
     NULL AS position_id
@@ -1205,7 +1205,7 @@ SELECT m.id AS match_id,
     1 AS checker_count,
     0 AS cube_count,
     coalesce(nullif(CAST(j.result ->> 'engine' AS TEXT), ''),
-        CASE j.engine_snapshot ->> 'engine_id' WHEN 'neongammon' THEN 'NeonGammon (native)' WHEN 'tachiai' THEN 'TachiAI' WHEN 'puretd' THEN 'PureTD' ELSE 'GNU Backgammon' END) AS engine,
+        CASE j.engine_snapshot ->> 'engine_id' WHEN 'neongammon' THEN 'NeonGammon' WHEN 'tachiai' THEN 'TachiAI' WHEN 'puretd' THEN 'PureTD' ELSE 'GNU Backgammon' END) AS engine,
     j.plies || '-ply' AS depth,
     p.game_no AS game_no,
     p.id AS position_id

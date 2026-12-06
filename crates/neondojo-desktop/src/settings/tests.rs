@@ -374,7 +374,7 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         settings.update(cx, |view, cx| {
             view.engines.push(EngineInfo {
                 id: "neongammon".into(),
-                name: "NeonGammon (native)".into(),
+                name: "NeonGammon".into(),
                 available: true,
                 version: None,
                 fork: None,
@@ -423,10 +423,7 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             [(Some("2-ply"), Some(true)), (Some("4-ply"), Some(false))]
         );
         assert_eq!(
-            window
-                .within(engines)
-                .find_by_label("NeonGammon (native)")
-                .checked(),
+            window.within(engines).find_by_label("NeonGammon").checked(),
             Some(true)
         );
         window.within(depths).click(1usize, cx);
@@ -583,7 +580,7 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         settings.update(cx, |view, cx| {
             view.engines.push(EngineInfo {
                 id: "neongammon".into(),
-                name: "NeonGammon (native)".into(),
+                name: "NeonGammon".into(),
                 available: true,
                 version: None,
                 fork: None,

@@ -23,7 +23,7 @@ DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
   cargo test -p neondojo --test integration position_browser::
 ```
 
-The filter matches substrings, so `play::` also selects `neongammon_play::` and `settings::` also selects `neongammon_settings::`. Exclude those with `--skip neongammon_play::` or `--skip neongammon_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon (native)](../neongammon-native.md#engine-behavior).
+The filter matches substrings, so `play::` also selects `neongammon_play::` and `settings::` also selects `neongammon_settings::`. Exclude those with `--skip neongammon_play::` or `--skip neongammon_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon](../neongammon-native.md#engine-behavior).
 
 [cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
@@ -43,7 +43,7 @@ The default checks cover formatting, workspace Clippy with warnings denied, work
 
 `--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
 
-`--neongammon` runs NeonGammon (native) on the pinned 4.1.1 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-4.1.1/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 4.1.1 wheel](../neongammon-native.md#parity-with-the-411-wheel)
+`--neongammon` runs NeonGammon on the pinned 4.1.1 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-4.1.1/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 4.1.1 wheel](../neongammon-native.md#parity-with-the-411-wheel)
 
 `--tachiai` runs the [TachiAI checks against BGBlitz](#tachiai-checks-against-bgblitz) in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from `local-data/tachiai-oracle` of the main checkout; set `TACHIAI_ORACLE_DIR` to use another directory. It needs BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install).
 
@@ -194,7 +194,7 @@ In the default PostgreSQL suite, `review_decisions::review_query_plans_use_the_c
 
 ### NeonGammon checker rollout reference
 
-The test needs the NeonGammon assets, which a checkout finds automatically. It runs both checker comparisons through the local job worker on NeonGammon (native) and checks the equity gaps against the published 3.2.2 reference intervals. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
+The test needs the NeonGammon assets, which a checkout finds automatically. It runs both checker comparisons through the local job worker on NeonGammon and checks the equity gaps against the published 3.2.2 reference intervals. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
 
 ```sh
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
@@ -325,13 +325,13 @@ GNUBG_BIN=/absolute/path/to/gnubg \
 
 ### Engine Duel process reuse
 
-The native regression plays a three-point match using dice seed 13, NeonGammon (native) at 2-ply versus 3-ply, and four threads per side. It counts GNUbg rules processes per game, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs GNUbg with embedded Python and the NeonGammon assets.
+The native regression plays a three-point match using dice seed 13, NeonGammon at 2-ply versus 3-ply, and four threads per side. It counts GNUbg rules processes per game, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs GNUbg with embedded Python and the NeonGammon assets.
 
 ```sh
 cargo test -p neondojo --lib two_neongammon_depths_use_one_rules_process_per_game -- --ignored --nocapture
 ```
 
-The measurement below predates NeonGammon (native): it counted the Python engine's worker processes, which the native engine no longer starts. On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGammon 3.1.2 and GNUbg 1.08.003 (20261117). Wall time covers one completed duel, including worker startup and SGF retention. The initial installation probes run before timing begins.
+The measurement below predates NeonGammon: it counted the Python engine's worker processes, which the native engine no longer starts. On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGammon 3.1.2 and GNUbg 1.08.003 (20261117). Wall time covers one completed duel, including worker startup and SGF retention. The initial installation probes run before timing begins.
 
 | Measurement | Before reuse | With reuse |
 |---|---:|---:|

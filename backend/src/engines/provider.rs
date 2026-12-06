@@ -60,7 +60,7 @@ impl EngineId {
     pub(crate) const fn display_name(self) -> &'static str {
         match self {
             Self::Gnubg => "GNUbg",
-            Self::NeonGammonNative => "NeonGammon (native)",
+            Self::NeonGammonNative => "NeonGammon",
             Self::TachiAi => "TachiAI",
             Self::PureTd => "PureTD",
         }
@@ -70,7 +70,7 @@ impl EngineId {
     pub(crate) const fn product_name(self) -> &'static str {
         match self {
             Self::Gnubg => "GNU Backgammon",
-            Self::NeonGammonNative => "NeonGammon (native)",
+            Self::NeonGammonNative => "NeonGammon",
             Self::TachiAi => "TachiAI",
             Self::PureTd => "PureTD",
         }
@@ -195,10 +195,7 @@ mod tests {
     fn names_stay_user_facing() {
         assert_eq!(super::display_name("gnubg"), Some("GNUbg"));
         assert_eq!(super::display_name("bgsage"), None);
-        assert_eq!(
-            super::display_name("neongammon"),
-            Some("NeonGammon (native)")
-        );
+        assert_eq!(super::display_name("neongammon"), Some("NeonGammon"));
         assert_eq!(super::display_name("tachiai"), Some("TachiAI"));
         assert_eq!(super::display_name("puretd"), Some("PureTD"));
         assert_eq!(super::display_name("xg"), None);

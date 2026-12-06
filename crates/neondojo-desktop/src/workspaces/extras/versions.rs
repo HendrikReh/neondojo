@@ -4,7 +4,7 @@
 //! - App logo, release/commit from `facade.version()` (sync, works even without DB),
 //!   tagline, copyright, and license
 //! - Independent GNUbg (`facade.check_gnubg`) capability check plus engine
-//!   catalog inspection, which also reports the bundled NeonGammon (native)
+//!   catalog inspection, which also reports the bundled NeonGammon
 //! - Collapsible technical details with NeonGammon source commit link
 //! - Copy diagnostics to clipboard (`cx.write_to_clipboard`)
 //! - GitHub source link via `cx.open_url`
@@ -87,6 +87,7 @@ pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<St
             .trim_start()
     } else if engine_id == "neongammon" {
         raw.strip_prefix("NeonGammon (native)")
+            .or_else(|| raw.strip_prefix("NeonGammon"))
             .unwrap_or(raw)
             .trim_start()
     } else {
@@ -536,7 +537,7 @@ impl Render for VersionInfoView {
                                                 ),
                                         ),
                                 )
-                                // NeonGammon (native) row: bundled with the app.
+                                // NeonGammon row: bundled with the app.
                                 .child(
                                     div()
                                         .h_flex()
@@ -548,7 +549,7 @@ impl Render for VersionInfoView {
                                                 .text_label()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(p.text)
-                                                .child("NeonGammon (native)"),
+                                                .child("NeonGammon"),
                                         )
                                         .child(
                                             div()
@@ -852,7 +853,7 @@ mod tests {
         );
 
         let list = [
-            engine("neongammon", Some("NeonGammon (native) 4.1.0; model abcd")),
+            engine("neongammon", Some("NeonGammon 4.1.0; model abcd")),
             engine("tachiai", Some("TachiAI (BGBlitz 3.4.2, v6_192_nf)")),
             engine("puretd", Some("PureTD (0.1.0)")),
         ];
@@ -881,13 +882,17 @@ mod tests {
             Some("1.08.003")
         );
         assert_eq!(
+            short_engine_version("neongammon", Some("NeonGammon 4.1.0; model abcd")).as_deref(),
+            Some("4.1.0")
+        );
+        assert_eq!(
             short_engine_version("neongammon", Some("NeonGammon (native) 4.1.0; model abcd"))
                 .as_deref(),
             Some("4.1.0")
         );
         assert_eq!(
             crate::review::engine_display_name("neongammon"),
-            "NeonGammon (native)"
+            "NeonGammon"
         );
     }
 }

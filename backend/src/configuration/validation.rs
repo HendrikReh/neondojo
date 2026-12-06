@@ -641,7 +641,7 @@ async fn unavailable(
                 issues.push(ConfigurationIssue {
                     path: path.into(),
                     code: "engine_unavailable".into(),
-                    message: "NeonGammon (native) is unavailable at the requested depth".into(),
+                    message: "NeonGammon is unavailable at the requested depth".into(),
                     engine: Some(selected.clone()),
                 });
             }

@@ -222,7 +222,7 @@ fn valid_neongammon_threads(threads: u32) -> bool {
 }
 
 /// What benchmarks and engine lists name as the native engine's executable.
-pub(crate) const NATIVE_BINARY: &str = "NeonGammon (native)";
+pub(crate) const NATIVE_BINARY: &str = "NeonGammon";
 
 impl NeonGammonEngine {
     pub fn new(snapshot: NeonGammonSnapshot) -> Result<Self> {

@@ -12,7 +12,7 @@ use uuid::Uuid;
 #[serde(rename_all = "lowercase")]
 pub enum MatchAnalysisEngine {
     Gnubg,
-    /// NeonGammon (native): the in-process Rust port of the NeonGammon wheel.
+    /// NeonGammon: the in-process Rust port of the NeonGammon wheel.
     #[serde(rename = "neongammon")]
     NeonGammonNative,
     Tachiai,

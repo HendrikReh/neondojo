@@ -37,7 +37,7 @@ const ANALYSED: &str = "analysis-game1.sgf";
 /// A match in an unfinished competition, see the browse seed.
 const COMPETITION: &str = "WC2014.xg";
 
-/// The NeonGammon (native) profile, and the version its snapshot reports
+/// The NeonGammon profile, and the version its snapshot reports
 /// at 4 plies.
 fn sage() -> (NeonGammonSnapshot, String) {
     let installed = NeonGammonSnapshot::native(2, 2);
@@ -82,7 +82,7 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
 /// A match the seed takes the game catalog from.
 const UNCATALOGED: &str = "tutorial.bgf";
 
-/// Add to the browse seed a NeonGammon (native) benchmark on
+/// Add to the browse seed a NeonGammon benchmark on
 /// this machine; running match jobs whose remaining time is estimated from
 /// observed moves, from the benchmark alone, and not at all, one on a stale
 /// attempt and one whose lease expired; and finished jobs that the latest

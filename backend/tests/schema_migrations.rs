@@ -227,3 +227,80 @@ async fn retiring_the_python_neongammon_removes_its_work(pool: PgPool) {
             .unwrap();
     assert_eq!(installations, None);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rename_neongammon_native_label_normalizes_saved_records(pool: PgPool) {
+    let run_id = uuid::Uuid::new_v4();
+    let job_id = uuid::Uuid::new_v4();
+    let match_id = uuid::Uuid::new_v4();
+    let session_id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id)
+         VALUES($1,'a.sgf','sgf',$2,'A','B',5,0,''::bytea,'',$3)",
+    )
+    .bind(match_id)
+    .bind("0".repeat(64))
+    .bind(uuid::Uuid::from_u128(1))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms)
+         VALUES($1,'completed',now(),now(),'{}','neongammon','NeonGammon (native)','NeonGammon (native) 4.1.0; model abcd','NeonGammon (native)',2,'{}','{}','',10,460,4600.0,10.0)",
+    )
+    .bind(run_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_snapshot,result)
+         VALUES($1,'match',$2,2,'completed','{\"engine_id\":\"neongammon\"}','{\"engine\":\"NeonGammon (native) 4.1.0; model abcd\"}')",
+    )
+    .bind(job_id)
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id)
+         VALUES($1,'{\"engine\":{\"id\":\"neongammon\",\"version\":\"NeonGammon (native) 4.1.0\",\"plies\":2}}','gnubg','','saved')",
+    )
+    .bind(session_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("SELECT public.rename_neongammon_native_label()")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let run: (String, String, String) = sqlx::query_as(
+        "SELECT engine_name, engine_version, engine_path FROM benchmark_runs WHERE id=$1",
+    )
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        run,
+        (
+            "NeonGammon".into(),
+            "NeonGammon 4.1.0; model abcd".into(),
+            "NeonGammon".into(),
+        )
+    );
+    let job_engine: String = sqlx::query_scalar("SELECT result->>'engine' FROM jobs WHERE id=$1")
+        .bind(job_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(job_engine, "NeonGammon 4.1.0; model abcd");
+    let session_version: String =
+        sqlx::query_scalar("SELECT state#>>'{engine,version}' FROM play_sessions WHERE id=$1")
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(session_version, "NeonGammon 4.1.0");
+}

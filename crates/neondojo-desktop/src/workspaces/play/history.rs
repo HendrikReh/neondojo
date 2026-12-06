@@ -258,9 +258,7 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         return "GNUbg".to_string();
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("neongammon (native)") {
-        "NeonGammon (native)".to_string()
-    } else if lower.contains("neongammon") {
+    if lower.contains("neongammon") {
         "NeonGammon".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()
@@ -700,8 +698,12 @@ mod tests {
             "NeonGammon"
         );
         assert_eq!(
+            short_engine_label(Some("NeonGammon 4.1.0; model abcd")),
+            "NeonGammon"
+        );
+        assert_eq!(
             short_engine_label(Some("NeonGammon (native) 4.1.0; model abcd")),
-            "NeonGammon (native)"
+            "NeonGammon"
         );
         assert_eq!(short_engine_label(Some("gnubg 1.08.003")), "GNUbg");
     }

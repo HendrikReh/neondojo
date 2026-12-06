@@ -87,7 +87,7 @@ if [ ! -f "$logo_svg" ]; then
     exit 1
 fi
 
-# NeonGammon (native) runs on the networks and bearoff database extracted from
+# NeonGammon runs on the networks and bearoff database extracted from
 # the NeonGammon 4.1.1 wheel. Without --neongammon-assets or
 # NEONDOJO_NEONGAMMON_ASSETS, use the extracted assets in this checkout or a
 # parent checkout (worktrees live under target/worktrees). The app verifies
@@ -117,7 +117,7 @@ if [ -n "$neongammon_assets" ]; then
         exit 1
     fi
 else
-    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon (native) will be unavailable in this bundle.\n' >&2
+    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
     printf 'Extract NeonGammon 4.1.1 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 

@@ -1,12 +1,12 @@
-# NeonGammon (native)
+# NeonGammon
 
-**NeonGammon (native)** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 4.1.1 (tag `v4.1.1`, commit `6f9fbcf3`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
+**NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 4.1.1 (tag `v4.1.1`, commit `6f9fbcf3`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
-Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. Settings and configuration profiles that chose it now choose NeonGammon (native), and PostgreSQL migration `0113_retire_python_neongammon.sql` deletes the work saved on it. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
+Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. Settings and configuration profiles that chose it now choose NeonGammon, and PostgreSQL migration `0113_retire_python_neongammon.sql` deletes the work saved on it. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
 ## What it offers
 
-| Use | NeonGammon (native) |
+| Use | NeonGammon |
 | --- | --- |
 | Analysis | 1–4 ply for positions, games, matches, Dice Distribution, hints and Study answers |
 | Playing | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)** and the difficulty presets **Beginner**, **Casual**, **Intermediate** and **Full Strength** |
@@ -18,21 +18,21 @@ GNUbg remains required. It runs the rules, dice and scoring of every game, inclu
 ## Use in NeonDojo
 
 1. Launch the native NeonDojo desktop app. For a first launch from source, follow the [native macOS quick start](https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui) and the [developer setup](#developer-setup).
-2. Choose **NeonGammon (native)** under **Settings → Analysis** for new analyses or **Settings → Playing** for future games, then choose **Apply**. These defaults are independent and are already NeonGammon (native) on a new installation.
+2. Choose **NeonGammon** under **Settings → Analysis** for new analyses or **Settings → Playing** for future games, then choose **Apply**. These defaults are independent and are already NeonGammon on a new installation.
 3. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. A search spreads the rolls of a node, the plays of a checker decision and the rows of a batch over these threads; each sum keeps its order, so the results do not depend on the thread count. GNUbg and NeonGammon reserve their threads from one host CPU budget. [Settings and engines](reference/settings.md#settings-and-engines)
 4. Under **Extras → Benchmark**, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings. [Engine benchmark](reference/extras.md#engine-benchmark)
 
-The footer shows one status dot for **NeonGammon (native)**, and the **About NeonDojo** dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.
+The footer shows one status dot for **NeonGammon**, and the **About NeonDojo** dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.
 
 ## Bundled assets
 
-NeonGammon (native) uses the networks and the bearoff database of the NeonGammon 4.1.1 wheel (identical SHA-256-verified assets to 4.1.0): the 24 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
+NeonGammon uses the networks and the bearoff database of the NeonGammon 4.1.1 wheel (identical SHA-256-verified assets to 4.1.0): the 24 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
 
 1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder.
 2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
 3. `local-data/neongammon-4.1.1/assets` in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's extracted assets.
 
-The files are loaded once per process and verified against the SHA-256 digests NeonGammon 4.1.1 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon (native) assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
+The files are loaded once per process and verified against the SHA-256 digests NeonGammon 4.1.1 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
 
 ## Developer setup
 
@@ -67,7 +67,7 @@ cargo test -p neondojo --lib native_worker_fails_closed -- --nocapture
 
 ## Packaging
 
-`tools/package_macos_app.sh`, which `tools/build_local_desktop.sh` calls, copies `models/*.weights.best` and `data/bearoff_1sided.db` into `NeonDojo.app/Contents/Resources/neongammon`. It takes the assets from `--neongammon-assets DIR`, then `NEONDOJO_NEONGAMMON_ASSETS`, then the locked install in this checkout or a parent checkout. Without them it prints a note and builds a bundle in which NeonGammon (native) is unavailable. The app verifies the copied files when it first loads them.
+`tools/package_macos_app.sh`, which `tools/build_local_desktop.sh` calls, copies `models/*.weights.best` and `data/bearoff_1sided.db` into `NeonDojo.app/Contents/Resources/neongammon`. It takes the assets from `--neongammon-assets DIR`, then `NEONDOJO_NEONGAMMON_ASSETS`, then the locked install in this checkout or a parent checkout. Without them it prints a note and builds a bundle in which NeonGammon is unavailable. The app verifies the copied files when it first loads them.
 
 ## Engine behavior
 
@@ -87,7 +87,7 @@ NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person w
 
 ## Opponent preset measurements
 
-The presets below were measured with the Python engine. NeonGammon (native) makes the same seeded choices as the 4.1.1 wheel's `DifficultyPolicy` (see [Parity with the 4.1.1 wheel](#parity-with-the-411-wheel)).
+The presets below were measured with the Python engine. NeonGammon makes the same seeded choices as the 4.1.1 wheel's `DifficultyPolicy` (see [Parity with the 4.1.1 wheel](#parity-with-the-411-wheel)).
 
 ### Five-point preset PR benchmark
 
@@ -140,7 +140,7 @@ Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answer
 - `worker-requests.json.gz`: every request of the differential comparison with the wheel's response. It covers checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless.
 - `wc2014-analysis.json.gz`: the WC2014 reference match (10 games, 460 checker and 278 cube decisions over changing scores and cubes) analysed at 1–4 ply as a match job analyses it.
 
-Two ignored tests in `backend/src/engines/native_tests.rs` send the same work to NeonGammon (native). Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser (with the four `beaver=true, max_cube_value=8` rollout entries #337, #338, #514 and #515 checked against the 4.1.1 wheel's exact responses after #171/#172). Run them in release:
+Two ignored tests in `backend/src/engines/native_tests.rs` send the same work to NeonGammon. Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser (with the four `beaver=true, max_cube_value=8` rollout entries #337, #338, #514 and #515 checked against the 4.1.1 wheel's exact responses after #171/#172). Run them in release:
 
 ```sh
 cargo test --release -p neondojo --lib -- engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
@@ -166,7 +166,7 @@ In addition to the default checks, `tools/verify_local.sh --neongammon` verifies
 
 ## Retirement of the Python engine
 
-On December 5, 2026, NeonDojo retired the Python engine `bgsage`. NeonGammon (native) gives the same results as the 4.1.0 wheel and is as fast or faster at every depth, so it replaces the wheel for all work. The **Settings → Engines** card for its Python path, the `/api/engines/bgsage` endpoint, the installation probe, the release manifest and the rule that ran one NeonGammon analysis at a time were removed. API requests and configuration profiles that name `bgsage` are rejected.
+On December 5, 2026, NeonDojo retired the Python engine `bgsage`. NeonGammon gives the same results as the 4.1.0 wheel and is as fast or faster at every depth, so it replaces the wheel for all work. The **Settings → Engines** card for its Python path, the `/api/engines/bgsage` endpoint, the installation probe, the release manifest and the rule that ran one NeonGammon analysis at a time were removed. API requests and configuration profiles that name `bgsage` are rejected.
 
 PostgreSQL migration `0113_retire_python_neongammon.sql` runs `retire_bgsage()`:
 
@@ -359,7 +359,7 @@ Verified on November 20, 2026 against this installation:
 
 ### Engine contract and adapter
 
-The following sections describe the Python adapter as it stood when the engine was retired. Where a finding was made on an earlier build, this is stated. For NeonGammon (native), see [Engine behavior](#engine-behavior).
+The following sections describe the Python adapter as it stood when the engine was retired. Where a finding was made on an earlier build, this is stated. For NeonGammon, see [Engine behavior](#engine-behavior).
 
 #### Board and pass contract
 

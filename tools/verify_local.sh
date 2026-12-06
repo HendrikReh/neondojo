@@ -6,7 +6,7 @@
 #   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
-#   tools/verify_local.sh --neongammon    run NeonGammon (native) on the pinned 4.1.1 assets
+#   tools/verify_local.sh --neongammon    run NeonGammon on the pinned 4.1.1 assets
 #   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
@@ -184,7 +184,7 @@ extract_neongammon_assets() {
     --manifest "$manifest" --wheel "$wheel" --output "$assets_dir"
 }
 
-# Runs NeonGammon (native) on the pinned assets: the live analysis test and
+# Runs NeonGammon on the pinned assets: the live analysis test and
 # the comparison with the recorded wheel answers. The assets'
 # digests are checked when the engine loads them.
 check_neongammon() {
@@ -288,7 +288,7 @@ if [ "$standalone" = 1 ]; then
   step "Standalone GPUI reviewer" standalone_gpui
 fi
 if [ "$neongammon" = 1 ]; then
-  step "NeonGammon (native) on the pinned assets" check_neongammon
+  step "NeonGammon on the pinned assets" check_neongammon
 fi
 if [ "$tachiai" = 1 ]; then
   step "TachiAI against BGBlitz" check_tachiai

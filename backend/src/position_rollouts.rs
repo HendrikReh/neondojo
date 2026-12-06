@@ -76,7 +76,7 @@ pub struct CreateRolloutRequest {
     #[schema(minimum = 1, maximum = 24)]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
-    /// The engine that rolls out: `neongammon` (NeonGammon (native), the default), `tachiai` or `puretd`.
+    /// The engine that rolls out: `neongammon` (NeonGammon, the default), `tachiai` or `puretd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     /// TachiAI checker rollouts only. True plays the trials with the cube,
@@ -277,7 +277,7 @@ async fn verify_neongammon_rollouts(
     let neongammon = snapshot
         .neongammon
         .as_mut()
-        .ok_or_else(|| DomainError::invalid("NeonGammon (native) is not available"))?;
+        .ok_or_else(|| DomainError::invalid("NeonGammon is not available"))?;
     let min_threads = u32::try_from(EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
     neongammon.threads = crate::engine::cpu::HostCpuBudget::host()
         .await

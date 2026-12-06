@@ -863,7 +863,7 @@ impl Render for LocalDialog {
                         .text_meta()
                         .text_color(p.muted)
                         .child(format!(
-                            "NeonGammon (native) {} · {}",
+                            "NeonGammon {} · {}",
                             engine.package_version,
                             field(locale, "threads", engine.threads),
                         ))
@@ -1220,12 +1220,9 @@ mod tests {
             let dialog = receiver.try_recv().unwrap();
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                // NeonGammon (native), as before, until TachiAI is picked.
+                // NeonGammon, as before, until TachiAI is picked.
                 assert_eq!(
-                    window
-                        .within(group)
-                        .find_by_label("NeonGammon (native)")
-                        .checked(),
+                    window.within(group).find_by_label("NeonGammon").checked(),
                     Some(true)
                 );
                 assert!(window.try_find(cubeful).is_none());
@@ -1279,7 +1276,7 @@ mod tests {
                     cx.notify();
                 });
                 window.render_frame(cx);
-                for engine in ["NeonGammon (native)", "TachiAI", "PureTD"] {
+                for engine in ["NeonGammon", "TachiAI", "PureTD"] {
                     assert_ne!(
                         window.within(group).find_by_label(engine).checked(),
                         Some(true)

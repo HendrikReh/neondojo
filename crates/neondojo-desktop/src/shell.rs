@@ -332,7 +332,7 @@ impl Default for ProfileHeaderSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterEngineStatus {
     pub gnubg_health: EngineHealth,
-    /// NeonGammon (native): the bundled Rust port.
+    /// NeonGammon: the bundled Rust port.
     pub neongammon_health: EngineHealth,
 }
 
@@ -3125,7 +3125,7 @@ impl Render for ShellFooterView {
         );
         let neongammon_label = FooterEngineStatus::engine_label(
             locale,
-            "NeonGammon (native)",
+            "NeonGammon",
             self.state.engine_status.neongammon_health,
         );
         let palette_label = I18n::t(locale, "ui-appearance", p.id.as_str());
