@@ -854,7 +854,7 @@
     "standaloneNotes": "Notizen",
     "standalonePracticeAttempts": "Übungsversuche",
     "standaloneSkippedCount": "{count} bereits vorhanden",
-    "standaloneSkippedCubeBookmarks": "{count, plural, one {# Doppler-Lesezeichen übersprungen (in den gespeicherten Positionen nicht unterstützt)} other {# Doppler-Lesezeichen übersprungen (in den gespeicherten Positionen nicht unterstützt)}}",
+    "standaloneSkippedCubeBookmarks": "{count, plural, one {# Lesezeichen einer Dopplerentscheidung übersprungen (in den gespeicherten Positionen nicht unterstützt)} other {# Lesezeichen von Dopplerentscheidungen übersprungen (in den gespeicherten Positionen nicht unterstützt)}}",
     "standaloneImportFailure": "Die Standalone-Bibliothek konnte nicht importiert werden."
   },
   "decision-search": {
