@@ -11,7 +11,7 @@ pub mod benchmark;
 pub mod engine_matches;
 pub mod versions;
 
-use crate::events::WorkspaceEvent;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::current_locale;
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonTheme, NeonTypographyExt};
@@ -125,6 +125,11 @@ impl ExtrasWorkspace {
                     DatabaseBackupEvent::Restored => {
                         cx.emit(WorkspaceEvent::TriggerAppReset {
                             reason: SharedString::from("backup_restore"),
+                        });
+                    }
+                    DatabaseBackupEvent::StandaloneImported => {
+                        cx.emit(WorkspaceEvent::LibraryMutated {
+                            changed: ChangedMatches::Any,
                         });
                     }
                 },
@@ -294,10 +299,12 @@ mod tests {
         let busy_seen = Arc::new(AtomicBool::new(false));
         let reset_reason = Arc::new(std::sync::Mutex::new(None::<String>));
         let opened_match = Arc::new(std::sync::Mutex::new(None::<uuid::Uuid>));
+        let mutated_seen = Arc::new(AtomicBool::new(false));
 
         let busy_flag = Arc::clone(&busy_seen);
         let reset_slot = Arc::clone(&reset_reason);
         let opened_slot = Arc::clone(&opened_match);
+        let mutated_flag = Arc::clone(&mutated_seen);
 
         let (window, workspace) = cx
             .update(|cx| {
@@ -312,6 +319,11 @@ mod tests {
                         }
                         WorkspaceEvent::OpenMatchInAnalysis { match_id, .. } => {
                             *opened_slot.lock().unwrap() = Some(*match_id);
+                        }
+                        WorkspaceEvent::LibraryMutated {
+                            changed: ChangedMatches::Any,
+                        } => {
+                            mutated_flag.store(true, Ordering::SeqCst);
                         }
                         _ => {}
                     })
@@ -357,6 +369,9 @@ mod tests {
             });
             let backup = workspace.read(cx).backup.clone();
             backup.update(cx, |ws, cx| ws.notify_restored(cx));
+            backup.update(cx, |_, cx| {
+                cx.emit(DatabaseBackupEvent::StandaloneImported);
+            });
         })
         .expect("update extras window");
 
@@ -368,5 +383,6 @@ mod tests {
             reset_reason.lock().unwrap().as_deref(),
             Some("backup_restore")
         );
+        assert!(mutated_seen.load(Ordering::SeqCst));
     }
 }

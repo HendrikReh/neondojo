@@ -9,6 +9,7 @@
 pub(crate) mod backup;
 pub(crate) mod derived;
 pub mod functions;
+pub mod standalone_import;
 pub mod transfer;
 
 #[cfg(test)]
@@ -55,6 +56,8 @@ mod review_tests;
 mod rollouts_tests;
 #[cfg(test)]
 mod rounds_tests;
+#[cfg(test)]
+mod standalone_import_tests;
 #[cfg(test)]
 mod statistics_tests;
 #[cfg(test)]

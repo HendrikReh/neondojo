@@ -843,7 +843,19 @@
     "cancel": "Cancel",
     "replace": "Replace database",
     "restoring": "Restoring backup …",
-    "done": "Backup restored. Workspaces and settings were reloaded from the restored database."
+    "done": "Backup restored. Workspaces and settings were reloaded from the restored database.",
+    "standaloneImportTitle": "Import NeonDojo Standalone library",
+    "standaloneImportHelp": "Import matches, match details, notes, saved positions and practice history from a NeonDojo Standalone library (.sqlite3) or backup (.neondojo-sqlite). Existing matches, notes and attempts are skipped automatically.",
+    "standaloneChooseFile": "Choose Standalone file",
+    "standaloneImporting": "Importing Standalone library …",
+    "standaloneDone": "Standalone library imported.",
+    "standaloneNothingNew": "No new data found — everything in this Standalone library was already present.",
+    "standaloneRetainedHosts": "Saved-position hosts",
+    "standaloneNotes": "Notes",
+    "standalonePracticeAttempts": "Practice attempts",
+    "standaloneSkippedCount": "{count} already present",
+    "standaloneSkippedCubeBookmarks": "{count, plural, one {# cube bookmark skipped (not supported in main saved positions)} other {# cube bookmarks skipped (not supported in main saved positions)}}",
+    "standaloneImportFailure": "The Standalone library could not be imported."
   },
   "decision-search": {
     "title": "Analyzed decisions",
