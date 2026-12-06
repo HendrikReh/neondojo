@@ -1,6 +1,6 @@
 //! Native GPUI Live Play workspace (`PlayWorkspace`).
 //!
-//! Full desktop parity with `web/src/workspaces/play/`:
+//! Live Play workspace features:
 //! - Non-modal empty-state `PlaySetupDialog` preserving the **Play empty-state
 //!   focus exception** (never steals focus from shell header tabs).
 //! - Single-flight `PlaySessionEntity` (abortable `InitialLoad` via `ReadTask`,

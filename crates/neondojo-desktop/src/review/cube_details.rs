@@ -1,5 +1,5 @@
 //! Shared cube decision context, outcomes table, 6-chance table, and
-//! Kazaross-XG2 take-point view (`CubeDecisionDetails.tsx` & `cube-context-api.ts`).
+//! Kazaross-XG2 take-point view.
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};

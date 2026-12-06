@@ -1,6 +1,6 @@
 //! ICU placeholder interpolation and plural-form evaluation.
 //!
-//! Matches `web/src/shared/i18n/i18n-core.ts`:
+//! Supported syntax:
 //! - Simple placeholders: `{name}` where `name` matches `[A-Za-z][A-Za-z0-9_]*`.
 //! - ICU plural blocks: `{count, plural, one {# card} other {# cards}}`,
 //!   supporting nested braces, multiple plural blocks per template, `#`

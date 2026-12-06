@@ -34,20 +34,7 @@
     "terra-rossa",
     "ion",
     "pelagic",
-    "carbon",
-    "bgblitz:bg-earth",
-    "bgblitz:bg-earthboard",
-    "bgblitz:bg-moon",
-    "bgblitz:bg-poseidon",
-    "bgblitz:bg-quantum",
-    "bgblitz:bg-void",
-    "bgblitz:bg_blitz_cassio",
-    "bgblitz:bg_blitz_x22",
-    "bgblitz:cl_green",
-    "bgblitz:gp-blackorange",
-    "bgblitz:gp-greyred",
-    "bgblitz:gp-tan",
-    "bgblitz:wycliffe_purple"
+    "carbon"
   ],
   "position_rollouts": {
     "checker": { "default_trials": 1296, "max_trials": 20736, "truncation_plies": null, "decision_plies": 2, "bearoff_db": true },

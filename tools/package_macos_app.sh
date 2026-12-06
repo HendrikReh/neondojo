@@ -81,18 +81,9 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
-logo_svg=""
-for candidate in \
-    "$root/crates/neondojo-desktop/assets/neondojo-logo.svg" \
-    "$root/assets/neondojo-logo.svg"; do
-    if [ -f "$candidate" ]; then
-        logo_svg="$candidate"
-        break
-    fi
-done
-
-if [ -z "$logo_svg" ]; then
-    printf 'Error: neondojo-logo.svg not found in desktop or shared assets\n' >&2
+logo_svg="$root/crates/neondojo-desktop/assets/neondojo-logo.svg"
+if [ ! -f "$logo_svg" ]; then
+    printf 'Error: neondojo-logo.svg not found at %s\n' "$logo_svg" >&2
     exit 1
 fi
 

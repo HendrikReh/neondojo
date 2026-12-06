@@ -1,5 +1,5 @@
 //! Custom GPUI `canvas()` time-series accuracy/equity chart for Similar Position
-//! Practice (`SimilarPracticeChart.tsx`).
+//! Practice.
 //!
 //! Renders chronological practice rounds on a time-scaled X axis and nice-rounded
 //! average-equity-loss Y axis, distinguishes initial vs retry rounds, plots a
@@ -30,7 +30,7 @@ use neondojo_i18n::{
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-/// Supported rolling average window sizes (matching `SimilarPracticeChart.tsx`).
+/// Supported rolling average window sizes.
 pub const ROLLING_WINDOWS: [usize; 3] = [5, 10, 20];
 
 /// Horizontal gridline fractions from top (`1.0`) to bottom (`0.0`).

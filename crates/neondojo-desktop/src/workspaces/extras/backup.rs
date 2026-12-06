@@ -1,4 +1,4 @@
-//! Extras → Database Backup (`DatabaseBackupWorkspace.tsx`).
+//! Extras → Database Backup.
 //!
 //! Features:
 //! - Native `cx.prompt_for_new_path` → `facade.export_backup_to_path`

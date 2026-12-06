@@ -1,5 +1,4 @@
-//! Draggable, board-anchored `PlayBoardDialog` mirroring
-//! `web/src/shared/board/PlayBoardDialog.tsx`.
+//! Draggable, board-anchored `PlayBoardDialog`.
 //!
 //! Enforces exact Live Play dialog invariants:
 //! - Clamped to window bounds with 16px margin while dragging the grip header.

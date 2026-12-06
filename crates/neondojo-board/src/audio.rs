@@ -17,7 +17,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-/// Default playback volume matching `web/src/shared/board/play-audio.ts`.
+/// Default playback volume for board sound effects.
 pub const DEFAULT_PLAY_SOUND_VOLUME: f32 = 0.8;
 
 const CHECKER_MOVE_WAV: &[u8] = include_bytes!("../assets/play-sounds/checker-move.wav");
@@ -25,7 +25,7 @@ const ROLLING_DICE_WAV: &[u8] = include_bytes!("../assets/play-sounds/rolling-di
 const CHECKER_HIT_WAV: &[u8] = include_bytes!("../assets/play-sounds/checker-hit.wav");
 const CUBE_DOUBLE_WAV: &[u8] = include_bytes!("../assets/play-sounds/cube-double.wav");
 
-/// Logical play sound cues matching `web/src/shared/board/play-sound-events.ts`.
+/// Logical play sound cues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlaySoundKind {
     Move,
@@ -170,8 +170,6 @@ pub fn decode_embedded_wav(kind: PlaySoundKind) -> Result<DecodedClip> {
 }
 
 /// Classifies the sound cue for a single checker step on `board`.
-///
-/// Matches `web/src/shared/board/play-sound-events.ts::checkerSound`.
 pub fn checker_sound(board: &[i32; 26], to: i32, player: u8) -> PlaySoundKind {
     if to == -1 || to == 26 {
         return PlaySoundKind::BearOff;

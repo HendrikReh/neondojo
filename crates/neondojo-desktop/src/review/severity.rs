@@ -1,4 +1,4 @@
-//! Move severity visual tokens and localized labels (`move-severity.ts`).
+//! Move severity visual tokens and localized labels.
 //!
 //! Strictly lives in the shared `review` layer below all workspaces so
 //! Analysis, Playing, Positions, and Study share identical colors and labels.

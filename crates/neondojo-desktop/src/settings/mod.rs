@@ -1,4 +1,4 @@
-//! Complete NeonDojo Settings & Profiles dialog (`SettingsDialog.tsx`).
+//! Complete NeonDojo Settings & Profiles dialog.
 //!
 //! Hosts the categories (`General`, `Appearance`, `Analysis`, `Playing`,
 //! `Board`, `Engines`, `AI provider`, `Profiles`) in a 164px vertical `TextNavBar` sidebar

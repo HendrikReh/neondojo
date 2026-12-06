@@ -1,6 +1,4 @@
-//! Similar Positions & Practice sub-view (`SimilarPositions.tsx`,
-//! `SimilarPositionPractice.tsx`, `SimilarPracticeHistory.tsx`,
-//! `similar-practice-history-api.ts`).
+//! Similar Positions & Practice sub-view.
 //!
 //! Features:
 //! - Pip-distance search (up to 50 hits, 25/page pagination, 4 toggles: `same_dice`,
@@ -62,9 +60,6 @@ use uuid::Uuid;
 /// Similar-position results shown per page (backend returns up to 50 nearest hits).
 pub const SIMILAR_PAGE_SIZE: usize = 25;
 
-/// Key prefix matching web `localStorage` (`neondojo.similarPractice.pending.<uuid>`).
-pub const PENDING_SIMILAR_PREFIX: &str = "neondojo.similarPractice.pending.";
-
 /// Clones a [`SimilarHit`] without modifying the backend crate.
 pub fn clone_similar_hit(hit: &SimilarHit) -> SimilarHit {
     SimilarHit {
@@ -103,10 +98,6 @@ pub struct PendingPracticeSummaryPayload {
 }
 
 impl PendingPracticeSummaryPayload {
-    pub fn storage_key(&self) -> String {
-        format!("{PENDING_SIMILAR_PREFIX}{}", self.id)
-    }
-
     pub fn to_backend(&self) -> SaveSimilarPracticeSummary {
         SaveSimilarPracticeSummary {
             id: self.id,
@@ -130,15 +121,12 @@ impl PendingSimilarPracticeQueue {
         let mut entries = Vec::new();
         let mut seen = HashSet::new();
         for raw in &state.study.pending_similar_practice {
-            let Some(expected_id) = raw.key.strip_prefix(PENDING_SIMILAR_PREFIX) else {
-                continue;
-            };
             let Ok(payload) =
                 serde_json::from_str::<PendingPracticeSummaryPayload>(&raw.payload_json)
             else {
                 continue;
             };
-            if payload.id.to_string() == expected_id && seen.insert(payload.id) {
+            if payload.id == raw.id && seen.insert(payload.id) {
                 entries.push(payload);
             }
         }
@@ -159,7 +147,7 @@ impl PendingSimilarPracticeQueue {
                 serde_json::to_string(entry)
                     .ok()
                     .map(|payload_json| PendingSimilarPractice {
-                        key: entry.storage_key(),
+                        id: entry.id,
                         payload_json,
                     })
             })

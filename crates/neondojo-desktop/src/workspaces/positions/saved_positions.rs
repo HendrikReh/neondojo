@@ -1,5 +1,4 @@
-//! Saved Positions sub-view (`PositionBrowser.tsx`, `PositionBrowserControls.tsx`,
-//! `PositionBrowserResults.tsx`, `PositionBrowserDecks.tsx`, `SavedPositionSearches.tsx`).
+//! Saved Positions sub-view.
 //!
 //! Features:
 //! - 4 filter groups (Match, Position, Analysis, Tags & Comments) + `AppliedFilterChips`
@@ -63,7 +62,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use uuid::Uuid;
 
-/// Page size matching `POSITION_PAGE_SIZE` in `position-browser-api.ts`.
+/// Page size for Saved Positions pagination.
 pub const SAVED_PAGE_SIZE: i64 = 25;
 
 /// Events emitted by [`SavedPositionsView`] to [`super::PositionsWorkspace`].

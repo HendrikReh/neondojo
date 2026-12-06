@@ -2,8 +2,7 @@
 //! sRGB `color-mix` derivation, typography scale, tabular numerals, and
 //! `gpui-kit` theme projection.
 //!
-//! Every hex constant mirrors `web/src/styles/ui-appearance.css` and
-//! `web/src/styles/typography.css` 1:1. Board artwork colors remain completely
+//! Board artwork colors remain completely
 //! decoupled from interface palettes.
 
 use gpui_kit::{
@@ -14,7 +13,7 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Exact typography scale matching `web/src/styles/typography.css` and `docs/typography.md`.
+/// Exact typography scale matching `docs/typography.md`.
 pub const FONT_SIZE_PAGE: f32 = 24.0;
 pub const FONT_SIZE_DIALOG: f32 = 20.0;
 pub const FONT_SIZE_QUESTION: f32 = 18.0;
@@ -282,7 +281,7 @@ pub struct NeonPalette {
 }
 
 impl NeonPalette {
-    /// Resolves one of the 6 approved NeonDojo palettes (`web/src/styles/ui-appearance.css`).
+    /// Resolves one of the 6 approved NeonDojo palettes.
     pub fn resolve(id: NeonPaletteId, mode: ResolvedMode) -> Self {
         let (
             bg_hex,
@@ -776,7 +775,7 @@ pub fn tabular_nums_features() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
 }
 
-/// Fluent typography helpers mirroring `web/src/styles/typography.css`.
+/// Fluent typography helpers matching `docs/typography.md`.
 pub trait NeonTypographyExt: Styled + Sized {
     fn text_page(self) -> Self {
         self.text_size(px(FONT_SIZE_PAGE))
@@ -944,7 +943,7 @@ mod tests {
         }
     }
 
-    /// Ports `web/src/styles/ui-appearance-styles.test.ts` WCAG 2.1 SC 1.4.11 check
+    /// Verifies WCAG 2.1 SC 1.4.11 non-text contrast requirements,
     /// including `selected` rows/bars, focus rings, and semantic `Alert` wash contrast.
     #[test]
     fn control_border_meets_wcag_3_to_1_across_all_six_palettes() {

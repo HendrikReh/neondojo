@@ -289,8 +289,7 @@ impl BuiltInThemeId {
         }
     }
 
-    /// Exact color specification matching `board.css`, `board-finishes.css`,
-    /// and `ThemedDie.tsx`.
+    /// Exact color specification for this built-in board surface and dice set.
     pub const fn palette(self) -> BuiltInBoardPalette {
         match self {
             Self::Forest => BuiltInBoardPalette {
@@ -585,7 +584,7 @@ impl MovePreviewArrowColor {
 }
 
 /// Independent surface / checker / cube / dice theme configuration matching
-/// `shared/configuration-options.json` & `BoardSettingsSection.tsx`.
+/// `shared/configuration-options.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardThemeConfig {
     pub board_theme: String,
@@ -1012,7 +1011,7 @@ impl BgBlitzGpuTheme {
         flipped
     }
 
-    /// Selects the cube face sprite matching `piece-artwork.ts::cubeImage`.
+    /// Selects the cube face sprite for the given cube value and ownership.
     pub fn cube_sprite(
         &self,
         value: i32,
