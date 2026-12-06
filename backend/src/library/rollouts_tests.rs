@@ -1,8 +1,8 @@
 //! Parity of position rollouts: targets read, rollouts submitted, refused
 //! and deduplicated, then claimed and run with NeonGammon (native), on
 //! PostgreSQL and on a library transferred from it. The library alone then
-//! keeps the jobs of earlier submissions and their checkpoints, and fences
-//! checkpoints and submissions as PostgreSQL does.
+//! keeps the jobs of earlier submissions and their checkpoints, fences
+//! checkpoints by the lease token, and fences submissions as PostgreSQL does.
 
 use super::{
     actions_tests::{rows_on_library, rows_on_postgres},
@@ -568,7 +568,8 @@ async fn a_library_keeps_earlier_rollouts_and_fences_their_checkpoints(pool: PgP
         job_state(&library, earlier).await,
         ("running".into(), 60, 1)
     );
-    // An expired lease saves nothing.
+    // An expired lease still saves: the checkpoint may have waited behind
+    // another write, and this process alone holds the library.
     library
         .store()
         .write(move |tx| -> anyhow::Result<()> {
@@ -580,13 +581,18 @@ async fn a_library_keeps_earlier_rollouts_and_fences_their_checkpoints(pool: PgP
         })
         .await
         .unwrap();
-    let expired = rollouts::checkpoint(store, earlier, token, json!({}), 70)
-        .await
-        .unwrap_err();
-    assert_eq!(expired.to_string(), "Job lease was lost");
+    rollouts::checkpoint(
+        store,
+        earlier,
+        token,
+        serde_json::to_value(&checkpoint).unwrap(),
+        70,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         job_state(&library, earlier).await,
-        ("running".into(), 60, 1)
+        ("running".into(), 70, 2)
     );
 
     // Finished, it is no longer found: the next submission queues a job

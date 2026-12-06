@@ -6,7 +6,6 @@ use crate::{
     api::AppState,
     engine::{Engine, benchmark_exclusive},
     jobs::JobStore,
-    sqlite_store::Store,
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -15,10 +14,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::worker_lease::{self, LEASE, Owner, RENEW_INTERVAL};
-
-/// How often a worker on a library checks the lease of its run.
-const LEASE_POLL: Duration = Duration::from_millis(500);
+use crate::worker_lease::{self, LEASE, Owner};
 
 /// A timing run is indivisible: a crashed process must never resume partial
 /// times. Several backends can share one database, so fail only runs whose
@@ -71,7 +67,10 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
     let measurement = Box::pin(measure(state, &run, token));
     let watch = async {
         match store {
-            JobStore::Library(library) => watch_library(library, run.id, token, claimed_at).await,
+            JobStore::Library(library) => {
+                worker_lease::watch_library(Owner::Benchmark, library, run.id, token, claimed_at)
+                    .await
+            }
             JobStore::Postgres(pool) => {
                 worker_lease::watch(Owner::Benchmark, pool, run.id, token, claimed_at).await
             }
@@ -116,31 +115,6 @@ async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<Option<BenchmarkRun>
         .bind(token).bind(LEASE.as_secs_f64()).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some(run))
-}
-
-/// [`worker_lease::watch`] on a library: return when the worker no longer
-/// holds its run, renewing the lease while it does.
-///
-/// Unlike PostgreSQL's watch it sets no deadline: a renewal that waits for
-/// the writer behind a long write still holds the run when it gets its
-/// turn, since only a cancellation, a release or a claim after the task
-/// ended takes it away (see [`sqlite`]). The worker stops when the run is
-/// lost, not when the writer is busy.
-async fn watch_library(library: &Store, id: Uuid, token: Uuid, mut renewed: Instant) -> Result<()> {
-    loop {
-        tokio::time::sleep(LEASE_POLL).await;
-        let attempt = Instant::now();
-        let held = if attempt.duration_since(renewed) >= RENEW_INTERVAL {
-            let held = sqlite::renew(library, id, token).await?;
-            renewed = attempt;
-            held
-        } else {
-            library.read(move |db| sqlite::holds(db, id, token)).await?
-        };
-        if !held {
-            return Ok(());
-        }
-    }
 }
 
 async fn finish(pool: &PgPool, id: Uuid, token: Uuid, result: Result<f64>) -> Result<()> {
@@ -688,7 +662,13 @@ mod tests {
             })
             .await
         });
-        let watch = watch_library(&store, id, token, Instant::now() - 2 * LEASE);
+        let watch = worker_lease::watch_library(
+            Owner::Benchmark,
+            &store,
+            id,
+            token,
+            Instant::now() - 2 * LEASE,
+        );
         tokio::pin!(watch);
         tokio::select! {
             result = &mut watch => panic!("the watch gave up the run while the writer was busy: {result:?}"),

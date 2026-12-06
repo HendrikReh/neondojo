@@ -2,11 +2,15 @@
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_docs_site
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,6 +129,59 @@ class PublishedGuideTests(unittest.TestCase):
         stale = self.images[self.other_screenshot]
         result = self.run_checker(responses={path: (HTTPStatus.OK, "image/webp", stale)})
         self.assert_rejected(result, f"{path}: image differs from")
+
+
+class SourceHeaderTests(unittest.TestCase):
+    def test_accepts_static_repo_label_and_version(self):
+        html = """
+        <a href="https://github.com/HendrikReh/neondojo" class="md-source">
+          <div class="md-source__repository">
+            HendrikReh/neondojo
+            <ul class="md-source__facts">
+              <li class="md-source__fact md-source__fact--version">v2.0.0</li>
+            </ul>
+          </div>
+        </a>
+        """
+        page = check_docs_site.Page(html)
+        self.assertEqual(
+            check_docs_site.check_source_header(
+                Path("index.html"), page, "HendrikReh/neondojo", "v2.0.0"
+            ),
+            [],
+        )
+
+    def test_rejects_missing_version_and_dynamic_source_component(self):
+        html = """
+        <a href="https://github.com/HendrikReh/neondojo" class="md-source" data-md-component="source">
+          <div class="md-source__repository">GitHub</div>
+        </a>
+        """
+        page = check_docs_site.Page(html)
+        errors = check_docs_site.check_source_header(
+            Path("index.html"), page, "HendrikReh/neondojo", "v2.0.0"
+        )
+        self.assertEqual(len(errors), 3, errors)
+        self.assertIn("expected repository label 'HendrikReh/neondojo'", errors[0])
+        self.assertIn("expected header version 'v2.0.0'", errors[1])
+        self.assertIn('unexpected data-md-component="source"', errors[2])
+
+    def test_expected_release_version_checks_both_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "backend").mkdir()
+            (root / "crates/neondojo-desktop").mkdir(parents=True)
+            (root / "backend/Cargo.toml").write_text('[package]\nversion = "2.1.0"\n', encoding="utf-8")
+            (root / "crates/neondojo-desktop/Cargo.toml").write_text(
+                '[package]\nversion = "2.1.0"\n', encoding="utf-8"
+            )
+            self.assertEqual(check_docs_site.expected_release_version(root), "v2.1.0")
+
+            (root / "crates/neondojo-desktop/Cargo.toml").write_text(
+                '[package]\nversion = "2.0.0"\n', encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "Mismatched package versions"):
+                check_docs_site.expected_release_version(root)
 
 
 if __name__ == "__main__":

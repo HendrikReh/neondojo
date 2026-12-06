@@ -254,7 +254,10 @@ pub(crate) async fn enqueue(
         .await
 }
 
-/// Save a rollout's finished lines as its checkpoint, fenced by the lease.
+/// Save a rollout's finished lines as its checkpoint, fenced by the lease
+/// token. As in [`crate::jobs::sqlite`], the lease's expiry does not fence it:
+/// the checkpoint may wait behind another write past the lease, and this
+/// process alone owns the library.
 pub(crate) async fn checkpoint(
     library: &Store,
     id: Uuid,
@@ -267,7 +270,7 @@ pub(crate) async fn checkpoint(
             let now = Micros(tx.now());
             let updated = tx.execute(
                 "UPDATE jobs SET result = ?3, progress = ?4, updated_at = ?5
-                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?5",
+                 WHERE id = ?1 AND lease_token = ?2 AND status = 'running'",
                 params![Id(id), Id(token), Json(&result), percent, now],
             )?;
             ensure!(updated == 1, "Job lease was lost");

@@ -3467,7 +3467,7 @@ mod tests {
             assert!(
                 window
                     .within("popup-menu")
-                    .find_by_label("Stein von Bar nach 19 ziehen")
+                    .find_by_label("Checker von Bar nach 19 ziehen")
                     .visible()
             );
             window.press("down", cx);

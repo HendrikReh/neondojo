@@ -29,9 +29,64 @@ pub(super) async fn transition(
     } else if !session.paused {
         return Err(DomainError::conflict("This match is not paused"));
     }
+    // Prepare the archive before opening the write transaction in case the
+    // match was detached from the library and needs re-archiving on pause.
+    let prepared = if pausing {
+        Some(library::PreparedSync::prepare(&session, &saved.sgf).await?)
+    } else {
+        None
+    };
+    let (match_id, invalidated_jobs) = if let Some(library) = state.library() {
+        let done = super::sqlite::transition(
+            library,
+            session.clone(),
+            saved.paused_from_database_id,
+            pausing,
+            prepared,
+        )
+        .await?;
+        (done.match_id, done.invalidated_jobs)
+    } else {
+        transition_on_postgres(
+            state,
+            &session,
+            saved.paused_from_database_id,
+            pausing,
+            prepared,
+        )
+        .await?
+    };
+    session.library_match_id = Some(match_id);
+    if !invalidated_jobs.is_empty() {
+        for job_id in invalidated_jobs {
+            state
+                .running_jobs
+                .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
+            state.notify_job_status(job_id);
+        }
+        state.wake.notify_one();
+    }
+    state.wake_browse_match(match_id);
+    session.version += 1;
+    session.paused = pausing;
+    session.project_take_back(undo_depth);
+    let session = present_with_results(session, saved.sgf).await?;
+    super::neongammon::schedule_warmup(&session, state);
+    Ok(session)
+}
+
+/// The write of [`transition`] on PostgreSQL: the session's library match
+/// and the match jobs it failed.
+async fn transition_on_postgres(
+    state: &AppState,
+    session: &PlaySession,
+    paused_from: Option<Uuid>,
+    pausing: bool,
+    prepared: Option<library::PreparedSync>,
+) -> Result<(Uuid, Vec<Uuid>), DomainError> {
     let paused_db = library::PAUSED_MATCHES_DATABASE_ID;
-    let default_origin = library::archive_database_id(&state.pool, &session).await?;
-    let destinations = if let Some(origin) = saved.paused_from_database_id {
+    let default_origin = library::archive_database_id(&state.pool, session).await?;
+    let destinations = if let Some(origin) = paused_from {
         let unsorted = crate::databases::default_database_id(&state.pool)
             .await
             .map_err(anyhow::Error::from)?;
@@ -45,13 +100,6 @@ pub(super) async fn transition(
     };
     let mut databases = destinations.clone();
     databases.push(paused_db);
-    // Prepare the archive before opening the write transaction in case the
-    // match was detached from the library and needs re-archiving on pause.
-    let prepared = if pausing {
-        Some(library::PreparedSync::prepare(&session, &saved.sgf).await?)
-    } else {
-        None
-    };
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &databases).await?;
     let (destination, origin) = if pausing {
@@ -98,7 +146,7 @@ pub(super) async fn transition(
     }
 
     let mut invalidated_jobs = Vec::new();
-    session.library_match_id = Some(if let Some((id, _)) = linked {
+    let match_id = if let Some((id, _)) = linked {
         sqlx::query("UPDATE matches SET database_id=$2 WHERE id=$1")
             .bind(id)
             .bind(destination)
@@ -120,7 +168,7 @@ pub(super) async fn transition(
     } else if let Some(prepared) = prepared {
         let outcome = library::sync(
             &mut tx,
-            &session,
+            session,
             prepared,
             library::ArchiveTarget::NewIn(paused_db),
             library::SyncMode::AppendOnly,
@@ -130,26 +178,7 @@ pub(super) async fn transition(
         outcome.match_id
     } else {
         return Err(DomainError::conflict("The paused library match is missing"));
-    });
+    };
     tx.commit().await.map_err(anyhow::Error::from)?;
-    if !invalidated_jobs.is_empty() {
-        for job_id in invalidated_jobs {
-            state
-                .running_jobs
-                .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
-            state.notify_job_status(job_id);
-        }
-        state.wake.notify_one();
-    }
-    if let Some(match_id) = session.library_match_id {
-        state.wake_browse_match(match_id);
-    } else {
-        state.wake_browse_full();
-    }
-    session.version += 1;
-    session.paused = pausing;
-    session.project_take_back(undo_depth);
-    let session = present_with_results(session, saved.sgf).await?;
-    super::neongammon::schedule_warmup(&session, state);
-    Ok(session)
+    Ok((match_id, invalidated_jobs))
 }

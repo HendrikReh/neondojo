@@ -222,6 +222,37 @@ mod tests {
         }
     }
 
+    /// The German interface names each backgammon concept one way: the cube
+    /// is "Doppler" ("Dopplerentscheidung", "mit Doppler"), checkers are
+    /// "Checker" ("Checkerzug"), and depths read "3-Ply".
+    #[test]
+    fn german_catalog_uses_one_term_per_concept() {
+        let banned = [
+            "Cube",
+            "Stein",
+            "Zugentscheidung",
+            "Würfelentscheidung",
+            "Doppler-",
+            "-ply",
+            " Ply",
+        ];
+        for (group, entries) in catalog(Locale::De) {
+            for (key, text) in entries {
+                for term in banned {
+                    // "(Ply)" names the unit; "Ply:" introduces its glossary entry.
+                    let allowed = term == " Ply"
+                        && text.match_indices(term).all(|(at, _)| {
+                            !text[..at].ends_with(|c: char| c.is_ascii_digit() || c == '}')
+                        });
+                    assert!(
+                        !text.contains(term) || allowed,
+                        "de {group}.{key} uses `{term}`: {text}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_message_is_non_empty_has_matching_placeholders_valid_plurals_and_formats() {
         let en = catalog(Locale::En);

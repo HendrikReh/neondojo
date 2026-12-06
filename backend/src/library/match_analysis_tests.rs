@@ -584,20 +584,21 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
     let engine: crate::engines::AnalysisEngine =
         crate::engine::Engine::new(MISSING_GNUBG.into()).into();
     let seeded_job = async |n: u128| facade.get_job(job(n)).await.unwrap();
-    let expired = seeded_job(5).await;
-    t.step(
-        "start a game after the lease expired",
-        outcome(crate::analysis_timing::start_game(store, &expired, job(15)).await),
-    )
-    .unwrap();
-    t.step(
-        "sample after the lease expired",
-        outcome(crate::analysis_timing::sample_game(store, &expired, job(15), 900.0).await),
-    )
-    .unwrap();
-    t.step(
-        "checkpoint after the lease expired",
-        outcome(
+    // PostgreSQL also refuses a write once the lease expired, since another
+    // process may have recovered the job. A library fences these writes by
+    // the claim alone (see `jobs::sqlite`), so they run on PostgreSQL only.
+    if state.library().is_none() {
+        let expired = seeded_job(5).await;
+        let lost = |result: anyhow::Result<()>| {
+            assert_eq!(format!("{:#}", result.unwrap_err()), "Job lease was lost");
+        };
+        lost(crate::analysis_timing::start_game(store, &expired, job(15)).await);
+        assert!(
+            !crate::analysis_timing::sample_game(store, &expired, job(15), 900.0)
+                .await
+                .unwrap()
+        );
+        lost(
             crate::match_jobs::checkpoint(
                 store,
                 &expired,
@@ -607,9 +608,8 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
                 None,
             )
             .await,
-        ),
-    )
-    .unwrap();
+        );
+    }
     let stale = seeded_job(4).await;
     t.step(
         "start a game of a stale attempt",
@@ -1291,15 +1291,6 @@ fn covered(found: &Transcript, at: &Seeded) {
     assert_eq!(ok("sample for another lease")["ok"], false);
     assert_eq!(
         ok("initialize for another lease")["error"],
-        "Job lease was lost"
-    );
-    assert_eq!(
-        ok("start a game after the lease expired")["error"],
-        "Job lease was lost"
-    );
-    assert_eq!(ok("sample after the lease expired")["ok"], false);
-    assert_eq!(
-        ok("checkpoint after the lease expired")["error"],
         "Job lease was lost"
     );
     for unowned in [
