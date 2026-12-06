@@ -23,9 +23,6 @@ async fn fixture(pool: &PgPool, match_length: u32) -> (AppState, Uuid, Uuid, Uui
     .await
     .unwrap();
     let id = saved.r#match.id;
-    neondojo::move_catalog::ensure_catalog(pool, id)
-        .await
-        .unwrap();
     let position =
         sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1")
             .bind(id)
@@ -70,24 +67,12 @@ async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires the NeonGammon assets"]
 async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube_response(
     pool: PgPool,
 ) {
     let (state, match_id, position, response) = fixture(&pool, 5).await;
     let app = api::router(state.clone());
-    let (code, install) = send(
-        &app,
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
-    )
-    .await;
-    assert_eq!(code, 200, "{install}");
-    assert_eq!(
-        install["snapshot"]["rollouts"],
-        json!({"checker":true,"cube":true})
-    );
     let (_, view) = send(
         &app,
         "GET",
@@ -108,6 +93,8 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(code, 202, "{first}");
     assert_eq!(other, 202, "{second}");
     assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["engine_snapshot"]["engine_id"], "neongammon");
+    assert!(first["engine_snapshot"]["neongammon"].is_object());
     let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
     // Recreate a pre-upgrade job, then advance the match as live play would.
     // Submitting through the HTTP API must retain the queued job and its provenance.
@@ -139,7 +126,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(resumed["id"], first["id"]);
     assert_eq!(resumed["result"]["source_revision"], legacy.source_revision);
     // Reproduce a queued checker job saved before the 2-ply rollout default.
-    sqlx::query("UPDATE jobs SET plies=1, engine_snapshot=jsonb_set(engine_snapshot,'{open_sage,plies}','1'), result=result || $2 WHERE id=$1")
+    sqlx::query("UPDATE jobs SET plies=1, engine_snapshot=jsonb_set(engine_snapshot,'{neongammon,plies}','1'), result=result || $2 WHERE id=$1")
         .bind(job)
         .bind(json!({"checker_plies":1,"cube_plies":1,"bearoff_db":false}))
         .execute(&pool)
@@ -231,7 +218,7 @@ async fn tachiai_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPo
     assert_eq!(first["id"], second["id"]);
     assert_eq!(first["engine_snapshot"]["engine_id"], "tachiai");
     assert!(first["engine_snapshot"]["tachiai"]["weights_fingerprint"].is_string());
-    assert_eq!(first["engine_snapshot"]["open_sage"], Value::Null);
+    assert_eq!(first["engine_snapshot"]["neongammon"], Value::Null);
     let run = |id: Value| {
         let (state, pool) = (state.clone(), pool.clone());
         async move {
@@ -312,9 +299,137 @@ async fn tachiai_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPo
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn puretd_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPool) {
+    let (state, _, position, response) = fixture(&pool, 5).await;
+    let app = api::router(state.clone());
+    let (status, engines) = send(&app, "GET", "/api/engines", Value::Null).await;
+    assert_eq!(status, 200, "{engines}");
+    let available = engines
+        .as_array()
+        .and_then(|list| list.iter().find(|e| e["id"] == "puretd"))
+        .and_then(|e| e["available"].as_bool())
+        .unwrap_or(false);
+    if !available {
+        return;
+    }
+
+    let (_, view) = send(
+        &app,
+        "GET",
+        &format!("/api/rollouts?position_id={position}"),
+        Value::Null,
+    )
+    .await;
+    let a = &view["choices"][0]["board"];
+    let b = &view["choices"][1]["board"];
+    let request = json!({
+        "position_id": position,
+        "subject": "checker",
+        "boards": [a, b],
+        "decision_plies": 1,
+        "trials": 36,
+        "truncation_plies": 2,
+        "seed": 42,
+        "engine": "puretd"
+    });
+    let ((code, first), (other, second)) = tokio::join!(
+        send(&app, "POST", "/api/rollouts", request.clone()),
+        send(&app, "POST", "/api/rollouts", request.clone())
+    );
+    assert_eq!((code, other), (202, 202), "{first} {second}");
+    assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["engine_snapshot"]["engine_id"], "puretd");
+    assert!(first["engine_snapshot"]["puretd"]["weights_fingerprint"].is_string());
+    assert!(
+        first["engine_snapshot"]["puretd"]["threads"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+    assert_eq!(first["engine_snapshot"]["neongammon"], Value::Null);
+    let run = |id: Value| {
+        let (state, pool) = (state.clone(), pool.clone());
+        async move {
+            let id: Uuid = serde_json::from_value(id).unwrap();
+            Box::pin(jobs::run_one(&state)).await.unwrap();
+            let job = store::get_job(&pool, id).await.unwrap().unwrap();
+            assert_eq!(job.status, "completed", "{:?}", job.error);
+            job.result.unwrap()
+        }
+    };
+    let cubeful = run(first["id"].clone()).await;
+    assert_eq!(cubeful["cube_enabled"], true);
+    assert_eq!(cubeful["variance_reduction"], true);
+    assert_eq!(cubeful["equity_unit"], "cubeful_equity");
+    assert_eq!(cubeful["beaver"], false);
+    assert_eq!(cubeful["bearoff_db"], true);
+    assert_eq!(cubeful["stream_seeds"][0], cubeful["stream_seeds"][1]);
+    let lines = cubeful["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    for (line, board) in lines.iter().zip([a, b]) {
+        assert_eq!(line["trials"], 36);
+        assert_eq!(&line["board"], board);
+        assert!(line["standard_error"].as_f64().unwrap() > 0.);
+        assert_eq!(line["probabilities"].as_array().unwrap().len(), 6);
+    }
+    let gap = cubeful["gap"].as_f64().unwrap();
+    let interval = cubeful["gap_interval"].as_array().unwrap();
+    let (low, high) = (interval[0].as_f64().unwrap(), interval[1].as_f64().unwrap());
+    assert!(low < gap && gap < high);
+    assert!(
+        (gap - (lines[0]["equity"].as_f64().unwrap() - lines[1]["equity"].as_f64().unwrap())).abs()
+            < 1e-12
+    );
+    // Deterministic repeat on the same seed gives bit-identical lines.
+    let (_, repeat_job) = send(&app, "POST", "/api/rollouts", request.clone()).await;
+    assert_eq!(
+        run(repeat_job["id"].clone()).await["lines"],
+        cubeful["lines"]
+    );
+
+    // White's take of Black's double, from White's perspective.
+    let cube_request = json!({
+        "move_id": response,
+        "subject": "cube",
+        "boards": [],
+        "trials": 36,
+        "truncation_plies": 2,
+        "seed": 2,
+        "engine": "puretd"
+    });
+    let (code, job) = send(&app, "POST", "/api/rollouts", cube_request.clone()).await;
+    assert_eq!(code, 202, "{job}");
+    let cube = run(job["id"].clone()).await;
+    assert_eq!(cube["responder"], true);
+    assert_eq!(cube["player"], 0);
+    assert_eq!(cube["cube_enabled"], true);
+    assert_eq!(cube["variance_reduction"], true);
+    let lines = cube["lines"].as_array().unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| l["label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["no_double", "double_take", "double_pass"]
+    );
+    assert_eq!(lines[1]["trials"], 36);
+    assert_eq!(lines[2]["trials"], 0);
+    assert_eq!(lines[2]["equity"], -1.);
+    assert_eq!(lines[2]["standard_error"], Value::Null);
+    assert_eq!(cube["gap_interval"], Value::Null);
+    assert_eq!(cube["pre_roll_probabilities"].as_array().unwrap().len(), 6);
+
+    // PureTD does not accept TachiAI's `cubeful` override flag.
+    let mut refused = request;
+    refused["cubeful"] = json!(false);
+    let (code, detail) = send(&app, "POST", "/api/rollouts", refused).await;
+    assert_eq!(code, 422, "{detail}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn competition_restricts_target_submission_history_progress_and_cancellation(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
-    let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued',$2) RETURNING id")
+    let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_config,engine_snapshot,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id")
         .bind(mat).bind(json!({"occurrence_id":position,"subject":"checker","lines":[]})).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES(gen_random_uuid(),$1,'','','',$2)")
         .bind(json!({"phase":"roll","play_mode":"competition","match_length":5})).bind(mat).execute(&pool).await.unwrap();
@@ -362,8 +477,8 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
     // The same checker occurrence is a legal target for a rollout of its pre-roll cube.
     // Every cube job is newer than both checker jobs.
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result,created_at)
-        SELECT gen_random_uuid(),$1,'rollout',1,'completed',
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result,created_at)
+        SELECT gen_random_uuid(),$1,'rollout',1,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,
             jsonb_build_object('subject',CASE WHEN n<=2 THEN 'checker' ELSE 'cube' END,
                               'occurrence_id',$2::uuid),
             now() + n * interval '1 second' FROM generate_series(1,58) AS n",
@@ -392,11 +507,11 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
     }
 }
 
-/// End-to-end reference for neongammon#54. New jobs use 4.0.0 and NeonDojo's
-/// independent dice streams, so compare equity gaps with the published 3.2.2
+/// End-to-end reference for neongammon#54. New jobs use NeonGammon
+/// 4.1.0 and NeonDojo's independent dice streams, so compare equity gaps with the published 3.2.2
 /// reference intervals rather than requiring identical Monte Carlo estimates.
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON and full 20,736-trial rollouts"]
+#[ignore = "requires the NeonGammon assets and full 20,736-trial rollouts"]
 async fn checker_comparison_issue_54(pool: PgPool) {
     let sgf = include_str!("fixtures/rollout-54.sgf");
     let imported = store::import_match(
@@ -410,21 +525,10 @@ async fn checker_comparison_issue_54(pool: PgPool) {
     .await
     .unwrap();
     let match_id = imported.r#match.id;
-    neondojo::move_catalog::ensure_catalog(&pool, match_id)
-        .await
-        .unwrap();
     let id: Uuid = sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 AND position_id='xs7BgCGY88gDQA' AND gnubg_match_id='cAmvAAAAAAAE'")
         .bind(match_id).fetch_one(&pool).await.unwrap();
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
     let app = api::router(state.clone());
-    let (code, install) = send(
-        &app,
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
-    )
-    .await;
-    assert_eq!(code, 200, "{install}");
     let path = format!("/api/rollouts?position_id={id}");
     let (code, target) = send(&app, "GET", &path, Value::Null).await;
     assert_eq!(code, 200, "{target}");
@@ -588,8 +692,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
 
     // Insert completed local rollouts: one for saved_pos, one keyed by saved_move, and one for unsaved_pos.
     let saved_pos_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',2,'completed',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"checker","occurrence_id":saved_pos,"match_uuid":mat,"lines":[]}))
@@ -597,8 +701,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
     .await
     .unwrap();
     let saved_move_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',1,'completed',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',1,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"cube","occurrence_id":saved_move,"match_uuid":mat,"lines":[]}))
@@ -606,8 +710,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
     .await
     .unwrap();
     let unsaved_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',2,'completed',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"checker","occurrence_id":unsaved_pos,"match_uuid":mat,"lines":[]}))
@@ -787,8 +891,8 @@ async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPo
 
     // Insert a completed rollout and an in-flight queued rollout recorded at initial_rev.
     let completed_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'completed',$3) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3) RETURNING id",
     )
     .bind(mat)
     .bind(initial_rev)
@@ -797,8 +901,8 @@ async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPo
     .await
     .unwrap();
     let queued_job: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'queued',$3) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'queued','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3) RETURNING id",
     )
     .bind(mat)
     .bind(initial_rev)
@@ -846,8 +950,8 @@ async fn open_watch_job_events_stream_terminates_when_restore_begins(pool: PgPoo
 
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let job_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
-         VALUES(gen_random_uuid(),$1,'rollout',2,'running',$2) RETURNING id",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'running','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id",
     )
     .bind(mat)
     .bind(json!({"subject":"checker","occurrence_id":position,"match_uuid":mat,"lines":[]}))

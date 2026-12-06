@@ -2,13 +2,21 @@
 //! + unanalyzed matches drawer.
 
 use super::common::{
-    ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2,
-    cube_offer_radios, cube_response_radios, game_plan_label, independent_only_checkbox,
-    mistake_kind_label, position_to_board_position, preview_for_notation,
+    ALL_GAME_PLANS, CheckerExerciseController, DEFAULT_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH,
+    MIN_STUDY_BOARD_WIDTH, MISTAKE_PRACTICE_CONTROLS_WIDTH, UiAction, UiCallback, UiCallback2,
+    clamp_mistake_practice_board_width_for_viewport, cube_offer_radios, cube_response_radios,
+    game_plan_label, independent_only_checkbox, mistake_kind_label,
+    mistake_practice_modal_width_px, position_to_board_position, preview_for_notation,
+    study_board_height_px,
 };
-use super::fsrs_review::render_practice_evaluation_card;
+use super::fsrs_review::{
+    StudyBoardResizeProps, render_practice_evaluation_card, render_study_board_splitter,
+};
 use crate::i18n::current_locale;
-use crate::keybindings::CTX_STUDY_EXERCISE;
+use crate::keybindings::{
+    CTX_STUDY_EXERCISE, SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset,
+    SplitterShrink, SplitterShrinkFast,
+};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -22,9 +30,10 @@ use crate::ui::table::{
     ColumnWidth::{Fill, Fixed},
 };
 use gpui_kit::{
-    App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt,
-    component::WindowExt, div, prelude::FluentBuilder, px, uniform_list,
+    App, AppContext, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
+    uniform_list,
 };
 use neondojo::databases::Database;
 use neondojo::facade::BackendFacade;
@@ -626,9 +635,55 @@ pub struct MistakePracticeModalState {
     pub attempt: Option<MistakeAttempt>,
     pub revealed: Option<MistakeAnswer>,
     pub board_view: Entity<BoardView>,
+    pub board_width: u32,
+    pub splitter_focus: FocusHandle,
+    pub dragging_splitter: bool,
+    pub drag_start_x: f32,
+    pub drag_start_width: u32,
 }
 
 impl MistakePracticeModalState {
+    pub fn effective_board_width(&self, window: &Window) -> u32 {
+        let vp = window.viewport_size();
+        clamp_mistake_practice_board_width_for_viewport(
+            self.board_width,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        )
+    }
+
+    pub fn modal_width_px(&self, window: &Window) -> f32 {
+        mistake_practice_modal_width_px(self.effective_board_width(window))
+    }
+
+    pub fn adjust_board_width(&mut self, delta: i32, window: &Window) -> u32 {
+        let vp = window.viewport_size();
+        let base = clamp_mistake_practice_board_width_for_viewport(
+            self.board_width,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        );
+        let target = (base as i32 + delta).max(MIN_STUDY_BOARD_WIDTH as i32) as u32;
+        let next = clamp_mistake_practice_board_width_for_viewport(
+            target,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        );
+        self.board_width = next;
+        next
+    }
+
+    pub fn set_board_width(&mut self, width: u32, window: &Window) -> u32 {
+        let vp = window.viewport_size();
+        let next = clamp_mistake_practice_board_width_for_viewport(
+            width,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        );
+        self.board_width = next;
+        next
+    }
+
     pub fn current(&self) -> Option<&MistakePracticeQuestion> {
         self.items.get(self.index)
     }
@@ -722,36 +777,208 @@ fn source_label(locale: Locale, source: Option<MistakeSource>) -> &'static str {
     I18n::t(locale, "recurring-mistakes", key)
 }
 
+pub struct MistakePracticeCallbacks {
+    pub on_check: UiCallback<Entity<MistakePracticeModalState>>,
+    pub on_reveal: UiCallback<Entity<MistakePracticeModalState>>,
+    pub on_next: UiCallback<Entity<MistakePracticeModalState>>,
+    pub on_board_width_commit: UiCallback<u32>,
+    pub on_close: Option<crate::ui::modal::ModalCloseCallback>,
+}
+
 pub fn open_mistake_practice_modal(
     state: Entity<MistakePracticeModalState>,
-    on_check: UiCallback<Entity<MistakePracticeModalState>>,
-    on_reveal: UiCallback<Entity<MistakePracticeModalState>>,
-    on_next: UiCallback<Entity<MistakePracticeModalState>>,
-    on_close: Option<crate::ui::modal::ModalCloseCallback>,
+    cb: MistakePracticeCallbacks,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let MistakePracticeCallbacks {
+        on_check,
+        on_reveal,
+        on_next,
+        on_board_width_commit,
+        on_close,
+    } = cb;
     let locale = current_locale(cx);
     let title = state.read(cx).title.clone();
+    let st_width = state.clone();
+    let st_cancel = state.clone();
     let st_body = state.clone();
     let st_footer = state;
     let config = ModalConfig::new(I18n::t(locale, "recurring-mistakes", "practiceTitle"))
         .subtitle(title)
-        .size(ModalSize::ExtraWide);
+        .size(ModalSize::ExtraWide)
+        .dynamic_width(move |window, cx| st_width.read(cx).modal_width_px(window))
+        .on_request_close(std::rc::Rc::new(move |_, window, cx| {
+            let canceled_drag = st_cancel.update(cx, |s, cx| {
+                if s.dragging_splitter {
+                    s.dragging_splitter = false;
+                    s.board_width = s.drag_start_width;
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            });
+            if !canceled_drag {
+                window.close_dialog(cx);
+            }
+        }));
 
     open_modal_dialog(
         window,
         cx,
         config,
-        move |_, cx| {
+        move |window, cx| {
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
             let st = st_body.read(cx);
+            let vp = window.viewport_size();
+            let board_width = st.effective_board_width(window);
+            let board_h = study_board_height_px(board_width as f32);
+            let dragging_splitter = st.dragging_splitter;
+            let splitter_focus = st.splitter_focus.clone();
 
             let mut body = div()
                 .id("recurring-mistake-practice-modal")
                 .test_support()
                 .key_context(CTX_STUDY_EXERCISE)
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterShrink, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.adjust_board_width(-24, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterGrow, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.adjust_board_width(24, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterShrinkFast, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.adjust_board_width(-80, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterGrowFast, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.adjust_board_width(80, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterMin, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.set_board_width(MIN_STUDY_BOARD_WIDTH, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterMax, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.set_board_width(MAX_STUDY_BOARD_WIDTH, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_action({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &SplitterReset, window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.set_board_width(DEFAULT_STUDY_BOARD_WIDTH, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                })
+                .on_mouse_move({
+                    let st = st_body.clone();
+                    move |ev: &MouseMoveEvent, window, cx| {
+                        st.update(cx, |s, cx| {
+                            if !s.dragging_splitter {
+                                return;
+                            }
+                            let dx = f32::from(ev.position.x) - s.drag_start_x;
+                            // The centered dialog grows/shrinks symmetrically with board_width,
+                            // so a 2× width delta keeps the splitter handle 1:1 under the cursor.
+                            let target =
+                                (s.drag_start_width as f32 + dx * 2.0).round().max(0.0) as u32;
+                            s.set_board_width(target, window);
+                            cx.notify();
+                        });
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, {
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &MouseUpEvent, window, cx| {
+                        let committed = st.update(cx, |s, cx| {
+                            if !s.dragging_splitter {
+                                return None;
+                            }
+                            s.dragging_splitter = false;
+                            let width = s.board_width;
+                            cx.notify();
+                            Some(width)
+                        });
+                        if let Some(width) = committed {
+                            commit(width, window, cx);
+                        }
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, {
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |_: &MouseUpEvent, window, cx| {
+                        let committed = st.update(cx, |s, cx| {
+                            if !s.dragging_splitter {
+                                return None;
+                            }
+                            s.dragging_splitter = false;
+                            let width = s.board_width;
+                            cx.notify();
+                            Some(width)
+                        });
+                        if let Some(width) = committed {
+                            commit(width, window, cx);
+                        }
+                    }
+                })
                 .v_flex()
                 .gap(px(12.0));
 
@@ -792,7 +1019,11 @@ pub fn open_mistake_practice_modal(
                 ],
             );
 
-            let mut controls = div().v_flex().gap(px(10.0)).w(px(340.0));
+            let mut controls = div()
+                .v_flex()
+                .gap(px(10.0))
+                .w(px(MISTAKE_PRACTICE_CONTROLS_WIDTH))
+                .flex_shrink_0();
             controls = controls.child(div().text_meta().text_color(p.muted).child(format!(
                 "{} / {} · {loc_line}",
                 st.index + 1,
@@ -933,12 +1164,71 @@ pub fn open_mistake_practice_modal(
                 }
             }
 
+            let board_pane = div()
+                .id("mistake-practice-board-pane")
+                .test_support()
+                .v_flex()
+                .w(px(board_width as f32))
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .id("mistake-practice-board-canvas-frame")
+                        .test_support()
+                        .h(px(board_h))
+                        .w_full()
+                        .rounded(px(8.0))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface)
+                        .child(st.board_view.clone()),
+                );
+
+            let resize = StudyBoardResizeProps {
+                board_width,
+                viewport_width: f32::from(vp.width),
+                dragging: dragging_splitter,
+                splitter_focus,
+                on_start_drag: std::rc::Rc::new({
+                    let st = st_body.clone();
+                    move |start_x, start_width, _, cx| {
+                        st.update(cx, |s, cx| {
+                            s.dragging_splitter = true;
+                            s.drag_start_x = start_x;
+                            s.drag_start_width = start_width;
+                            cx.notify();
+                        });
+                    }
+                }),
+                on_reset_width: std::rc::Rc::new({
+                    let st = st_body.clone();
+                    let commit = on_board_width_commit.clone();
+                    move |window, cx| {
+                        let next = st.update(cx, |s, cx| {
+                            let w = s.set_board_width(DEFAULT_STUDY_BOARD_WIDTH, window);
+                            cx.notify();
+                            w
+                        });
+                        commit(next, window, cx);
+                    }
+                }),
+            };
+            let splitter = render_study_board_splitter(
+                "mistake-practice-board-splitter",
+                board_width,
+                &resize,
+                locale,
+                p,
+            );
+
             body.child(
                 div()
                     .h_flex()
-                    .items_start()
-                    .gap(px(14.0))
-                    .child(div().flex_1().h(px(360.0)).child(st.board_view.clone()))
+                    .items_stretch()
+                    .gap(px(12.0))
+                    .w_full()
+                    .child(board_pane)
+                    .child(splitter)
                     .child(controls),
             )
             .into_any_element()

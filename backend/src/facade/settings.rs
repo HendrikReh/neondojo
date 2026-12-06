@@ -4,7 +4,7 @@ use super::{BackendFacade, FacadeFuture};
 use crate::{
     configuration::{
         self, ConfigurationAvailability, ConfigurationProfile, ConfigurationState,
-        InitializeConfiguration, ProfileConfiguration, RestoreConfiguration, UpdateConfiguration,
+        RestoreConfiguration, UpdateConfiguration,
     },
     opening_book::{self, BookConfigWrite, BookSettings, BookStatus, xg_book::XgBookStatus},
     profiles::{
@@ -12,7 +12,7 @@ use crate::{
         DeleteConfigurationProfile, RenameConfigurationProfile, SaveConfigurationProfile,
         ValidateConfigurationProfile,
     },
-    settings::{self, AppSettings, EngineCheckResponse, EngineInfo, OpenSageInstallation},
+    settings::{self, AppSettings, EngineCheckResponse, EngineInfo},
 };
 use uuid::Uuid;
 
@@ -24,30 +24,6 @@ impl BackendFacade {
         })
     }
 
-    /// Read the active profile, adopting installation settings only on first launch.
-    pub fn configuration_for_startup(
-        &self,
-        desktop_defaults: ProfileConfiguration,
-    ) -> FacadeFuture<'_, ConfigurationState> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            match configuration::store::read(&self.state).await {
-                Err(error)
-                    if error.0 == axum::http::StatusCode::CONFLICT
-                        && error.1.code.as_deref() == Some("configuration_not_initialized") =>
-                {
-                    Ok(configuration::store::initialize_from_legacy(
-                        &self.state,
-                        desktop_defaults,
-                        None,
-                    )
-                    .await?)
-                }
-                result => Ok(result?),
-            }
-        })
-    }
-
     pub fn save_configuration(
         &self,
         input: UpdateConfiguration,
@@ -55,16 +31,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(configuration::store::update(&self.state, input).await?)
-        })
-    }
-
-    pub fn initialize_configuration(
-        &self,
-        input: InitializeConfiguration,
-    ) -> FacadeFuture<'_, ConfigurationState> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            Ok(configuration::store::initialize(&self.state, input).await?)
         })
     }
 
@@ -112,24 +78,6 @@ impl BackendFacade {
         threads: Option<i32>,
     ) -> FacadeFuture<'_, EngineCheckResponse> {
         Box::pin(async move { settings::check_gnubg_installation(path, threads).await })
-    }
-
-    pub fn get_open_sage(&self) -> FacadeFuture<'_, OpenSageInstallation> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            Ok(settings::open_sage::load(&self.state).await?)
-        })
-    }
-
-    pub fn verify_open_sage(
-        &self,
-        version: i64,
-        path: String,
-    ) -> FacadeFuture<'_, OpenSageInstallation> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            settings::open_sage::verify_installation(&self.state, version, path).await
-        })
     }
 
     pub fn list_profiles(&self) -> FacadeFuture<'_, Vec<ConfigurationProfile>> {

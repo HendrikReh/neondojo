@@ -78,7 +78,7 @@ mod sqlite {
         Ok(db
             .query_row(
                 "SELECT analysis_engine, analysis_plies, gnubg_path, gnubg_threads,
-                     open_sage_threads
+                     neongammon_threads
                  FROM app_settings WHERE singleton = 1",
                 [],
                 |row| {
@@ -99,16 +99,6 @@ mod sqlite {
             .prepare("SELECT game_no FROM match_games WHERE match_uuid = ?1")?
             .query_map([Id(match_id)], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub(super) fn source(db: &Connection, match_id: Uuid) -> Result<Option<String>> {
-        Ok(db
-            .query_row(
-                "SELECT sgf FROM matches WHERE id = ?1",
-                [Id(match_id)],
-                |row| row.get(0),
-            )
-            .optional()?)
     }
 
     pub(super) fn positions(db: &Connection, match_id: Uuid, game_no: Option<i32>) -> Result<i64> {
@@ -169,12 +159,6 @@ fn compatible_estimate(
     })
 }
 
-async fn legacy_game_in_scope(sgf: String, game_no: i32) -> anyhow::Result<bool> {
-    let count =
-        tokio::task::spawn_blocking(move || crate::match_analysis::game_count(&sgf)).await??;
-    Ok((1..=count).contains(&game_no))
-}
-
 pub(crate) async fn estimate_match_analysis(
     state: &AppState,
     id: Uuid,
@@ -194,13 +178,13 @@ pub(crate) async fn estimate_match_analysis(
     let saved: Option<SettingsRow> = match state.library() {
         Some(library) => library.read(sqlite::settings).await?,
         None => sqlx::query_as(
-            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,open_sage_threads FROM app_settings WHERE singleton=true",
+            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,neongammon_threads FROM app_settings WHERE singleton=true",
         )
         .fetch_optional(&state.pool)
         .await
         .map_err(anyhow::Error::from)?,
     };
-    let (default_engine, default_plies, binary, gnubg_threads, open_sage_threads) = saved
+    let (default_engine, default_plies, binary, gnubg_threads, neongammon_threads) = saved
         .unwrap_or_else(|| {
             (
                 EngineId::Gnubg.id().into(),
@@ -228,23 +212,7 @@ pub(crate) async fn estimate_match_analysis(
                 .await
                 .map_err(anyhow::Error::from)?,
         };
-        let in_scope = if games.is_empty() {
-            // Legacy matches may not have a catalog yet. Read their SGF tree
-            // count without invoking the metadata-backfilling store helper.
-            let sgf: Option<String> = match state.library() {
-                Some(library) => library.read(move |db| sqlite::source(db, id)).await?,
-                None => sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
-                    .bind(id)
-                    .fetch_optional(&state.pool)
-                    .await
-                    .map_err(anyhow::Error::from)?,
-            };
-            let sgf = sgf.ok_or_else(DomainError::missing)?;
-            legacy_game_in_scope(sgf, game_no).await?
-        } else {
-            games.contains(&game_no)
-        };
-        if !in_scope {
+        if !games.contains(&game_no) {
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
@@ -283,46 +251,32 @@ pub(crate) async fn estimate_match_analysis(
             }
             Some(identity)
         }
-        EngineId::NeonGammon => {
-            if let Some(engine) = crate::settings::open_sage::load(state)
-                .await
-                .ok()
-                .and_then(|i| i.snapshot)
-                .and_then(|mut snapshot| {
-                    snapshot.plies = plies;
-                    snapshot.threads = crate::settings::sage_threads(
-                        open_sage_threads,
-                        crate::settings::sage_default_analysis_threads(),
-                    );
-                    crate::engines::SageEngine::new(snapshot).ok()
-                })
+        EngineId::PureTd => {
+            let Some(identity) = crate::engines::PureTdSnapshot::installed().await else {
+                return Ok(result.unavailable(EstimateUnavailableReason::EngineUnavailable));
+            };
+            if crate::settings::puretd_threads("analysis").await
+                != crate::settings::puretd_default_threads("analysis")
             {
-                // The verified snapshot fixes the version string, as for jobs.
-                // Starting a worker here would replace the cached one and, at
-                // 4-ply, run an evaluation longer than this read may take; the
-                // worker rechecks the installation when the analysis starts.
-                tokio::fs::metadata(engine.binary())
-                    .await
-                    .is_ok_and(|metadata| metadata.is_file())
-                    .then(|| engine.saved_version().map(str::to_owned))
-                    .flatten()
-                    .map(|v| (engine.binary().to_owned(), v))
-            } else {
-                None
+                result.engine_version = Some(identity.1);
+                return Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark));
             }
+            Some(identity)
         }
         EngineId::NeonGammonNative => {
             // The version string of the profile a job would save; the worker
             // loads and checks the assets when the analysis starts.
             crate::engines::native_assets_available()
                 .then(|| {
-                    crate::engines::SageEngine::new(crate::engines::SageSnapshot::native(
-                        plies,
-                        crate::settings::sage_threads(
-                            open_sage_threads,
-                            crate::settings::sage_default_analysis_threads(),
+                    crate::engines::NeonGammonEngine::new(
+                        crate::engines::NeonGammonSnapshot::native(
+                            plies,
+                            crate::settings::neongammon_threads(
+                                neongammon_threads,
+                                crate::settings::neongammon_default_analysis_threads(),
+                            ),
                         ),
-                    ))
+                    )
                     .ok()
                 })
                 .flatten()
@@ -450,36 +404,15 @@ pub struct EstimateDoc;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::{SageEngine, SageSnapshot};
+    use crate::engines::{NeonGammonEngine, NeonGammonSnapshot};
     use http_body_util::BodyExt;
-    use std::os::unix::fs::PermissionsExt;
     use tower::ServiceExt;
-
-    #[test]
-    fn legacy_game_validation_yields_while_sgf_parsing_is_queued() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .max_blocking_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let (release, wait) = tokio::sync::oneshot::channel::<()>();
-            let blocker = tokio::task::spawn_blocking(move || wait.blocking_recv());
-            let scope = legacy_game_in_scope("(;GM[6])(;GM[6])".into(), 2);
-            tokio::pin!(scope);
-            assert!(futures_util::poll!(&mut scope).is_pending());
-            release.send(()).unwrap();
-            blocker.await.unwrap().unwrap();
-            assert!(scope.await.unwrap());
-            assert!(!legacy_game_in_scope("(;GM[6])".into(), 2).await.unwrap());
-        });
-    }
 
     async fn get_estimate(state: &AppState, id: Uuid) -> serde_json::Value {
         let response = crate::api::router(state.clone())
             .oneshot(
                 axum::http::Request::get(format!(
-                    "/api/matches/{id}/analysis/estimate?engine_id=bgsage&plies=4"
+                    "/api/matches/{id}/analysis/estimate?engine_id=neongammon&plies=4"
                 ))
                 .body(axum::body::Body::empty())
                 .unwrap(),
@@ -492,54 +425,23 @@ mod tests {
     }
 
     /// Opening a 4-ply worker runs a real evaluation that outlasts any
-    /// interactive timeout, so the estimate must not start one.
+    /// interactive timeout, so the estimate names the profile a job would
+    /// save without starting one.
     #[sqlx::test(migrations = "./migrations")]
-    async fn neongammon_estimate_uses_the_verified_identity_without_starting_a_worker(
+    async fn neongammon_estimate_uses_the_profile_identity_without_starting_a_worker(
         pool: sqlx::PgPool,
     ) {
-        let dir = std::env::temp_dir().join(format!("neondojo-estimate-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let python = dir.join("python");
-        let started = dir.join("started");
-        std::fs::write(
-            &python,
-            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", started.display()),
-        )
+        let measured = NeonGammonEngine::new(NeonGammonSnapshot::native(
+            4,
+            crate::settings::neongammon_default_analysis_threads(),
+        ))
         .unwrap();
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let installed = SageSnapshot {
-            python: python.to_str().unwrap().into(),
-            package_version: "3.1.0".into(),
-            artifact_fingerprint:
-                "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5".into(),
-            threads: 2,
-            plies: 2,
-            adapter_version: 1,
-            one_ply_verified: true,
-            rollouts: None,
-            cubeless: false,
-            native: false,
-        };
-        sqlx::query(
-            "UPDATE engine_installations SET python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
-        )
-        .bind(&installed.python)
-        .bind(sqlx::types::Json(&installed))
-        .execute(&pool)
-        .await
-        .unwrap();
-        let measured = SageEngine::new(SageSnapshot {
-            plies: 4,
-            threads: crate::settings::sage_default_analysis_threads(),
-            ..installed.clone()
-        })
-        .unwrap();
-        let reference = reference_for("bgsage", 4, None);
-        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'bgsage','NeonGammon',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
+        let reference = reference_for("neongammon", 4, None);
+        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'neongammon','NeonGammon',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
             .bind(Uuid::new_v4())
             .bind(sqlx::types::Json(machine::snapshot(&pool).await.unwrap()))
             .bind(measured.saved_version().unwrap())
-            .bind(&installed.python)
+            .bind(measured.binary())
             .bind(sqlx::types::Json(&reference))
             .bind(sqlx::types::Json(&reference.protocol))
             .bind(super::super::REFERENCE_SGF)
@@ -564,6 +466,13 @@ mod tests {
         let state = AppState::new(pool.clone(), Engine::new("/unused".into()));
 
         let estimate = get_estimate(&state, id).await;
+        if !crate::engines::native_assets_available() {
+            assert_eq!(
+                estimate["unavailable_reason"], "engine_unavailable",
+                "{estimate}"
+            );
+            return;
+        }
         assert_eq!(
             estimate["unavailable_reason"],
             serde_json::Value::Null,
@@ -574,18 +483,5 @@ mod tests {
             estimate["engine_version"],
             measured.saved_version().unwrap()
         );
-        assert!(
-            !started.exists(),
-            "the estimate started a NeonGammon worker"
-        );
-
-        // A removed interpreter still makes the engine unavailable.
-        std::fs::remove_file(&python).unwrap();
-        let estimate = get_estimate(&state, id).await;
-        assert_eq!(
-            estimate["unavailable_reason"], "engine_unavailable",
-            "{estimate}"
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

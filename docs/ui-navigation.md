@@ -133,6 +133,12 @@ History**, the hits in **Similar positions**, the opponents of a player in
 reaches each row, **Enter** or **Space** opens or selects it, and the focused
 row shows an accent border.
 
+**Edit → Find…** (⌘F) focuses the search field in **Study**, **Positions**,
+**Match database** and **Player database**. In Home, **Playing**, **Analysis**
+and **Extras** the menu item is disabled and the command palette does not offer
+it. **View → Reset Pane Widths** restores the default pane widths in
+**Analysis** and **Study** and is disabled elsewhere.
+
 Left and Right have separate handlers. In Analysis, outside controls and tab
 lists, they step to the previous or next position of the game. While a
 candidate or dice-grid preview is selected in Analysis, or a move from the
@@ -353,10 +359,14 @@ view when their last error is resolved.
 **Retry all open errors** runs one exchange per affected deck and resolves its
 open errors on success. Its results show each deck's status, sent and received
 reviews for the attempt, and remaining open errors.
-On wide windows, drag the divider between the card list and the preview. The
+On wide windows, drag the divider between the card list and the preview; the
+preview board scales proportionally with the preview pane. The
 Left and Right arrow keys move the focused divider, Shift uses larger steps,
-and Home/End select the limits. Double-click it or press Enter to restore the
-default width; Escape cancels a drag.
+and Home/End select the limits. Double-click it, press Enter, or choose
+**View → Reset Pane Widths** to restore the default width; Escape cancels a drag.
+FSRS card reviews (**Study now**) and **Practice results** rounds place the same
+focusable vertical divider between the board and the controls panel, saving a
+shared Study board width in `ui-state.json`.
 The results have selection checkboxes and actions above the table. Cards can be added to a deck or deleted
 from the collection after confirmation. Select a deck to move cards or remove
 its memberships, or choose **Without a deck** to find unassigned cards. **Find duplicates**
@@ -396,6 +406,13 @@ player, database, and game plan and present them in shuffled order.
 Play a checker move on the original board or choose a cube action and check it.
 The evaluation and the original decision are shown together. Reveal is also
 available. Next hides the solution again.
+Drag the vertical divider between the board and the controls panel to resize the
+board proportionally within the window's width and height limits; the centered
+dialog scales with the board and shares its saved width with Study card reviews,
+practice rounds, and the **Practice** dialog from **Positions → All analyzed decisions**
+and **NeonDojo Standalone**. Left/Right (Shift for larger steps), Home/End,
+Enter, double-click reset, and **View → Reset Pane Widths** work the same way.
+Escape during a drag cancels the resize without closing the dialog; otherwise
 Escape closes practice and returns focus to its trigger. Leaving the area or
 changing its filters dismisses practice and cancels outstanding requests.
 Each match uses its selected catalog analysis. Comparable imported XG, GNUbg SGF
@@ -424,8 +441,8 @@ Coach pauses for checker errors and missed doubles, and sets the initial Tutor
 warning threshold.
 
 **Engines** (**Engines on this computer**) is a dedicated category showing
-availability for GNUbg and NeonGammon, their local installation paths and
-verification controls, the per-engine thread limits with explicit default counts
+availability for GNUbg and NeonGammon, the GNUbg executable path and
+**Check installation**, the per-engine thread limits with explicit default counts
 (**Default (1)**, **Default (4)**, **Default (2)**), and **Simultaneous analysis
 jobs**.
 
@@ -447,8 +464,7 @@ in another window, **Apply** retries the changed settings against that version.
 **Apply** saves the draft and keeps the current category open. Board theme
 changes appear immediately on the open board. Choose **Close** to return to
 the workspace. If an earlier automatic save is in conflict, unrelated
-edits remain available for recovery in **Profiles**. **Verify and save** stores
-the NeonGammon Python path on the NeonDojo computer.
+edits remain available for recovery in **Profiles**.
 
 ## Profiles in navigation
 
@@ -510,9 +526,9 @@ minus sign, and zero uses the regular text color.
 After **Replace database**, the backend checks the archive again and validates
 the rows during the restore transaction. Reload NeonDojo after success.
 
-**NeonDojo → About NeonDojo** shows the build, copyright and license, and both engines. **Technical details** gives access
-to the full commit, the engine version output, and the source commit for
-recognized NeonGammon forks. **Copy version information** copies the report.
+**NeonDojo → About NeonDojo** shows the build, copyright and license, and the four engines: GNU Backgammon, NeonGammon, TachiAI and PureTD. **Technical details** gives access
+to the full commit, the engine version output, and the source commit of the
+bundled NeonGammon release. **Copy version information** copies the report.
 
 ## Dice equity
 

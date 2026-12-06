@@ -81,34 +81,29 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
-logo_svg=""
-for candidate in \
-    "$root/crates/neondojo-desktop/assets/neondojo-logo.svg" \
-    "$root/assets/neondojo-logo.svg"; do
-    if [ -f "$candidate" ]; then
-        logo_svg="$candidate"
-        break
-    fi
-done
-
-if [ -z "$logo_svg" ]; then
-    printf 'Error: neondojo-logo.svg not found in desktop or shared assets\n' >&2
+logo_svg="$root/crates/neondojo-desktop/assets/neondojo-logo.svg"
+if [ ! -f "$logo_svg" ]; then
+    printf 'Error: neondojo-logo.svg not found at %s\n' "$logo_svg" >&2
     exit 1
 fi
 
-# NeonGammon (native) runs on the networks and bearoff database of the
-# NeonGammon 4.1.0 wheel. Without --neongammon-assets or
-# NEONDOJO_NEONGAMMON_ASSETS, use the locked local install in this checkout or
-# a parent checkout (worktrees live under target/worktrees). The app verifies
+# NeonGammon runs on the networks and bearoff database extracted from
+# the NeonGammon 4.1.1 wheel. Without --neongammon-assets or
+# NEONDOJO_NEONGAMMON_ASSETS, use the extracted assets in this checkout or a
+# parent checkout (worktrees live under target/worktrees). The app verifies
 # every file against the pinned digests when it loads them.
-neongammon_wheel_assets="local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets"
+neongammon_wheel_assets_candidates=(
+    "local-data/neongammon-4.1.1/assets"
+)
 if [ -z "$neongammon_assets" ]; then
     search_dir="$root"
     while :; do
-        if [ -d "$search_dir/$neongammon_wheel_assets" ]; then
-            neongammon_assets="$search_dir/$neongammon_wheel_assets"
-            break
-        fi
+        for rel in "${neongammon_wheel_assets_candidates[@]}"; do
+            if [ -d "$search_dir/$rel" ]; then
+                neongammon_assets="$search_dir/$rel"
+                break 2
+            fi
+        done
         [ "$search_dir" != "/" ] || break
         search_dir=$(dirname -- "$search_dir")
     done
@@ -122,8 +117,8 @@ if [ -n "$neongammon_assets" ]; then
         exit 1
     fi
 else
-    printf 'Note: NeonGammon 4.1.0 assets not found; NeonGammon (native) will be unavailable in this bundle.\n' >&2
-    printf 'Install NeonGammon 4.1.0 as docs/open-sage-local.md describes, or pass --neongammon-assets DIR.\n' >&2
+    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
+    printf 'Extract NeonGammon 4.1.1 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 
 out_parent=$(dirname -- "$app_out")

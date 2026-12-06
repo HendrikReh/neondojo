@@ -74,12 +74,8 @@ fn reference_for(
     let mut reference = reference();
     let value = &mut reference.protocol;
     match EngineId::parse(engine) {
-        Some(engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative)) => {
-            value.id = if engine == EngineId::NeonGammon {
-                format!("bgsage-match-v5-{plies}ply-4threads")
-            } else {
-                format!("neongammon-match-v1-{plies}ply-4threads")
-            };
+        Some(EngineId::NeonGammonNative) => {
+            value.id = format!("neongammon-match-v1-{plies}ply-4threads");
             value.process_strategy =
                 "persistent-worker-batched-game-verified-at-both-boundaries".into();
             value.timing_scope = "cold-worker-startup-and-replay-once-plus-verified-games".into();
@@ -101,6 +97,13 @@ fn reference_for(
             value.timing_scope = "sum-of-game-analyses".into();
             value.move_filter =
                 "bgblitz-search-filter-plays-kept-at-final-depth-played-board-included".into();
+        }
+        Some(EngineId::PureTd) => {
+            value.id = format!("puretd-match-v1-{plies}ply-4threads");
+            value.process_strategy = "in-process-evaluator-weights-loaded-before-timing".into();
+            value.timing_scope = "sum-of-game-analyses".into();
+            value.move_filter =
+                "puretd-analysis-filter-plays-kept-at-final-depth-played-board-included".into();
         }
         // Unsupported engine IDs keep the base protocol, which no run of theirs records.
         None => {}
@@ -406,9 +409,9 @@ async fn enqueue(
             &settings.gnubg_path,
             None,
             if play.is_some() {
-                crate::settings::sage_default_play_threads()
+                crate::settings::neongammon_default_play_threads()
             } else {
-                crate::settings::sage_default_analysis_threads()
+                crate::settings::neongammon_default_analysis_threads()
             },
             depth,
         )
@@ -418,6 +421,13 @@ async fn enqueue(
         // The protocols name TachiAI's thread counts, whatever the host budget.
         if let Some(tachiai) = snapshot.tachiai.as_mut() {
             tachiai.threads = crate::settings::tachiai_default_threads(if play.is_some() {
+                "play"
+            } else {
+                "analysis"
+            });
+        }
+        if let Some(puretd) = snapshot.puretd.as_mut() {
+            puretd.threads = crate::settings::puretd_default_threads(if play.is_some() {
                 "play"
             } else {
                 "analysis"
@@ -605,8 +615,8 @@ mod tests {
         sqlx::query(
             "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
                 engine_version,engine_path,plies,reference,protocol,reference_sgf,engine_snapshot)
-             VALUES($1,'running',now()+interval '1 hour','{}','bgsage','NeonGammon',
-                'saved engine','/saved/python',1,'{}','{}','',$2)",
+             VALUES($1,'running',now()+interval '1 hour','{}','neongammon','NeonGammon',
+                'saved engine','NeonGammon',1,'{}','{}','',$2)",
         )
         .bind(Uuid::new_v4())
         .bind(serde_json::json!({"engine":{"gnubg_path":rules},"rules_version":"saved rules"}))
@@ -623,7 +633,7 @@ mod tests {
 
         std::fs::remove_file(&rules).unwrap();
         assert_eq!(
-            running_engine_version(&pool, "/saved/python")
+            running_engine_version(&pool, "NeonGammon")
                 .await
                 .unwrap()
                 .as_deref(),
@@ -666,9 +676,9 @@ mod tests {
     fn every_supported_analysis_depth_has_a_runnable_protocol() {
         for engine in [
             EngineId::Gnubg.id(),
-            EngineId::NeonGammon.id(),
             EngineId::NeonGammonNative.id(),
             EngineId::TachiAi.id(),
+            EngineId::PureTd.id(),
         ] {
             let depths = crate::configuration::engine_depths(engine, "analysis");
             assert!(!depths.is_empty(), "{engine} has analysis depths");
@@ -682,30 +692,31 @@ mod tests {
             }
         }
         assert!(known_protocol_id(
-            "bgsage",
+            "neongammon",
+            4,
+            None,
+            "neongammon-match-v1-4ply-4threads"
+        ));
+        assert!(!known_protocol_id(
+            "neongammon",
+            4,
+            None,
+            "neongammon-match-v1-3ply-4threads"
+        ));
+        // The retired Python NeonGammon's protocols are unknown.
+        assert!(!known_protocol_id(
+            "neongammon",
             4,
             None,
             "bgsage-match-v5-4ply-4threads"
         ));
-        assert!(!known_protocol_id(
-            "bgsage",
-            4,
-            None,
-            "bgsage-match-v5-3ply-4threads"
-        ));
-        // v4 and earlier timed the serial game pipeline.
-        assert!(!known_protocol_id(
-            "bgsage",
-            4,
-            None,
-            "bgsage-match-v4-4ply-4threads"
-        ));
         assert_eq!(
-            play_latency::reference_for("bgsage", 2)
+            play_latency::reference_for("neongammon", 2)
                 .unwrap()
                 .protocol_id,
-            "bgsage-checker-turn-v4-2ply-2threads-gnubg-rules"
+            "neongammon-checker-turn-v1-2ply-2threads-gnubg-rules"
         );
+        assert!(play_latency::reference_for("bgsage", 2).is_err());
         assert!(known_protocol_id(
             "tachiai",
             3,
@@ -723,6 +734,12 @@ mod tests {
                 .unwrap()
                 .protocol_id,
             "tachiai-checker-turn-v1-4ply-2threads-gnubg-rules"
+        );
+        assert_eq!(
+            play_latency::reference_for("puretd", 3)
+                .unwrap()
+                .protocol_id,
+            "puretd-checker-turn-v1-3ply-2threads-gnubg-rules"
         );
         // v1 play timings include the slower pinned-version check.
         assert_eq!(

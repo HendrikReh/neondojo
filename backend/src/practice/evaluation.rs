@@ -119,7 +119,8 @@ fn proven_checker_depth(solution: &SavedEvaluation<'_>) -> Option<i32> {
     // verifies each returned candidate depth.
     let plies = solution.plies?;
     if solution.native
-        && (plies == 1 || crate::engines::sage_version_has_cubeful_depth(solution.engine, plies))
+        && (plies == 1
+            || crate::engines::neongammon_version_has_cubeful_depth(solution.engine, plies))
     {
         Some(plies)
     } else {
@@ -506,7 +507,7 @@ async fn fresh_checker(
                 best.equity,
             )
         }
-        AnalysisEngine::OpenSage(engine) => {
+        AnalysisEngine::NeonGammon(engine) => {
             let candidates = engine
                 .checker_boards(
                     &position.position_id,
@@ -535,6 +536,26 @@ async fn fresh_checker(
             )
         }
         AnalysisEngine::TachiAi(engine) => {
+            let (analysis, played) = engine
+                .analyze_played(
+                    &position.position_id,
+                    &position.gnubg_match_id,
+                    plies,
+                    *board,
+                )
+                .await?;
+            let best = &analysis.candidates[0];
+            let chosen = &analysis.candidates[played];
+            (
+                analysis.engine.clone(),
+                analysis.plies,
+                chosen.notation.clone(),
+                best.notation.clone(),
+                chosen.equity,
+                best.equity,
+            )
+        }
+        AnalysisEngine::PureTd(engine) => {
             let (analysis, played) = engine
                 .analyze_played(
                     &position.position_id,
@@ -810,7 +831,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{engine::Engine, engines::SageEngine, practice::tests::position};
+    use crate::{engine::Engine, engines::NeonGammonEngine, practice::tests::position};
     use std::time::Instant;
 
     #[test]
@@ -948,10 +969,11 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires a locked native NeonGammon installation"]
-    async fn native_open_sage_grades_checker_offer_and_response() {
-        let python =
-            std::env::var("NEONDOJO_SAGE_PYTHON").expect("Set the NeonGammon venv Python path");
-        let profile = SageEngine::probe_profile(python, 2, 2).await.unwrap();
-        native_checker_and_cube(AnalysisEngine::OpenSage(SageEngine::new(profile).unwrap())).await;
+    async fn native_neongammon_grades_checker_offer_and_response() {
+        let profile = NeonGammonEngine::probe(2, 2).await.unwrap();
+        native_checker_and_cube(AnalysisEngine::NeonGammon(
+            NeonGammonEngine::new(profile).unwrap(),
+        ))
+        .await;
     }
 }

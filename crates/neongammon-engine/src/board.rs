@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0 `cpp/include/bgbot/types.h` and `cpp/src/board.cpp`.
+// Rust port of NeonGammon 4.1.1 `cpp/include/bgbot/types.h`, `cpp/src/board.cpp`
+// and the board validation of `cpp/src/neongammon_c.cpp`.
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Board representation from the perspective of the player on roll.
@@ -129,18 +130,31 @@ pub fn pip_counts(b: &Board) -> (i32, i32) {
     (pip1, pip2)
 }
 
-/// Structural validity: 15 checkers per side at most and non-negative bars.
+/// Structural validity: non-negative bars, at most 15 checkers per side, and
+/// at least one checker on the board.
 pub fn validate_board(b: &Board) -> Result<(), crate::EngineError> {
     if b[0] < 0 || b[25] < 0 {
         return Err(crate::EngineError::InvalidBoard(
-            "negative bar count".into(),
+            "bar checker counts must be >= 0".into(),
         ));
     }
-    let on1 = player_checkers_on_board(b);
-    let on2 = 15 - opponent_borne_off(b);
-    if on1 > 15 || on2 > 15 {
+    let mut mover = i64::from(b[25]);
+    let mut opp = i64::from(b[0]);
+    for &n in &b[1..=24] {
+        if n > 0 {
+            mover += i64::from(n);
+        } else if n < 0 {
+            opp -= i64::from(n);
+        }
+    }
+    if mover > 15 || opp > 15 {
         return Err(crate::EngineError::InvalidBoard(
-            "more than 15 checkers per side".into(),
+            "each side may have at most 15 checkers".into(),
+        ));
+    }
+    if mover == 0 && opp == 0 {
+        return Err(crate::EngineError::InvalidBoard(
+            "board cannot have 0 checkers for both sides".into(),
         ));
     }
     Ok(())
@@ -170,5 +184,43 @@ mod tests {
         assert_eq!(check_game_over(&b), GameResult::WinSingle);
         let flipped = flip(&b);
         assert_eq!(check_game_over(&flipped), GameResult::LossSingle);
+    }
+
+    #[test]
+    fn validate_board_enforces_structural_bounds() {
+        assert!(validate_board(&STARTING_BOARD).is_ok());
+
+        // Single-side terminal positions remain valid.
+        let mut mover_won = [0; 26];
+        mover_won[24] = -1;
+        assert!(validate_board(&mover_won).is_ok());
+        assert!(validate_board(&flip(&mover_won)).is_ok());
+
+        // Empty board (0 checkers for both sides) is rejected (#174).
+        assert!(validate_board(&[0; 26]).is_err());
+
+        // Negative bar counts are rejected.
+        let mut neg_bar = STARTING_BOARD;
+        neg_bar[0] = -1;
+        assert!(validate_board(&neg_bar).is_err());
+        let mut neg_mover_bar = STARTING_BOARD;
+        neg_mover_bar[25] = -1;
+        assert!(validate_board(&neg_mover_bar).is_err());
+
+        // More than 15 checkers per side (including i32 overflow attempts) are rejected.
+        let mut too_many_mover = [0; 26];
+        too_many_mover[6] = 16;
+        too_many_mover[19] = -15;
+        assert!(validate_board(&too_many_mover).is_err());
+
+        let mut too_many_opp = [0; 26];
+        too_many_opp[6] = 15;
+        too_many_opp[19] = -16;
+        assert!(validate_board(&too_many_opp).is_err());
+
+        let mut overflow = [0; 26];
+        overflow[1] = i32::MAX;
+        overflow[2] = i32::MAX;
+        assert!(validate_board(&overflow).is_err());
     }
 }

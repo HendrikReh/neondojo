@@ -64,7 +64,7 @@ async fn decision(
 #[sqlx::test(migrations = "./migrations")]
 async fn statistics_use_checkpoint_coverage_and_preserve_authoritative_summary(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job(&pool, match_id, 1, 3)
+    let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     let uri = format!("/api/jobs/{}/statistics", job.id);
@@ -87,12 +87,18 @@ async fn statistics_use_checkpoint_coverage_and_preserve_authoritative_summary(p
     decision(&pool, &job, 1, 1, 0, "checker", "doubtful", 0.04).await;
     decision(&pool, &job, 1, 2, 0, "cube", "bad", 0.08).await;
     decision(&pool, &job, 1, 3, 1, "checker", "none", 0.0).await;
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    let saved = summary();
+    let mut game1 = saved.clone();
+    game1["total_games"] = json!(1);
+    game1["completed_games"] = json!(1);
+    game1["analyzed_moves"] = json!(2);
+    game1.as_object_mut().unwrap().remove("performance_rating");
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,$2)")
         .bind(job.id)
+        .bind(&game1)
         .execute(&pool)
         .await
         .unwrap();
-    let saved = summary();
     sqlx::query("UPDATE jobs SET status='running',completed_games=1,result=$2 WHERE id=$1")
         .bind(job.id)
         .bind(&saved)
@@ -131,11 +137,29 @@ async fn statistics_use_checkpoint_coverage_and_preserve_authoritative_summary(p
 #[sqlx::test(migrations = "./migrations")]
 async fn statistics_scope_empty_checkpoint_missing_and_wrong_kind(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job_scoped(&pool, match_id, 1, 1, Some(3))
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,3)")
+    let job = store::create_match_job_scoped(
+        &pool,
+        match_id,
+        1,
+        1,
+        Some(3),
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
+    let mut empty = summary();
+    empty["total_games"] = json!(1);
+    empty["completed_games"] = json!(1);
+    empty["total_moves"] = json!(0);
+    empty["analyzed_moves"] = json!(0);
+    empty["players"] = json!([
+        {"player":0,"checker_decisions":0,"cube_decisions":0,"forced_moves":0,"unavailable":0,"doubtful":0,"bad":0,"very_bad":0,"checker_equity_loss":0.0,"cube_equity_loss":0.0},
+        {"player":1,"checker_decisions":0,"cube_decisions":0,"forced_moves":0,"unavailable":0,"doubtful":0,"bad":0,"very_bad":0,"checker_equity_loss":0.0,"cube_equity_loss":0.0}
+    ]);
+    empty.as_object_mut().unwrap().remove("performance_rating");
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,3,$2)")
         .bind(job.id)
+        .bind(&empty)
         .execute(&pool)
         .await
         .unwrap();
@@ -162,7 +186,7 @@ async fn statistics_scope_empty_checkpoint_missing_and_wrong_kind(pool: PgPool) 
         .unwrap();
     let other = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO jobs(id,position_uuid,kind,plies,status) VALUES($1,$2,'analysis',1,'queued')",
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'analysis',1,'queued','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
     )
     .bind(other)
     .bind(position)
@@ -179,7 +203,7 @@ async fn statistics_scope_empty_checkpoint_missing_and_wrong_kind(pool: PgPool) 
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn native_statistics_are_persisted_per_game_without_averaging_pr(pool: PgPool) {
     let (state, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job(&pool, match_id, 1, 3)
+    let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     assert!(jobs::run_one(&state).await.unwrap());
@@ -242,7 +266,7 @@ async fn native_statistics_are_persisted_per_game_without_averaging_pr(pool: PgP
 #[sqlx::test(migrations = "./migrations")]
 async fn severity_filters_intersect_and_cursor_is_bound_to_severity(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job(&pool, match_id, 1, 3)
+    let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     let none = decision(&pool, &job, 1, 1, 0, "checker", "none", 0.0).await;
@@ -360,37 +384,6 @@ fn openapi_documents_statistics_and_severity_values() {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn statistics_read_legacy_source_catalog_without_writes(pool: PgPool) {
-    let (_, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job_scoped(&pool, match_id, 1, 1, Some(3))
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(match_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,3)")
-        .bind(job.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let (status, data) = get(app, &format!("/api/jobs/{}/statistics", job.id)).await;
-    assert_eq!(status, 200, "{data}");
-    assert_eq!(data["games"].as_array().unwrap().len(), 1);
-    assert_eq!(data["games"][0]["game_no"], 3);
-    assert_eq!(data["games"][0]["white_score"], 6);
-    assert_eq!(data["games"][0]["crawford"], true);
-    assert_eq!(data["games"][0]["analyzed"], true);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM match_games WHERE match_uuid=$1")
-        .bind(match_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 0, "statistics reads do not mutate legacy catalogs");
-}
-
 fn breakdown(checker: [i32; 4], cube: [i32; 4], player: i32) -> Value {
     json!({"player":player,"checker":{"doubtful":checker[0],"bad":checker[1],"blunder":checker[2],"very_bad":checker[3]},"cube":{"doubtful":cube[0],"bad":cube[1],"blunder":cube[2],"very_bad":cube[3]}})
 }
@@ -399,7 +392,7 @@ fn breakdown(checker: [i32; 4], cube: [i32; 4], player: i32) -> Value {
 async fn typed_errors_use_all_checkpointed_games_and_preserve_legacy_json(pool: PgPool) {
     let (_, _, match_id) = setup(&pool).await;
     let (app, profile) = profile_support::initialized(&pool, false).await;
-    let job = store::create_match_job(&pool, match_id, 1, 3)
+    let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     // Legacy checkpoint with no saved summary, plus a modern saved checkpoint.
@@ -422,6 +415,15 @@ async fn typed_errors_use_all_checkpointed_games_and_preserve_legacy_json(pool: 
     }
     // A newer uncheckpointed game must never appear in any breakdown.
     decision(&pool, &job, 3, 1, 0, "cube", "very_bad", 0.3).await;
+    let mut first = summary();
+    first["total_games"] = json!(1);
+    first["completed_games"] = json!(1);
+    first["analyzed_moves"] = json!(2);
+    first["players"] = json!([
+        {"player":0,"checker_decisions":1,"cube_decisions":1,"forced_moves":0,"unavailable":0,"doubtful":1,"bad":1,"very_bad":0,"checker_equity_loss":0.04,"cube_equity_loss":0.08},
+        {"player":1,"checker_decisions":1,"cube_decisions":0,"forced_moves":0,"unavailable":0,"doubtful":0,"bad":0,"very_bad":0,"checker_equity_loss":0.0,"cube_equity_loss":0.0}
+    ]);
+    first.as_object_mut().unwrap().remove("performance_rating");
     let mut second = summary();
     second["total_games"] = json!(1);
     second["completed_games"] = json!(1);
@@ -432,9 +434,10 @@ async fn typed_errors_use_all_checkpointed_games_and_preserve_legacy_json(pool: 
     ]);
     second.as_object_mut().unwrap().remove("performance_rating");
     sqlx::query(
-        "INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,NULL),($1,2,$2)",
+        "INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,$2),($1,2,$3)",
     )
     .bind(job.id)
+    .bind(&first)
     .bind(&second)
     .execute(&pool)
     .await
@@ -555,19 +558,29 @@ async fn typed_errors_use_all_checkpointed_games_and_preserve_legacy_json(pool: 
     let (_, inconsistent) = get(app, &uri).await;
     assert!(inconsistent["error_breakdown"].is_null());
     assert!(inconsistent["games"][1]["error_breakdown"].is_null());
-    assert!(
-        inconsistent["games"][0]["error_breakdown"].is_null(),
-        "legacy per-game cube coverage depends on the verified job declaration"
+    assert_eq!(
+        inconsistent["games"][0]["error_breakdown"],
+        json!([
+            breakdown([1, 0, 0, 0], [0, 1, 0, 0], 0),
+            breakdown([0, 0, 0, 0], [0, 0, 0, 0], 1)
+        ])
     );
     assert_eq!(inconsistent["summary"], saved);
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn legacy_cube_only_checkpoint_needs_declared_durable_coverage(pool: PgPool) {
+async fn cube_only_checkpoint_needs_declared_durable_coverage(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job_scoped(&pool, match_id, 1, 1, Some(2))
-        .await
-        .unwrap();
+    let job = store::create_match_job_scoped(
+        &pool,
+        match_id,
+        1,
+        1,
+        Some(2),
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     let cube = decision(&pool, &job, 2, 1, 1, "cube", "bad", 0.08).await;
     let mut saved = summary();
     saved["total_games"] = json!(1);
@@ -577,8 +590,9 @@ async fn legacy_cube_only_checkpoint_needs_declared_durable_coverage(pool: PgPoo
     saved["players"][0]["cube_decisions"] = json!(0);
     saved["players"][1]["checker_decisions"] = json!(0);
     saved["players"][1]["cube_decisions"] = json!(1);
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,2)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,2,$2)")
         .bind(job.id)
+        .bind(&saved)
         .execute(&pool)
         .await
         .unwrap();
@@ -611,7 +625,7 @@ async fn legacy_cube_only_checkpoint_needs_declared_durable_coverage(pool: PgPoo
 #[sqlx::test(migrations = "./migrations")]
 async fn statistics_review_guard_works_with_a_single_connection_pool(pool: PgPool) {
     let (_, _, match_id) = setup(&pool).await;
-    let job = store::create_match_job(&pool, match_id, 1, 3)
+    let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
         .await
         .unwrap();
     let single = sqlx::postgres::PgPoolOptions::new()

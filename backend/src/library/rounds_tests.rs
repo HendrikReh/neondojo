@@ -1298,6 +1298,7 @@ async fn practice_rounds_and_exercises_match_postgres(pool: PgPool) {
     seed(&pool).await;
     seed_positions(&pool).await;
     let ids = seed_study(&pool).await;
+    parity::use_missing_gnubg(&pool).await;
     // The cube card's player chose the other action and lost 0.1: the
     // saved analysis grades that answer as an error.
     sqlx::query(
@@ -1369,6 +1370,7 @@ async fn transfer_rounds_match_postgres(pool: PgPool) {
     seed_catalog(&pool).await;
     seed_statistics(&pool).await;
     seed_mistakes(&pool).await;
+    parity::use_missing_gnubg(&pool).await;
     // The mistakes seed gives the rollout match to Zoe Black or Aaron Black
     // by the order of random match ids; these rounds need Zoe Black's.
     sqlx::query("UPDATE matches SET black = 'Zoe Black' WHERE filename = 'rollout-54.sgf'")

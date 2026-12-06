@@ -52,28 +52,8 @@ pub(super) async fn read(library: &Store, id: Uuid) -> Result<PositionBookmark, 
 }
 
 /// Save the position, then classify its game plan and project its imported
-/// checker analysis for the saved-position filters, in the same write. A
-/// source imported before the library kept move and analysis catalogs is
-/// catalogued first; a source that cannot be read is saved without them.
+/// checker analysis for the saved-position filters, in the same write.
 pub(super) async fn create(library: &Store, id: Uuid) -> Result<PositionBookmark, DomainError> {
-    let legacy: Option<Uuid> = library
-        .read(move |db| {
-            db.query_row(
-                "SELECT m.id FROM positions p JOIN matches m ON m.id = p.match_uuid
-                 WHERE p.id = ?1 AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)",
-                [Id(id)],
-                |row| row.get::<_, Id>(0).map(Uuid::from),
-            )
-            .optional()
-            .map_err(DomainError::from)
-        })
-        .await?;
-    if let Some(source) = legacy
-        && let Err(error) =
-            crate::store::matches_sqlite::ensure_source_catalogs(library, source).await
-    {
-        tracing::warn!(id = %source, %error, "Failed to catalog a saved position source");
-    }
     library
         .write(move |tx| {
             require_position(tx, id)?;

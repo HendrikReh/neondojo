@@ -10,7 +10,7 @@
 
 use super::{
     MistakePracticeDay, MistakePracticeHistory, MistakeReference, SourceDecision,
-    imported::{self, ImportedEvent, ImportedGame, ImportedRow, LEGACY_RETRY, MAX_LEGACY_SOURCES},
+    imported::{self, ImportedEvent, ImportedGame, ImportedRow},
     index::{self, Candidate, GroupRow, IndexRow, Published},
     search::{DecisionSearchSort, LossDirection, Search},
     source::{Game, MAX_DECISIONS, MAX_GAMES, MAX_SOURCE_BYTES, Row, SavedDecisions, TOO_BROAD},
@@ -99,57 +99,6 @@ impl Scope {
 fn require_database(db: &Connection, id: Uuid) -> ApiResult<()> {
     if !crate::databases::sqlite::library_database_exists(db, id)? {
         return Err(ApiError::invalid("Choose an existing database"));
-    }
-    Ok(())
-}
-
-/// `imported::catalog_legacy`: catalog the older foreign imports of the
-/// scope whose catalogs are missing, 16 per request.
-async fn catalog_legacy(
-    library: &Store,
-    database: Option<Uuid>,
-    match_id: Option<Uuid>,
-    player: Option<&[String]>,
-) -> ApiResult<()> {
-    let scope = Scope::new(database, match_id, player);
-    let (games, bytes, ids) = library
-        .read(move |db| -> ApiResult<(i64, i64, Vec<Uuid>)> {
-            let pending = format!(
-                "FROM eligible m LEFT JOIN match_games g ON g.match_uuid = m.id
-                 WHERE {DECISION_FORMATS}
-                   AND (NOT m.imported_analysis_loaded OR NOT m.moves_cataloged)"
-            );
-            let (games, bytes) = db.query_row(
-                &format!(
-                    "{} SELECT count(*),
-                         coalesce(max(octet_length(m.original) + octet_length(m.sgf)), 0)
-                     {pending}",
-                    eligible()
-                ),
-                scope.values().as_slice(),
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            let ids = db
-                .prepare(&format!(
-                    "{} SELECT DISTINCT m.id {pending} ORDER BY m.id LIMIT {}",
-                    eligible(),
-                    MAX_LEGACY_SOURCES + 1
-                ))?
-                .query_map(scope.values().as_slice(), |row| row.get::<_, Id>(0))?
-                .map(|id| id.map(Uuid::from))
-                .collect::<rusqlite::Result<_>>()?;
-            Ok((games, bytes, ids))
-        })
-        .await?;
-    if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
-        return Err(ApiError::invalid(TOO_BROAD));
-    }
-    let more = ids.len() > MAX_LEGACY_SOURCES;
-    for id in ids.into_iter().take(MAX_LEGACY_SOURCES) {
-        crate::store::matches_sqlite::ensure_source_catalogs(library, id).await?;
-    }
-    if more {
-        return Err(ApiError::invalid(LEGACY_RETRY));
     }
     Ok(())
 }
@@ -377,7 +326,6 @@ pub(crate) async fn load(
     match_id: Option<Uuid>,
     player: Option<Vec<String>>,
 ) -> ApiResult<Vec<SourceDecision>> {
-    catalog_legacy(library, database, match_id, player.as_deref()).await?;
     library
         .read(move |db| read_saved_decisions(db, database, match_id, player.as_deref()))
         .await?
@@ -433,11 +381,9 @@ fn players(db: &Connection, database: Option<Uuid>) -> ApiResult<Vec<String>> {
 // The decision index.
 
 /// `index::CANDIDATES`: each non-collection match's current fingerprint and
-/// stored entry, and whether its catalogs are pending. Callers append their
-/// filter.
+/// stored entry. Callers append their filter.
 const CANDIDATES: &str = "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
          m.source_revision, nd_lower(trim(m.white)), nd_lower(trim(m.black)),
-         m.imported_analysis_loaded, m.moves_cataloged,
          EXISTS (SELECT 1 FROM play_sessions live
              WHERE live.library_match_id = m.id AND {LIVE}) AS blocked,
          coalesce((SELECT group_concat(CASE g.cube_enabled WHEN 1 THEN '1' WHEN 0 THEN '0'
@@ -445,9 +391,7 @@ const CANDIDATES: &str = "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
              FROM match_games g WHERE g.match_uuid = m.id), ''),
          n.revision, i.revision,
          coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch')),
-         m.white, m.black, n.job_id, i.match_id, x.fingerprint,
-         m.format IN ('xg','bgf','sgf')
-             AND (NOT m.imported_analysis_loaded OR NOT m.moves_cataloged)
+         m.white, m.black, n.job_id, i.match_id, x.fingerprint
      FROM matches m
      LEFT JOIN effective_analysis_selections sel ON sel.match_id = m.id
      LEFT JOIN native_analysis_revisions n ON n.job_id = sel.job_id
@@ -465,8 +409,8 @@ fn candidates_sql(filter: &str) -> String {
 /// A match's candidate and whether its index entry is stale.
 fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
     let bool_text = |flag: bool| if flag { "true" } else { "false" };
-    let blocked = row.get::<_, Flag>(9)?.0;
-    let imported_revision: Option<String> = row.get(12)?;
+    let blocked = row.get::<_, Flag>(7)?.0;
+    let imported_revision: Option<String> = row.get(10)?;
     // PostgreSQL's concat_ws skips the NULL parts, so an empty imported
     // revision, which `nullif` turns into NULL, is left out.
     let mut parts = vec![
@@ -479,29 +423,26 @@ fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
         row.get::<_, i64>(4)?.to_string(),
         row.get(5)?,
         row.get(6)?,
-        bool_text(row.get::<_, Flag>(7)?.0).to_owned(),
-        bool_text(row.get::<_, Flag>(8)?.0).to_owned(),
         bool_text(blocked).to_owned(),
-        row.get(10)?,
-        row.get::<_, Option<String>>(11)?
+        row.get(8)?,
+        row.get::<_, Option<String>>(9)?
             .unwrap_or_else(|| "0:0".to_owned()),
     ];
     parts.extend(imported_revision.filter(|revision| !revision.is_empty()));
-    let played: String = row.get(13)?;
+    let played: String = row.get(11)?;
     let candidate = Candidate {
         id: row.get::<_, Id>(0)?.0,
         fingerprint: parts.join("|"),
         played: NaiveDate::parse_from_str(&played, "%Y-%m-%d").map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, error.into())
+            rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, error.into())
         })?,
-        white: row.get(14)?,
-        black: row.get(15)?,
-        native_revision_job: row.get::<_, Option<Id>>(16)?.map(Uuid::from),
-        imported_revision_match: row.get::<_, Option<Id>>(17)?.map(Uuid::from),
-        stored: row.get(18)?,
+        white: row.get(12)?,
+        black: row.get(13)?,
+        native_revision_job: row.get::<_, Option<Id>>(14)?.map(Uuid::from),
+        imported_revision_match: row.get::<_, Option<Id>>(15)?.map(Uuid::from),
+        stored: row.get(16)?,
     };
-    let pending_catalog = !blocked && row.get::<_, Flag>(19)?.0;
-    let stale = pending_catalog || !candidate.is_current();
+    let stale = !candidate.is_current();
     Ok((candidate, stale))
 }
 
@@ -563,7 +504,6 @@ pub(super) async fn refresh_scope(
 /// under.
 pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
     for _ in 0..index::MAX_PUBLISH_ATTEMPTS {
-        catalog_legacy(library, None, Some(id), None).await?;
         let read = library
             .read(
                 move |db| -> ApiResult<Option<(Candidate, SavedDecisions)>> {

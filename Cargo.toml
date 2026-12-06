@@ -33,6 +33,12 @@ strip = "none"
 [profile.dev.package.neongammon-engine]
 opt-level = 3
 
+[profile.dev.package.puretd-nn]
+opt-level = 3
+
+[profile.dev.package.puretd-search]
+opt-level = 3
+
 [profile.release]
 strip = "none"
 

@@ -1,9 +1,7 @@
 //! Pure backgammon board geometry, coordinate transforms, move-preview
 //! projection, arrow geometry, and prepaint hitboxes.
 //!
-//! Mirrors `web/src/shared/board/{themes.ts, boardMath.ts, move-preview.ts,
-//! play-state.ts, MoveArrows.tsx, BoardPlayTargets.tsx}` while delegating
-//! backgammon legality and GNUbg Match ID decoding to `neondojo-rules`.
+//! Delegates backgammon legality and GNUbg Match ID decoding to `neondojo-rules`.
 
 use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 use neondojo_rules::backgammon::{
@@ -105,8 +103,7 @@ pub struct PlayOrientation {
     pub direction: BearoffDirection,
 }
 
-/// Returns `(flip_x, flip_y)` axis signs (`1.0` or `-1.0`) matching
-/// `web/src/shared/board/play-state.ts::boardFlips`.
+/// Returns `(flip_x, flip_y)` axis signs (`1.0` or `-1.0`) for board orientation.
 pub const fn board_flips(human: u8, direction: BearoffDirection) -> (f32, f32) {
     let flip_x = match direction {
         BearoffDirection::Left => -1.0,
@@ -156,8 +153,8 @@ impl NumberOrientation {
         }
     }
 
-    /// Computes the strip orientation for `(flip_x, number_player)` matching
-    /// `Board.tsx` line 269: `${flipX === -1 ? 'LR' : 'RL'}${numberPlayer === 0 ? 'D' : 'U'}`.
+    /// Computes the point-number strip orientation (`LR`/`RL` + `D`/`U`) for
+    /// `(flip_x, number_player)`.
     pub const fn from_orientation(flip_x: f32, number_player: u8) -> Self {
         match (flip_x < 0.0, number_player == 0) {
             (true, true) => Self::Lrd,
@@ -364,7 +361,7 @@ impl BoardGeometry {
 
     /// Sum of the two outer playing point centers (`columns[1]` and
     /// `columns[13]`) used to mirror BGBlitz point-number strips cleanly despite
-    /// uneven transparent strip margins (`BgBlitzBoard.tsx:132`).
+    /// uneven transparent strip margins.
     pub fn outer_point_center_sum(&self) -> Option<f32> {
         match self {
             Self::BuiltIn => None,
@@ -638,8 +635,7 @@ pub fn point_stack_geometry(point: i32, count: i32, geom: &BoardGeometry) -> Sta
 }
 
 /// Computes the exact slot rectangle for a checker sprite inside a board slot,
-/// preserving the checker artwork's aspect ratio and centering horizontally
-/// (`CheckerPiece.tsx`).
+/// preserving the checker artwork's aspect ratio and centering horizontally.
 pub fn checker_face_rect(slot: LogicalRect, image_w: f32, image_h: f32) -> LogicalRect {
     let face_width = if image_h > 0.0 {
         slot.height * (image_w / image_h)
@@ -758,7 +754,7 @@ pub fn apply_absolute_steps(board: &[i32; 26], steps: &[(i32, i32)], player: u8)
 }
 
 /// Removes departing in-flight checkers from `before` so static stacks do not
-/// duplicate moving pieces during flight (`play-animation.ts::underlayBoard`).
+/// duplicate moving pieces during flight.
 pub fn underlay_board(before: &[i32; 26], motions: &[CheckerMotion]) -> [i32; 26] {
     let mut board = *before;
     for motion in motions {
@@ -974,7 +970,7 @@ pub fn project_move(board: &[i32; 26], player: u8, dice: &[u8], notation: &str) 
 }
 
 /// Quadratic Bézier shaft + arrowhead triangle in logical coordinates for one
-/// move preview step (`MoveArrows.tsx`).
+/// move preview step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowGeometry {
     pub start: LogicalPoint,
@@ -1150,8 +1146,7 @@ pub fn move_arrow_geometry(
         .collect()
 }
 
-/// Computes the doubling cube rectangle in logical board coordinates
-/// (`Board.tsx:382`, `BgBlitzBoard.tsx:138-153`).
+/// Computes the doubling cube rectangle in logical board coordinates.
 pub fn cube_rect(
     geom: &BoardGeometry,
     owner: Option<u8>,
@@ -1199,7 +1194,7 @@ pub struct DiePlacement {
     pub rect: LogicalRect,
 }
 
-/// Computes logical rectangles for all visible dice (`PlayBoardDice.tsx`).
+/// Computes logical rectangles for all visible dice.
 pub fn dice_placements(
     geom: &BoardGeometry,
     entries: &[(u8, Option<u8>)],
@@ -1275,8 +1270,7 @@ pub(crate) fn number_image_rect(
     LogicalRect::new(x, y, width, height)
 }
 
-/// Interactive half-board point/bar/tray target rectangle in logical space
-/// (`BoardPlayTargets.tsx`).
+/// Interactive half-board point/bar/tray target rectangle in logical space.
 pub fn interactive_point_rects(geom: &BoardGeometry) -> Vec<(i32, LogicalRect)> {
     let (inset, height) = match geom {
         BoardGeometry::BuiltIn => (NATIVE_FIELD.y, NATIVE_HEIGHT),
@@ -1431,8 +1425,8 @@ impl BoardHitboxes {
     }
 }
 
-/// Computes the target analysis board pane width using the same responsive
-/// formula as `useAnalysisBoardResize.tsx` (`clamp(300 + w*0.22 + max(0, w-2560)*0.23, 320, 1680)`).
+/// Computes the target analysis board pane width using the responsive formula
+/// `clamp(300 + w*0.22 + max(0, w-2560)*0.23, 320, 1680)`.
 pub fn default_analysis_board_width(viewport_width: f32, max_available: f32) -> f32 {
     let (min_w, max_w) = neondojo_rules::options::analysis_board_width_bounds();
     let cap = max_available.min(max_w as f32).max(min_w as f32);

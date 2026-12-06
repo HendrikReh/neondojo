@@ -1,8 +1,8 @@
 //! Persisted preferences and immutable engine configuration for new work.
-pub(crate) mod open_sage;
+pub(crate) mod neongammon;
 use crate::configuration::sqlite;
 use crate::domain_error::DomainError;
-use crate::engines::{AnalysisEngine, EngineFork, EngineId, SageEngine, SageSnapshot};
+use crate::engines::{AnalysisEngine, EngineFork, EngineId, NeonGammonEngine, NeonGammonSnapshot};
 use crate::json_errors::Json;
 use crate::{
     api::{ApiError, ApiResult, AppState, ErrorBody},
@@ -14,7 +14,6 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-pub use open_sage::Installation as OpenSageInstallation;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
@@ -40,63 +39,38 @@ pub struct AppSettings {
     #[schema(minimum = 1, maximum = 3, default = 1)]
     pub play_plies: i32,
     /// Rescore the two closest NeonGammon 2-ply checker plays at 3-ply.
-    #[serde(default)]
     pub play_top_two: bool,
     pub gnubg_path: String,
-    /// Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.
+    /// Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread.
     #[schema(minimum = 1)]
     pub gnubg_threads: Option<i32>,
-    /// Host-local override for playing. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.
+    /// Host-local override for playing. Null uses one GNUbg calculation thread.
     #[schema(minimum = 1)]
     pub gnubg_play_threads: Option<i32>,
-    /// Host-local override for analyses and engine duels. Null uses four threads. Omit on PUT to keep the saved value.
+    /// Host-local override for analyses and engine duels. Null uses four threads.
     #[schema(minimum = 2)]
-    pub open_sage_threads: Option<i32>,
-    /// Host-local override for playing. Null uses two threads. Omit on PUT to keep the saved value.
+    pub neongammon_threads: Option<i32>,
+    /// Host-local override for playing. Null uses two threads.
     #[schema(minimum = 2)]
-    pub open_sage_play_threads: Option<i32>,
-    /// Host-local limit for simultaneously running analysis jobs. Null runs one job at a time. Omit on PUT to keep the saved value.
+    pub neongammon_play_threads: Option<i32>,
+    /// Host-local limit for simultaneously running analysis jobs. Null runs one job at a time.
     #[schema(minimum = 1, maximum = 8)]
     pub parallel_analysis_jobs: Option<i32>,
     #[serde(default = "default_bearoff_direction")]
     pub bearoff_direction: String,
 }
 
-#[derive(Deserialize)]
-struct SettingsUpdate {
-    #[serde(flatten)]
-    settings: AppSettings,
-    play_top_two: Option<bool>,
-    #[serde(default, deserialize_with = "thread_override")]
-    gnubg_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    gnubg_play_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    open_sage_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    open_sage_play_threads: Option<Option<i32>>,
-    #[serde(default, deserialize_with = "thread_override")]
-    parallel_analysis_jobs: Option<Option<i32>>,
-}
-
-// Missing fields keep their saved values. Explicit null restores the default.
-fn thread_override<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<i32>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
-}
-
-pub(crate) fn sage_default_analysis_threads() -> u32 {
-    u32::try_from(EngineId::NeonGammon.default_threads("analysis"))
+pub(crate) fn neongammon_default_analysis_threads() -> u32 {
+    u32::try_from(EngineId::NeonGammonNative.default_threads("analysis"))
         .expect("valid embedded NeonGammon analysis default threads")
 }
 
-pub(crate) fn sage_default_play_threads() -> u32 {
-    u32::try_from(EngineId::NeonGammon.default_threads("play"))
+pub(crate) fn neongammon_default_play_threads() -> u32 {
+    u32::try_from(EngineId::NeonGammonNative.default_threads("play"))
         .expect("valid embedded NeonGammon play default threads")
 }
 
-pub(crate) fn sage_threads(configured: Option<i32>, default: u32) -> u32 {
+pub(crate) fn neongammon_threads(configured: Option<i32>, default: u32) -> u32 {
     configured
         .and_then(|threads| u32::try_from(threads).ok())
         .unwrap_or(default)
@@ -108,12 +82,18 @@ impl AppSettings {
         Engine::new(self.gnubg_path.clone()).with_threads(self.gnubg_threads)
     }
 
-    pub(crate) fn sage_analysis_threads(&self) -> u32 {
-        sage_threads(self.open_sage_threads, sage_default_analysis_threads())
+    pub(crate) fn neongammon_analysis_threads(&self) -> u32 {
+        neongammon_threads(
+            self.neongammon_threads,
+            neongammon_default_analysis_threads(),
+        )
     }
 
-    pub(crate) fn sage_play_threads(&self) -> u32 {
-        sage_threads(self.open_sage_play_threads, sage_default_play_threads())
+    pub(crate) fn neongammon_play_threads(&self) -> u32 {
+        neongammon_threads(
+            self.neongammon_play_threads,
+            neongammon_default_play_threads(),
+        )
     }
 }
 
@@ -173,9 +153,6 @@ pub struct EngineInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fork: Option<EngineFork>,
     pub plies: Vec<i32>,
-    /// Whether the verified NeonGammon wheel provides named opponent presets.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub difficulty_presets: Option<bool>,
     /// Upper bound on simultaneous CPU execution for this engine on the backend host.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1)]
@@ -216,11 +193,25 @@ pub struct EngineSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gnubg_move_filter: Option<crate::engine::GnubgMoveFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub open_sage: Option<SageSnapshot>,
+    pub neongammon: Option<NeonGammonSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tachiai: Option<crate::engines::TachiSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puretd: Option<crate::engines::PureTdSnapshot>,
 }
 impl EngineSnapshot {
+    pub fn gnubg(path: impl Into<String>) -> Self {
+        Self {
+            engine_id: EngineId::Gnubg.id().into(),
+            gnubg_path: path.into(),
+            engine_version: None,
+            gnubg_threads: None,
+            gnubg_move_filter: None,
+            neongammon: None,
+            tachiai: None,
+            puretd: None,
+        }
+    }
     pub fn fingerprint(&self) -> String {
         let value = serde_json::to_vec(self).expect("engine snapshot is serializable");
         format!("{:x}", Sha256::digest(value))
@@ -236,9 +227,9 @@ impl EngineSnapshot {
                     .with_move_filter(self.gnubg_move_filter)
                     .with_expected_version(self.engine_version.clone()),
             )),
-            Some(engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative)) => {
+            Some(engine @ EngineId::NeonGammonNative) => {
                 let snapshot = self
-                    .open_sage
+                    .neongammon
                     .clone()
                     .ok_or_else(|| anyhow::anyhow!("Missing saved NeonGammon installation"))?;
                 // The snapshot names the runtime; the stored ID must agree.
@@ -246,13 +237,20 @@ impl EngineSnapshot {
                     snapshot.engine_id() == engine,
                     "Saved NeonGammon profile does not match the job's engine"
                 );
-                Ok(AnalysisEngine::OpenSage(SageEngine::new(snapshot)?))
+                Ok(AnalysisEngine::NeonGammon(NeonGammonEngine::new(snapshot)?))
             }
             Some(EngineId::TachiAi) => {
                 Ok(AnalysisEngine::TachiAi(crate::engines::TachiEngine::new(
                     self.tachiai
                         .clone()
                         .ok_or_else(|| anyhow::anyhow!("Missing saved TachiAI installation"))?,
+                )))
+            }
+            Some(EngineId::PureTd) => {
+                Ok(AnalysisEngine::PureTd(crate::engines::PureTdEngine::new(
+                    self.puretd
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("Missing saved PureTD installation"))?,
                 )))
             }
             None => anyhow::bail!("Unsupported saved job engine"),
@@ -262,7 +260,6 @@ impl EngineSnapshot {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .merge(open_sage::routes())
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/engines", get(engines))
         .route("/api/engines/gnubg/check", post(check_engine))
@@ -314,8 +311,8 @@ pub(crate) async fn load_play_settings(
     Ok((settings, thresholds))
 }
 
-pub(crate) async fn clamp_background_sage_threads(requested: u32) -> u32 {
-    let min_threads = u32::try_from(EngineId::NeonGammon.min_threads()).unwrap_or(2);
+pub(crate) async fn clamp_background_neongammon_threads(requested: u32) -> u32 {
+    let min_threads = u32::try_from(EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
     crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(requested, min_threads)
@@ -352,13 +349,14 @@ async fn background_analysis_snapshot(
     plies: i32,
 ) -> anyhow::Result<EngineSnapshot> {
     let gnubg_threads = clamp_background_gnubg_threads(settings.gnubg_threads).await;
-    let sage_threads = clamp_background_sage_threads(settings.sage_analysis_threads()).await;
+    let neongammon_threads =
+        clamp_background_neongammon_threads(settings.neongammon_analysis_threads()).await;
     snapshot_for(
         state,
         requested_engine.unwrap_or(&settings.analysis_engine),
         &settings.gnubg_path,
         gnubg_threads,
-        sage_threads,
+        neongammon_threads,
         plies,
     )
     .await
@@ -392,7 +390,7 @@ async fn analysis_snapshot(
         requested_engine.unwrap_or(&settings.analysis_engine),
         &settings.gnubg_path,
         settings.gnubg_threads,
-        settings.sage_analysis_threads(),
+        settings.neongammon_analysis_threads(),
         plies,
     )
     .await
@@ -400,13 +398,15 @@ async fn analysis_snapshot(
 
 /// The same verified NeonGammon profile with cubeless evaluation, after the
 /// real capability check for that profile.
-pub(crate) async fn cubeless_sage(mut snapshot: EngineSnapshot) -> anyhow::Result<EngineSnapshot> {
-    let sage = snapshot
-        .open_sage
+pub(crate) async fn cubeless_neongammon(
+    mut snapshot: EngineSnapshot,
+) -> anyhow::Result<EngineSnapshot> {
+    let neongammon = snapshot
+        .neongammon
         .as_mut()
         .ok_or_else(|| anyhow::anyhow!("Missing verified NeonGammon installation"))?;
-    sage.cubeless = true;
-    snapshot.engine_version = Some(SageEngine::new(sage.clone())?.verify().await?);
+    neongammon.cubeless = true;
+    snapshot.engine_version = Some(NeonGammonEngine::new(neongammon.clone())?.verify().await?);
     Ok(snapshot)
 }
 
@@ -415,12 +415,12 @@ pub(crate) async fn snapshot_for(
     id: &str,
     gnubg_path: &str,
     gnubg_threads: Option<i32>,
-    sage_threads: u32,
+    neongammon_threads: u32,
     plies: i32,
 ) -> anyhow::Result<EngineSnapshot> {
     let provider = EngineId::parse(id).ok_or_else(|| anyhow::anyhow!("Unsupported engine"))?;
-    let open_sage = if provider.requires_verified_profile() {
-        Some(open_sage::verified_engine_profile(state, provider, plies, sage_threads).await?)
+    let neongammon = if provider.requires_verified_profile() {
+        Some(neongammon::verified_profile(plies, neongammon_threads).await?)
     } else {
         None
     };
@@ -429,14 +429,20 @@ pub(crate) async fn snapshot_for(
     } else {
         None
     };
-    let engine_version = match (&open_sage, &tachiai) {
-        // `verified_profile` has just checked this profile in its own process.
-        (Some(snapshot), _) => SageEngine::new(snapshot.clone())?
+    let puretd = if provider == EngineId::PureTd {
+        Some(crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await).await?)
+    } else {
+        None
+    };
+    let engine_version = match (&neongammon, &tachiai, &puretd) {
+        // `verified_profile` has just checked this profile.
+        (Some(snapshot), _, _) => NeonGammonEngine::new(snapshot.clone())?
             .saved_version()
             .map(str::to_owned),
         // `probe` has just loaded these weights and evaluated a position.
-        (None, Some(snapshot)) => Some(snapshot.name()),
-        (None, None) => {
+        (None, Some(snapshot), _) => Some(snapshot.name()),
+        (None, None, Some(snapshot)) => Some(snapshot.name()),
+        (None, None, None) => {
             let current = Engine::new(gnubg_path.to_owned()).version().await.ok();
             let saved = load_row(state).await?;
             current.or_else(|| {
@@ -453,9 +459,25 @@ pub(crate) async fn snapshot_for(
         gnubg_threads: gnubg_threads
             .filter(|&threads| provider.uses_gnubg_threads() && threads != 1),
         gnubg_move_filter: None,
-        open_sage,
+        neongammon,
         tachiai,
+        puretd,
     })
+}
+
+/// PureTD's configured thread count for `purpose` (`analysis` or `play`).
+pub(crate) fn puretd_default_threads(purpose: &str) -> u32 {
+    u32::try_from(EngineId::PureTd.default_threads(purpose)).unwrap_or(1)
+}
+
+/// PureTD's search threads for `purpose` clamped to the host's background budget.
+pub(crate) async fn puretd_threads(purpose: &str) -> u32 {
+    let engine = EngineId::PureTd;
+    let requested = puretd_default_threads(purpose);
+    let min_threads = u32::try_from(engine.min_threads()).unwrap_or(1);
+    crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(requested, min_threads)
 }
 
 /// TachiAI's configured thread count for `purpose` (`analysis` or `play`),
@@ -475,12 +497,16 @@ pub(crate) async fn tachiai_threads(purpose: &str) -> u32 {
         .clamp_background_threads(requested, min_threads)
 }
 
-/// `snapshot` with TachiAI's playing thread count, for a bot or a duel
-/// competitor. Threads change only the speed, not the decisions.
+/// `snapshot` with TachiAI's or PureTD's playing thread count, for a bot or a
+/// duel competitor. Threads change only the speed, not the decisions.
 pub(crate) async fn for_play(mut snapshot: EngineSnapshot) -> EngineSnapshot {
     if let Some(tachiai) = snapshot.tachiai.as_mut() {
         tachiai.threads = tachiai_threads("play").await;
         snapshot.engine_version = Some(tachiai.name());
+    }
+    if let Some(puretd) = snapshot.puretd.as_mut() {
+        puretd.threads = puretd_threads("play").await;
+        snapshot.engine_version = Some(puretd.name());
     }
     snapshot
 }
@@ -594,47 +620,11 @@ pub(crate) async fn save_settings(
     state: &AppState,
     settings: AppSettings,
 ) -> Result<AppSettings, DomainError> {
-    let update = SettingsUpdate {
-        play_top_two: Some(settings.play_top_two),
-        gnubg_threads: Some(settings.gnubg_threads),
-        gnubg_play_threads: Some(settings.gnubg_play_threads),
-        open_sage_threads: Some(settings.open_sage_threads),
-        open_sage_play_threads: Some(settings.open_sage_play_threads),
-        parallel_analysis_jobs: Some(settings.parallel_analysis_jobs),
-        settings,
-    };
-    save_settings_update(state, update).await
-}
-
-async fn save_settings_update(
-    state: &AppState,
-    update: SettingsUpdate,
-) -> Result<AppSettings, DomainError> {
-    let SettingsUpdate {
-        mut settings,
-        play_top_two,
-        gnubg_threads,
-        gnubg_play_threads,
-        open_sage_threads,
-        open_sage_play_threads,
-        parallel_analysis_jobs,
-    } = update;
-    settings.play_top_two = play_top_two.unwrap_or(false);
     validate(&settings)?;
     let current = load(state).await?;
     if current.version != settings.version {
         return Err(conflict().into());
     }
-    if play_top_two.is_none() && supports_top_two(&settings.play_engine, settings.play_plies) {
-        settings.play_top_two = current.play_top_two;
-    }
-    settings.gnubg_threads = gnubg_threads.unwrap_or(current.gnubg_threads);
-    settings.gnubg_play_threads = gnubg_play_threads.unwrap_or(current.gnubg_play_threads);
-    settings.open_sage_threads = open_sage_threads.unwrap_or(current.open_sage_threads);
-    settings.open_sage_play_threads =
-        open_sage_play_threads.unwrap_or(current.open_sage_play_threads);
-    settings.parallel_analysis_jobs =
-        parallel_analysis_jobs.unwrap_or(current.parallel_analysis_jobs);
     if settings.parallel_analysis_jobs != current.parallel_analysis_jobs
         && let Some(jobs) = settings.parallel_analysis_jobs
     {
@@ -658,14 +648,14 @@ async fn save_settings_update(
             current.gnubg_play_threads,
         ),
         (
-            EngineId::NeonGammon,
-            settings.open_sage_threads,
-            current.open_sage_threads,
+            EngineId::NeonGammonNative,
+            settings.neongammon_threads,
+            current.neongammon_threads,
         ),
         (
-            EngineId::NeonGammon,
-            settings.open_sage_play_threads,
-            current.open_sage_play_threads,
+            EngineId::NeonGammonNative,
+            settings.neongammon_play_threads,
+            current.neongammon_play_threads,
         ),
     ] {
         if proposed != saved {
@@ -688,11 +678,9 @@ async fn save_settings_update(
             .await
             .map_err(|e| DomainError::invalid(format!("GNUbg installation check failed: {e:#}")))?;
     }
-    open_sage::verify_settings(state, &current, &settings)
+    neongammon::verify_settings(&current, &settings)
         .await
-        .map_err(|e| {
-            DomainError::invalid(format!("NeonGammon installation check failed: {e:#}"))
-        })?;
+        .map_err(|e| DomainError::invalid(format!("{e:#}")))?;
     let selects_tachiai = |engine: &str, before: &str| {
         engine != before && EngineId::parse(engine) == Some(EngineId::TachiAi)
     };
@@ -703,6 +691,18 @@ async fn save_settings_update(
             .await
             .map_err(|e| {
                 DomainError::invalid(format!("TachiAI installation check failed: {e:#}"))
+            })?;
+    }
+    let selects_puretd = |engine: &str, before: &str| {
+        engine != before && EngineId::parse(engine) == Some(EngineId::PureTd)
+    };
+    if selects_puretd(&settings.analysis_engine, &current.analysis_engine)
+        || selects_puretd(&settings.play_engine, &current.play_engine)
+    {
+        crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await)
+            .await
+            .map_err(|e| {
+                DomainError::invalid(format!("PureTD installation check failed: {e:#}"))
             })?;
     }
     store_settings(state, settings, version).await
@@ -741,14 +741,14 @@ pub(crate) async fn store_settings(
     }
     crate::configuration::store::save_app(&mut tx, &settings).await?;
     // The rest belongs to this installation, not to a profile.
-    let saved: AppSettings = sqlx::query_as("UPDATE app_settings SET version=$1+1,gnubg_path=$2,gnubg_version=$3,gnubg_threads=$4,open_sage_threads=$5,gnubg_play_threads=$6,open_sage_play_threads=$7,parallel_analysis_jobs=$8 WHERE singleton=true RETURNING *")
+    let saved: AppSettings = sqlx::query_as("UPDATE app_settings SET version=$1+1,gnubg_path=$2,gnubg_version=$3,gnubg_threads=$4,neongammon_threads=$5,gnubg_play_threads=$6,neongammon_play_threads=$7,parallel_analysis_jobs=$8 WHERE singleton=true RETURNING *")
         .bind(settings.version)
         .bind(settings.gnubg_path)
         .bind(version)
         .bind(settings.gnubg_threads)
-        .bind(settings.open_sage_threads)
+        .bind(settings.neongammon_threads)
         .bind(settings.gnubg_play_threads)
-        .bind(settings.open_sage_play_threads)
+        .bind(settings.neongammon_play_threads)
         .bind(settings.parallel_analysis_jobs)
         .fetch_one(&mut *tx)
         .await
@@ -760,9 +760,9 @@ pub(crate) async fn store_settings(
 #[utoipa::path(put, path="/api/settings", request_body=AppSettings, responses((status=200,body=AppSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Settings")]
 async fn put_settings(
     State(state): State<AppState>,
-    Json(update): Json<SettingsUpdate>,
+    Json(settings): Json<AppSettings>,
 ) -> ApiResult<Json<AppSettings>> {
-    Ok(Json(save_settings_update(&state, update).await?))
+    Ok(Json(save_settings(&state, settings).await?))
 }
 fn conflict() -> ApiError {
     ApiError(
@@ -790,53 +790,17 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             None => settings.gnubg().check_installation().await.ok(),
         }
     };
-    let threads = settings.sage_analysis_threads();
-    let sage = if running {
-        open_sage::load(state).await?.snapshot.map(|mut snapshot| {
-            snapshot.threads = threads;
-            snapshot
-        })
-    } else {
-        open_sage::verified(state, threads).await.ok()
-    };
-    // During a benchmark the saved snapshot is not probed again. One this release
-    // cannot run counts as unavailable, as a failed probe does when idle.
-    let engine = sage
-        .clone()
-        .and_then(|snapshot| match SageEngine::new(snapshot) {
-            Ok(engine) => Some(engine),
-            Err(error) => {
-                tracing::warn!(%error, "Saved NeonGammon installation is not usable");
-                None
-            }
-        });
-    let sage = sage.filter(|_| engine.is_some());
-    let sage_version = engine
-        .as_ref()
-        .and_then(SageEngine::saved_version)
-        .map(str::to_owned);
-    let sage_plies = if sage
-        .as_ref()
-        .is_some_and(|snapshot| snapshot.one_ply_verified)
-    {
-        EngineId::NeonGammon.depths("analysis")
-    } else {
-        EngineId::NeonGammon
-            .depths("analysis")
-            .into_iter()
-            .filter(|&depth| depth != 1)
-            .collect()
-    };
+    let threads = settings.neongammon_analysis_threads();
     // The native engine needs no installation: its bundled assets are
     // checked by playing the opening, except during a benchmark.
     let native = if running {
-        crate::engines::native_assets_available().then(|| SageSnapshot::native(2, threads))
+        crate::engines::native_assets_available().then(|| NeonGammonSnapshot::native(2, threads))
     } else {
-        SageEngine::probe_native(2, threads).await.ok()
+        NeonGammonEngine::probe(2, threads).await.ok()
     };
     let native_version = native
         .clone()
-        .and_then(|snapshot| SageEngine::new(snapshot).ok())
+        .and_then(|snapshot| NeonGammonEngine::new(snapshot).ok())
         .and_then(|engine| engine.saved_version().map(str::to_owned));
     // Loading is cached; the probe hashes the weights and evaluates a position.
     let tachiai_version =
@@ -844,6 +808,14 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             Ok(snapshot) => Some(snapshot.name()),
             Err(error) => {
                 tracing::debug!(%error, "TachiAI is not available");
+                None
+            }
+        };
+    let puretd_version =
+        match crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await).await {
+            Ok(snapshot) => Some(snapshot.name()),
+            Err(error) => {
+                tracing::debug!(%error, "PureTD is not available");
                 None
             }
         };
@@ -867,30 +839,15 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             version,
             fork: None,
             plies: EngineId::Gnubg.depths("analysis"),
-            difficulty_presets: None,
             max_parallel_threads: gnubg_parallel_limit,
-        },
-        EngineInfo {
-            id: EngineId::NeonGammon.id().into(),
-            name: EngineId::NeonGammon.display_name().into(),
-            available: sage_version.is_some(),
-            version: sage_version,
-            fork: sage.as_ref().and_then(SageSnapshot::known_fork),
-            plies: sage_plies,
-            difficulty_presets: Some(
-                sage.as_ref()
-                    .is_some_and(SageSnapshot::supports_difficulty_presets),
-            ),
-            max_parallel_threads: cpu_threads,
         },
         EngineInfo {
             id: EngineId::NeonGammonNative.id().into(),
             name: EngineId::NeonGammonNative.display_name().into(),
             available: native_version.is_some(),
             version: native_version,
-            fork: native.as_ref().and_then(SageSnapshot::known_fork),
+            fork: native.as_ref().and_then(NeonGammonSnapshot::known_fork),
             plies: EngineId::NeonGammonNative.depths("analysis"),
-            difficulty_presets: Some(native.is_some()),
             max_parallel_threads: cpu_threads,
         },
         EngineInfo {
@@ -900,7 +857,15 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             version: tachiai_version,
             fork: None,
             plies: EngineId::TachiAi.depths("analysis"),
-            difficulty_presets: None,
+            max_parallel_threads: None,
+        },
+        EngineInfo {
+            id: EngineId::PureTd.id().into(),
+            name: EngineId::PureTd.display_name().into(),
+            available: puretd_version.is_some(),
+            version: puretd_version,
+            fork: None,
+            plies: EngineId::PureTd.depths("analysis"),
             max_parallel_threads: None,
         },
     ])

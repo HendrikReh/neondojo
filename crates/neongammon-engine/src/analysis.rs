@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's 1-ply analysis: `BearoffStrategy`
+// Rust port of NeonGammon 4.1.1's 1-ply analysis: `BearoffStrategy`
 // (`cpp/src/bearoff_strategy.cpp`), `score_checker_1ply` and
 // `evaluate_cube_leaf` (`cpp/src/analyzer_session.cpp`), and the 1-ply paths
 // of the Python analyzer (`facade.py`, `cubeful.py`, `strategies.py`).
@@ -14,10 +14,11 @@ use std::sync::Arc;
 
 use crate::EngineError;
 use crate::bearoff::BearoffDb;
-use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts};
+use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts, validate_board};
 use crate::cube::{
     CubeDecision, CubeInfo, CubeOwner, cl2cf, cl2cf_money, contact_cube_x, cube_decision_1ply,
-    cube_efficiency, resolve_cube_x, validate_cube_value,
+    cube_efficiency, resolve_cube_x, validate_crawford, validate_cube_value,
+    validate_max_cube_value,
 };
 use crate::match_equity::{MatchInfo, cubeless_mwc, mwc2eq};
 use crate::model::{Stage11, terminal_probs};
@@ -76,7 +77,9 @@ impl CubeContext {
     pub(crate) fn validate(&self) -> Result<(), EngineError> {
         validate_cube_value(self.cube_value)?;
         let m = self.match_info;
-        crate::match_equity::validate_met_away_scores(m.away1, m.away2)
+        crate::match_equity::validate_met_away_scores(m.away1, m.away2)?;
+        validate_max_cube_value(self.cube_value, self.max_cube_value)?;
+        validate_crawford(m, self.cube_value, self.owner)
     }
 
     fn jacoby(&self) -> bool {
@@ -146,6 +149,8 @@ pub struct PostMove {
 pub struct Engine {
     pub(crate) model: Arc<Stage11>,
     pub(crate) bearoff: Option<Arc<BearoffDb>>,
+    /// Threads for the rolls of 2–4 ply searches; `None` searches serially.
+    pub(crate) pool: Option<Arc<rayon::ThreadPool>>,
 }
 
 impl Engine {
@@ -155,7 +160,28 @@ impl Engine {
 
     /// An engine over networks and a database other engines also use.
     pub fn shared(model: Arc<Stage11>, bearoff: Option<Arc<BearoffDb>>) -> Self {
-        Self { model, bearoff }
+        Self {
+            model,
+            bearoff,
+            pool: None,
+        }
+    }
+
+    /// The engine with its 2–4 ply searches spread over `threads` threads
+    /// (serial for 1). Results do not depend on the count: each node adds
+    /// its rolls' values in roll order. Rollouts keep their own threads.
+    pub fn with_search_threads(mut self, threads: usize) -> Result<Self, crate::EngineError> {
+        self.pool = if threads > 1 {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .thread_name(|i| format!("neongammon-search-{i}"))
+                .build()
+                .map_err(|e| crate::EngineError::Threads(e.to_string()))?;
+            Some(Arc::new(pool))
+        } else {
+            None
+        };
+        Ok(self)
     }
 
     pub fn model(&self) -> &Stage11 {
@@ -219,6 +245,7 @@ impl Engine {
         die2: i32,
         cube: &CubeContext,
     ) -> Result<Vec<ScoredMove>, EngineError> {
+        validate_board(board)?;
         cube.validate()?;
         let mut moves = self.score_checker_1ply(board, die1, die2, cube)?;
         moves.sort_by(compare_by_cubeful);
@@ -284,6 +311,7 @@ impl Engine {
         board: &Board,
         cube: &CubeContext,
     ) -> Result<CubeAction, EngineError> {
+        validate_board(board)?;
         cube.validate()?;
         let ci = cube.cube_info(1);
         let race = is_race(board);
@@ -310,6 +338,7 @@ impl Engine {
         board: &Board,
         cube: &CubeContext,
     ) -> Result<PostMove, EngineError> {
+        validate_board(board)?;
         cube.validate()?;
         let mut probs = self.evaluate_probs(board, board);
         clamp_probs_to_board(&mut probs, board);
@@ -375,16 +404,125 @@ pub fn janowski_1ply_equity(probs: &Probs, board: &Board, cube: &CubeContext) ->
         cube_efficiency(race, pp, op)
     };
     if !m.is_money() {
-        // The binding's CubeInfo: no beaver, no cap.
         let ci = CubeInfo {
             cube_value: cube.cube_value,
             owner: cube.owner,
             match_info: m,
             jacoby: cube.jacoby(),
+            max_cube_value: cube.max_cube_value,
             ..CubeInfo::default()
         };
         return f64::from(cl2cf(probs, &ci, x));
     }
     let jacoby_active = cube.jacoby() && cube.owner == CubeOwner::Centered;
     f64::from(cl2cf_money(probs, cube.owner, x, jacoby_active))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::STARTING_BOARD;
+
+    #[test]
+    fn janowski_1ply_forwards_max_cube_value_in_match_play() {
+        let mut board = STARTING_BOARD;
+        board[8] -= 1;
+        board[6] -= 1;
+        board[5] += 2;
+        let probs = [0.58f32, 0.16, 0.01, 0.11, 0.005];
+        let match_info = MatchInfo::new(9, 9, false).unwrap();
+        let cap2 = CubeContext {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            match_info,
+            jacoby: false,
+            beaver: false,
+            max_cube_value: 2,
+        };
+        let unlim = CubeContext {
+            max_cube_value: 0,
+            ..cap2
+        };
+
+        let eq_cap2 = janowski_1ply_equity(&probs, &board, &cap2);
+        let eq_unlim = janowski_1ply_equity(&probs, &board, &unlim);
+        assert!(
+            (eq_cap2 - eq_unlim).abs() > 1e-4,
+            "cap2={eq_cap2} must differ from unlim={eq_unlim}"
+        );
+
+        // Must agree bit-for-bit with cl2cf when max_cube_value is forwarded.
+        let (pp, op) = pip_counts(&board);
+        let x = cube_efficiency(is_race(&board), pp, op);
+        let expected = f64::from(cl2cf(&probs, &cap2.cube_info(1), x));
+        assert_eq!(eq_cap2.to_bits(), expected.to_bits());
+    }
+
+    #[test]
+    fn cube_context_validate_rejects_invalid_cap_and_crawford() {
+        assert!(CubeContext::default().validate().is_ok());
+
+        assert!(
+            CubeContext {
+                max_cube_value: -1,
+                ..CubeContext::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeContext {
+                max_cube_value: 3,
+                ..CubeContext::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeContext {
+                cube_value: 4,
+                max_cube_value: 2,
+                ..CubeContext::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeContext {
+                match_info: MatchInfo {
+                    away1: 0,
+                    away2: 0,
+                    is_crawford: true,
+                },
+                ..CubeContext::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeContext {
+                owner: CubeOwner::Opponent,
+                match_info: MatchInfo {
+                    away1: 1,
+                    away2: 4,
+                    is_crawford: true,
+                },
+                ..CubeContext::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            CubeContext {
+                match_info: MatchInfo {
+                    away1: 1,
+                    away2: 4,
+                    is_crawford: true,
+                },
+                ..CubeContext::default()
+            }
+            .validate()
+            .is_ok()
+        );
+    }
 }

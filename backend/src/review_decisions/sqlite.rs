@@ -12,8 +12,7 @@ use super::{
     ALL_REVIEW_MAX, Cursor, HIT_PAGE_LIMIT, HITS_VERSION, Hit, ReviewDecision, ReviewDecisionPage,
     ReviewQuery, ReviewScope, Row, SCAN_LIMIT, ScanSpec, SelectedScope, all_review_query,
     decode_review_cursor, filtered_decision, finish_scan, hit_of, hit_page_ids,
-    projection::MatchContext, requested_analysis, review_bounds, scan_batch, scope_key,
-    single_position_review,
+    projection::MatchContext, review_bounds, scan_batch, scope_key, single_position_review,
 };
 use crate::{
     analysis_catalog::{SelectedAnalysis, sqlite::resolve_selection},
@@ -24,7 +23,7 @@ use crate::{
         Store,
         codec::{Flag, Id, Json},
     },
-    store::matches_sqlite::{POSITION, ensure_source_catalogs, position},
+    store::matches_sqlite::{POSITION, position},
 };
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -32,9 +31,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// [`require_cataloged_on`](super::require_cataloged_on) on a library: the
-/// match exists and is reviewable, and its move and imported-analysis
-/// catalogs are catalogued from its stored source when they are missing.
-/// PostgreSQL answers 503 until its browse-index worker has catalogued them.
+/// match exists and is reviewable.
 pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()> {
     let found = library
         .read(move |db| {
@@ -49,7 +46,6 @@ pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()
     if !found {
         return Err(ApiError::missing());
     }
-    ensure_source_catalogs(library, id).await?;
     Ok(())
 }
 
@@ -151,10 +147,8 @@ fn hits_fingerprint(
 ) -> ApiResult<String> {
     // PostgreSQL's `concat_ws` keeps empty parts; the SQLite the tests link
     // drops them, so the parts are joined here. None of them is NULL.
-    let parts: [String; 7] = db.query_row(
+    let parts: [String; 5] = db.query_row(
         "SELECT CAST(m.source_revision AS TEXT), m.format,
-             CASE WHEN m.moves_cataloged THEN 'true' ELSE 'false' END,
-             CASE WHEN m.imported_analysis_loaded THEN 'true' ELSE 'false' END,
              coalesce(n.revision, '0:0'),
              coalesce(i.revision, ''),
              coalesce((SELECT group_concat(g.game_no || ':' || CASE g.cube_enabled
@@ -173,8 +167,6 @@ fn hits_fingerprint(
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
             ])
         },
     )?;
@@ -287,21 +279,14 @@ pub(crate) async fn refresh_hits(
     let key = analysis_id.clone();
     let built = library
         .read(move |db| -> ApiResult<Option<Built>> {
-            let source: Option<(String, bool, bool)> = db
+            let format: Option<String> = db
                 .query_row(
-                    "SELECT format, moves_cataloged, imported_analysis_loaded
-                     FROM matches WHERE id = ?1",
+                    "SELECT format FROM matches WHERE id = ?1",
                     [Id(match_id)],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get::<_, Flag>(1)?.0,
-                            row.get::<_, Flag>(2)?.0,
-                        ))
-                    },
+                    |row| row.get(0),
                 )
                 .optional()?;
-            let Some((format, true, true)) = source else {
+            let Some(format) = format else {
                 return Ok(None);
             };
             let format =
@@ -426,14 +411,13 @@ fn resolve_review_scope(db: &Connection, id: Uuid, query: &ReviewQuery) -> ApiRe
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let format = MatchFormat::from_extension(&format).context("Unknown stored match format")?;
-    let requested = requested_analysis(query)?;
-    let selected = resolve_selection(db, id, requested.as_deref())?;
+    let selected = resolve_selection(db, id, query.analysis_id.as_deref())?;
     let SelectedScope {
         analysis_id,
         imported,
         job,
         game,
-    } = SelectedScope::of(query, selected)?;
+    } = SelectedScope::of(query, selected);
     if let Some(game) = game {
         let exists: bool = db.query_row(
             "SELECT EXISTS (SELECT 1 FROM match_games WHERE match_uuid = ?1 AND game_no = ?2)",

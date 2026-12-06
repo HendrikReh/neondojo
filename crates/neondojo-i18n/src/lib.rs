@@ -125,7 +125,7 @@ impl AppError {
         }
     }
 
-    /// Shorthand for errors in the `"app"` message group (e.g. `"error.request"`).
+    /// Shorthand for errors in the `"app"` message group (e.g. `"error.generic"`).
     #[must_use]
     pub fn app(key: impl Into<String>) -> Self {
         Self::new("app", key)
@@ -195,7 +195,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     // -----------------------------------------------------------------------
-    // Ported from messages.test.ts: full catalog integrity
+    // Full catalog integrity
     // -----------------------------------------------------------------------
 
     #[test]
@@ -208,7 +208,7 @@ mod tests {
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 2531);
+        assert_eq!(en_total, 2115);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {
@@ -300,7 +300,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Ported from i18n.test.ts: Locale selection, interpolation, plurals, errors
+    // Locale selection, interpolation, plurals, errors
     // -----------------------------------------------------------------------
 
     #[test]
@@ -325,36 +325,21 @@ mod tests {
             I18n::format(
                 Locale::De,
                 "app",
-                "board.pipsOff",
-                &[("pips", 123.into()), ("off", 2.into())]
-            ),
-            "123 Pips · 2 aus"
-        );
-        assert_eq!(
-            I18n::format(
-                Locale::De,
-                "app",
                 "board.cube",
                 &[("value", 4.into()), ("owner", "Élodie".into())]
             ),
             "Doppler 4, Élodie"
         );
-        let label = I18n::format(
+        let summary = I18n::format(
             Locale::De,
             "app",
-            "board.label",
-            &[
-                ("player", "Zoë".into()),
-                ("first", 3.into()),
-                ("second", 2.into()),
-                ("white", 100.into()),
-                ("black", 101.into()),
-            ],
+            "board.turnSummary",
+            &[("player", "Zoë".into()), ("dice", "3, 2".into())],
         );
-        assert!(label.contains("Zoë"));
+        assert_eq!(summary, "Zoë am Wurf. Würfel 3, 2.");
         assert_eq!(
-            I18n::t(Locale::De, "app", "error.fileSize"),
-            "Die Datei darf höchstens 16 MiB groß sein."
+            I18n::t(Locale::De, "app", "error.positionMissing"),
+            "Die analysierte Position wurde nicht gefunden."
         );
     }
 
@@ -511,15 +496,19 @@ mod tests {
 
     #[test]
     fn app_error_retranslates_live_and_preserves_diagnostic() {
-        let err = AppError::with_params("app", "error.request", [("status", 503.into())])
-            .with_diagnostic("GNUbg unavailable");
+        let err = AppError::with_params(
+            "configuration-issue",
+            "invalid_value",
+            [("detail", "plies".into())],
+        )
+        .with_diagnostic("GNUbg unavailable");
         assert_eq!(
             err.format(Locale::De),
-            "Anfrage fehlgeschlagen (HTTP 503). GNUbg unavailable"
+            "Ungültiger Wert: plies GNUbg unavailable"
         );
         assert_eq!(
             err.format(Locale::En),
-            "Request failed (HTTP 503). GNUbg unavailable"
+            "Invalid value: plies GNUbg unavailable"
         );
         let generic = AppError::generic("timeout");
         assert_eq!(generic.format(Locale::En), "An error occurred. timeout");
@@ -576,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_benchmark_durations_matching_web_suite() {
+    fn formats_benchmark_durations() {
         assert_eq!(format_benchmark_duration(Locale::En, 999.5), "999.5 ms");
         assert_eq!(format_benchmark_duration(Locale::En, 1608.53), "1.61s");
         assert_eq!(format_benchmark_duration(Locale::En, 60_000.0), "1m");

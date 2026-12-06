@@ -46,9 +46,6 @@ async fn imported(pool: &PgPool) -> (Uuid, Vec<Position>) {
     .await
     .unwrap();
     let id = result.r#match.id;
-    neondojo::move_catalog::ensure_catalog(pool, id)
-        .await
-        .unwrap();
     let positions = store::positions(pool, Some(id), None, None, 100)
         .await
         .unwrap()
@@ -120,48 +117,6 @@ async fn saved_positions_with_mixed_legacy_context_share_their_known_catalog_gam
             .gnubg_match_id,
         "legacy unknown"
     );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn uncatalogued_legacy_saved_positions_retain_one_game_with_available_score_context(
-    pool: PgPool,
-) {
-    let sgf = SOURCE.replace("game:0][ws:0][bs:0]", "game:0][ws:4][bs:2]");
-    let result = store::import_match(
-        &pool,
-        "legacy.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        &sgf,
-        &import::parse_sgf(&sgf).unwrap(),
-    )
-    .await
-    .unwrap();
-    let source = result.r#match.id;
-    let positions = store::positions(&pool, Some(source), None, None, 100)
-        .await
-        .unwrap()
-        .items;
-    // Before game catalogs existed, positions were the only stored game state.
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(source)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE positions SET gnubg_match_id='legacy unknown' WHERE id=$1")
-        .bind(positions[1].id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    save(&pool, positions[0].id).await;
-    save(&pool, positions[1].id).await;
-    delete(&pool, source).await;
-    let host = owner(&pool, positions[0].id).await;
-    let games = store::match_games(&pool, host).await.unwrap().unwrap();
-    assert_eq!(games.len(), 1);
-    assert_eq!(games[0].position_count, 2);
-    assert_eq!((games[0].white_score, games[0].black_score), (4, 2));
-    assert_eq!(owner(&pool, positions[1].id).await, host);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -389,7 +344,11 @@ async fn database_deletion_uses_the_same_retention_and_internal_hosts_are_protec
         .0,
         422
     );
-    assert!(store::create_match_job(&pool, host, 1, 1).await.is_err());
+    assert!(
+        store::create_match_job(&pool, host, 1, 1, &crate::support::gnubg_snapshot())
+            .await
+            .is_err()
+    );
     let parsed = import::parse_sgf(SOURCE).unwrap();
     assert!(
         store::import_match_in_database(
@@ -409,7 +368,7 @@ async fn database_deletion_uses_the_same_retention_and_internal_hosts_are_protec
 async fn hint(pool: &PgPool, position: Uuid) -> Uuid {
     let id = Uuid::new_v4();
     let result = json!({"engine":"GNUbg fixture","plies":1,"candidates":[{"rank":1,"notation":"8/5 6/5","equity":0.12,"probabilities":[0.6,0.1,0.01,0.4,0.05,0.005]}]});
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result) VALUES($1,$2,'analysis',1,'completed',$3)").bind(id).bind(position).bind(result).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,result) VALUES($1,$2,'analysis',1,'completed','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$3)").bind(id).bind(position).bind(result).execute(pool).await.unwrap();
     id
 }
 
@@ -532,9 +491,15 @@ async fn retained_notes_analyses_and_existing_cards_remain_usable_without_resett
     .unwrap();
     assert_eq!(imported, (owner(&pool, position).await, 1));
     assert!(
-        store::create_job(&pool, position, "analysis", 1)
-            .await
-            .is_ok()
+        store::create_job(
+            &pool,
+            position,
+            "analysis",
+            1,
+            &crate::support::gnubg_snapshot()
+        )
+        .await
+        .is_ok()
     );
 }
 
@@ -544,9 +509,15 @@ async fn deletion_without_saved_positions_removes_the_entire_source_and_busy_job
 ) {
     let (source, positions) = imported(&pool).await;
     save(&pool, positions[0].id).await;
-    let job = store::create_job(&pool, positions[0].id, "analysis", 1)
-        .await
-        .unwrap();
+    let job = store::create_job(
+        &pool,
+        positions[0].id,
+        "analysis",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     let (_, result) = call(
         &pool,
         "POST",
@@ -615,16 +586,8 @@ async fn native_decisions_survive_only_for_saved_positions_without_fabricating_m
             {"player":1,"value":4.0,"normalized_equity_loss":0.008,"unforced_checker_moves":1,"close_cube_decisions":0}]}});
     assert!(neondojo::match_analysis::match_performance_rating(&result).is_some());
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result) VALUES($1,$2,'match',1,'completed',2,2,$3)").bind(job).bind(source).bind(&result).execute(&pool).await.unwrap();
     let snapshot = json!({"engine_id":"gnubg","gnubg_path":"/fixture/native-gnubg","engine_version":"GNUbg original"});
-    sqlx::query(
-        "UPDATE jobs SET engine_config='original-native-profile',engine_snapshot=$2 WHERE id=$1",
-    )
-    .bind(job)
-    .bind(&snapshot)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result) VALUES($1,$2,'match',1,'completed',2,2,'original-native-profile',$3,$4)").bind(job).bind(source).bind(&snapshot).bind(&result).execute(&pool).await.unwrap();
     for p in &positions {
         let data = json!({"decision_no":p.ply,"checker_no":p.ply,"player":p.player,"kind":"checker","played":p.notation,"best":"8/5 6/5","played_equity":0.1,"best_equity":0.2,"equity_loss":0.1,"severity":"bad","dice":p.dice,"evaluation_status":"evaluated"});
         sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,$2,$3,$4,$5,'checker',0.1,$6)").bind(job).bind(p.id).bind(p.game_no).bind(p.ply).bind(p.player).bind(data).execute(&pool).await.unwrap();
@@ -758,7 +721,9 @@ async fn match_and_database_deletion_leave_running_job_lease_and_engine_snapshot
     )
     .await;
     assert_eq!(moved["results"][0]["status"], "moved");
-    let job = store::create_match_job(&pool, source, 2, 2).await.unwrap();
+    let job = store::create_match_job(&pool, source, 2, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='running',attempts=1,lease_token=$2,lease_until=now()+interval '5 minutes',engine_config='worker-profile',engine_snapshot=$3 WHERE id=$1")
         .bind(job.id).bind(Uuid::new_v4()).bind(json!({"engine_id":"gnubg","gnubg_path":"/worker/gnubg","engine_version":"worker-version"})).execute(&pool).await.unwrap();
     let before: Value = sqlx::query_scalar("SELECT to_jsonb(j) FROM jobs j WHERE id=$1")

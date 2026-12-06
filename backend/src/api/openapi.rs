@@ -73,7 +73,6 @@ impl OpenApi for ApiDoc {
     fn openapi() -> utoipa::openapi::OpenApi {
         let mut doc = BaseApiDoc::openapi();
         doc.merge(crate::settings::SettingsDoc::openapi());
-        doc.merge(crate::settings::open_sage::OpenSageDoc::openapi());
         doc.merge(crate::configuration::ConfigurationDoc::openapi());
         doc.merge(crate::profiles::ProfilesDoc::openapi());
         doc.merge(crate::benchmarks::BenchmarkDoc::openapi());

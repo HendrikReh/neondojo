@@ -8,12 +8,12 @@ use super::{
     catalog_tests::seed_catalog,
     parity::{self, MISSING_GNUBG, Transcript},
     statistics_tests::{
-        COMPETITION, GNUBG, HEDGEHOG, RESULTS, ROLLOUTS, by_name, coarser, configuration, job,
-        position_job, seed_statistics,
+        COMPETITION, GNUBG, HEDGEHOG, RESULTS, ROLLOUTS, by_name, coarser, job, position_job,
+        seed_statistics,
     },
 };
 use crate::{
-    configuration::InitializeConfiguration,
+    configuration::UpdateConfiguration,
     domain_error::DomainError,
     facade::BackendFacade,
     review_decisions::{ReviewDecisionPage, ReviewQuery},
@@ -183,9 +183,6 @@ async fn seed_similar(pool: &PgPool, middle: Uuid) {
                 ),
                 ("original", "''::bytea".into()),
                 ("sgf", "''".into()),
-                ("moves_cataloged", "true".into()),
-                ("imported_analysis_loaded", "true".into()),
-                ("source_metadata_loaded", "true".into()),
             ],
         ),
         (
@@ -514,7 +511,7 @@ async fn reviews(facade: &BackendFacade, t: &mut Transcript, at: &Seeded, label:
         t,
         &format!("{label}: a game job"),
         at.results,
-        json!({"job_id": job(2), "limit": 15}),
+        json!({"analysis_id": format!("job:{}", job(2)), "limit": 15}),
     )
     .await;
     // Numbered pages before, while and after the hit sets are built.
@@ -570,16 +567,6 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             "a missing game",
             at.results,
             json!({"analysis_id": every, "game_no": 99, "page": 1}),
-        ),
-        (
-            "a job and another analysis",
-            at.results,
-            json!({"job_id": job(1), "analysis_id": format!("job:{}", job(2))}),
-        ),
-        (
-            "a game job and another game",
-            at.results,
-            json!({"job_id": job(2), "game_no": 3}),
         ),
         (
             "an unknown analysis",
@@ -661,13 +648,13 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
     .await;
     numbered_pages(facade, t, "a deleted hit", at.gnubg, &long).await;
     // Other thresholds grade the hit sets' decisions anew.
-    let settings = facade.get_settings().await.unwrap();
-    let book = facade.get_opening_book().await.unwrap().config;
+    let current = facade.get_configuration().await.unwrap();
+    let mut updated = current.current_configuration;
+    updated.analysis.error_thresholds = coarser();
     facade
-        .initialize_configuration(InitializeConfiguration {
-            expected_settings_version: settings.version,
-            expected_book_version: book.version,
-            configuration: configuration(coarser()),
+        .save_configuration(UpdateConfiguration {
+            expected_revision: current.revision,
+            configuration: updated,
         })
         .await
         .unwrap();
@@ -910,8 +897,6 @@ fn covered(found: &Transcript) {
         ("an invalid player", "UnprocessableEntity"),
         ("game 0", "UnprocessableEntity"),
         ("a missing game", "NotFound"),
-        ("a job and another analysis", "UnprocessableEntity"),
-        ("a game job and another game", "UnprocessableEntity"),
         ("an unknown analysis", "UnprocessableEntity"),
         ("a match in a competition", "UnprocessableEntity"),
         ("a missing match", "NotFound"),

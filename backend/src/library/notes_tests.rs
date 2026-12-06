@@ -169,20 +169,6 @@ async fn seed_notes(pool: &PgPool) -> Targets {
              WHERE match_uuid = {} ORDER BY ordinal LIMIT 1",
             by_name("xg-rollout.xg")
         ),
-        // Imported before the library kept move and analysis catalogs.
-        format!(
-            "DELETE FROM match_moves WHERE match_uuid = '{}'",
-            targets.xg
-        ),
-        format!(
-            "DELETE FROM imported_analyses WHERE match_uuid = '{}'",
-            targets.xg
-        ),
-        format!(
-            "UPDATE matches SET moves_cataloged = false, imported_analysis_loaded = false
-             WHERE id = '{}'",
-            targets.xg
-        ),
     ];
     for statement in statements {
         sqlx::query(&statement)
@@ -642,14 +628,12 @@ const TABLES: [(&str, &str, &str); 8] = [
     ),
     (
         "catalogs",
-        "SELECT json_build_array(m.match_no, m.moves_cataloged, m.imported_analysis_loaded,
-             m.games_cataloged, (SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id),
+        "SELECT json_build_array(m.match_no,
+             (SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id),
              (SELECT count(*) FROM match_moves v WHERE v.match_uuid = m.id),
              (SELECT count(*) FROM imported_analyses a WHERE a.match_uuid = m.id))::text
          FROM matches m ORDER BY m.match_no",
-        "SELECT json_array(m.match_no, json(iif(m.moves_cataloged, 'true', 'false')),
-             json(iif(m.imported_analysis_loaded, 'true', 'false')),
-             json(iif(m.games_cataloged, 'true', 'false')),
+        "SELECT json_array(m.match_no,
              (SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id),
              (SELECT count(*) FROM match_moves v WHERE v.match_uuid = m.id),
              (SELECT count(*) FROM imported_analyses a WHERE a.match_uuid = m.id))
@@ -756,10 +740,6 @@ async fn notes_bookmarks_and_filters_match_postgres(pool: PgPool) {
         .await
         .unwrap();
     let revised_on_library = revised(&rows, &before);
-    assert!(
-        !revised_on_library.is_empty(),
-        "the catalogue revises its match"
-    );
     found
         .step::<Vec<Value>>("revised", Ok(revised_on_library))
         .unwrap();

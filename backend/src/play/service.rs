@@ -35,7 +35,7 @@ pub(crate) async fn get_session_service(
 ) -> Result<PlaySession, DomainError> {
     let row = saved(state, id).await?;
     let session = present_with_results(row.state, row.sgf).await?;
-    open_sage::schedule_warmup(&session, state);
+    neongammon::schedule_warmup(&session, state);
     Ok(session)
 }
 
@@ -349,12 +349,13 @@ pub(super) async fn start_session(
                 && EngineId::parse(&settings.play_engine).is_some_and(EngineId::is_rules_engine)
         }),
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
+        puretd: None,
     };
     let play_snapshot = async |id: &str,
                                gnubg_threads: Option<i32>,
-                               sage_threads: u32,
+                               neongammon_threads: u32,
                                plies: i32|
            -> Result<crate::settings::EngineSnapshot, DomainError> {
         if id == EngineId::Gnubg.id() {
@@ -363,9 +364,16 @@ pub(super) async fn start_session(
                 ..rules.clone()
             });
         }
-        crate::settings::snapshot_for(&state, id, &pinned_path, gnubg_threads, sage_threads, plies)
-            .await
-            .map_err(native_error)
+        crate::settings::snapshot_for(
+            &state,
+            id,
+            &pinned_path,
+            gnubg_threads,
+            neongammon_threads,
+            plies,
+        )
+        .await
+        .map_err(native_error)
     };
     let (bot, engine_info) = if request.opponent == PlayOpponent::Human {
         (
@@ -383,20 +391,15 @@ pub(super) async fn start_session(
             play_snapshot(
                 &settings.play_engine,
                 settings.gnubg_play_threads,
-                settings.sage_play_threads(),
+                settings.neongammon_play_threads(),
                 settings.play_plies,
             )
             .await?,
         )
         .await;
-        if request.play_difficulty.is_some()
-            && !bot
-                .open_sage
-                .as_ref()
-                .is_some_and(crate::engines::SageSnapshot::supports_difficulty_presets)
-        {
+        if request.play_difficulty.is_some() && bot.neongammon.is_none() {
             return Err(DomainError::invalid(
-                "NeonGammon difficulty presets require NeonGammon 3.1.0 or newer",
+                "Difficulty presets require NeonGammon",
             ));
         }
         let version = bot
@@ -413,17 +416,17 @@ pub(super) async fn start_session(
         };
         (bot, engine_info)
     };
-    let analysis = if let Some(profile) = &bot.open_sage
+    let analysis = if let Some(profile) = &bot.neongammon
         && settings.analysis_engine == settings.play_engine
         && settings.analysis_plies == profile.plies
-        && settings.sage_analysis_threads() == profile.threads
+        && settings.neongammon_analysis_threads() == profile.threads
     {
         bot.clone()
     } else {
         play_snapshot(
             &settings.analysis_engine,
             settings.gnubg_threads,
-            settings.sage_analysis_threads(),
+            settings.neongammon_analysis_threads(),
             settings.analysis_plies,
         )
         .await?
@@ -470,11 +473,11 @@ pub(super) async fn start_session(
         can_take_back: false,
         take_back_count: 0,
         paused: false,
-        engine_snapshots: Some(PlayEngineSnapshots {
+        engine_snapshots: PlayEngineSnapshots {
             rules,
             bot,
             analysis,
-        }),
+        },
         money_session_ended: false,
         match_forfeited: false,
         game_results: None,
@@ -525,12 +528,12 @@ pub(super) async fn start_session(
         winner: None,
         opening: None,
     };
-    probe_native(&session.rules_engine(&pinned_path)?)
+    probe_native(&session.rules_engine()?)
         .await
         .map_err(native_error)?;
     stage_opening(&mut session, false)?;
     insert_saved_session(&state, &mut session, &pinned_path).await?;
-    open_sage::schedule_warmup(&session, &state);
+    neongammon::schedule_warmup(&session, &state);
     Ok(session)
 }
 
@@ -1217,39 +1220,34 @@ mod tests {
         // Native SETBOARD export says PL[W] despite a Black first action.
         let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0]RE[W+1R];PL[W]AE[a:y]AW[e]AB[b];B[31beef])\n(;GM[6]FF[4]MI[length:5][ws:1][bs:0];PL[W]AE[a:y]AW[y]AB[s][s][t][t][u][u][v][v][w][w][x][x];W[61])";
         let id = Uuid::new_v4();
-        let session: PlaySession = serde_json::from_value(serde_json::json!({
-            "id": id,
-            "version": 3,
-            "human_player": 0,
-            "human_name": "Human",
-            "match_length": 5,
-            "bearoff_direction": "right",
-            "engine": {"id": "gnubg", "version": "fixture", "plies": 1},
-            "position": {
-                "id": id,
-                "match_uuid": id,
-                "ordinal": 0,
-                "game_no": 2,
-                "ply": 1,
-                "player": 0,
-                "dice": [],
-                "board": vec![0; 26],
-                "position_id": "",
-                "gnubg_match_id": "",
-                "notation": ""
-            },
-            "phase": "roll",
-            "can_double": false,
-            "legal_moves": [],
-            "history": [
-                {"player": 1, "dice": [3, 1], "notation": "23/20*/19"},
-                {"player": 1, "dice": [], "notation": "resign"},
-                {"player": 0, "dice": [6, 1], "notation": "pass"}
-            ],
-            "scores": [1, 0],
-            "game_no": 2,
-            "winner": null
-        }))
+        let session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+            id,
+            serde_json::json!({
+                "version": 3,
+                "engine": {"id": "gnubg", "version": "fixture", "plies": 1},
+                "position": {
+                    "id": id,
+                    "match_uuid": id,
+                    "ordinal": 0,
+                    "game_no": 2,
+                    "ply": 1,
+                    "player": 0,
+                    "dice": [],
+                    "board": vec![0; 26],
+                    "position_id": "",
+                    "gnubg_match_id": "",
+                    "notation": ""
+                },
+                "phase": "roll",
+                "history": [
+                    {"player": 1, "dice": [3, 1], "notation": "23/20*/19"},
+                    {"player": 1, "dice": [], "notation": "resign"},
+                    {"player": 0, "dice": [6, 1], "notation": "pass"}
+                ],
+                "scores": [1, 0],
+                "game_no": 2
+            }),
+        ))
         .unwrap();
 
         let projected = project_game_results(session, sgf);
@@ -1267,30 +1265,22 @@ mod tests {
     fn manual_dice_validation_enforces_mode_range_and_distinct_opening() {
         let id = Uuid::new_v4();
         let make = |manual_dice: bool, opponent: PlayOpponent, phase: PlayPhase, player: i32| {
-            let mut session: PlaySession = serde_json::from_value(serde_json::json!({
-                "id": id,
-                "version": 1,
-                "opponent": opponent,
-                "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
-                "manual_dice": manual_dice,
-                "human_player": 0,
-                "human_name": "Alice",
-                "match_length": 5,
-                "bearoff_direction": "right",
-                "engine": {"id": "gnubg", "version": "test", "plies": 1},
-                "position": {
-                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
-                    "player": player, "dice": [], "board": vec![0; 26],
-                    "position_id": "", "gnubg_match_id": "", "notation": ""
-                },
-                "phase": phase,
-                "can_double": true,
-                "legal_moves": [],
-                "history": [],
-                "scores": [0, 0],
-                "game_no": 1,
-                "winner": null
-            }))
+            let mut session: PlaySession = serde_json::from_value(crate::play::test_session_json(
+                id,
+                serde_json::json!({
+                    "opponent": opponent,
+                    "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
+                    "manual_dice": manual_dice,
+                    "human_name": "Alice",
+                    "position": {
+                        "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+                        "player": player, "dice": [], "board": vec![0; 26],
+                        "position_id": "", "gnubg_match_id": "", "notation": ""
+                    },
+                    "phase": phase,
+                    "can_double": true
+                }),
+            ))
             .unwrap();
             session.can_double = matches!(phase, PlayPhase::Roll) && session.is_human_turn();
             session
@@ -1360,11 +1350,12 @@ mod tests {
                 "analysis_plies": 3,
                 "play_engine": "gnubg",
                 "play_plies": 1,
+                "play_top_two": false,
                 "gnubg_path": "gnubg",
                 "gnubg_threads": null,
                 "gnubg_play_threads": null,
-                "open_sage_threads": null,
-                "open_sage_play_threads": null,
+                "neongammon_threads": null,
+                "neongammon_play_threads": null,
                 "parallel_analysis_jobs": null
             }))
             .unwrap();
@@ -1411,30 +1402,18 @@ mod tests {
     fn take_back_validation_presentation_and_checkpoint_restore() {
         let id = Uuid::new_v4();
         let make = |opponent: PlayOpponent, manual_dice: bool| -> PlaySession {
-            serde_json::from_value(serde_json::json!({
-                "id": id,
-                "version": 2,
-                "opponent": opponent,
-                "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
-                "manual_dice": manual_dice,
-                "human_player": 0,
-                "human_name": "Alice",
-                "match_length": 5,
-                "bearoff_direction": "right",
-                "engine": {"id": "gnubg", "version": "test", "plies": 1},
-                "position": {
-                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
-                    "player": 0, "dice": [], "board": vec![0; 26],
-                    "position_id": "", "gnubg_match_id": "", "notation": ""
-                },
-                "phase": "roll",
-                "can_double": true,
-                "legal_moves": [],
-                "history": [],
-                "scores": [0, 0],
-                "game_no": 1,
-                "winner": null
-            }))
+            serde_json::from_value(crate::play::test_session_json(
+                id,
+                serde_json::json!({
+                    "version": 2,
+                    "opponent": opponent,
+                    "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
+                    "manual_dice": manual_dice,
+                    "human_name": "Alice",
+                    "phase": "roll",
+                    "can_double": true
+                }),
+            ))
             .unwrap()
         };
         let bare_req = PlayActionRequest {

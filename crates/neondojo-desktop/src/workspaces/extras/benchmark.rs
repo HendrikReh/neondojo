@@ -1,5 +1,4 @@
-//! Extras → Engine Benchmark (`BenchmarkWorkspace.tsx`, `BenchmarkComparison.tsx`,
-//! `BenchmarkHistoryTable.tsx`, `BenchmarkSetupForm.tsx`).
+//! Extras → Engine Benchmark.
 //!
 //! Features:
 //! - Analysis vs Play-turn setup with per-engine remembered depth (`GNUbg` / `NeonGammon`)
@@ -49,9 +48,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The engines, each with analysis and play benchmark protocols, offered
-/// before the installed engines are known.
-const BENCHMARK_ENGINES: [&str; 4] = ["gnubg", "bgsage", "neongammon", "tachiai"];
+/// The engines offered for benchmarking before the installed engines are known.
+const BENCHMARK_ENGINES: [&str; 4] = ["gnubg", "neongammon", "tachiai", "puretd"];
 
 /// Every depth some engine has for `purpose` (`analysis` or `play`), for
 /// a depth bar that keeps its layout from engine to engine.
@@ -266,7 +264,7 @@ pub struct BenchmarkComparisonRow {
 
 /// Groups completed runs with identical machine, engine snapshot, ply, and protocol,
 /// emitting median + min–max once at least 3 matching runs exist (using the 3 most
-/// recently finished runs, matching `benchmark-comparison.ts`).
+/// recently finished runs).
 pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRow> {
     let mut groups: BTreeMap<String, Vec<&BenchmarkRun>> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -335,7 +333,7 @@ pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRo
     out
 }
 
-/// Extracts recorded thread count from a benchmark run snapshot (or legacy version string).
+/// Extracts recorded thread count from a benchmark run snapshot.
 pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     let engine = run.engine_snapshot.as_ref().map(|s| &s.engine);
     if run.engine_id == "tachiai" {
@@ -343,32 +341,21 @@ pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
             .and_then(|e| e.tachiai.as_ref())
             .and_then(|s| i32::try_from(s.threads).ok());
     }
-    if !matches!(run.engine_id.as_str(), "bgsage" | "neongammon") {
+    if run.engine_id == "puretd" {
+        return engine
+            .and_then(|e| e.puretd.as_ref())
+            .and_then(|s| i32::try_from(s.threads).ok());
+    }
+    if run.engine_id != "neongammon" {
         return engine.and_then(|e| e.gnubg_threads);
     }
-    if let Some(threads) = engine
-        .and_then(|e| e.open_sage.as_ref())
+    engine
+        .and_then(|e| e.neongammon.as_ref())
         .and_then(|s| i32::try_from(s.threads).ok())
-    {
-        return Some(threads);
-    }
-    // Legacy format: "...; threads 4; ..."
-    for part in run.engine_version.split(';') {
-        if let Some(rest) = part.trim().strip_prefix("threads ")
-            && let Ok(n) = rest.trim().parse::<i32>()
-        {
-            return Some(n);
-        }
-    }
-    None
 }
 
 fn preferred_depth_for_engine(engine_id: &str) -> i32 {
-    if matches!(engine_id, "bgsage" | "neongammon") {
-        2
-    } else {
-        3
-    }
+    if engine_id == "neongammon" { 2 } else { 3 }
 }
 
 fn resolve_preferred_depth(engine_id: &str, available: &[i32]) -> Option<i32> {
@@ -2117,7 +2104,7 @@ mod tests {
             );
             assert_eq!(window.find(three).disabled(), Some(true));
             workspace.update(cx, |ws, cx| {
-                ws.engines = ["gnubg", "bgsage"]
+                ws.engines = ["gnubg", "neongammon"]
                     .into_iter()
                     .map(|id| EngineInfo {
                         id: id.into(),
@@ -2130,7 +2117,6 @@ mod tests {
                         },
                         version: None,
                         fork: None,
-                        difficulty_presets: None,
                         max_parallel_threads: None,
                     })
                     .collect();
@@ -2214,14 +2200,13 @@ mod tests {
                         plies: engine_depths(id, "analysis"),
                         version: None,
                         fork: None,
-                        difficulty_presets: None,
                         max_parallel_threads: None,
                     })
                     .collect();
                 cx.notify();
             });
             window.render_frame(cx);
-            window.within(engines).click(3usize, cx);
+            window.within(engines).click(2usize, cx);
             window.render_frame(cx);
             assert_eq!(workspace.read(cx).engine_id, "tachiai");
             assert_ne!(window.find("bench-analysis-ply-4").disabled(), Some(true));

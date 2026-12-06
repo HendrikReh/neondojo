@@ -32,9 +32,6 @@ async fn fixture(pool: &PgPool, count: u128) -> (axum::Router, Uuid, Uuid, Uuid)
     )
     .await
     .unwrap();
-    neondojo::move_catalog::ensure_catalog(pool, imported.r#match.id)
-        .await
-        .unwrap();
     let position = store::positions(pool, Some(imported.r#match.id), None, None, 1)
         .await
         .unwrap()
@@ -373,7 +370,7 @@ async fn cube_notes_use_actual_events_after_virtual_no_double_decisions(pool: Pg
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status) VALUES($1,$2,'match',1,'completed')",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,'match',1,'completed','gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}')",
     )
     .bind(job)
     .bind(match_id)

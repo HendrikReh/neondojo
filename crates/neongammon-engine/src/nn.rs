@@ -20,7 +20,6 @@ pub const NUM_OUTPUTS: usize = 5;
 pub type Probs = [f32; NUM_OUTPUTS];
 
 const INPUT_DELTA_LIMIT: usize = 64;
-const WEIGHT_MAGIC: &[u8; 4] = b"NGWT";
 
 pub struct NeuralNetwork {
     n_hidden: usize,
@@ -39,30 +38,10 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 impl NeuralNetwork {
-    /// Parse a legacy or versioned (`NGWT`) weight file of the expected shape.
+    /// Parse a NeonGammon 4.1.0 weight file of the expected shape.
     pub fn from_bytes(bytes: &[u8], n_hidden: usize, n_inputs: usize) -> Result<Self, EngineError> {
         let bad = |why: &str| EngineError::InvalidWeights(why.to_string());
-        let mut at = 0;
-        let versioned = bytes.starts_with(WEIGHT_MAGIC);
-        if versioned {
-            let schema = read_u32(bytes, 4).ok_or_else(|| bad("truncated header"))?;
-            let encoder = read_u32(bytes, 8).ok_or_else(|| bad("truncated header"))?;
-            let expected = match n_inputs {
-                196 => 1,
-                244 => 2,
-                214 => 3,
-                _ => 0,
-            };
-            if schema != 1 || encoder == 0 || encoder != expected {
-                return Err(bad("unsupported weight schema or encoder"));
-            }
-            at = 12;
-        }
-        let dims = [
-            read_u32(bytes, at),
-            read_u32(bytes, at + 4),
-            read_u32(bytes, at + 8),
-        ];
+        let dims = [read_u32(bytes, 0), read_u32(bytes, 4), read_u32(bytes, 8)];
         if dims
             != [
                 Some(n_hidden as u32),
@@ -72,11 +51,11 @@ impl NeuralNetwork {
         {
             return Err(bad("network dimensions do not match"));
         }
-        at += 12;
+        let at = 12;
         let hidden_len = n_hidden * (n_inputs + 1);
         let output_len = NUM_OUTPUTS * (n_hidden + 1);
         let end = at + 4 * (hidden_len + output_len);
-        if bytes.len() < end || (versioned && bytes.len() != end) {
+        if bytes.len() < end {
             return Err(bad("weight file has the wrong length"));
         }
         let floats: Vec<f32> = bytes[at..end]
@@ -277,15 +256,12 @@ fn exact_sigmoid(x: f32) -> f32 {
 fn output_layer(hidden: &[f32], weights: &[f32], nh: usize) -> Probs {
     let stride = nh + 1;
     let full = nh / 4 * 4;
+    assert!(hidden.len() >= nh && weights.len() >= 5 * stride);
+    let lanes = output_lanes(hidden, weights, stride, full);
     std::array::from_fn(|o| {
         let w = &weights[o * stride..(o + 1) * stride];
-        let mut lanes = [0.0f32; 4];
-        for h in (0..full).step_by(4) {
-            for (j, lane) in lanes.iter_mut().enumerate() {
-                *lane = w[h + j].mul_add(hidden[h + j], *lane);
-            }
-        }
-        let mut sum = w[nh] + ((lanes[0] + lanes[1]) + (lanes[2] + lanes[3]));
+        let l = lanes[o];
+        let mut sum = w[nh] + ((l[0] + l[1]) + (l[2] + l[3]));
         for h in full..nh {
             sum = w[h].mul_add(hidden[h], sum);
         }
@@ -293,10 +269,97 @@ fn output_layer(hidden: &[f32], weights: &[f32], nh: usize) -> Probs {
     })
 }
 
+/// The four FMA lanes of each output over the first `full` hidden units.
+/// The five outputs advance together, so their independent FMA chains
+/// overlap; each lane still accumulates in hidden-unit order.
+#[cfg(target_arch = "aarch64")]
+fn output_lanes(hidden: &[f32], weights: &[f32], stride: usize, full: usize) -> [[f32; 4]; 5] {
+    use std::arch::aarch64::{float32x4_t, vdupq_n_f32, vfmaq_f32, vld1q_f32, vst1q_f32};
+    let mut out = [[0.0f32; 4]; 5];
+    // SAFETY: output_layer asserted that `hidden` holds `full` units and
+    // `weights` five rows of `stride > full` values, so every load lies
+    // inside its slice; the stores write the 4-lane arrays of `out`.
+    unsafe {
+        let mut acc: [float32x4_t; 5] = [vdupq_n_f32(0.0); 5];
+        let x = hidden.as_ptr();
+        let w = weights.as_ptr();
+        for h in (0..full).step_by(4) {
+            let xv = vld1q_f32(x.add(h));
+            for (o, a) in acc.iter_mut().enumerate() {
+                *a = vfmaq_f32(*a, vld1q_f32(w.add(o * stride + h)), xv);
+            }
+        }
+        for (o, a) in acc.iter().enumerate() {
+            vst1q_f32(out[o].as_mut_ptr(), *a);
+        }
+    }
+    out
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+fn output_lanes(hidden: &[f32], weights: &[f32], stride: usize, full: usize) -> [[f32; 4]; 5] {
+    std::array::from_fn(|o| {
+        let w = &weights[o * stride..];
+        let mut lanes = [0.0f32; 4];
+        for h in (0..full).step_by(4) {
+            for (j, lane) in lanes.iter_mut().enumerate() {
+                *lane = w[h + j].mul_add(hidden[h + j], *lane);
+            }
+        }
+        lanes
+    })
+}
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod accelerate {
+    use std::cell::Cell;
+    use std::ffi::{c_char, c_void};
+    use std::sync::OnceLock;
+
     const ROW_MAJOR: i32 = 101;
     const NO_TRANS: i32 = 111;
+    /// `BLAS_THREADING_SINGLE_THREADED` (`vecLib/thread_api.h`).
+    const SINGLE_THREADED: u32 = 1;
+    /// `RTLD_DEFAULT` on Darwin.
+    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    type SetThreading = unsafe extern "C" fn(u32) -> i32;
+
+    /// `BLASSetThreading`, which Accelerate offers from macOS 15; looked up
+    /// at runtime because the app still starts on macOS 14.
+    fn set_threading() -> Option<SetThreading> {
+        static ADDRESS: OnceLock<usize> = OnceLock::new();
+        // SAFETY: dlsym with a NUL-terminated name only reads it.
+        let address = *ADDRESS
+            .get_or_init(|| unsafe { dlsym(RTLD_DEFAULT, c"BLASSetThreading".as_ptr()) } as usize);
+        // SAFETY: a non-null address of this symbol is the function declared
+        // in thread_api.h, `int BLASSetThreading(enum BLAS_THREADING)`.
+        (address != 0).then(|| unsafe { std::mem::transmute::<usize, SetThreading>(address) })
+    }
+
+    thread_local! {
+        static SINGLE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Keep this thread's BLAS calls on the thread, as the wheel's sidecar
+    /// does with `VECLIB_MAXIMUM_THREADS=1`. The groups are small, and the
+    /// search threads its rolls itself: Accelerate's own threads would only
+    /// compete with them. The setting is per thread.
+    fn single_threaded() {
+        SINGLE.with(|done| {
+            if !done.get() {
+                if let Some(set) = set_threading() {
+                    // SAFETY: the documented call with a valid option.
+                    unsafe { set(SINGLE_THREADED) };
+                }
+                done.set(true);
+            }
+        });
+    }
 
     #[link(name = "Accelerate", kind = "framework")]
     unsafe extern "C" {
@@ -322,6 +385,7 @@ mod accelerate {
     pub fn sgemm_accumulate(m: usize, n: usize, k: usize, a: &[f32], b: &[f32], c: &mut [f32]) {
         assert!(a.len() >= m * k && b.len() >= k * n && c.len() >= m * n);
         let dims = [m, n, k].map(|d| i32::try_from(d).expect("matrix dimension fits in i32"));
+        single_threaded();
         // SAFETY: the slices cover the m×k, k×n and m×n row-major matrices
         // the call reads and writes, as asserted above.
         unsafe {

@@ -44,9 +44,7 @@ pub(crate) const JOB: &str = "engine_snapshot, id, position_uuid, match_uuid, ga
 /// A job read with [`JOB`].
 pub(crate) fn job(row: &Row<'_>) -> rusqlite::Result<Job> {
     Ok(Job {
-        engine_snapshot: row
-            .get::<_, Option<Json<EngineSnapshot>>>(0)?
-            .map(|snapshot| snapshot.0),
+        engine_snapshot: row.get::<_, Json<EngineSnapshot>>(0)?.0,
         id: row.get::<_, Id>(1)?.0,
         position_uuid: row.get::<_, Option<Id>>(2)?.map(Uuid::from),
         match_uuid: row.get::<_, Option<Id>>(3)?.map(Uuid::from),
@@ -191,7 +189,7 @@ fn finished(tx: &WriteTx<'_>, job_id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// [`create_job_with_snapshot`](crate::store::create_job_with_snapshot) on a
+/// [`create_job`](crate::store::create_job) on a
 /// library: the active job of the same position, kind, depth and engine, or
 /// a new queued one.
 pub(crate) async fn create_position_job(
@@ -199,11 +197,9 @@ pub(crate) async fn create_position_job(
     position_id: Uuid,
     kind: &'static str,
     plies: i32,
-    snapshot: Option<EngineSnapshot>,
+    snapshot: EngineSnapshot,
 ) -> Result<Job> {
-    let engine_config = snapshot
-        .as_ref()
-        .map_or_else(|| "legacy".into(), EngineSnapshot::fingerprint);
+    let engine_config = snapshot.fingerprint();
     library
         .write(move |tx| {
             let source_revision: Option<i64> = tx
@@ -228,7 +224,7 @@ pub(crate) async fn create_position_job(
                     kind,
                     plies,
                     engine_config,
-                    snapshot.as_ref().map(Json),
+                    Json(&snapshot),
                     source_revision,
                     now
                 ],
@@ -372,9 +368,6 @@ pub(crate) async fn claim(library: &Store, token: Uuid) -> Result<Claim> {
                         "UPDATE jobs SET status = 'running', lease_token = ?1, lease_until = ?2,
                              attempts = attempts + 1, updated_at = ?3
                          WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND {CLAIMABLE}
-                             AND (coalesce(engine_snapshot ->> 'engine_id', 'gnubg') <> 'bgsage'
-                                 OR NOT EXISTS (SELECT 1 FROM jobs WHERE status = 'running'
-                                     AND engine_snapshot ->> 'engine_id' = 'bgsage'))
                              ORDER BY created_at, id LIMIT 1)
                          RETURNING {JOB}"
                     ),
@@ -523,17 +516,16 @@ pub(crate) async fn progress(library: &Store, id: Uuid, token: Uuid, progress: i
         .await
 }
 
-/// The engine snapshot of a job this worker still holds; `Ok(None)` for a
-/// legacy job without one.
+/// The engine snapshot of a job this worker still holds.
 pub(crate) async fn claimed_engine_snapshot(
     library: &Store,
     id: Uuid,
     token: Uuid,
-) -> Result<Option<EngineSnapshot>> {
+) -> Result<EngineSnapshot> {
     let now = Micros(Utc::now());
     library
         .read(move |db| -> Result<_> {
-            let snapshot: Option<Option<Json<EngineSnapshot>>> = db
+            let snapshot: Option<Json<EngineSnapshot>> = db
                 .query_row(
                     "SELECT engine_snapshot FROM jobs
                      WHERE id = ?1 AND lease_token = ?2 AND status = 'running' AND lease_until > ?3",
@@ -541,9 +533,7 @@ pub(crate) async fn claimed_engine_snapshot(
                     |row| row.get(0),
                 )
                 .optional()?;
-            Ok(snapshot
-                .context("Job lease was lost")?
-                .map(|snapshot| snapshot.0))
+            Ok(snapshot.context("Job lease was lost")?.0)
         })
         .await
 }

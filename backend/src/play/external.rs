@@ -2,12 +2,12 @@
 //! executes rules, rolls dice and scores games.
 use super::{
     NativeRequest, NativeSnapshot, PlayPhase, PlaySession,
-    open_sage::{self, ChosenAction},
+    neongammon::{self, ChosenAction},
     rules_process::RulesProcess,
 };
 use crate::{
     engine::Engine,
-    engines::{SageEngine, TachiEngine},
+    engines::{NeonGammonEngine, PureTdEngine, TachiEngine},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::time::Duration;
@@ -16,16 +16,19 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The engine that decides a bot's turns.
 pub(crate) enum ExternalBot<'a> {
-    Sage(&'a SageEngine),
+    NeonGammon(&'a NeonGammonEngine),
     /// TachiAI and the depth it plays at.
     TachiAi(&'a TachiEngine, i32),
+    /// PureTD and the depth it plays at (NeonDojo 1-3 ply).
+    PureTd(&'a PureTdEngine, i32),
 }
 
 impl ExternalBot<'_> {
     fn name(&self) -> &'static str {
         match self {
-            Self::Sage(_) => "NeonGammon",
+            Self::NeonGammon(_) => "NeonGammon",
             Self::TachiAi(..) => "TachiAI",
+            Self::PureTd(..) => "PureTD",
         }
     }
 
@@ -37,8 +40,12 @@ impl ExternalBot<'_> {
         level: i32,
     ) -> Result<bool> {
         match self {
-            Self::Sage(bot) => bot.accepts_resignation(position_id, match_id, level).await,
+            Self::NeonGammon(bot) => bot.accepts_resignation(position_id, match_id, level).await,
             Self::TachiAi(bot, plies) => {
+                bot.accepts_resignation(position_id, match_id, *plies, resigner, level)
+                    .await
+            }
+            Self::PureTd(bot, plies) => {
                 bot.accepts_resignation(position_id, match_id, *plies, resigner, level)
                     .await
             }
@@ -109,6 +116,69 @@ pub(super) async fn choose_tachiai(
     })
 }
 
+/// PureTD's action at `snapshot`: PureTD's checker play, matched to one of
+/// GNUbg's legal moves, or its cube action. PureTD reports no engine cost and
+/// no retained candidates.
+pub(super) async fn choose_puretd(
+    bot: &PureTdEngine,
+    plies: i32,
+    snapshot: &NativeSnapshot,
+) -> Result<ChosenAction> {
+    let (position, context) = snapshot
+        .native_id
+        .split_once(':')
+        .context("Invalid native ID")?;
+    let (action, notation) = match snapshot.phase {
+        PlayPhase::Move => match bot.choose_checker(position, context, plies).await? {
+            None => {
+                ensure!(
+                    snapshot.legal_moves.is_empty(),
+                    "PureTD found no checker play where GNUbg has legal moves"
+                );
+                ("pass", None)
+            }
+            Some(after) => {
+                let index = snapshot
+                    .legal_moves
+                    .iter()
+                    .position(|choice| {
+                        super::native_move_board(
+                            &snapshot.board,
+                            snapshot.player,
+                            &snapshot.dice,
+                            choice,
+                        )
+                        .is_ok_and(|board| board == after)
+                    })
+                    .with_context(|| {
+                        format!(
+                            "PureTD's checker play is absent from GNUbg's legal moves for {} \
+                             (player {}, dice {:?})",
+                            snapshot.native_id, snapshot.player, snapshot.dice
+                        )
+                    })?;
+                ("move", Some(snapshot.legal_moves[index].notation.clone()))
+            }
+        },
+        PlayPhase::Roll if !snapshot.can_double => ("roll", None),
+        PlayPhase::Roll => {
+            let cube = bot.choose_cube(position, context, plies).await?;
+            (if cube.double { "double" } else { "roll" }, None)
+        }
+        PlayPhase::DoubleResponse => {
+            let cube = bot.choose_cube(position, context, plies).await?;
+            (if cube.take { "take" } else { "drop" }, None)
+        }
+        _ => bail!("Unexpected PureTD turn phase"),
+    };
+    Ok(ChosenAction {
+        action,
+        notation,
+        checker: None,
+        cost: None,
+    })
+}
+
 /// Applies the human's `action` in GNUbg, then plays the bot's turns until
 /// the human is to act or the game ends.
 #[allow(clippy::too_many_arguments)]
@@ -170,22 +240,27 @@ pub(super) async fn advance(
                 return Ok((snapshot, sgf));
             }
             let (action, notation) = match (bot, session.engine.difficulty) {
-                (ExternalBot::Sage(sage), Some(difficulty)) => {
-                    open_sage::choose_difficulty(
-                        sage,
+                (ExternalBot::NeonGammon(neongammon), Some(difficulty)) => {
+                    neongammon::choose_difficulty(
+                        neongammon,
                         &snapshot,
                         difficulty,
-                        open_sage::decision_seed(session, &snapshot),
+                        neongammon::decision_seed(session, &snapshot),
                     )
                     .await?
                 }
-                (ExternalBot::Sage(sage), None) => {
+                (ExternalBot::NeonGammon(neongammon), None) => {
                     let choice =
-                        open_sage::choose(sage, &snapshot, session.engine.top_two, None).await?;
+                        neongammon::choose(neongammon, &snapshot, session.engine.top_two, None)
+                            .await?;
                     (choice.action, choice.notation)
                 }
                 (ExternalBot::TachiAi(tachiai, plies), _) => {
                     let choice = choose_tachiai(tachiai, *plies, &snapshot).await?;
+                    (choice.action, choice.notation)
+                }
+                (ExternalBot::PureTd(puretd, plies), _) => {
+                    let choice = choose_puretd(puretd, *plies, &snapshot).await?;
                     (choice.action, choice.notation)
                 }
             };
@@ -258,9 +333,16 @@ pub(super) async fn benchmark_checker_turn(
             "Benchmark checkpoint differs from reference"
         );
         let notation = match bot {
-            ExternalBot::Sage(sage) => open_sage::chosen_move(sage, &before, false, None).await?.0,
+            ExternalBot::NeonGammon(neongammon) => {
+                neongammon::chosen_move(neongammon, &before, false, None)
+                    .await?
+                    .0
+            }
             ExternalBot::TachiAi(tachiai, plies) => {
                 choose_tachiai(tachiai, *plies, &before).await?.notation
+            }
+            ExternalBot::PureTd(puretd, plies) => {
+                choose_puretd(puretd, *plies, &before).await?.notation
             }
         };
         request.action = if notation.is_some() { "move" } else { "pass" };

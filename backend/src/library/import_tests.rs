@@ -319,8 +319,7 @@ async fn stored_on_postgres(pool: &PgPool) -> Vec<Stored> {
              m.match_length, m.position_count, m.played_on::text AS played_on, m.tournament,
              m.round, m.place, m.result_state, m.white_score, m.black_score,
              m.import_warnings::text AS warnings, m.beaver_enabled, m.max_cube_value,
-             m.player_source_platform, m.source_metadata_loaded, m.moves_cataloged,
-             m.imported_analysis_loaded, m.games_cataloged, m.played_record_fingerprint,
+             m.player_source_platform, m.played_record_fingerprint,
              EXISTS(SELECT 1 FROM imported_analysis_revisions r WHERE r.match_id = m.id) AS revised
          FROM matches m JOIN databases d ON d.id = m.database_id ORDER BY d.name, m.filename",
     )
@@ -348,12 +347,6 @@ async fn stored_on_postgres(pool: &PgPool) -> Vec<Stored> {
             "beaver": m.get::<Option<bool>, _>("beaver_enabled"),
             "max_cube": m.get::<Option<i32>, _>("max_cube_value"),
             "platform": m.get::<Option<String>, _>("player_source_platform"),
-            "loaded": [
-                m.get::<bool, _>("source_metadata_loaded"),
-                m.get::<bool, _>("moves_cataloged"),
-                m.get::<bool, _>("imported_analysis_loaded"),
-                m.get::<bool, _>("games_cataloged"),
-            ],
         });
         let players = sqlx::query_scalar(
             "SELECT mp.side || ' ' || a.platform || ' ' || a.name || ' ' || p.source_name
@@ -487,9 +480,7 @@ fn stored_on_library(db: &rusqlite::Connection) -> anyhow::Result<Vec<Stored>> {
         "SELECT m.id, d.name, m.filename, m.match_no, m.format, m.sha256, m.white, m.black,
              m.match_length, m.position_count, m.played_on, m.tournament, m.round, m.place,
              m.result_state, m.white_score, m.black_score, m.import_warnings, m.beaver_enabled,
-             m.max_cube_value, m.player_source_platform, m.source_metadata_loaded,
-             m.moves_cataloged, m.imported_analysis_loaded, m.games_cataloged,
-             m.played_record_fingerprint,
+             m.max_cube_value, m.player_source_platform, m.played_record_fingerprint,
              EXISTS(SELECT 1 FROM imported_analysis_revisions r WHERE r.match_id = m.id)
          FROM matches m JOIN databases d ON d.id = m.database_id ORDER BY d.name, m.filename",
     )?;
@@ -516,15 +507,9 @@ fn stored_on_library(db: &rusqlite::Connection) -> anyhow::Result<Vec<Stored>> {
                 "beaver": m.get::<_, Option<Flag>>(18)?.map(|flag| flag.0),
                 "max_cube": m.get::<_, Option<i64>>(19)?,
                 "platform": m.get::<_, Option<String>>(20)?,
-                "loaded": [
-                    m.get::<_, Flag>(21)?.0,
-                    m.get::<_, Flag>(22)?.0,
-                    m.get::<_, Flag>(23)?.0,
-                    m.get::<_, Flag>(24)?.0,
-                ],
             }),
-            m.get::<_, Option<Vec<u8>>>(25)?,
-            m.get::<_, bool>(26)?,
+            m.get::<_, Option<Vec<u8>>>(21)?,
+            m.get::<_, bool>(22)?,
         ))
     })?;
     let mut stored = Vec::new();

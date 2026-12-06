@@ -1,6 +1,4 @@
-//! All Analyzed Decisions sub-view (`DecisionSearch.tsx`, `DecisionFilterBar.tsx`,
-//! `DecisionResultsTable.tsx`, `DecisionPreviewPane.tsx`, `DecisionDeckAction.tsx`,
-//! `RecurringMistakePractice.tsx`).
+//! All Analyzed Decisions sub-view.
 //!
 //! Features:
 //! - Auto-searches once on first visit for `My player profile` (via `list_recurring_mistakes`
@@ -34,9 +32,7 @@ use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::{
-    ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
-};
+use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::workspaces::scope_picker::{PlayerPicker, database_scope_picker};
 use gpui_kit::{
@@ -643,13 +639,12 @@ impl DecisionSearchView {
                 })
                 .await?;
             let databases = facade.list_databases().await?;
-            let thresholds = match facade.get_configuration().await {
-                Ok(cfg) => cfg.current_configuration.analysis.error_thresholds,
-                Err(err) if err.body.code.as_deref() == Some("configuration_not_initialized") => {
-                    ErrorThresholds::default()
-                }
-                Err(err) => return Err(err),
-            };
+            let thresholds = facade
+                .get_configuration()
+                .await?
+                .current_configuration
+                .analysis
+                .error_thresholds;
             Ok((players, databases, thresholds))
         }) else {
             return;
@@ -897,23 +892,11 @@ impl DecisionSearchView {
         if questions.is_empty() {
             return;
         }
-        let locale = current_locale(cx);
         let busy = ModalBusyLock::new_entity(false, cx);
         let facade = self.facade.clone();
         let dialog = cx
             .new(|cx| DecisionPracticeDialogView::new(facade, questions, busy.clone(), window, cx));
-        let body = dialog.clone();
-        let cfg = ModalConfig::new(I18n::t(locale, "recurring-mistakes", "practiceTitle"))
-            .size(ModalSize::ExtraWide)
-            .busy_lock(busy);
-        open_modal_dialog(
-            window,
-            cx,
-            cfg,
-            move |_, _| body.clone().into_any_element(),
-            None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-            None,
-        );
+        DecisionPracticeDialogView::open_modal(dialog, busy, window, cx);
     }
 
     fn handle_table_key_down(

@@ -147,8 +147,7 @@ pub(super) async fn media(
             Ok(db
                 .query_row(
                     "SELECT content_type, content FROM anki_media
-                     WHERE package IN (?1, lower(?1)) AND name = ?2
-                     ORDER BY package = ?1 DESC LIMIT 1",
+                     WHERE package = ?1 AND name = ?2",
                     params![package, name],
                     |row| {
                         Ok(AnkiMediaBlob {

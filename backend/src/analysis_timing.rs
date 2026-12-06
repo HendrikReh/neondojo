@@ -204,7 +204,7 @@ pub(crate) async fn initialize<'a>(
     completed_moves: i32,
 ) -> Result<()> {
     let store = store.into();
-    // The engine is the job's own snapshot engine (GNUbg for legacy jobs).
+    // The engine is the job's own snapshot engine.
     let engine_id = engine.id().id();
     // Benchmarks measure GNUbg single-threaded.
     let benchmark = match engine.resolved_binary().await {
@@ -374,9 +374,15 @@ mod tests {
         )
         .await
         .unwrap();
-        let job = store::create_match_job(&pool, imported.r#match.id, 1, 1)
-            .await
-            .unwrap();
+        let job = store::create_match_job(
+            &pool,
+            imported.r#match.id,
+            1,
+            1,
+            &crate::settings::EngineSnapshot::gnubg("/no-process-needed"),
+        )
+        .await
+        .unwrap();
         let token = Uuid::new_v4();
         sqlx::query("UPDATE jobs SET status='running',attempts=1,lease_token=$2,lease_until=now()+interval '120 seconds' WHERE id=$1").bind(job.id).bind(token).execute(&pool).await.unwrap();
         let job = store::get_job(&pool, job.id).await.unwrap().unwrap();
@@ -500,9 +506,15 @@ mod tests {
         )
         .await
         .unwrap();
-        let job = store::create_match_job(&pool, imported.r#match.id, 1, 1)
-            .await
-            .unwrap();
+        let job = store::create_match_job(
+            &pool,
+            imported.r#match.id,
+            1,
+            1,
+            &crate::settings::EngineSnapshot::gnubg("/no-process-needed"),
+        )
+        .await
+        .unwrap();
         let token = Uuid::new_v4();
         sqlx::query("UPDATE jobs SET status='running',attempts=1,lease_token=$2,lease_until=now()+interval '120 seconds' WHERE id=$1").bind(job.id).bind(token).execute(&pool).await.unwrap();
         let job = store::get_job(&pool, job.id).await.unwrap().unwrap();

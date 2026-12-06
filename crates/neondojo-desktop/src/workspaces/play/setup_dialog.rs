@@ -1,6 +1,6 @@
 //! Non-modal board-anchored New Match setup dialog (`PlaySetupDialog`).
 //!
-//! Mirrors `PlaySetupForm.tsx` and `usePlaySetupOptions.ts`:
+//! Behavior:
 //! - Preserves the **Play empty-state focus exception** (`modal: false`,
 //!   `focus_on_open: false` on empty Play state so header tab focus is kept).
 //! - Engine selector (`GNUbg` vs `NeonGammon`).
@@ -40,99 +40,39 @@ use gpui_kit::{
 };
 use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ProfileConfiguration;
-use neondojo::engines::SageDifficulty;
+use neondojo::engines::NeonGammonDifficulty;
 use neondojo::play::{CreatePlaySession, PlayMode, PlayOpponent, PlaySession};
 use neondojo::settings::EngineInfo;
-use neondojo_i18n::{I18n, Locale, format_decimal, format_list, format_ply};
-use std::collections::BTreeMap;
+use neondojo_i18n::{I18n, Locale, format_decimal, format_ply};
 
-/// Supported point match lengths plus `0` for Money game (`PlaySetupForm.tsx:228`).
+/// Supported point match lengths plus `0` for Money game.
 pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
 
 /// New Match adds calibrated opponent presets to the strengths available in Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MatchStrength {
     Depth(PlyStrength),
-    Preset(SageDifficulty),
+    Preset(NeonGammonDifficulty),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum PresetUnavailable {
-    EngineUnavailable,
-    UnsupportedPresets,
-    UnverifiedDepth(i32),
-    UnverifiedCubeDepth,
-}
-
-impl PresetUnavailable {
-    fn for_preset(info: &EngineInfo, preset: SageDifficulty) -> Option<Self> {
-        if !info.available {
-            Some(Self::EngineUnavailable)
-        } else if info.difficulty_presets == Some(false) {
-            Some(Self::UnsupportedPresets)
-        } else if !info.plies.contains(&preset.checker_plies()) {
-            Some(Self::UnverifiedDepth(preset.checker_plies()))
-        } else if preset == SageDifficulty::FullStrength && !info.plies.contains(&2) {
-            Some(Self::UnverifiedCubeDepth)
-        } else {
-            None
-        }
-    }
-
-    fn message(self, locale: Locale, presets: &[&str]) -> String {
-        match self {
-            Self::EngineUnavailable => I18n::t(locale, "play", "presetEngineUnavailable").into(),
-            Self::UnsupportedPresets => I18n::t(locale, "play", "presetUnsupported").into(),
-            Self::UnverifiedCubeDepth => {
-                I18n::t(locale, "play", "fullStrengthRequiresCubeDepth").into()
-            }
-            Self::UnverifiedDepth(depth) => I18n::format(
-                locale,
-                "play",
-                "presetUnverifiedDepth",
-                &[
-                    ("presets", format_list(locale, presets).into()),
-                    ("depth", format_ply(locale, depth as u32).into()),
-                ],
-            ),
-        }
-    }
-}
-
-const MATCH_PRESETS: [SageDifficulty; 4] = [
-    SageDifficulty::Beginner,
-    SageDifficulty::Casual,
-    SageDifficulty::Intermediate,
-    SageDifficulty::FullStrength,
+const MATCH_PRESETS: [NeonGammonDifficulty; 4] = [
+    NeonGammonDifficulty::Beginner,
+    NeonGammonDifficulty::Casual,
+    NeonGammonDifficulty::Intermediate,
+    NeonGammonDifficulty::FullStrength,
 ];
 
-fn preset_label_and_pr(preset: SageDifficulty) -> (&'static str, f64) {
+fn preset_label_and_pr(preset: NeonGammonDifficulty) -> (&'static str, f64) {
     match preset {
-        SageDifficulty::Beginner => ("beginner", 20.3),
-        SageDifficulty::Casual => ("casual", 15.8),
-        SageDifficulty::Intermediate => ("intermediate", 9.3),
-        SageDifficulty::FullStrength => ("full_strength", 1.0),
+        NeonGammonDifficulty::Beginner => ("beginner", 20.3),
+        NeonGammonDifficulty::Casual => ("casual", 15.8),
+        NeonGammonDifficulty::Intermediate => ("intermediate", 9.3),
+        NeonGammonDifficulty::FullStrength => ("full_strength", 1.0),
     }
 }
 
 fn unavailable_preset_message(info: &EngineInfo, locale: Locale) -> Option<String> {
-    let mut reasons = BTreeMap::new();
-    for preset in MATCH_PRESETS {
-        if let Some(reason) = PresetUnavailable::for_preset(info, preset) {
-            reasons.entry(reason).or_insert_with(Vec::new).push(I18n::t(
-                locale,
-                "play",
-                preset_label_and_pr(preset).0,
-            ));
-        }
-    }
-    (!reasons.is_empty()).then(|| {
-        reasons
-            .into_iter()
-            .map(|(reason, names)| reason.message(locale, &names))
-            .collect::<Vec<_>>()
-            .join(" ")
-    })
+    (!info.available).then(|| I18n::t(locale, "play", "presetEngineUnavailable").into())
 }
 
 impl MatchStrength {
@@ -144,15 +84,8 @@ impl MatchStrength {
             .into_iter()
             .map(Self::Depth)
             .collect();
-        if engine == MatchAnalysisEngine::Bgsage
-            && let Some(info) = engine_info(engines, engine)
-        {
-            choices.extend(
-                MATCH_PRESETS
-                    .into_iter()
-                    .filter(|&preset| PresetUnavailable::for_preset(info, preset).is_none())
-                    .map(Self::Preset),
-            );
+        if engine == MatchAnalysisEngine::NeonGammonNative {
+            choices.extend(MATCH_PRESETS.into_iter().map(Self::Preset));
         }
         choices
     }
@@ -164,7 +97,7 @@ impl MatchStrength {
         };
         let (key, five_point_pr) = preset_label_and_pr(preset);
         let mut label = I18n::t(locale, "play", key).to_string();
-        if preset == SageDifficulty::FullStrength {
+        if preset == NeonGammonDifficulty::FullStrength {
             label.push_str(" · ");
             label.push_str(I18n::t(locale, "play", "fullStrengthDepth"));
         }
@@ -274,9 +207,9 @@ impl PlaySetupChoices {
     fn preferred_strength(&self) -> MatchStrength {
         MatchStrength::Depth(PlyStrength::Ply(match self.bot_engine {
             MatchAnalysisEngine::Gnubg => 1,
-            MatchAnalysisEngine::Bgsage
-            | MatchAnalysisEngine::NeonGammonNative
-            | MatchAnalysisEngine::Tachiai => 2,
+            MatchAnalysisEngine::NeonGammonNative
+            | MatchAnalysisEngine::Tachiai
+            | MatchAnalysisEngine::Puretd => 2,
         }))
     }
 
@@ -436,12 +369,13 @@ pub fn render_play_setup_form(
         move |&engine, window, cx| (cb.on_engine)(engine, window, cx),
     )
     .disabled(busy);
-    let preset_explanation = if !is_human && choices.bot_engine == MatchAnalysisEngine::Bgsage {
-        engine_info(engines, choices.bot_engine)
-            .and_then(|info| unavailable_preset_message(info, locale))
-    } else {
-        None
-    };
+    let preset_explanation =
+        if !is_human && choices.bot_engine == MatchAnalysisEngine::NeonGammonNative {
+            engine_info(engines, choices.bot_engine)
+                .and_then(|info| unavailable_preset_message(info, locale))
+        } else {
+            None
+        };
     let strengths = MatchStrength::choices(engines, choices.bot_engine);
     let selected = strengths
         .iter()

@@ -1,9 +1,5 @@
 //! Live Play dialogs and inline Coach feedback bar.
 //!
-//! Mirrors `GameResultSummary.tsx`, `PlayCubeDecision.tsx`, `PlayResignDialog.tsx`,
-//! `PlayDialogs.tsx`, `PlayFeedback.tsx`, `PlayHintView.tsx`, `PlayCoachFeedback.tsx`,
-//! and `LearningReviewDialog.tsx`.
-//!
 //! Reuses `crate::review::*` (`CubeDecisionDetailsView`, `MoveExplanationView`,
 //! `PreviewBoardControls`, `SeverityStyle`) plus a secondary preview
 //! `neondojo_board::BoardView` for candidate move inspection.
@@ -65,7 +61,7 @@ impl ResignLevel {
     }
 }
 
-/// Projected score summary for [`render_resign_dialog`] (`PlayResignDialog.tsx`).
+/// Projected score summary for [`render_resign_dialog_body`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResignProjection {
     pub points: i32,
@@ -93,7 +89,7 @@ pub fn project_resignation(
     }
 }
 
-/// Reusable game-result summary card (`GameResultSummary.tsx`).
+/// Reusable game-result summary card.
 #[derive(IntoElement)]
 pub struct GameResultSummaryView {
     id: ElementId,
@@ -241,7 +237,7 @@ impl RenderOnce for GameResultSummaryView {
     }
 }
 
-/// Formats the player's staged or original decision label (`PlayFeedback.tsx::useDecisionChoice`).
+/// Formats the player's staged or original decision label.
 pub fn format_decision_choice(locale: Locale, session: &PlaySession) -> String {
     let Some(decision) = session.pending_decision.as_ref() else {
         return String::new();
@@ -675,7 +671,7 @@ pub fn render_decision_details(
     details.into_any_element()
 }
 
-/// Renders the Training / Tutor / Competition feedback body (`PlayFeedback.tsx`).
+/// Renders the Training / Tutor / Competition feedback body.
 #[allow(clippy::too_many_arguments)]
 pub fn render_feedback_body(
     session: &PlaySession,
@@ -807,9 +803,8 @@ pub fn render_feedback_body(
 /// Coach panel). It stays fixed, so the board keeps its size.
 pub const PLAY_SIDE_PANEL_WIDTH: f32 = 220.0;
 
-/// Renders the Coach feedback panel for the column beside the board
-/// (`PlayCoachFeedback.tsx`). It takes the turn toolbar's place while feedback
-/// is pending.
+/// Renders the Coach feedback panel for the column beside the board.
+/// It takes the turn toolbar's place while feedback is pending.
 #[allow(clippy::too_many_arguments)]
 pub fn render_coach_panel(
     session: &PlaySession,
@@ -924,7 +919,7 @@ pub fn render_coach_panel(
         .into_any_element()
 }
 
-/// Renders the bot-offered double decision dialog (`PlayCubeDecision.tsx` & `PlayCubeDialog`).
+/// Renders the bot-offered double decision dialog.
 #[allow(clippy::too_many_arguments)]
 pub fn render_cube_dialog_body(
     session: &PlaySession,
@@ -1072,7 +1067,7 @@ pub fn render_cube_dialog_body(
         .into_any_element()
 }
 
-/// Renders the game resignation dialog (`PlayResignDialog.tsx`).
+/// Renders the game resignation dialog.
 #[allow(clippy::too_many_arguments)]
 pub fn render_resign_dialog_body(
     session: &PlaySession,

@@ -120,7 +120,7 @@ async fn metadata_get_preserves_unknown_values_and_money_game_without_backfill(p
     let id = import(&pool, &SOURCE.replace("length:7", "length:0")).await;
     // A legacy row may still need startup backfill. Reading must neither parse
     // its source date/event nor mark that backfill as completed.
-    sqlx::query("UPDATE matches SET played_on=NULL,tournament=NULL,white_score=NULL,black_score=NULL,result_state='unknown',source_metadata_loaded=false WHERE id=$1")
+    sqlx::query("UPDATE matches SET played_on=NULL,tournament=NULL,white_score=NULL,black_score=NULL,result_state='unknown' WHERE id=$1")
         .bind(id).execute(&pool).await.unwrap();
     let before = stored_match(&pool, id).await;
     let value = metadata(&pool, id).await;
@@ -189,7 +189,7 @@ fn native_result() -> Value {
 async fn analysis(pool: &PgPool, id: Uuid, game_no: Option<i32>, result: Value, order: i32) {
     let games = if game_no.is_some() { 1 } else { 2 };
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,game_no,result,created_at) VALUES($1,$2,'match',2,'completed',$6,$6,$3,$4,now()+$5*interval '1 second')")
+    sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,game_no,engine_config,engine_snapshot,result,created_at) VALUES($1,$2,'match',2,'completed',$6,$6,$3,'gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$4,now()+$5*interval '1 second')")
         .bind(job).bind(id).bind(game_no).bind(result).bind(order).bind(games).execute(pool).await.unwrap();
     // The analysis catalog offers a job once its games have checkpoints.
     for game in game_no.map_or(1..=2, |game| game..=game) {

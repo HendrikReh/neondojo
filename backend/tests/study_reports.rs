@@ -23,13 +23,22 @@ async fn get(app: &axum::Router, uri: &str) -> (u16, Value) {
     )
 }
 fn snapshot(id: Uuid) -> Value {
-    json!({
-        "id":id,"version":3,"human_player":0,"human_name":"Archive learner",
-        "match_length":7,"bearoff_direction":"right","engine":{"id":"gnubg","version":"saved engine","plies":1},
-        "phase":"match_over","can_double":false,"legal_moves":[],"history":[],"scores":[7,3],"game_no":2,"winner":0,
-        "position":{"id":id,"match_uuid":id,"ordinal":0,"game_no":2,"ply":0,"player":0,"dice":[],"board":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"position_id":"4HPwATDgc/ABMA","gnubg_match_id":"cAgAAAAAAAAA","notation":""},
-        "play_mode":"tutor","review":{"analysis_plies":2,"games":[],"assisted":true,"first_attempt_loss":0.12,"final_choice_loss":0.02,"first_attempt_count":3,"retry_count":1,"first_attempt_rating":4.5,"first_attempt_rating_decisions":3,"first_attempt_rating_method":"emg500","first_attempt_rating_profile":"saved-profile","independent_first_attempt_count":2,"assisted_first_attempt_count":1}
-    })
+    crate::support::play_session_json(
+        id,
+        json!({
+            "version": 3,
+            "human_name": "Archive learner",
+            "match_length": 7,
+            "engine": {"id": "gnubg", "version": "saved engine", "plies": 1},
+            "phase": "match_over",
+            "scores": [7, 3],
+            "game_no": 2,
+            "winner": 0,
+            "position": {"id":id,"match_uuid":id,"ordinal":0,"game_no":2,"ply":0,"player":0,"dice":[],"board":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"position_id":"4HPwATDgc/ABMA","gnubg_match_id":"cAgAAAAAAAAA","notation":""},
+            "play_mode": "tutor",
+            "review": {"analysis_plies":2,"games":[],"assisted":true,"first_attempt_loss":0.12,"final_choice_loss":0.02,"first_attempt_count":3,"retry_count":1,"first_attempt_rating":4.5,"first_attempt_rating_decisions":3,"first_attempt_rating_method":"emg500","first_attempt_rating_profile":"saved-profile","independent_first_attempt_count":2,"assisted_first_attempt_count":1}
+        }),
+    )
 }
 async fn insert(pool: &PgPool, state: &Value, index: i32) {
     sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,created_at,updated_at) VALUES($1,$2,'/unavailable','invalid sgf deliberately','saved', '2026-01-01'::timestamptz + $3 * interval '1 second','2026-01-02'::timestamptz + $3 * interval '1 second')")
@@ -162,7 +171,7 @@ async fn reports_name_the_engine_the_session_was_played_against(pool: PgPool) {
     insert(&pool, &snapshot(gnubg), 0).await;
     let sage = Uuid::new_v4();
     let mut state = snapshot(sage);
-    state["engine"] = json!({"id":"bgsage","version":"NeonGammon 3.1.0","plies":2});
+    state["engine"] = json!({"id":"neongammon","version":"NeonGammon 4.1.0","plies":2});
     insert(&pool, &state, 1).await;
     let (status, page) = get(&app(pool), "/api/study/reports").await;
     assert_eq!(status, 200, "{page}");
@@ -176,7 +185,7 @@ async fn reports_name_the_engine_the_session_was_played_against(pool: PgPool) {
             .clone()
     };
     let sage = item(sage);
-    assert_eq!(sage["engine_id"], "bgsage");
+    assert_eq!(sage["engine_id"], "neongammon");
     assert_eq!(sage["bot_name"], "NeonGammon");
     assert_eq!(sage["name"], "Archive learner · NeonGammon");
     let gnubg = item(gnubg);

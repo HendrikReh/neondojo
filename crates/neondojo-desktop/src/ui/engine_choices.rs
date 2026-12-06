@@ -46,18 +46,18 @@ fn engine_choice_group(
 pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngine {
     match engine {
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
-        ConfigurationEngine::OpenSage => MatchAnalysisEngine::Bgsage,
         ConfigurationEngine::NeonGammonNative => MatchAnalysisEngine::NeonGammonNative,
         ConfigurationEngine::TachiAi => MatchAnalysisEngine::Tachiai,
+        ConfigurationEngine::PureTd => MatchAnalysisEngine::Puretd,
     }
 }
 
 pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
     match engine {
         MatchAnalysisEngine::Gnubg => "gnubg",
-        MatchAnalysisEngine::Bgsage => "bgsage",
         MatchAnalysisEngine::NeonGammonNative => "neongammon",
         MatchAnalysisEngine::Tachiai => "tachiai",
+        MatchAnalysisEngine::Puretd => "puretd",
     }
 }
 
@@ -71,9 +71,9 @@ pub(crate) fn engine_info(
 pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> ConfigurationEngine {
     match engine {
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
-        MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
         MatchAnalysisEngine::NeonGammonNative => ConfigurationEngine::NeonGammonNative,
         MatchAnalysisEngine::Tachiai => ConfigurationEngine::TachiAi,
+        MatchAnalysisEngine::Puretd => ConfigurationEngine::PureTd,
     }
 }
 
@@ -85,13 +85,12 @@ pub(crate) enum EnginePurpose {
 
 impl EnginePurpose {
     /// The engines offered for this purpose, with their default names.
-    /// Every engine analyses and plays.
     pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
         &[
             (MatchAnalysisEngine::Gnubg, "GNUbg"),
-            (MatchAnalysisEngine::Bgsage, "NeonGammon"),
-            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
             (MatchAnalysisEngine::Tachiai, "TachiAI"),
+            (MatchAnalysisEngine::Puretd, "PureTD"),
         ]
     }
 
@@ -149,35 +148,23 @@ pub(crate) fn engine_radios(
 
 /// The engines that roll out positions.
 pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
-    (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+    (MatchAnalysisEngine::NeonGammonNative, "NeonGammon"),
     (MatchAnalysisEngine::Tachiai, "TachiAI"),
+    (MatchAnalysisEngine::Puretd, "PureTD"),
 ];
 
-/// The engine a rollout on `engine` runs on. A NeonGammon rollout runs on
-/// NeonGammon (native) when that is the analysis engine (`native`), else on
-/// the Python NeonGammon.
-pub(crate) fn rollout_runtime(engine: MatchAnalysisEngine, native: bool) -> MatchAnalysisEngine {
-    match engine {
-        MatchAnalysisEngine::Bgsage if native => MatchAnalysisEngine::NeonGammonNative,
-        engine => engine,
-    }
-}
-
-/// Whether the engine a rollout on `engine` runs on is installed, as far as
-/// `engines` knows.
+/// Whether `engine` is installed, as far as `engines` knows.
 pub(crate) fn rollout_engine_available(
     engines: &[EngineInfo],
     engine: MatchAnalysisEngine,
-    native: bool,
 ) -> bool {
-    engine_info(engines, rollout_runtime(engine, native)).is_none_or(|info| info.available)
+    engine_info(engines, engine).is_none_or(|info| info.available)
 }
 
 /// `selected` is `None` while no engine has been chosen yet.
 pub(crate) fn rollout_engine_radios(
     id: &'static str,
     engines: &[EngineInfo],
-    native: bool,
     selected: Option<MatchAnalysisEngine>,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
@@ -185,7 +172,7 @@ pub(crate) fn rollout_engine_radios(
     radios_of(
         id,
         ROLLOUT_ENGINES,
-        |engine| rollout_engine_available(engines, engine, native),
+        |engine| rollout_engine_available(engines, engine),
         engines,
         selected,
         locale,

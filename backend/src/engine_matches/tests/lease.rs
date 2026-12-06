@@ -1,5 +1,5 @@
 use super::super::{Competitor, DiceMode, DuelFormat, SeriesConfig, SeriesEngines, dice, runner};
-use crate::{engines::SageSnapshot, settings::EngineSnapshot};
+use crate::{engines::NeonGammonSnapshot, settings::EngineSnapshot};
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -14,7 +14,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 // Run both profile workers through begin_batch and then stall GNUbg inside
-// the opening request. This leaves all three actual children owned by the game.
+// the opening request. This leaves the GNUbg child and both NeonGammon
+// workers owned by the game.
 #[sqlx::test(migrations = "./migrations")]
 async fn lost_lease_reaps_all_duel_children_before_any_checkpoint(pool: PgPool) {
     let directory = tempfile::tempdir().unwrap();
@@ -33,42 +34,27 @@ elif '-t' in sys.argv:
     sys.stdin.readline()
     (root / 'rules').write_text(str(os.getpid()))
     time.sleep(60)
-else:
-    for line in sys.stdin:
-        request = json.loads(line)
-        if request['operation'] == 'initialize':
-            profile = request['profile']
-            (root / str(profile['plies'])).write_text(str(os.getpid()))
-        elif request['operation'] != 'begin_batch':
-            raise ValueError('unexpected evaluation')
-        identity = {k: profile[k] for k in ('package_version', 'artifact_fingerprint')}
-        print(json.dumps({'id': request['id'], 'result': identity}), flush=True)
 "#,
     )
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let snapshot = |plies| EngineSnapshot {
-        engine_id: "bgsage".into(),
+    let fakes = [2, 3].map(|plies| {
+        let mut fake = crate::engines::FakeWorker::new("batch_healthy");
+        fake.profile.plies = plies;
+        fake
+    });
+    let snapshot = |side: usize| EngineSnapshot {
+        engine_id: "neongammon".into(),
         gnubg_path: executable.to_str().unwrap().into(),
         engine_version: None,
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: Some(SageSnapshot {
-            python: executable.to_str().unwrap().into(),
-            package_version: "3.1.2".into(),
-            artifact_fingerprint: "a".repeat(64),
-            threads: 2,
-            plies,
-            adapter_version: 1,
-            one_ply_verified: false,
-            rollouts: None,
-            cubeless: false,
-            native: false,
-        }),
+        neongammon: Some(fakes[side].profile.clone()),
         tachiai: None,
+        puretd: None,
     };
     let competitor = |plies| Competitor {
-        engine_id: "bgsage".into(),
+        engine_id: "neongammon".into(),
         plies,
     };
     let config = SeriesConfig {
@@ -83,8 +69,8 @@ else:
     };
     let engines = SeriesEngines {
         rules_version: "GNU Backgammon test".into(),
-        a: snapshot(2),
-        b: snapshot(3),
+        a: snapshot(0),
+        b: snapshot(1),
     };
     let id = Uuid::new_v4();
     sqlx::query(
@@ -92,14 +78,6 @@ else:
          ON CONFLICT(singleton) DO UPDATE SET gnubg_path=EXCLUDED.gnubg_path",
     )
     .bind(executable.to_str().unwrap())
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "UPDATE engine_installations SET python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
-    )
-    .bind(executable.to_str().unwrap())
-    .bind(sqlx::types::Json(&engines.a.open_sage))
     .execute(&pool)
     .await
     .unwrap();
@@ -176,8 +154,11 @@ else:
     let response = details().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(super::read_json(response).await["live_progress"].is_null());
-    for file in ["2", "3", "rules"] {
-        let pid = std::fs::read_to_string(directory.path().join(file)).unwrap();
+    for fake in &fakes {
+        crate::engines::assert_reaped(&fake.pid()).await;
+    }
+    {
+        let pid = std::fs::read_to_string(directory.path().join("rules")).unwrap();
         timeout(Duration::from_secs(3), async {
             while Command::new("/bin/kill")
                 .args(["-0", &pid])
@@ -225,32 +206,22 @@ async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
     .unwrap();
 
     let bad_side = EngineSnapshot {
-        engine_id: "bgsage".into(),
+        engine_id: "neongammon".into(),
         gnubg_path: evil.to_str().unwrap().into(),
         engine_version: None,
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: Some(SageSnapshot {
-            python: evil.to_str().unwrap().into(),
-            package_version: "4.0.0".into(),
-            artifact_fingerprint: "a".repeat(64),
-            threads: 2,
-            plies: 2,
-            adapter_version: 1,
-            one_ply_verified: false,
-            rollouts: None,
-            cubeless: false,
-            native: false,
-        }),
+        neongammon: Some(NeonGammonSnapshot::native(2, 2)),
         tachiai: None,
+        puretd: None,
     };
     let config = SeriesConfig {
         a: Competitor {
-            engine_id: "bgsage".into(),
+            engine_id: "neongammon".into(),
             plies: 2,
         },
         b: Competitor {
-            engine_id: "bgsage".into(),
+            engine_id: "neongammon".into(),
             plies: 2,
         },
         format: DuelFormat::Match,

@@ -202,8 +202,6 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             crate::schema_migrations::run(&pool).await?;
             crate::benchmarks::recover_interrupted(&pool).await?;
             crate::jobs::recover_expired(&pool).await?;
-            while crate::databases::backfill_source_metadata(&pool).await? > 0 {}
-            while crate::play::backfill_library_matches(&pool).await? > 0 {}
             Ok(Opened::Postgres(pool))
         }
         // Recovery of interrupted work moves here with the areas that own it.
@@ -290,12 +288,6 @@ fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()>
     if state.library().is_some() {
         return workers;
     }
-    // Read the game cube rules migration 0095 left unknown without delaying
-    // the start; shutdown stops it between matches.
-    let replay = state.clone();
-    state
-        .background_tasks
-        .spawn(async move { crate::schema_migrations::replay_game_cube_rules(&replay).await });
     workers.spawn(crate::browse_indexes::worker(state.clone()));
     workers.spawn(crate::engine_matches::worker(state.clone()));
     workers
@@ -469,12 +461,14 @@ mod tests {
         let now = chrono::Utc::now();
         let db = rusqlite::Connection::open(&library).unwrap();
         (crate::library::SCHEMA.functions)(&db).unwrap();
+        let snapshot =
+            serde_json::to_string(&crate::settings::EngineSnapshot::gnubg("gnubg")).unwrap();
         for (id, engine, attempts) in [(retried, "retried", 1), (exhausted, "exhausted", 3)] {
             db.execute(
                 "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, attempts,
-                     lease_token, lease_until, source_revision, engine_config,
+                     lease_token, lease_until, source_revision, engine_config, engine_snapshot,
                      created_at, updated_at)
-                 VALUES (?1, ?2, 'rollout', 1, 'running', 40, ?3, ?4, ?5, 0, ?6, ?7, ?7)",
+                 VALUES (?1, ?2, 'rollout', 1, 'running', 40, ?3, ?4, ?5, 0, ?6, ?7, ?8, ?8)",
                 rusqlite::params![
                     Id(id),
                     Id(imported.r#match.id),
@@ -482,6 +476,7 @@ mod tests {
                     Id(uuid::Uuid::new_v4()),
                     Micros(now + chrono::Duration::days(1)),
                     engine,
+                    &snapshot,
                     Micros(now),
                 ],
             )

@@ -51,16 +51,12 @@ const CANDIDATES: &str = concat!(
                 concat_ws('|', $1::text, coalesce(sel.analysis_id,''), coalesce(sel.source,''),
                           coalesce(sel.job_id::text,''), m.source_revision::text,
                           lower(btrim(m.white)), lower(btrim(m.black)),
-                          m.imported_analysis_loaded::text, m.moves_cataloged::text,
                           live.blocked::text, gr.cube_rules,
                           coalesce(n.revision,'0:0'), nullif(i.revision,'')) AS fingerprint,
                 coalesce(m.played_on, m.created_at::date) AS played,
                 m.white, m.black,
                 n.job_id AS native_revision_job, i.match_id AS imported_revision_match,
-                x.fingerprint AS stored,
-                (NOT live.blocked AND ",
-    super::imported::pending_catalog!(),
-    ") AS pending_catalog
+                x.fingerprint AS stored
          FROM matches m
          -- OFFSET 0 keeps the catalog lookup scoped to this match.
          LEFT JOIN LATERAL (
@@ -92,7 +88,7 @@ const CANDIDATES: &str = concat!(
          WHERE NOT m.collection_only"
 );
 
-const STALE: &str = "pending_catalog OR stored IS DISTINCT FROM fingerprint";
+const STALE: &str = "stored IS DISTINCT FROM fingerprint";
 
 /// Plan the player scope independently so PostgreSQL uses its participant
 /// indexes even under EXISTS. Only a boolean per visited match is buffered,
@@ -207,7 +203,6 @@ async fn read_for_index(
     pool: &PgPool,
     id: Uuid,
 ) -> ApiResult<Option<(Candidate, source::SavedDecisions)>> {
-    super::imported::catalog_legacy(pool, None, Some(id), None).await?;
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     // The fingerprint and decisions must describe the same selection even
     // when the displayed analysis changes temporarily during a rebuild.
@@ -699,15 +694,18 @@ mod tests {
         .unwrap()
         .r#match
         .id;
+        let snapshot = crate::settings::EngineSnapshot::gnubg("gnubg");
         let job = sqlx::query_scalar(
-            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games)
-             VALUES(gen_random_uuid(),$1,'match',3,'completed',1,1) RETURNING id",
+            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot)
+             VALUES(gen_random_uuid(),$1,'match',3,'completed',1,1,$2,$3) RETURNING id",
         )
         .bind(id)
+        .bind(snapshot.fingerprint())
+        .bind(sqlx::types::Json(&snapshot))
         .fetch_one(pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
             .bind(job)
             .execute(pool)
             .await
@@ -743,13 +741,6 @@ mod tests {
         .unwrap()
         .r#match
         .id;
-        // The worker catalogs older imports before it reads fingerprints.
-        crate::move_catalog::ensure_catalog(&pool, id)
-            .await
-            .unwrap();
-        crate::imported_analysis::ensure_catalog(&pool, id)
-            .await
-            .unwrap();
         let fresh = current(&pool, id).await;
         // A request that read the fingerprint before the decisions changed.
         let read_before_change = Candidate {
@@ -803,7 +794,7 @@ mod tests {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+        sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
             .bind(job)
             .execute(&mut *tx)
             .await

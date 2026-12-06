@@ -14,9 +14,17 @@ fn open_settings_with_state(
     category: SettingsCategory,
     state: LocalUiState,
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
+    open_settings_with_state_and_themes(cx, category, state, None)
+}
+
+fn open_settings_with_state_and_themes(
+    cx: &mut TestAppContext,
+    category: SettingsCategory,
+    state: LocalUiState,
+    themes_dir: Option<PathBuf>,
+) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let themes_dir = state.bootstrap.custom_themes_dir.clone();
         crate::configure_app(state, false, cx);
         if let Some(directory) = themes_dir {
             cx.update_global::<DesktopAppContext, _>(|app, _| {
@@ -193,7 +201,7 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
     cx.update_window(window, |_, window, cx| {
         settings.update(cx, |view, cx| {
             view.draft.saved_host.gnubg_threads = Some(3);
-            view.draft.saved_host.open_sage_threads = Some(32);
+            view.draft.saved_host.neongammon_threads = Some(32);
             view.draft.draft_host = view.draft.saved_host.clone();
             cx.notify();
         });
@@ -205,14 +213,16 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
                 .checked(),
             Some(true)
         );
-        let old_limit = window.within("sage-analysis-threads").find_by_label("32");
+        let old_limit = window
+            .within("neongammon-analysis-threads")
+            .find_by_label("32");
         assert_eq!(old_limit.checked(), Some(true));
         assert_eq!(old_limit.disabled(), Some(true));
         let groups = [
             ("gnubg-analysis-threads", "1"),
             ("gnubg-play-threads", "1"),
-            ("sage-analysis-threads", "2"),
-            ("sage-play-threads", "2"),
+            ("neongammon-analysis-threads", "2"),
+            ("neongammon-play-threads", "2"),
             ("parallel-analysis-jobs", "1"),
         ];
         for (group, first_count) in groups {
@@ -230,8 +240,8 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
         let host = &settings.read(cx).draft.saved_host;
         assert_eq!(host.gnubg_threads, Some(1));
         assert_eq!(host.gnubg_play_threads, Some(1));
-        assert_eq!(host.open_sage_threads, Some(2));
-        assert_eq!(host.open_sage_play_threads, Some(2));
+        assert_eq!(host.neongammon_threads, Some(2));
+        assert_eq!(host.neongammon_play_threads, Some(2));
         assert_eq!(host.parallel_analysis_jobs, Some(1));
 
         window.render_frame(cx);
@@ -363,13 +373,12 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         let depths = "settings-analysis-depth-group";
         settings.update(cx, |view, cx| {
             view.engines.push(EngineInfo {
-                id: "bgsage".into(),
+                id: "neongammon".into(),
                 name: "NeonGammon".into(),
                 available: true,
                 version: None,
                 fork: None,
                 plies: vec![2, 4],
-                difficulty_presets: None,
                 max_parallel_threads: None,
             });
             cx.notify();
@@ -436,7 +445,7 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         let draft = &settings.read(cx).draft;
         assert_eq!(
             draft.saved_config.analysis.engine,
-            ConfigurationEngine::OpenSage
+            ConfigurationEngine::NeonGammonNative
         );
         assert_eq!(draft.saved_config.analysis.plies, 4);
         assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Match);
@@ -570,13 +579,12 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
 
         settings.update(cx, |view, cx| {
             view.engines.push(EngineInfo {
-                id: "bgsage".into(),
+                id: "neongammon".into(),
                 name: "NeonGammon".into(),
                 available: true,
                 version: None,
                 fork: None,
                 plies: vec![1, 2, 3, 4],
-                difficulty_presets: Some(false),
                 max_parallel_threads: None,
             });
             cx.notify();
@@ -598,7 +606,7 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         );
         window.click("settings-modal-apply", cx);
         let saved = &settings.read(cx).draft.saved_config.play;
-        assert_eq!(saved.engine, ConfigurationEngine::OpenSage);
+        assert_eq!(saved.engine, ConfigurationEngine::NeonGammonNative);
         assert_eq!((saved.plies, saved.top_two), (2, true));
 
         window.within(strengths).click(1usize, cx);
@@ -648,12 +656,16 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let invalid = tmp.path().join("broken.zip");
     std::fs::write(&invalid, b"not a theme").unwrap();
-    let mut state = LocalUiState {
+    let state = LocalUiState {
         board_theme: "bgblitz:synthetic-board".into(),
         ..LocalUiState::default()
     };
-    state.bootstrap.custom_themes_dir = Some(installed.clone());
-    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+    let (window, settings) = open_settings_with_state_and_themes(
+        cx,
+        SettingsCategory::Board,
+        state,
+        Some(installed.clone()),
+    );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
@@ -720,9 +732,12 @@ async fn board_settings_keeps_valid_bgblitz_theme_and_shows_warning_on_corrupt_z
     std::fs::copy(&fixture, themes_dir.join("synthetic-board.zip")).unwrap();
     std::fs::write(themes_dir.join("aaa_corrupt.zip"), b"not a zip").unwrap();
 
-    let mut state = LocalUiState::default();
-    state.bootstrap.custom_themes_dir = Some(themes_dir);
-    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+    let (window, settings) = open_settings_with_state_and_themes(
+        cx,
+        SettingsCategory::Board,
+        LocalUiState::default(),
+        Some(themes_dir),
+    );
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -749,9 +764,12 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let entry = neondojo_board::import_bgblitz_theme(&source, &installed).unwrap();
     let id = entry.id.clone();
-    let mut state = LocalUiState::default();
-    state.bootstrap.custom_themes_dir = Some(installed.clone());
-    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+    let (window, settings) = open_settings_with_state_and_themes(
+        cx,
+        SettingsCategory::Board,
+        LocalUiState::default(),
+        Some(installed.clone()),
+    );
     cx.update(|cx| {
         settings.update(cx, |v, cx| {
             v.draft.saved_config.appearance.dice_theme = Some(id.clone());
@@ -1027,7 +1045,6 @@ async fn apply_against(
         host_payload,
         saved_host,
         None,
-        None,
         move |input| async move {
             if input.expected_revision != cfg_store.revision.get() {
                 return Err(DomainError::conflict("revision conflict"));
@@ -1054,7 +1071,6 @@ async fn apply_against(
                 dirty: false,
                 differences: vec![],
                 profile: None,
-                initialization_warnings: vec![],
             })
         },
         move || async move { Ok(load_store.host.borrow().clone()) },
@@ -1075,7 +1091,6 @@ async fn apply_against(
             host.version += 1;
             Ok(host.clone())
         },
-        |_, _| async { unreachable!("the NeonGammon path is unchanged") },
         |_| async { unreachable!("My player profile is unchanged") },
     )
     .await;
@@ -1258,34 +1273,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         );
     });
 
-    // 2. verify_sage clears `verifying_sage` and `busy` on JoinError.
-    let verify_task = cx
-        .update_window(window, |_, window, cx| {
-            settings.update(cx, |view, cx| {
-                view.verify_sage_generation = view.verify_sage_generation.wrapping_add(1);
-                let generation = view.verify_sage_generation;
-                view.verifying_sage = true;
-                view.busy.set_busy_cx(true, cx);
-                let panicking = TokioBridge::spawn_write(cx, async move {
-                    panic!("simulated open_sage verify panic");
-                });
-                view.observe_verify_sage(generation, panicking, window, cx);
-                view._verify_sage_task.take().unwrap()
-            })
-        })
-        .unwrap();
-    verify_task.await;
-    settings.read_with(cx, |view, cx| {
-        assert!(!view.verifying_sage);
-        assert!(!view.busy.is_busy_cx(cx));
-        assert!(
-            view.sage_error
-                .as_ref()
-                .is_some_and(|e| e.contains("panic"))
-        );
-    });
-
-    // 3. check_gnubg clears `checking_gnubg` on JoinError.
+    // 2. check_gnubg clears `checking_gnubg` on JoinError.
     let gnubg_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1312,7 +1300,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.checking_gnubg);
     });
 
-    // 4. load_from_backend clears `loading` on JoinError.
+    // 3. load_from_backend clears `loading` on JoinError.
     let load_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1332,7 +1320,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.loading);
     });
 
-    // 5. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
+    // 4. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
     let apply_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1435,14 +1423,7 @@ fn open_settings_in_root(
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let themes_dir = state.bootstrap.custom_themes_dir.clone();
         crate::configure_app(state, false, cx);
-        if let Some(directory) = themes_dir {
-            cx.update_global::<DesktopAppContext, _>(|app, _| {
-                app.bootstrap.custom_themes_dir = Some(directory.clone());
-                app.board_atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(directory), 4)));
-            });
-        }
         let mut settings_entity = None;
         let window = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             let view = cx.new(|cx| {

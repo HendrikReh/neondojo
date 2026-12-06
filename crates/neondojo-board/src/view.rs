@@ -2000,7 +2000,7 @@ fn paint_board(
         );
     }
 
-    // Layer 8: Move preview quadratic Bézier arrows (`MoveArrows.tsx`) and interactive hover arrows.
+    // Layer 8: Move preview quadratic Bézier arrows and interactive hover arrows.
     if !s.arrows.is_empty() {
         let arrow_scale = s.geom.arrow_scale() * transform.scale;
         paint_move_arrows(
@@ -2741,7 +2741,7 @@ fn scale_bounds_about_center(bounds: Bounds<Pixels>, factor: f32) -> Bounds<Pixe
     }
 }
 
-/// Fixed legal preview position mirrored 1:1 from `BoardSettingsSection.tsx`
+/// Fixed legal preview position used for Settings → Board gallery thumbnails
 /// (checkers on points, both bars, and both bear-off trays).
 const GALLERY_PREVIEW_BOARD: [i32; 26] = [
     -1, -1, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -4, 4, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 1, 1,
@@ -2779,8 +2779,8 @@ fn ensure_builtin_gallery_assets(
     cached
 }
 
-/// Paints a full 1:1 miniature built-in board preview matching the browser
-/// `BoardSettingsSection.tsx` gallery tiles (`<Board position={previewPosition} />`):
+/// Paints a full 1:1 miniature built-in board preview for Settings → Board
+/// gallery tiles:
 /// frame, rail gradient & inlay, felt + `resvg` surface texture, bar, bear-off
 /// tray, 24 alternating points, all preview checkers (points, bars & trays),
 /// doubling cube, and themed dice.
@@ -3038,7 +3038,7 @@ fn paint_builtin_gallery_preview(
     }
 }
 
-/// Lightweight Settings → Board gallery thumbnail tile (`BoardSettingsSection.tsx`).
+/// Lightweight Settings → Board gallery thumbnail tile.
 ///
 /// Renders either a fast BGBlitz composite (`~320×216` BGRA thumbnail + 2 corner
 /// checkers at ~10% width) or a 1:1 miniature built-in board (`previewPosition`
@@ -3510,7 +3510,8 @@ mod tests {
             gpui_kit::init(cx);
         });
 
-        let repo_themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let repo_themes =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes");
         let atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(repo_themes), 1)));
         let bgblitz_entry = {
             let mut guard = atlas.lock().unwrap();

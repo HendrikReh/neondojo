@@ -141,11 +141,11 @@ async fn missing_calibration_is_optional_and_does_not_create_metadata(pool: PgPo
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires PostgreSQL and GNUbg"]
-async fn estimates_explicit_gnubg_depth_with_open_sage_as_default(pool: PgPool) {
+async fn estimates_explicit_gnubg_depth_with_neongammon_as_default(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let basis = seed(&pool, &app, 5, 40.0).await;
     assert_eq!(basis["protocol"]["id"], "gnubg-match-v4-4ply-top14");
-    sqlx::query("UPDATE app_settings SET analysis_engine='bgsage',analysis_plies=2")
+    sqlx::query("UPDATE app_settings SET analysis_engine='neongammon',analysis_plies=2")
         .execute(&pool)
         .await
         .unwrap();
@@ -177,7 +177,7 @@ async fn estimates_explicit_gnubg_depth_with_open_sage_as_default(pool: PgPool) 
     .await;
     assert_eq!(estimate["unavailable_reason"], "no_matching_benchmark");
     let (_, settings) = call(&app, "GET", "/api/settings", Value::Null).await;
-    assert_eq!(settings["analysis_engine"], "bgsage");
+    assert_eq!(settings["analysis_engine"], "neongammon");
 }
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires PostgreSQL and GNUbg"]
@@ -243,7 +243,7 @@ async fn incompatible_snapshots_never_replace_a_valid_older_basis(pool: PgPool) 
 #[sqlx::test(migrations = "./migrations")]
 async fn unavailable_engine_and_zero_moves_do_not_return_zero_seconds(pool: PgPool) {
     let (app, id) = setup(&pool).await;
-    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,'/missing/gnubg') ON CONFLICT(singleton) DO UPDATE SET gnubg_path='/missing/gnubg'").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,analysis_engine,play_engine) VALUES(true,'/missing/gnubg','gnubg','gnubg') ON CONFLICT(singleton) DO UPDATE SET gnubg_path='/missing/gnubg',analysis_engine='gnubg',play_engine='gnubg'").execute(&pool).await.unwrap();
     let (status, estimate) = call(&app, "GET", &endpoint(id, "plies=3"), Value::Null).await;
     assert_eq!(status, 200, "{estimate}");
     assert_eq!(estimate["unavailable_reason"], "engine_unavailable");
@@ -280,7 +280,8 @@ async fn validates_scope_and_honors_removed_sources(pool: PgPool) {
         "plies=two",
         "game_no=999",
         "game_no=0",
-        "plies=5&engine_id=bgsage",
+        "plies=5&engine_id=neongammon",
+        "plies=2&engine_id=bgsage",
         "plies=2&engine_id=unknown",
     ] {
         assert_eq!(
@@ -300,7 +301,7 @@ async fn validates_scope_and_honors_removed_sources(pool: PgPool) {
         .0,
         404
     );
-    sqlx::query("UPDATE matches SET collection_only=true,database_id='00000000-0000-0000-0000-000000000002',source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Original database',original=''::bytea,sgf='',moves_cataloged=true,imported_analysis_loaded=true,source_metadata_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET collection_only=true,database_id='00000000-0000-0000-0000-000000000002',source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Original database',original=''::bytea,sgf='' WHERE id=$1")
         .bind(id)
         .execute(&pool)
         .await
@@ -327,41 +328,5 @@ async fn active_competition_source_cannot_be_used_for_an_estimate(pool: PgPool) 
             .await
             .unwrap(),
         0
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn legacy_scope_validation_does_not_backfill_game_metadata(pool: PgPool) {
-    let (app, id) = setup(&pool).await;
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let (status, estimate) = call(
-        &app,
-        "GET",
-        &endpoint(id, "engine_id=bgsage&plies=3&game_no=1"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 200, "{estimate}");
-    assert_eq!(estimate["position_count"], 8);
-    let (status, _) = call(
-        &app,
-        "GET",
-        &endpoint(id, "engine_id=bgsage&plies=3&game_no=11"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 422);
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM match_games WHERE match_uuid=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        0,
-        "estimate GET must not backfill legacy game catalog"
     );
 }

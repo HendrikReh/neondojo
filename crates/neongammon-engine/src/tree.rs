@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's cube-aware search tree
+// Rust port of NeonGammon 4.1.1's cube-aware search tree
 // (`cpp/src/cube_eval.cpp`): `cubeful_eval_recursive`, `eval_roll_node`,
 // `leaf_from_post_probs`, the batched candidate kernel and the entry points
 // `cubeful_equity_nply_multi`, `cube_decision_nply_multi` and
@@ -16,19 +16,24 @@
 //! doubled branches with the take/pass/no-double rule (`get_ecf3`). A dead
 //! cube turns the tree into a cubeless N-ply evaluation.
 //!
-//! The wheel dispatches the rolls of the upper levels to threads but adds
-//! the per-roll results in roll order, so the serial evaluation here gives
-//! the same values. Its caches return values identical to a fresh
-//! evaluation; this port keeps one per search.
+//! Like the wheel, a threaded search evaluates a node's rolls in parallel
+//! and adds the per-roll results in roll order, so its values do not depend
+//! on the thread count or the scheduling. The node cache returns values
+//! identical to a fresh evaluation; this port keeps one per search, shared
+//! by its threads.
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use rayon::ThreadPool;
+use rayon::prelude::*;
 
 use crate::bearoff::BearoffDb;
 use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts};
 use crate::cube::{
     CubeDecision, CubeInfo, CubeOwner, beaver_cube_is_dead, can_beaver_after_double, can_double,
-    cl2cf, cl2cf_raw, contact_cube_x, cube_is_dead, cubeless_equity_raw,
+    cl2cf, cl2cf_raw, cube_efficiency, cube_is_dead, cubeless_equity_raw,
     decision_from_raw_equities, is_dead_cube_for_eval, is_post_crawford_auto_double,
     resolve_cube_x,
 };
@@ -83,6 +88,9 @@ const DEEP_PREFILTER_KEEP: usize = 14;
 /// Node values kept per search before the cache starts over; a cache hit
 /// returns exactly what a fresh evaluation would.
 const CACHE_LIMIT: usize = 1 << 17;
+
+/// [`Tree::pinned`] without a pin.
+const NO_PIN: usize = usize::MAX;
 
 /// Selection values within this of the best count as tied.
 const MOVE_TIE_EPSILON: f32 = 1e-6;
@@ -153,7 +161,7 @@ fn expand(states: &[CubeState], top: bool, invert: bool) -> Vec<CubeState> {
 
 /// Collapse each state and its doubled state into the value of the
 /// optimal cube action (`get_ecf3_local`).
-fn collapse(values: &[f32], expanded: &[CubeState]) -> Vec<f32> {
+fn collapse(values: &[f32], expanded: &[CubeState], pre_roll_probs: &Probs) -> Vec<f32> {
     (0..expanded.len() / 2)
         .map(|s| {
             let i = 2 * s;
@@ -167,9 +175,20 @@ fn collapse(values: &[f32], expanded: &[CubeState]) -> Vec<f32> {
             } else {
                 values[i + 1]
             };
-            if can_beaver_after_double(&nd) && r_dt < 0.0 {
-                let beavered = 2.0 * r_dt;
-                r_dt = if -2.0 < beavered { beavered } else { -2.0 };
+            if can_beaver_after_double(&nd) {
+                let beaver_take_eq = if beaver_cube_is_dead(&nd) {
+                    4.0 * cubeless_equity(pre_roll_probs)
+                } else {
+                    2.0 * r_dt
+                };
+                let beaver_eq = if -2.0 < beaver_take_eq {
+                    beaver_take_eq
+                } else {
+                    -2.0
+                };
+                if beaver_eq < r_dt {
+                    r_dt = beaver_eq;
+                }
             }
             let r_dp = if money {
                 1.0
@@ -253,11 +272,14 @@ pub(crate) struct Tree<'a> {
     /// Rollout-internal searches prune contact rolls harder below the entry
     /// node (`deep_prefilter`).
     deep_prefilter: bool,
-    /// Root routing: the network every contact node uses.
-    pinned: Cell<Option<usize>>,
+    /// Evaluates each node's rolls on these threads; serial without.
+    pool: Option<&'a ThreadPool>,
+    /// Root routing: the network every contact node uses ([`NO_PIN`] for
+    /// none). Changed only between searches.
+    pinned: AtomicUsize,
     /// Depth of the entry node of the current search.
-    top_plies: Cell<u8>,
-    cache: RefCell<HashMap<NodeKey, (Vec<f32>, Probs)>>,
+    top_plies: AtomicU8,
+    cache: Mutex<HashMap<NodeKey, (Vec<f32>, Probs)>>,
 }
 
 impl<'a> Tree<'a> {
@@ -272,10 +294,25 @@ impl<'a> Tree<'a> {
             bearoff,
             move_filter,
             deep_prefilter: false,
-            pinned: Cell::new(root.and_then(|r| model.routing().root_pin_for(r))),
-            top_plies: Cell::new(0),
-            cache: RefCell::new(HashMap::new()),
+            pool: None,
+            pinned: AtomicUsize::new(Self::pin_for(model, root)),
+            top_plies: AtomicU8::new(0),
+            cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The tree evaluating each node's rolls on `pool`'s threads.
+    pub(crate) fn threaded(self, pool: Option<&'a ThreadPool>) -> Self {
+        Self { pool, ..self }
+    }
+
+    fn pin_for(model: &Stage11, root: Option<&Board>) -> usize {
+        root.and_then(|r| model.routing().root_pin_for(r))
+            .unwrap_or(NO_PIN)
+    }
+
+    fn pinned(&self) -> Option<usize> {
+        Some(self.pinned.load(Ordering::Relaxed)).filter(|&p| p != NO_PIN)
     }
 
     /// The searches inside rollout trials: no entry move filter, the deep
@@ -290,8 +327,8 @@ impl<'a> Tree<'a> {
     /// Start a search of depth `plies` routed by `root` (no pin without one).
     pub(crate) fn enter(&self, root: Option<&Board>, plies: u8) {
         self.pinned
-            .set(root.and_then(|r| self.model.routing().root_pin_for(r)));
-        self.top_plies.set(plies);
+            .store(Self::pin_for(self.model, root), Ordering::Relaxed);
+        self.top_plies.store(plies, Ordering::Relaxed);
     }
 
     fn lookup(db: &BearoffDb, board: &Board) -> Probs {
@@ -305,7 +342,7 @@ impl<'a> Tree<'a> {
         if let Some(db) = self.bearoff.filter(|db| db.is_bearoff(board)) {
             return Self::lookup(db, board);
         }
-        match self.pinned.get() {
+        match self.pinned() {
             Some(slot) if !race => self.model.probs_with_slot(board, slot),
             _ => self.model.evaluate_probs(board, board),
         }
@@ -327,7 +364,7 @@ impl<'a> Tree<'a> {
         }
         let slots: Vec<usize> = rest
             .iter()
-            .map(|&i| match self.pinned.get() {
+            .map(|&i| match self.pinned() {
                 Some(pin) if !is_race(&candidates[i]) => pin,
                 _ => self.model.select(&candidates[i]),
             })
@@ -370,8 +407,7 @@ impl<'a> Tree<'a> {
         let mut pre = invert_probs(post);
         clamp_probs_to_board(&mut pre, board);
         let (pp, op) = pip_counts(board);
-        let default_cube = states[0].unwrap_or_default();
-        let default_x = resolve_cube_x(&default_cube, race, pp, op);
+        let default_x = cube_efficiency(race, pp, op);
         let expanded = expand(states, top, false);
         let values: Vec<f32> = expanded
             .iter()
@@ -380,22 +416,22 @@ impl<'a> Tree<'a> {
                 if cube_is_dead(ci) {
                     return cubeless_value(&pre, ci);
                 }
-                let x = if ci.cube_x_override >= 0.0 {
-                    ci.cube_x_override
-                } else if ci.is_money() && !race && ci.contact_x >= 0.0 {
-                    contact_cube_x(ci.contact_x, ci.contact_x_pip_slope, pp, op)
+                let has_override =
+                    ci.cube_x_override >= 0.0 || (ci.is_money() && !race && ci.contact_x >= 0.0);
+                let x = if has_override {
+                    resolve_cube_x(ci, race, pp, op)
                 } else {
                     default_x
                 };
                 cl2cf_raw(&pre, ci, x)
             })
             .collect();
-        (collapse(&values, &expanded), pre)
+        (collapse(&values, &expanded, &pre), pre)
     }
 
     /// Whether the rollout's deep pre-filter applies at a node of `plies`.
     fn deep_node(&self, plies: u8) -> bool {
-        self.deep_prefilter && plies < self.top_plies.get()
+        self.deep_prefilter && plies < self.top_plies.load(Ordering::Relaxed)
     }
 
     /// The candidates PubEval keeps: the best 15 by its score (14 at a deep
@@ -515,19 +551,18 @@ impl<'a> Tree<'a> {
             board: *board,
             plies,
             top,
-            pinned: self.pinned.get(),
+            pinned: self.pinned(),
             deep: self.deep_node(plies),
             states: states.iter().map(state_key).collect(),
         });
-        if let Some(hit) = key
-            .as_ref()
-            .and_then(|k| self.cache.borrow().get(k).cloned())
-        {
+        let cache = || self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(hit) = key.as_ref().and_then(|k| cache().get(k).cloned()) {
             return hit;
         }
+        // Threads may evaluate the same node at once; both get its one value.
         let result = self.evaluate_uncached(board, states, plies, top);
         if let Some(k) = key {
-            let mut cache = self.cache.borrow_mut();
+            let mut cache = cache();
             if cache.len() >= CACHE_LIMIT {
                 cache.clear();
             }
@@ -556,9 +591,12 @@ impl<'a> Tree<'a> {
         let all_dead = !top && states.len() <= 16 && states.iter().flatten().all(cube_is_dead);
 
         let expanded = expand(states, top, true);
-        let rolls: Vec<(Vec<f32>, Probs)> = (0..ROLLS.len())
-            .map(|r| self.roll(board, states, &expanded, plies, r))
-            .collect();
+        let roll = |r| self.roll(board, states, &expanded, plies, r);
+        let rolls: Vec<(Vec<f32>, Probs)> = match self.pool {
+            // Collected in roll order; inside the pool `install` runs inline.
+            Some(pool) => pool.install(|| (0..ROLLS.len()).into_par_iter().map(roll).collect()),
+            None => (0..ROLLS.len()).map(roll).collect(),
+        };
 
         let mut sums = vec![0.0f32; expanded.len()];
         let mut probs = [0.0f32; 5];
@@ -586,7 +624,7 @@ impl<'a> Tree<'a> {
             probs[2] * INV_36,
         ];
         let own = expand(states, top, false);
-        let mut values = collapse(&sums, &own);
+        let mut values = collapse(&sums, &own, &probs);
         if all_dead {
             for (v, state) in values.iter_mut().zip(states) {
                 *v = state.map_or(0.0, |ci| cubeless_value(&probs, &ci));
@@ -666,6 +704,7 @@ pub(crate) fn cube_decision(
 pub(crate) fn cubeless_post_probs(
     model: &Stage11,
     bearoff: Option<&BearoffDb>,
+    pool: Option<&ThreadPool>,
     board: &Board,
     pre_move: &Board,
     plies: u8,
@@ -690,7 +729,7 @@ pub(crate) fn cubeless_post_probs(
         max_cube_value: 1,
         ..CubeInfo::default()
     };
-    let tree = Tree::new(model, bearoff, true, Some(pre_move));
+    let tree = Tree::new(model, bearoff, true, Some(pre_move)).threaded(pool);
     let (_, tree_probs) = cubeful_equity(&tree, &flip(board), &dead, plies);
     let mut probs = invert_probs(&tree_probs);
     clamp_probs_to_board(&mut probs, board);
@@ -762,4 +801,111 @@ pub(crate) fn cube_decisions(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::STARTING_BOARD;
+    use crate::cube::cube_efficiency;
+
+    #[test]
+    fn collapse_uses_optimal_beaver_and_dead_beaver_4cv() {
+        let uncapped = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            beaver: true,
+            ..CubeInfo::default()
+        };
+        let expanded = expand(&[Some(uncapped)], false, false);
+        let probs = [0.0, 0.0, 0.0, 1.0, 1.0]; // cubeless = -3.0
+
+        // Too good to beaver: r_nd = -2.6, r_dt = 2 * (-1.2) = -2.4 (< -2.0).
+        // Opponent must NOT beaver (which would raise r_dt to -2.0 and hand mover +0.4).
+        // Mover doubles into -2.4 > -2.6, so collapsed value must be -2.4, not -2.0.
+        let out = collapse(&[-2.6, -1.2], &expanded, &probs);
+        assert_eq!(out, vec![-2.4]);
+
+        // Capped dead-beaver (cv=1, max_cube_value=4): beaver_take_eq = 4 * cubeless(probs).
+        let capped = CubeInfo {
+            max_cube_value: 4,
+            ..uncapped
+        };
+        let expanded_cap = expand(&[Some(capped)], false, false);
+        // probs with cubeless = -0.10 -> dead 4-cube beaver = -0.40.
+        // Plain r_dt = 2 * (-0.30) = -0.60, which is already better for opponent than -0.40.
+        // With r_nd = -0.70, mover doubles and opponent takes without beavering -> -0.60.
+        let mild_loss = [0.45, 0.0, 0.0, 0.0, 0.0]; // cubeless = -0.10
+        let out_no_beaver = collapse(&[-0.70, -0.30], &expanded_cap, &mild_loss);
+        assert!(
+            (out_no_beaver[0] - (-0.60)).abs() < 1e-6,
+            "{out_no_beaver:?}"
+        );
+
+        // probs with cubeless = -0.25 -> dead 4-cube beaver = -1.00 < r_dt (-0.60).
+        // Opponent beavers to -1.00; mover prefers No Double (-0.70 > -1.00).
+        let deeper_loss = [0.375, 0.0, 0.0, 0.0, 0.0]; // cubeless = -0.25
+        let out_beaver = collapse(&[-0.70, -0.30], &expanded_cap, &deeper_loss);
+        assert!((out_beaver[0] - (-0.70)).abs() < 1e-6, "{out_beaver:?}");
+    }
+
+    #[test]
+    fn leaf_isolates_default_x_across_multi_cube_slots() {
+        // Test the exact logic of Tree::leaf's cube_x selection without needing weights:
+        // slot 0 sets contact_x = 0.9, slot 1 uses default cube efficiency (-1.0).
+        let post = [0.38f32, 0.09, 0.01, 0.22, 0.02];
+        let board = STARTING_BOARD;
+        let race = is_race(&board);
+        let mut pre = invert_probs(&post);
+        clamp_probs_to_board(&mut pre, &board);
+        let (pp, op) = pip_counts(&board);
+
+        let with_cx09 = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            jacoby: true,
+            beaver: true,
+            contact_x: 0.9,
+            ..CubeInfo::default()
+        };
+        let default_money = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            jacoby: true,
+            beaver: true,
+            contact_x: -1.0,
+            ..CubeInfo::default()
+        };
+
+        let eval_leaf = |states: &[CubeState]| -> Vec<f32> {
+            let default_x = cube_efficiency(race, pp, op);
+            let expanded = expand(states, false, false);
+            let values: Vec<f32> = expanded
+                .iter()
+                .map(|state| {
+                    let Some(ci) = state else { return 0.0 };
+                    if cube_is_dead(ci) {
+                        return cubeless_value(&pre, ci);
+                    }
+                    let has_override = ci.cube_x_override >= 0.0
+                        || (ci.is_money() && !race && ci.contact_x >= 0.0);
+                    let x = if has_override {
+                        resolve_cube_x(ci, race, pp, op)
+                    } else {
+                        default_x
+                    };
+                    cl2cf_raw(&pre, ci, x)
+                })
+                .collect();
+            collapse(&values, &expanded, &pre)
+        };
+
+        let single_cx09 = eval_leaf(&[Some(with_cx09)]);
+        let single_default = eval_leaf(&[Some(default_money)]);
+        let multi = eval_leaf(&[Some(with_cx09), Some(default_money)]);
+
+        assert_ne!(single_cx09[0].to_bits(), single_default[0].to_bits());
+        assert_eq!(multi[0].to_bits(), single_cx09[0].to_bits());
+        assert_eq!(multi[1].to_bits(), single_default[0].to_bits());
+    }
 }

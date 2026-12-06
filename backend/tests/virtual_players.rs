@@ -101,8 +101,8 @@ async fn rate(pool: &PgPool, match_id: Uuid, side: usize, loss: f64, decisions: 
         }),
     };
     sqlx::query(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result)
-         VALUES(gen_random_uuid(),$1,'match',1,'completed',1,1,$2)",
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result)
+         VALUES(gen_random_uuid(),$1,'match',1,'completed',1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2)",
     )
     .bind(match_id)
     .bind(serde_json::to_value(result).unwrap())

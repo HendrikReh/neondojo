@@ -84,8 +84,6 @@ const HIT_PAGE_LIMIT: i64 = 100;
 #[derive(Clone, Debug, Default, Deserialize, Serialize, IntoParams)]
 #[into_params(parameter_in=Query)]
 pub struct ReviewQuery {
-    /// Legacy pinned job identity. Does not fall back to other evaluations.
-    pub job_id: Option<Uuid>,
     pub analysis_id: Option<String>,
     pub game_no: Option<i32>,
     /// 0 = White, 1 = Black.
@@ -229,29 +227,20 @@ async fn read_all_review(
     Ok(page.items)
 }
 
-/// Read-only check that the match exists, is reviewable, and has its move and
-/// imported-analysis catalogs populated. Wakes `browse_indexes::worker` and
-/// returns `503 index_preparing` for uncataloged legacy matches.
+/// Read-only check that the match exists and is reviewable.
 pub(crate) async fn require_cataloged_on(
-    state: &AppState,
+    _state: &AppState,
     connection: &mut PgConnection,
     id: Uuid,
 ) -> ApiResult<()> {
     crate::play::require_review_available_on(&mut *connection, id).await?;
-    let flags: Option<(bool, bool)> =
-        sqlx::query_as("SELECT moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *connection)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let Some((moves_cataloged, imported_loaded)) = flags else {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
+        .bind(id)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if !exists {
         return Err(ApiError::missing());
-    };
-    if !moves_cataloged || !imported_loaded {
-        return Err(crate::browse_indexes::preparing(
-            state,
-            "The match analysis catalog",
-        ));
     }
     Ok(())
 }
@@ -285,22 +274,6 @@ struct ReviewScope {
     scope: String,
 }
 
-/// The analysis a review names: `analysis_id`, or the legacy `job_id`,
-/// which must agree when both are given.
-fn requested_analysis(query: &ReviewQuery) -> ApiResult<Option<String>> {
-    let legacy = query.job_id.map(|id| format!("job:{id}"));
-    if query.analysis_id.is_some()
-        && legacy
-            .as_ref()
-            .is_some_and(|id| Some(id) != query.analysis_id.as_ref())
-    {
-        return Err(ApiError::invalid(
-            "analysis_id and job_id must identify the same result",
-        ));
-    }
-    Ok(query.analysis_id.clone().or(legacy))
-}
-
 /// The analysis a review reads and the game it covers.
 struct SelectedScope {
     analysis_id: Option<String>,
@@ -310,12 +283,11 @@ struct SelectedScope {
 }
 
 impl SelectedScope {
-    /// The scope of `query` over the `selected` analysis. A legacy `job_id`
-    /// refuses a game outside its job's game.
+    /// The scope of `query` over the `selected` analysis.
     fn of(
         query: &ReviewQuery,
         selected: Option<crate::analysis_catalog::SelectedAnalysis>,
-    ) -> ApiResult<Self> {
+    ) -> Self {
         let analysis_id = selected.as_ref().map(|s| s.id());
         let imported = matches!(
             selected,
@@ -325,23 +297,15 @@ impl SelectedScope {
             Some(crate::analysis_catalog::SelectedAnalysis::Job(j)) => Some(j),
             _ => None,
         };
-        if query.job_id.is_some()
-            && query
-                .game_no
-                .zip(job.as_ref().and_then(|j| j.game_no))
-                .is_some_and(|(a, b)| a != b)
-        {
-            return Err(ApiError::invalid("game_no does not match this job's scope"));
-        }
         let game = query
             .game_no
             .or_else(|| job.as_ref().and_then(|j| j.game_no));
-        Ok(Self {
+        Self {
             analysis_id,
             imported,
             job,
             game,
-        })
+        }
     }
 }
 
@@ -384,15 +348,15 @@ async fn resolve_review_scope(
     .fetch_one(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let requested = requested_analysis(query)?;
     let selected =
-        crate::analysis_catalog::resolve_selection_on(&mut *tx, id, requested.as_deref()).await?;
+        crate::analysis_catalog::resolve_selection_on(&mut *tx, id, query.analysis_id.as_deref())
+            .await?;
     let SelectedScope {
         analysis_id,
         imported,
         job,
         game,
-    } = SelectedScope::of(query, selected)?;
+    } = SelectedScope::of(query, selected);
     let job_id = job.as_ref().map(|j| j.id);
     if let Some(game) = game {
         let exists: bool = sqlx::query_scalar(
@@ -784,12 +748,6 @@ mod tests {
             .unwrap()
             .r#match
             .id;
-        crate::move_catalog::ensure_catalog(&pool, id)
-            .await
-            .unwrap();
-        crate::imported_analysis::ensure_catalog(&pool, id)
-            .await
-            .unwrap();
         sqlx::query("ANALYZE imported_analyses")
             .execute(&pool)
             .await

@@ -1,6 +1,7 @@
 use super::*;
 use crate::engines::{
-    AnalysisEngine, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
+    AnalysisEngine, NeonGammonRolloutRequest, PureTdEngine, PureTdRollout, PureTdRolloutLine,
+    PureTdRolloutLines, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
 };
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
@@ -12,8 +13,8 @@ impl LocalRolloutResult {
                 let gap = a.equity - b.equity;
                 self.gap = Some(gap);
                 // Marginal errors suffice only for independently seeded runs:
-                // plays rolled out on the same dice (TachiAI) get the interval
-                // of their paired difference from the engine.
+                // plays rolled out on the same dice (TachiAI, PureTD) get the
+                // interval of their paired difference from the engine.
                 let independent = self.stream_seeds.first() != self.stream_seeds.get(1);
                 self.gap_interval = a
                     .standard_error
@@ -72,11 +73,16 @@ pub(crate) async fn execute(
     let mut saved: LocalRolloutResult =
         serde_json::from_value(job.result.clone().context("Missing rollout snapshot")?)?;
     let engine = match engine {
-        AnalysisEngine::OpenSage(engine) => engine,
+        AnalysisEngine::NeonGammon(engine) => engine,
         AnalysisEngine::TachiAi(engine) => {
             return execute_tachiai(state, job, token, &engine, saved).await;
         }
-        AnalysisEngine::Gnubg(_) => anyhow::bail!("Rollouts require NeonGammon or TachiAI"),
+        AnalysisEngine::PureTd(engine) => {
+            return execute_puretd(state, job, token, &engine, saved).await;
+        }
+        AnalysisEngine::Gnubg(_) => {
+            anyhow::bail!("Rollouts require NeonGammon, TachiAI or PureTD")
+        }
     };
     let context = context::Context::decode(&saved.evaluation_match_id)?;
     let checker = saved.subject == RolloutSubject::Checker;
@@ -100,14 +106,23 @@ pub(crate) async fn execute(
         } else {
             &saved.before_board
         };
-        let board = context::to_sage(
+        let board = context::to_neongammon(
             crate::backgammon::board::validate_slice(absolute)?,
             context.player,
         );
-        let request = json!({"operation": if checker {"rollout_checker"} else {"rollout_cube"}, "board":board,
-            "context":context,"cube_enabled":saved.cube_enabled,"beaver":saved.beaver,"max_cube_value":saved.max_cube_value,
-            "decision_plies": saved.checker_plies, "bearoff_db": saved.bearoff_db,
-            "trials":saved.trials,"truncation_plies":saved.truncation_plies.unwrap_or(0),"seed":saved.stream_seeds[index]});
+        let request = NeonGammonRolloutRequest {
+            checker,
+            board,
+            context: context.clone(),
+            cube_enabled: saved.cube_enabled,
+            beaver: saved.beaver,
+            max_cube_value: saved.max_cube_value,
+            decision_plies: saved.checker_plies,
+            bearoff_db: saved.bearoff_db,
+            trials: u32::try_from(saved.trials)?,
+            truncation_plies: saved.truncation_plies.unwrap_or(0),
+            seed: saved.stream_seeds[index],
+        };
         let trials = saved.trials;
         let output = engine
             .rollout(request, |n| {
@@ -272,6 +287,123 @@ fn add_tachiai_lines(saved: &mut LocalRolloutResult, output: TachiRolloutLines) 
         let [no_double, double_take] = <[TachiRolloutLine; 2]>::try_from(output.lines)
             .ok()
             .context("TachiAI rolled out no cube decision")?;
+        let sign = if saved.responder { -1. } else { 1. };
+        let mut probabilities = no_double.probabilities.clone();
+        if saved.responder {
+            probabilities.rotate_left(3);
+        }
+        saved.pre_roll_probabilities = Some(probabilities);
+        for (label, line) in [("no_double", no_double), ("double_take", double_take)] {
+            saved.lines.push(RolloutLine {
+                label: label.into(),
+                board: None,
+                trials,
+                equity: sign * line.equity,
+                standard_error: Some(line.standard_error),
+                probabilities: None,
+            });
+        }
+        // A pass wins the current stake for the doubler.
+        saved.lines.push(RolloutLine {
+            label: "double_pass".into(),
+            board: None,
+            trials: 0,
+            equity: sign,
+            standard_error: None,
+            probabilities: None,
+        });
+        saved.set_gap();
+    }
+    Ok(())
+}
+
+/// A PureTD rollout: stratified common-dice VR rollout in one engine call
+/// across all physical cores; nothing is saved before the call ends.
+async fn execute_puretd(
+    state: &AppState,
+    job: &Job,
+    token: Uuid,
+    engine: &PureTdEngine,
+    mut saved: LocalRolloutResult,
+) -> Result<Value> {
+    let request = puretd_request(&saved)?;
+    let trials = saved.trials;
+    let mut last_percent = None;
+    let output = engine
+        .rollout(request, |done| {
+            let next = next_rollout_progress_percent(&mut last_percent, 0, 1, trials, done);
+            async move {
+                if let Some(percent) = next {
+                    crate::jobs::progress(state, job.id, token, percent).await
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await?;
+    add_puretd_lines(&mut saved, output)?;
+    Ok(serde_json::to_value(saved)?)
+}
+
+/// The engine call of a saved PureTD rollout.
+fn puretd_request(saved: &LocalRolloutResult) -> Result<PureTdRollout> {
+    let checker = saved.subject == RolloutSubject::Checker;
+    let seed = *saved.stream_seeds.first().context("Missing rollout seed")?;
+    ensure!(
+        saved.stream_seeds.iter().all(|&other| other == seed)
+            && saved.stream_seeds.len() == if checker { 2 } else { 1 }
+            && saved.choices.len() == if checker { 2 } else { 0 }
+            && saved.checker_plies == saved.cube_plies
+            && !saved.beaver
+            && saved.bearoff_db
+            && (checker || saved.cube_enabled),
+        "Invalid saved PureTD rollout settings"
+    );
+    Ok(PureTdRollout {
+        match_id: saved.evaluation_match_id.clone(),
+        before: *crate::backgammon::board::validate_slice(&saved.before_board)?,
+        after: saved
+            .choices
+            .iter()
+            .map(|choice| crate::backgammon::board::validate_slice(&choice.board).copied())
+            .collect::<Result<_>>()?,
+        plies: saved.checker_plies,
+        trials: u32::try_from(saved.trials)?,
+        truncation: saved.truncation_plies.map(u32::try_from).transpose()?,
+        seed,
+        cubeful: saved.cube_enabled,
+        variance_reduction: saved.variance_reduction,
+    })
+}
+
+/// PureTD's result as the lines of the saved rollout.
+fn add_puretd_lines(saved: &mut LocalRolloutResult, output: PureTdRolloutLines) -> Result<()> {
+    let trials = i32::try_from(output.trials)?;
+    saved.lines.clear();
+    if saved.subject == RolloutSubject::Checker {
+        ensure!(
+            output.lines.len() == saved.choices.len(),
+            "PureTD rolled out other plays"
+        );
+        for (choice, line) in saved.choices.iter().zip(output.lines) {
+            saved.lines.push(RolloutLine {
+                label: choice.notation.clone(),
+                board: Some(choice.board.clone()),
+                trials,
+                equity: line.equity,
+                standard_error: Some(line.standard_error),
+                probabilities: Some(line.probabilities),
+            });
+        }
+        saved.set_gap();
+        saved.gap_interval = saved.gap.zip(output.gap_error).map(|(gap, error)| {
+            let width = 1.96 * error;
+            [gap - width, gap + width]
+        });
+    } else {
+        let [no_double, double_take] = <[PureTdRolloutLine; 2]>::try_from(output.lines)
+            .ok()
+            .context("PureTD rolled out no cube decision")?;
         let sign = if saved.responder { -1. } else { 1. };
         let mut probabilities = no_double.probabilities.clone();
         if saved.responder {
@@ -496,6 +628,82 @@ mod tests {
         let mut response = saved(RolloutSubject::Cube);
         response.responder = true;
         add_tachiai_lines(&mut response, output).unwrap();
+        assert_eq!(
+            response.lines.iter().map(|l| l.equity).collect::<Vec<_>>(),
+            [-0.5, -0.7, -1.]
+        );
+        assert_eq!(
+            response.pre_roll_probabilities,
+            Some(vec![0.4, 0.1, 0.0, 0.6, 0.2, 0.01])
+        );
+        assert!((response.gap.unwrap() - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_puretd_request_allows_cubeful_with_vr_and_rejects_beaver() {
+        let mut checker = saved(RolloutSubject::Checker);
+        checker.variance_reduction = true;
+        let req = puretd_request(&checker).unwrap();
+        assert!(req.cubeful && req.variance_reduction);
+        assert_eq!(
+            (req.plies, req.trials, req.truncation, req.seed),
+            (2, 1296, Some(7), 9)
+        );
+        let mut cube = saved(RolloutSubject::Cube);
+        cube.variance_reduction = true;
+        let cube_req = puretd_request(&cube).unwrap();
+        assert!(cube_req.after.is_empty() && cube_req.cubeful && cube_req.variance_reduction);
+        for broken in [
+            LocalRolloutResult {
+                beaver: true,
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                bearoff_db: false,
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                stream_seeds: vec![9, 10],
+                ..checker.clone()
+            },
+            LocalRolloutResult {
+                cube_enabled: false,
+                ..cube
+            },
+        ] {
+            assert!(puretd_request(&broken).is_err());
+        }
+    }
+
+    #[test]
+    fn puretd_checker_and_cube_lines_map_paired_interval_and_responder_view() {
+        let p_line = |equity, standard_error, win| PureTdRolloutLine {
+            equity,
+            standard_error,
+            probabilities: vec![win, 0.2, 0.01, 1. - win, 0.1, 0.0],
+        };
+        let mut checker = saved(RolloutSubject::Checker);
+        checker.variance_reduction = true;
+        let output = PureTdRolloutLines {
+            trials: 1296,
+            lines: vec![p_line(0.25, 0.01, 0.6), p_line(0.1, 0.01, 0.55)],
+            gap_error: Some(0.004),
+        };
+        add_puretd_lines(&mut checker, output).unwrap();
+        let gap = checker.gap.unwrap();
+        let [low, high] = checker.gap_interval.unwrap();
+        assert!((gap - 0.15).abs() < 1e-12);
+        assert!((low - (gap - 1.96 * 0.004)).abs() < 1e-12);
+        assert!((high - (gap + 1.96 * 0.004)).abs() < 1e-12);
+
+        let cube_output = PureTdRolloutLines {
+            trials: 360,
+            lines: vec![p_line(0.5, 0.01, 0.6), p_line(0.7, 0.02, 0.62)],
+            gap_error: None,
+        };
+        let mut response = saved(RolloutSubject::Cube);
+        response.responder = true;
+        add_puretd_lines(&mut response, cube_output).unwrap();
         assert_eq!(
             response.lines.iter().map(|l| l.equity).collect::<Vec<_>>(),
             [-0.5, -0.7, -1.]

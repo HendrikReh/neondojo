@@ -45,7 +45,7 @@ pub enum OverviewMistakesInput<'a> {
     Ready { group: Option<&'a MistakeGroup> },
 }
 
-/// Recommended next study step matching `web/src/workspaces/study/study-overview.ts`.
+/// Recommended next study step for the Study overview.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecommendedStudyAction {
     Deck {
@@ -109,7 +109,7 @@ pub fn rank_mistake_groups(groups: &[MistakeGroup]) -> Vec<&MistakeGroup> {
     eligible
 }
 
-/// Pure next-action recommender matching `recommendStudyAction()` in `study-overview.ts`.
+/// Pure next-action recommender for the Study overview.
 pub fn recommend_study_action(
     cards: OverviewCardsInput<'_>,
     mistakes: OverviewMistakesInput<'_>,

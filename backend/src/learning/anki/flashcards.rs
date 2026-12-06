@@ -420,23 +420,19 @@ pub(crate) async fn load_media_blob(
     package: &str,
     name: &str,
 ) -> Result<AnkiMediaBlob, crate::domain_error::DomainError> {
-    // Imports preserve the stored fingerprint's spelling. Also resolve legacy native
-    // URLs containing uppercase hex for a package stored with its canonical hash.
     if let Some(library) = state.library() {
         return super::sqlite::media(library, package.to_owned(), name.to_owned())
             .await?
             .ok_or_else(crate::domain_error::DomainError::missing);
     }
-    let (content_type, bytes): (String, Vec<u8>) = sqlx::query_as(
-        "SELECT content_type,content FROM anki_media
-            WHERE package IN ($1, lower($1)) AND name=$2 ORDER BY (package=$1) DESC LIMIT 1",
-    )
-    .bind(package)
-    .bind(name)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(crate::domain_error::DomainError::missing)?;
+    let (content_type, bytes): (String, Vec<u8>) =
+        sqlx::query_as("SELECT content_type,content FROM anki_media WHERE package=$1 AND name=$2")
+            .bind(package)
+            .bind(name)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(anyhow::Error::from)?
+            .ok_or_else(crate::domain_error::DomainError::missing)?;
     Ok(AnkiMediaBlob {
         content_type,
         bytes,

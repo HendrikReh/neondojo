@@ -214,6 +214,7 @@ fn archive_member(input: &[u8], requested: Member) -> Result<Option<Vec<u8>>> {
 
 /// Read the declared rule independently of whether any Beaver was played.
 /// The played-line import continues to reject unsupported Beaver actions.
+#[cfg(test)]
 pub(crate) fn xg_beaver_rule(input: &[u8]) -> Result<bool> {
     let records = main_records(input)?;
     let header = records
@@ -247,23 +248,6 @@ pub(super) fn header_text(
         .iter()
         .map(|b| char::from(*b))
         .collect())
-}
-
-pub(in crate::import) fn read_match_context(input: &[u8]) -> Result<MatchContext> {
-    let records = main_records(input)?;
-    let header = records
-        .get(..RECORD_BYTES)
-        .context("XG: truncated match header")?;
-    ensure!(header[8] == 0, "XG: match header must be the first record");
-    ensure!(
-        u32_at(header, 556)? == MATCH_MAGIC,
-        "XG: invalid match magic"
-    );
-    ensure!(
-        (24..=40).contains(&i32_at(header, 552)?),
-        "Unsupported XG save version"
-    );
-    Ok(match_context(header))
 }
 
 pub(super) fn match_context(header: &[u8]) -> MatchContext {

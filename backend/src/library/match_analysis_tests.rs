@@ -12,7 +12,7 @@ use crate::{
     api::{MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest, MoveAnalysisQuery},
     benchmarks::estimate::EstimateQuery,
     domain_error::DomainError,
-    engines::{SageEngine, SageSnapshot},
+    engines::{NeonGammonEngine, NeonGammonSnapshot},
     facade::BackendFacade,
     jobs::JobStore,
     match_analysis::{AnalyzedGame, Decision},
@@ -37,27 +37,13 @@ const ANALYSED: &str = "analysis-game1.sgf";
 /// A match in an unfinished competition, see the browse seed.
 const COMPETITION: &str = "WC2014.xg";
 
-/// A NeonGammon installation whose interpreter only has to exist, and the
-/// version its verified snapshot reports at 4 plies.
-fn sage(dir: &std::path::Path) -> (SageSnapshot, String) {
-    let python = dir.join("python");
-    std::fs::write(&python, "#!/bin/sh\nexit 1\n").unwrap();
-    let installed = SageSnapshot {
-        python: python.to_str().unwrap().into(),
-        package_version: "3.1.0".into(),
-        artifact_fingerprint: "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5"
-            .into(),
-        threads: 2,
-        plies: 2,
-        adapter_version: 1,
-        one_ply_verified: true,
-        rollouts: None,
-        cubeless: false,
-        native: false,
-    };
-    let version = SageEngine::new(SageSnapshot {
+/// The NeonGammon profile, and the version its snapshot reports
+/// at 4 plies.
+fn sage() -> (NeonGammonSnapshot, String) {
+    let installed = NeonGammonSnapshot::native(2, 2);
+    let version = NeonGammonEngine::new(NeonGammonSnapshot {
         plies: 4,
-        threads: crate::settings::sage_default_analysis_threads(),
+        threads: crate::settings::neongammon_default_analysis_threads(),
         ..installed.clone()
     })
     .unwrap()
@@ -78,8 +64,7 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
         "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
              position_count, original, sgf, created_at, database_id, display_name,
              played_on, tournament, round, place, result_state, white_score, black_score,
-             metadata_version, moves_cataloged, games_cataloged, source_metadata_loaded,
-             imported_analysis_loaded, collection_only, source_match_id, source_match_no,
+             metadata_version, collection_only, source_match_id, source_match_no,
              source_database_id, source_database_name, play_mode, play_assisted,
              play_human_side, source_revision, import_warnings, beaver_enabled,
              max_cube_value)
@@ -87,7 +72,7 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
              m.match_length, 0, ''::bytea, '', m.created_at,
              '00000000-0000-0000-0000-000000000002', m.display_name, m.played_on,
              m.tournament, m.round, m.place, m.result_state, m.white_score, m.black_score,
-             m.metadata_version, true, true, true, true, true, m.id, m.match_no,
+             m.metadata_version, true, m.id, m.match_no,
              m.database_id, d.name, m.play_mode, m.play_assisted, m.play_human_side,
              m.source_revision, m.import_warnings, m.beaver_enabled, m.max_cube_value
          FROM matches m JOIN databases d ON d.id = m.database_id
@@ -97,33 +82,26 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
 /// A match the seed takes the game catalog from.
 const UNCATALOGED: &str = "tutorial.bgf";
 
-/// Add to the browse seed a NeonGammon installation with a benchmark on
+/// Add to the browse seed a NeonGammon benchmark on
 /// this machine; running match jobs whose remaining time is estimated from
 /// observed moves, from the benchmark alone, and not at all, one on a stale
 /// attempt and one whose lease expired; and finished jobs that the latest
 /// job and the comparison runs have to tell apart. Returns the NeonGammon
-/// installation at the benchmark's depth and its version.
-async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, String) {
-    let (installed, version) = sage(dir);
-    sqlx::query(
-        "UPDATE engine_installations SET python_path = $1, snapshot = $2 WHERE engine_id = 'bgsage'",
-    )
-    .bind(&installed.python)
-    .bind(sqlx::types::Json(&installed))
-    .execute(pool)
-    .await
-    .unwrap();
+/// profile at the benchmark's depth and its version.
+async fn seed_analysis(pool: &PgPool) -> (NeonGammonSnapshot, String) {
+    let (installed, version) = sage();
     // An older matching run, the matching run, and newer runs that each
     // differ in one column the estimate has to match. Their rates tell them
     // apart.
-    let python = installed.python.as_str();
+    let native = crate::engines::NeonGammonEngine::new(installed.clone()).unwrap();
+    let native = native.binary();
     for (engine, version, path, plies, rate) in [
-        ("bgsage", version.as_str(), python, 4, 1400.0),
-        ("bgsage", version.as_str(), python, 4, 1260.0),
-        ("bgsage", version.as_str(), "/other/python", 4, 3000.0),
-        ("bgsage", "other version", python, 4, 3100.0),
-        ("bgsage", version.as_str(), python, 2, 3200.0),
-        ("gnubg", version.as_str(), python, 4, 3300.0),
+        ("neongammon", version.as_str(), native, 4, 1400.0),
+        ("neongammon", version.as_str(), native, 4, 1260.0),
+        ("neongammon", version.as_str(), "/other/engine", 4, 3000.0),
+        ("neongammon", "other version", native, 4, 3100.0),
+        ("neongammon", version.as_str(), native, 2, 3200.0),
+        ("gnubg", version.as_str(), native, 4, 3300.0),
     ] {
         crate::benchmarks::seed_completed_run(pool, engine, version, path, plies, rate).await;
     }
@@ -131,9 +109,10 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, S
     let running = |n: u128, name: &str, plies: i32, attempts: i32| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
-                 lease_until, total_games, completed_games, engine_config, created_at)
+                 lease_until, total_games, completed_games, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', {plies}, 'running', {attempts}, '{}', {held}, 2, 1,
-                 'e{n}', timestamptz '2026-03-0{n} 08:00:00+00')",
+                 'e{n}', '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-03-0{n} 08:00:00+00')",
             job(n),
             by_name(name),
             job(10 + n)
@@ -153,8 +132,9 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, S
     let finished = |n: u128, name: &str, status: &str, plies: i32, games: &str, at: &str| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 engine_config, created_at)
+                 engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', {plies}, '{status}', {games}, 'e{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '{at}')",
             job(n),
             by_name(name),
@@ -194,9 +174,10 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, S
         // recovery fails it at the first claim.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
-                 lease_until, total_games, completed_games, engine_config, created_at)
+                 lease_until, total_games, completed_games, engine_config, engine_snapshot, created_at)
              VALUES ('{}', {}, 'match', 2, 'running', 3, '{}', now() - interval '1 hour', 2, 0,
-                 'e5', timestamptz '2026-03-05 08:00:00+00')",
+                 'e5', '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-03-05 08:00:00+00')",
             job(5),
             by_name(ANALYSED),
             job(15)
@@ -227,7 +208,7 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, S
             "2026-02-05 08:00:00+00",
         ),
         format!(
-            "INSERT INTO match_analysis_games (job_id, game_no, summary) VALUES ('{}', 1, NULL)",
+            "INSERT INTO match_analysis_games (job_id, game_no, summary) VALUES ('{}', 1, '{game}')",
             job(22)
         ),
         // Two failed whole-match jobs beside the queued one: the runs show
@@ -259,21 +240,15 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, S
             "1, 1",
             "2026-02-07 08:00:00+00",
         ),
-        // A match imported before the game catalog existed.
-        format!(
-            "DELETE FROM match_games WHERE match_uuid = {}",
-            by_name(UNCATALOGED)
-        ),
-        format!("UPDATE matches SET games_cataloged = false WHERE filename = '{UNCATALOGED}'"),
     ] {
         sqlx::query(&sql)
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{sql}: {error}"));
     }
-    let installed = SageSnapshot {
+    let installed = NeonGammonSnapshot {
         plies: 4,
-        threads: crate::settings::sage_default_analysis_threads(),
+        threads: crate::settings::neongammon_default_analysis_threads(),
         ..installed
     };
     (installed, version)
@@ -288,8 +263,8 @@ struct Seeded {
     /// The player and dice of each position of the analysed game.
     positions: Vec<(i32, [i32; 2])>,
     position_job: Uuid,
-    /// The NeonGammon installation at the benchmark's depth, and its version.
-    sage: (SageSnapshot, String),
+    /// The NeonGammon profile at the benchmark's depth, and its version.
+    sage: (NeonGammonSnapshot, String),
     /// The second games of the seeded running jobs' matches.
     xg_second: Vec<(i32, [i32; 2])>,
     gnubg_second: Vec<(i32, [i32; 2])>,
@@ -313,7 +288,7 @@ async fn game_positions(pool: &PgPool, name: &str, game_no: i32) -> Vec<(i32, [i
         .collect()
 }
 
-async fn seeded(pool: &PgPool, sage: (SageSnapshot, String)) -> Seeded {
+async fn seeded(pool: &PgPool, sage: (NeonGammonSnapshot, String)) -> Seeded {
     let id = async |name: &str| -> Uuid {
         sqlx::query_scalar(&format!("SELECT {}", by_name(name)))
             .fetch_one(pool)
@@ -494,7 +469,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             EstimateQuery {
                 plies: Some(4),
                 game_no: None,
-                engine_id: Some("bgsage".into()),
+                engine_id: Some("neongammon".into()),
             },
         ),
         (
@@ -503,7 +478,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             EstimateQuery {
                 plies: Some(4),
                 game_no: Some(2),
-                engine_id: Some("bgsage".into()),
+                engine_id: Some("neongammon".into()),
             },
         ),
         (
@@ -520,7 +495,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             EstimateQuery {
                 plies: Some(5),
                 game_no: None,
-                engine_id: Some("bgsage".into()),
+                engine_id: Some("neongammon".into()),
             },
         ),
         (
@@ -561,7 +536,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             "latest of NeonGammon",
             at.results,
             None,
-            Some(MatchAnalysisEngine::Bgsage),
+            Some(MatchAnalysisEngine::NeonGammonNative),
         ),
         ("latest of a game outside", at.results, Some(9), None),
         ("latest in a competition", at.competition, None, None),
@@ -647,8 +622,9 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         outcome(crate::analysis_timing::start_game(store, &untimed, job(13)).await),
     )
     .unwrap();
-    let sage =
-        crate::engines::AnalysisEngine::OpenSage(SageEngine::new(at.sage.0.clone()).unwrap());
+    let sage = crate::engines::AnalysisEngine::NeonGammon(
+        NeonGammonEngine::new(at.sage.0.clone()).unwrap(),
+    );
     t.step(
         "initialize with a benchmark",
         outcome(
@@ -1235,10 +1211,8 @@ const TABLES: [(&str, &str, &str); 6] = [
 /// with `gnubg` as the engine, and require the same answers and tables.
 async fn compare(pool: PgPool, gnubg: &str) -> (parity::OnLibrary, Transcript) {
     assert_eq!(SOURCES.len(), 8);
-    let dir = std::env::temp_dir().join(format!("neondojo-match-analysis-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
     seed(&pool).await;
-    let sage = seed_analysis(&pool, &dir).await;
+    let sage = seed_analysis(&pool).await;
     let at = seeded(&pool, sage).await;
     let library = parity::OnLibrary::transferred(&pool, gnubg, |state| state).await;
 
@@ -1268,7 +1242,6 @@ async fn compare(pool: PgPool, gnubg: &str) -> (parity::OnLibrary, Transcript) {
     }
     parity::require_same(&found, &expected);
     covered(&found, &at);
-    std::fs::remove_dir_all(&dir).ok();
     (library, found)
 }
 
