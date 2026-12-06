@@ -211,6 +211,7 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             // so every running job was interrupted: resume it now instead of
             // after its lease.
             crate::jobs::sqlite::recover_interrupted(library.store()).await?;
+            crate::benchmarks::sqlite::recover_interrupted(library.store()).await?;
             Ok(Opened::Library(library))
         }
     }
@@ -408,9 +409,12 @@ mod tests {
             // So do the analysis jobs, with their worker.
             let job = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
             assert_eq!(job.kind, crate::domain_error::ErrorKind::NotFound);
+            // So do the benchmarks.
+            let history = facade.list_benchmarks().await.unwrap();
+            assert!(history.runs.is_empty() && !history.active);
             // An area that has not moved there says so.
-            let Err(unported) = facade.list_benchmarks().await else {
-                panic!("benchmarks run on PostgreSQL only");
+            let Err(unported) = facade.list_engine_matches(None).await else {
+                panic!("engine duels run on PostgreSQL only");
             };
             assert_eq!(
                 unported.kind,
@@ -495,6 +499,146 @@ mod tests {
         workers.release().await;
     }
 
+    /// The worker of a runtime on a library runs a submitted benchmark with
+    /// NeonGammon (native). A benchmark keeps its priority over analysis
+    /// jobs: with a run and a job queued when the runtime starts, the job
+    /// starts only once the run has finished.
+    #[tokio::test]
+    async fn a_library_worker_runs_a_benchmark_before_analysis_jobs() {
+        use crate::sqlite_store::codec::{Id, Micros};
+        // The benchmark runs on the process-wide NeonGammon worker.
+        let workers = crate::engines::hold_workers().await;
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.sqlite3");
+        let config = || {
+            let mut config = CoreConfig::on_library(library.clone());
+            config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
+            config
+        };
+        let finished = async |facade: &BackendFacade, id: uuid::Uuid| {
+            tokio::time::timeout(std::time::Duration::from_secs(300), async {
+                loop {
+                    let history = facade.list_benchmarks().await.unwrap();
+                    let run = history.runs.into_iter().find(|run| run.id == id).unwrap();
+                    if !matches!(run.status.as_str(), "queued" | "running") {
+                        return run;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .expect("the worker should finish the benchmark")
+        };
+
+        let runtime = CoreRuntime::start(config()).await.unwrap();
+        let facade = runtime.facade();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/analysis-game1.sgf");
+        facade.import_match_path(&source, None).await.unwrap();
+        let queued = facade
+            .start_benchmark(crate::benchmarks::BenchmarkRequest {
+                engine_id: "neongammon".into(),
+                plies: vec![1],
+            })
+            .await
+            .unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].status, "queued");
+        let run = finished(&facade, queued[0].id).await;
+        assert_eq!(run.status, "completed", "{:?}", run.error);
+        assert_eq!((run.completed_games, run.analyzed_moves), (10, 460));
+        let total = run.total_elapsed_ms.unwrap();
+        assert!((run.average_move_ms.unwrap() - total / 460.0).abs() < 1e-9);
+        assert!(!facade.benchmark_status().await.unwrap().active);
+        runtime.shutdown().await.unwrap();
+
+        // Queue another run of the same installation and a NeonGammon
+        // position analysis while no worker runs.
+        let snapshot = run.engine_snapshot.clone().unwrap().engine;
+        let (again, measured) = (uuid::Uuid::new_v4(), run.id);
+        let opened = crate::library::Library::open(library.clone())
+            .await
+            .unwrap();
+        opened
+            .store()
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE counters SET value = value + 1
+                     WHERE name = 'benchmark_runs.queue_no'",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO benchmark_runs (id, queue_no, created_at, machine, engine_id,
+                         engine_name, engine_version, engine_path, plies, reference, protocol,
+                         reference_sgf, engine_snapshot)
+                     SELECT ?1, (SELECT value FROM counters WHERE name = 'benchmark_runs.queue_no'),
+                         ?3, machine, engine_id, engine_name, engine_version, engine_path, plies,
+                         reference, protocol, reference_sgf, engine_snapshot
+                     FROM benchmark_runs WHERE id = ?2",
+                    rusqlite::params![Id(again), Id(measured), Micros(tx.now())],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let position: uuid::Uuid = opened
+            .store()
+            .read(|db| -> anyhow::Result<_> {
+                Ok(db
+                    .query_row(
+                        "SELECT id FROM positions ORDER BY ordinal LIMIT 1 OFFSET 2",
+                        [],
+                        |row| row.get::<_, Id>(0),
+                    )?
+                    .0)
+            })
+            .await
+            .unwrap();
+        let job = crate::jobs::sqlite::create_position_job(
+            opened.store(),
+            position,
+            "analysis",
+            1,
+            snapshot,
+        )
+        .await
+        .unwrap();
+        opened.close().await.unwrap();
+
+        let runtime = CoreRuntime::start(config()).await.unwrap();
+        let facade = runtime.facade();
+        let run = finished(&facade, again).await;
+        assert_eq!(run.status, "completed", "{:?}", run.error);
+        let analysed = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+            loop {
+                let job = facade.get_job(job.id).await.unwrap();
+                if !matches!(job.status.as_str(), "queued" | "running") {
+                    return job;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the worker should run the analysis after the benchmark");
+        assert_eq!(analysed.status, "completed", "{:?}", analysed.error);
+        let db = rusqlite::Connection::open(&library).unwrap();
+        let started: Micros = db
+            .query_row(
+                "SELECT created_at FROM job_events WHERE job_id = ?1 AND event = 'running'",
+                [Id(job.id)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            started.0 >= run.finished_at.unwrap(),
+            "the analysis started at {} before the benchmark finished at {:?}",
+            started.0,
+            run.finished_at
+        );
+        runtime.shutdown().await.unwrap();
+        workers.release().await;
+    }
+
     /// Jobs left running by a process that ended without releasing them are
     /// recovered when the library opens again, before their lease runs out.
     /// The worker may claim a requeued job at once, so the test reads the
@@ -546,6 +690,30 @@ mod tests {
             )
             .unwrap();
         }
+        // A benchmark measuring with a lease that holds for another day.
+        let measuring = uuid::Uuid::new_v4();
+        db.execute(
+            "INSERT INTO benchmark_runs (id, queue_no, status, created_at, started_at,
+                 worker_token, lease_until, machine, engine_id, engine_name, engine_version,
+                 engine_path, plies, reference, protocol, reference_sgf, completed_games,
+                 analyzed_moves)
+             VALUES (?1, 1, 'running', ?2, ?2, ?3, ?4, ?5, 'gnubg', 'GNUbg', 'test',
+                 'unused', 1, ?6, ?7, '', 4, 180)",
+            rusqlite::params![
+                Id(measuring),
+                Micros(now),
+                Id(uuid::Uuid::new_v4()),
+                Micros(now + chrono::Duration::days(1)),
+                serde_json::json!({
+                    "id": uuid::Uuid::new_v4(), "name": "Test machine", "os": "macos",
+                    "architecture": "aarch64",
+                })
+                .to_string(),
+                crate::sqlite_store::codec::Json(crate::benchmarks::reference()),
+                crate::sqlite_store::codec::Json(crate::benchmarks::reference().protocol),
+            ],
+        )
+        .unwrap();
         drop(db);
 
         let runtime = CoreRuntime::start(config()).await.unwrap();
@@ -579,6 +747,25 @@ mod tests {
                 "SELECT count(*) FROM jobs
                  WHERE id = ?1 AND (lease_token IS NOT NULL OR lease_until IS NOT NULL)",
                 [Id(exhausted)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leases, 0);
+        // A timing run cannot resume partial times: it fails at once.
+        let history = facade.list_benchmarks().await.unwrap();
+        assert!(!history.active);
+        let run = &history.runs[0];
+        assert_eq!((run.id, run.status.as_str()), (measuring, "failed"));
+        assert_eq!(
+            run.error.as_deref(),
+            Some("Benchmark interrupted by backend restart; start a new measurement")
+        );
+        assert!(run.finished_at.is_some() && run.total_elapsed_ms.is_none());
+        let leases: i64 = db
+            .query_row(
+                "SELECT count(*) FROM benchmark_runs
+                 WHERE worker_token IS NOT NULL OR lease_until IS NOT NULL",
+                [],
                 |row| row.get(0),
             )
             .unwrap();
