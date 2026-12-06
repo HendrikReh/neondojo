@@ -181,20 +181,42 @@ pub(crate) async fn execute(
         }
         saved.set_gap();
         let percent = (((index + 1) * 100 / operations) as i32).min(99);
-        let mut tx = state.pool.begin().await?;
-        let update = sqlx::query("UPDATE jobs SET result=$3,progress=$4,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-            .bind(job.id).bind(token).bind(sqlx::types::Json(&saved)).bind(percent).execute(&mut *tx).await?;
-        ensure!(update.rows_affected() == 1, "Job lease was lost");
-        sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
-            .bind(job.id)
-            .bind(json!({"status":"running","progress":percent}))
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
+        checkpoint(state, job.id, token, &saved, percent).await?;
         state.notify_job_progress(job.id);
         last_percent = Some(percent);
     }
     Ok(serde_json::to_value(saved)?)
+}
+
+/// Save the finished lines of a NeonGammon rollout, fenced by the lease.
+async fn checkpoint(
+    state: &AppState,
+    id: Uuid,
+    token: Uuid,
+    saved: &LocalRolloutResult,
+    percent: i32,
+) -> Result<()> {
+    if let Some(library) = state.library() {
+        return super::sqlite::checkpoint(
+            library,
+            id,
+            token,
+            serde_json::to_value(saved)?,
+            percent,
+        )
+        .await;
+    }
+    let mut tx = state.pool.begin().await?;
+    let update = sqlx::query("UPDATE jobs SET result=$3,progress=$4,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
+        .bind(id).bind(token).bind(sqlx::types::Json(saved)).bind(percent).execute(&mut *tx).await?;
+    ensure!(update.rows_affected() == 1, "Job lease was lost");
+    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
+        .bind(id)
+        .bind(json!({"status":"running","progress":percent}))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// A TachiAI rollout: BGBlitz's, in one engine call. The plays share their

@@ -9,8 +9,17 @@ pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid
     let Some(library) = state.library() else {
         return require_review_available_on(&state.pool, match_id).await;
     };
-    let blocked = library.read(move |db| review_blocked(db, match_id)).await?;
-    if blocked {
+    library
+        .read(move |db| require_review_available_sqlite(db, match_id))
+        .await
+}
+
+/// [`require_review_available_in`] inside a library read or write.
+pub(crate) fn require_review_available_sqlite(
+    db: &rusqlite::Connection,
+    match_id: Uuid,
+) -> ApiResult<()> {
+    if review_blocked(db, match_id)? {
         return Err(ApiError::invalid(
             "Complete the competition match before requesting analysis",
         ));
