@@ -58,8 +58,8 @@ pub static SCHEMA: Schema = Schema {
     latest_unreleased: true,
 };
 
-/// Rows every library starts with: the built-in match collections, the
-/// study preferences and the NeonGammon installation slot. `?1` is now.
+/// Rows every library starts with: the built-in match collections and the
+/// study preferences. `?1` is now.
 const SEED: [&str; 2] = [
     "INSERT INTO databases
          (id, name, description, version, is_default, collection_only, created_at, updated_at)

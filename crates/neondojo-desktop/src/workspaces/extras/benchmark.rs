@@ -351,7 +351,7 @@ pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
         return engine.and_then(|e| e.gnubg_threads);
     }
     if let Some(threads) = engine
-        .and_then(|e| e.open_sage.as_ref())
+        .and_then(|e| e.neongammon.as_ref())
         .and_then(|s| i32::try_from(s.threads).ok())
     {
         return Some(threads);
@@ -2130,7 +2130,6 @@ mod tests {
                         },
                         version: None,
                         fork: None,
-                        difficulty_presets: None,
                         max_parallel_threads: None,
                     })
                     .collect();
@@ -2214,7 +2213,6 @@ mod tests {
                         plies: engine_depths(id, "analysis"),
                         version: None,
                         fork: None,
-                        difficulty_presets: None,
                         max_parallel_threads: None,
                     })
                     .collect();

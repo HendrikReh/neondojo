@@ -223,9 +223,9 @@ pub(crate) async fn checkpoint<'a>(
     accumulate_performance_rating(&mut next, game);
     next.engine = match &job.engine_snapshot {
         Some(snapshot) if summary.completed_games > 0 && summary.engine != game.engine => {
-            snapshot.open_sage.as_ref().map_or_else(
+            snapshot.neongammon.as_ref().map_or_else(
                 || game.engine.clone(),
-                |sage| sage.describe("source cube rules"),
+                |neongammon| neongammon.describe("source cube rules"),
             )
         }
         _ => game.engine.clone(),

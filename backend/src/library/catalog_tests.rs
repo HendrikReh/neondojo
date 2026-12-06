@@ -57,12 +57,12 @@ fn position_analysis(engine: &str, cube_enabled: &str) -> String {
 
 /// A saved NeonGammon engine snapshot whose engine identity names the
 /// checker mode, and that identity for cubeless play.
-fn sage_snapshot() -> (Value, String) {
-    let sage = crate::engines::SageSnapshot::native(2, 2);
-    let engine = sage.describe("cubeless");
+fn neongammon_snapshot() -> (Value, String) {
+    let neongammon = crate::engines::NeonGammonSnapshot::native(2, 2);
+    let engine = neongammon.describe("cubeless");
     (
         serde_json::json!({"engine_id": "neongammon", "gnubg_path": "", "engine_version": null,
-            "open_sage": sage}),
+            "neongammon": neongammon}),
         engine,
     )
 }
@@ -72,7 +72,7 @@ fn sage_snapshot() -> (Value, String) {
 /// listed running whole-match job, a stored choice of an older source
 /// revision, and a match whose imported analyses are not catalogued yet.
 pub(super) async fn seed_catalog(pool: &PgPool) {
-    let (snapshot, sage_engine) = sage_snapshot();
+    let (snapshot, sage_engine) = neongammon_snapshot();
     let p1 = position_at(GNUBG, 1);
     let p2 = position_at(GNUBG, 2);
     let position_job = |n: u128, position: &str, kind: &str, status: &str, at: &str| {

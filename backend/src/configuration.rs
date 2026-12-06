@@ -876,7 +876,7 @@ mod tests {
                     serde_json::from_value::<ProfileConfiguration>(value.clone()).unwrap();
                 assert!(
                     validation::normalize(decoded).is_err(),
-                    "unverified Sage {unverified}-ply accepted in {area}"
+                    "unverified NeonGammon {unverified}-ply accepted in {area}"
                 );
             }
         }

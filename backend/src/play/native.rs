@@ -108,8 +108,8 @@ pub(super) async fn native(
         .filter(|_| !session.is_human_vs_human())
         .map(|snapshots| &snapshots.bot);
     let sage = bot
-        .and_then(|bot| bot.open_sage.clone())
-        .map(crate::engines::SageEngine::for_play)
+        .and_then(|bot| bot.neongammon.clone())
+        .map(crate::engines::NeonGammonEngine::for_play)
         .transpose()?;
     let tachiai = bot
         .and_then(|bot| bot.tachiai.clone())
@@ -118,7 +118,7 @@ pub(super) async fn native(
         .and_then(|bot| bot.puretd.clone())
         .map(crate::engines::PureTdEngine::new);
     let external = match (&sage, &tachiai, &puretd) {
-        (Some(sage), _, _) => Some(external::ExternalBot::Sage(sage)),
+        (Some(neongammon), _, _) => Some(external::ExternalBot::NeonGammon(neongammon)),
         (None, Some(tachiai), _) => Some(external::ExternalBot::TachiAi(
             tachiai,
             session.engine.plies,
@@ -348,7 +348,7 @@ pub(crate) async fn benchmark_external_checker_turn(
     dice: [i32; 2],
 ) -> anyhow::Result<()> {
     let bot = match bot {
-        crate::engines::AnalysisEngine::OpenSage(sage) => external::ExternalBot::Sage(sage),
+        crate::engines::AnalysisEngine::NeonGammon(bot) => external::ExternalBot::NeonGammon(bot),
         crate::engines::AnalysisEngine::TachiAi(tachiai) => {
             external::ExternalBot::TachiAi(tachiai, plies)
         }

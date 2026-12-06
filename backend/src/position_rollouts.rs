@@ -5,7 +5,7 @@ mod worker;
 use crate::{
     api::{ApiResult, AppState, ErrorBody},
     domain_error::DomainError,
-    engines::{EngineId, SageEngine},
+    engines::EngineId,
     json_errors::{Json, Query},
     model::Job,
 };
@@ -239,7 +239,7 @@ pub(crate) async fn submit(
     .await
     .map_err(invalid)?;
     if engine.is_neongammon() {
-        verify_sage_rollouts(&mut snapshot, result.subject).await?;
+        verify_neongammon_rollouts(&mut snapshot).await?;
     } else if let Some(puretd) = snapshot.puretd.as_mut() {
         puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
@@ -269,36 +269,24 @@ pub(crate) async fn submit(
     Ok(job)
 }
 
-/// Clamps the NeonGammon profile to the background budget and records that
-/// its installation rolls out `subject`.
-async fn verify_sage_rollouts(
+/// Clamps the NeonGammon profile to the background budget and ensures it uses
+/// the pinned assets required for rollouts.
+async fn verify_neongammon_rollouts(
     snapshot: &mut crate::settings::EngineSnapshot,
-    subject: RolloutSubject,
 ) -> Result<(), DomainError> {
-    let sage = snapshot
-        .open_sage
+    let neongammon = snapshot
+        .neongammon
         .as_mut()
         .ok_or_else(|| DomainError::invalid("NeonGammon (native) is not available"))?;
     let min_threads = u32::try_from(EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
-    sage.threads = crate::engine::cpu::HostCpuBudget::host()
+    neongammon.threads = crate::engine::cpu::HostCpuBudget::host()
         .await
-        .clamp_background_threads(sage.threads, min_threads);
-    // The verified profile carries its capabilities.
-    let capabilities = match sage.rollouts {
-        Some(known) => known,
-        None => SageEngine::rollout_capabilities(sage)
-            .await
-            .map_err(invalid)?,
-    };
-    if !match subject {
-        RolloutSubject::Checker => capabilities.checker,
-        RolloutSubject::Cube => capabilities.cube,
-    } {
+        .clamp_background_threads(neongammon.threads, min_threads);
+    if !neongammon.supports_rollouts() {
         return Err(DomainError::invalid(
-            "This rollout failed the installation probe. Verify the locked NeonGammon installation in Settings",
+            "Rollouts need the pinned NeonGammon assets",
         ));
     }
-    sage.rollouts = Some(capabilities);
     Ok(())
 }
 
@@ -412,7 +400,7 @@ fn rollout_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::SageSnapshot;
+    use crate::engines::NeonGammonSnapshot;
 
     fn rollout_request_fixture() -> (LocalRolloutResult, crate::settings::EngineSnapshot) {
         let snapshot = crate::settings::EngineSnapshot {
@@ -421,7 +409,7 @@ mod tests {
             engine_version: Some("4.1.0".into()),
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: Some(SageSnapshot::native(2, 4)),
+            neongammon: Some(NeonGammonSnapshot::native(2, 4)),
             tachiai: None,
             puretd: None,
         };

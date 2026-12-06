@@ -248,7 +248,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
     settings["analysis_engine"] = json!("neongammon");
     settings["analysis_plies"] = json!(2);
     let custom_threads = std::thread::available_parallelism().unwrap().get().min(6);
-    settings["open_sage_threads"] = json!(custom_threads);
+    settings["neongammon_threads"] = json!(custom_threads);
     let (status, saved) = call(app.clone(), "PUT", "/api/settings", settings).await;
     assert_eq!(status, 200, "{saved}");
     let (status, sage) = call(
@@ -270,7 +270,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
     let mut settings = saved;
     settings["analysis_engine"] = json!("gnubg");
     settings["analysis_plies"] = json!(1);
-    settings["open_sage_threads"] = Value::Null;
+    settings["neongammon_threads"] = Value::Null;
     assert_eq!(
         call(app.clone(), "PUT", "/api/settings", settings).await.0,
         200
@@ -304,7 +304,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
         assert_eq!(done["engine_snapshot"], job["engine_snapshot"]);
         if provider == "neongammon" {
             assert_eq!(
-                done["engine_snapshot"]["open_sage"]["threads"],
+                done["engine_snapshot"]["neongammon"]["threads"],
                 json!(custom_threads)
             );
         }
@@ -391,7 +391,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
     assert_eq!(status, 201, "{session}");
     for side in ["bot", "analysis"] {
         assert_eq!(session["engine_snapshots"][side]["engine_id"], "neongammon");
-        assert_eq!(session["engine_snapshots"][side]["open_sage"]["plies"], 1);
+        assert_eq!(session["engine_snapshots"][side]["neongammon"]["plies"], 1);
     }
     let (status, series) = call(app.clone(), "POST", "/api/engine-matches", json!({"a":{"engine_id":"neongammon","plies":1},"b":{"engine_id":"neongammon","plies":2},"match_length":1,"count":1})).await;
     assert_eq!(status, 201, "{series}");
@@ -401,8 +401,8 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(engines["a"]["open_sage"]["plies"], 1);
-    assert_eq!(engines["b"]["open_sage"]["plies"], 2);
+    assert_eq!(engines["a"]["neongammon"]["plies"], 1);
+    assert_eq!(engines["b"]["neongammon"]["plies"], 2);
     let (status, runs) = call(
         app.clone(),
         "POST",
@@ -419,7 +419,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(saved["engine"]["open_sage"]["plies"], depth);
+        assert_eq!(saved["engine"]["neongammon"]["plies"], depth);
         assert_eq!(
             runs[index]["protocol"]["id"],
             format!("neongammon-match-v1-{depth}ply-4threads")
@@ -469,7 +469,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
         .await
         .unwrap();
     assert_eq!(
-        saved["open_sage"]["plies"], 2,
+        saved["neongammon"]["plies"], 2,
         "request overrides the 1-ply default"
     );
     assert!(neondojo::jobs::run_one(&state).await.unwrap());

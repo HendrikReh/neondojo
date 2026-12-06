@@ -917,11 +917,11 @@ async fn catalog_batch_cards_reject_unavailable_selected_decisions(pool: PgPool)
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn catalog_consumers_keep_open_sage_checkpoint_provenance_without_job_summary(pool: PgPool) {
+async fn catalog_consumers_keep_neongammon_checkpoint_provenance_without_job_summary(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let job = Uuid::new_v4();
     sqlx::query("INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_snapshot) VALUES($1,$2,'match',2,'completed',1,1,$3)")
-        .bind(job).bind(position.match_uuid).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"open_sage":null})).execute(&pool).await.unwrap();
+        .bind(job).bind(position.match_uuid).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"neongammon":null})).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
         .bind(job)
         .execute(&pool)

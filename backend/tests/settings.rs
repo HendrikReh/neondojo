@@ -106,7 +106,7 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     assert_eq!(status, 200, "{settings}");
     assert_eq!(
         settings,
-        json!({"version":0,"player_name":"","analysis_engine":"neongammon","analysis_plies":3,"play_engine":"neongammon","play_plies":1,"play_top_two":false,"gnubg_path":"/missing/injected-gnubg","gnubg_threads":null,"gnubg_play_threads":null,"open_sage_threads":null,"open_sage_play_threads":null,"parallel_analysis_jobs":null,"bearoff_direction":"right","default_play_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true})
+        json!({"version":0,"player_name":"","analysis_engine":"neongammon","analysis_plies":3,"play_engine":"neongammon","play_plies":1,"play_top_two":false,"gnubg_path":"/missing/injected-gnubg","gnubg_threads":null,"gnubg_play_threads":null,"neongammon_threads":null,"neongammon_play_threads":null,"parallel_analysis_jobs":null,"bearoff_direction":"right","default_play_mode":"coach","tutor_threshold":0.04,"training_auto_analysis":true})
     );
     let second = api::router(AppState::new(pool.clone(), Engine::new("different".into())));
     assert_eq!(
@@ -202,13 +202,13 @@ async fn thread_settings_are_validated_and_pinned_in_new_jobs(pool: PgPool) {
     assert_eq!(engines[1]["max_parallel_threads"], json!(cpu_threads));
     let gnu_threads = gnu_max.min(3);
     let gnu_play_threads = 2;
-    let sage_threads = cpu_threads.min(6);
-    let sage_play_threads = cpu_threads.min(3);
+    let neongammon_threads = cpu_threads.min(6);
+    let neongammon_play_threads = cpu_threads.min(3);
     let configured = [
         ("gnubg_threads", gnu_threads),
         ("gnubg_play_threads", gnu_play_threads),
-        ("open_sage_threads", sage_threads),
-        ("open_sage_play_threads", sage_play_threads),
+        ("neongammon_threads", neongammon_threads),
+        ("neongammon_play_threads", neongammon_play_threads),
     ];
     for (field, threads) in configured {
         settings[field] = json!(cpu_threads + 1);
@@ -1094,7 +1094,7 @@ async fn snapshot_rejects_output_if_the_version_changes_during_evaluation() {
     let snapshot = neondojo::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),

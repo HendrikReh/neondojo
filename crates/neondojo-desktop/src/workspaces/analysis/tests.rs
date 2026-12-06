@@ -1489,7 +1489,6 @@ fn engine_info(id: &str, name: &str, plies: Vec<i32>) -> EngineInfo {
         plies,
         version: None,
         fork: None,
-        difficulty_presets: None,
         max_parallel_threads: None,
     }
 }

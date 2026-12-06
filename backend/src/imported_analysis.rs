@@ -1,7 +1,7 @@
 //! Immutable analysis supplied by the imported artifact, separate from engine jobs.
+pub(crate) mod neongammon;
 pub(crate) mod projections;
 pub(crate) mod rollout;
-pub(crate) mod sage;
 pub(crate) mod sqlite;
 use crate::import::MatchFormat;
 #[cfg(test)]
@@ -308,7 +308,7 @@ pub(crate) fn extract_with_moves(
             .zip(source_moves)
         {
             if let Some(value) = text(node, "BGTSC") {
-                result.push(sage::extract(m, game.cube_enabled, &value)?);
+                result.push(neongammon::extract(m, &value)?);
             }
             for (property, kind) in [("XGA", "checker"), ("XGC", "cube")] {
                 if let Some(v) = text(node, property) {

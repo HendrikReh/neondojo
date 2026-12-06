@@ -1708,7 +1708,6 @@ mod tests {
             plies,
             version: None,
             fork: None,
-            difficulty_presets: None,
             max_parallel_threads: None,
         };
         cx.update_window(window, |_, window, cx| {

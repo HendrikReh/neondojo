@@ -419,7 +419,7 @@ mod tests {
                 engine_version: None,
                 gnubg_threads: None,
                 gnubg_move_filter: None,
-                open_sage: None,
+                neongammon: None,
                 tachiai: None,
                 puretd: None,
             }))

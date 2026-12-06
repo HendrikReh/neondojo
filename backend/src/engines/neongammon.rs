@@ -1,8 +1,11 @@
-use super::{EngineCost, EngineId, VerifiedBatch, context, process};
+use super::process::{
+    self, CheckerRequest, CubeRequest, OpponentCheckerRequest, OpponentCubeRequest, Request,
+    ResignationRequest, Response,
+};
+use super::{EngineCost, EngineId, VerifiedBatch, context};
 use crate::engine::{Analysis, Candidate};
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::time::Duration;
 use utoipa::ToSchema;
 
@@ -12,34 +15,37 @@ const REPOSITORY: &str = "HendrikReh/neongammon";
 const REVISION: &str = "913890d1f8f7acc5cc45aafba1acae7997780be9";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct SageSnapshot {
+pub struct NeonGammonSnapshot {
     pub package_version: String,
     pub artifact_fingerprint: String,
     pub threads: u32,
     pub plies: i32,
-    pub adapter_version: u32,
-    /// Capability proven during installation verification; absent in legacy snapshots.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub one_ply_verified: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rollouts: Option<RolloutCapabilities>,
     /// Cubeless evaluation for cubeless money duels; absent means cubeful.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cubeless: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct RolloutCapabilities {
-    pub checker: bool,
-    pub cube: bool,
-}
-
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct RolloutEvaluation {
     pub trials: u32,
     pub equities: Vec<f64>,
     pub errors: Vec<Option<f64>>,
     pub probabilities: Vec<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NeonGammonRolloutRequest {
+    pub checker: bool,
+    pub board: [i32; 26],
+    pub context: context::Context,
+    pub cube_enabled: bool,
+    pub beaver: bool,
+    pub max_cube_value: i32,
+    pub decision_plies: i32,
+    pub bearoff_db: bool,
+    pub trials: u32,
+    pub truncation_plies: i32,
+    pub seed: u32,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -48,7 +54,7 @@ pub struct EngineFork {
     pub revision: &'static str,
 }
 
-impl SageSnapshot {
+impl NeonGammonSnapshot {
     /// The native engine's profile at `plies` with the pinned assets, before
     /// any check: what a verified probe of intact assets records.
     pub fn native(plies: i32, threads: u32) -> Self {
@@ -57,12 +63,6 @@ impl SageSnapshot {
             artifact_fingerprint: super::native::pinned_fingerprint().into(),
             threads,
             plies,
-            adapter_version: 1,
-            one_ply_verified: true,
-            rollouts: Some(RolloutCapabilities {
-                checker: true,
-                cube: true,
-            }),
             cubeless: false,
         }
     }
@@ -84,22 +84,15 @@ impl SageSnapshot {
             "; unverified fingerprint"
         };
         format!(
-            "{} {}; model {}; {}ply {}; threads {}; adapter {}{}",
+            "{} {}; model {}; {}ply {}; threads {}{}",
             self.engine_id().display_name(),
             self.package_version,
             self.artifact_fingerprint,
             self.plies,
             cube_mode,
             self.threads,
-            self.adapter_version,
             verified_suffix,
         )
-    }
-
-    /// The engine reproduces NeonGammon 4.1.0, which has the opponent
-    /// presets.
-    pub(crate) fn supports_difficulty_presets(&self) -> bool {
-        true
     }
 
     pub(crate) fn supports_rollouts(&self) -> bool {
@@ -119,14 +112,14 @@ impl SageSnapshot {
 /// Named opponent presets backed by the calibrated NeonGammon policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SageDifficulty {
+pub enum NeonGammonDifficulty {
     Beginner,
     Casual,
     Intermediate,
     FullStrength,
 }
 
-impl SageDifficulty {
+impl NeonGammonDifficulty {
     /// Checker depth required by this preset in a new match.
     pub fn checker_plies(self) -> i32 {
         match self {
@@ -136,19 +129,18 @@ impl SageDifficulty {
     }
 
     pub(crate) fn accepts_checker_plies(self, plies: i32) -> bool {
-        // Older clients may still send the former Full Strength depth explicitly.
-        plies == self.checker_plies() || (self == Self::FullStrength && plies == 2)
+        plies == self.checker_plies()
     }
 }
 
-#[derive(Deserialize)]
-pub(crate) struct SageOpponentCube {
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct NeonGammonOpponentCube {
     pub should_double: bool,
     pub should_take: bool,
 }
 
-/// Which checker candidates the sidecar must search at the profile depth.
-#[derive(Clone, Copy)]
+/// Which checker candidates the engine must search at the profile depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CheckerScope {
     /// The engine's own selection, which may prune weaker candidates.
     Searched,
@@ -161,14 +153,14 @@ pub(super) enum CheckerScope {
 }
 
 #[derive(Clone)]
-pub struct SageEngine {
-    pub(super) snapshot: SageSnapshot,
+pub struct NeonGammonEngine {
+    pub(super) snapshot: NeonGammonSnapshot,
     pub(super) slot: process::Slot,
     pub(super) version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SageCheckerCandidate {
+pub struct NeonGammonCheckerCandidate {
     pub board: [i32; 26],
     pub notation: String,
     pub equity: f64,
@@ -178,7 +170,7 @@ pub struct SageCheckerCandidate {
 /// All equities and probabilities are from the ORIGINAL doubler/on-roll player.
 /// Take/drop response decisions negate take/pass; never reevaluate a flipped board.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SageCubeEvaluation {
+pub struct NeonGammonCubeEvaluation {
     pub no_double: f64,
     pub take: f64,
     pub pass: f64,
@@ -186,15 +178,15 @@ pub struct SageCubeEvaluation {
 }
 
 /// A cube decision without probabilities, in the same perspective and with
-/// the same equities as [`SageCubeEvaluation`].
+/// the same equities as [`NeonGammonCubeEvaluation`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SageCubeDecision {
+pub struct NeonGammonCubeDecision {
     pub no_double: f64,
     pub take: f64,
     pub pass: f64,
 }
 
-impl SageCubeDecision {
+impl NeonGammonCubeDecision {
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             [self.no_double, self.take, self.pass]
@@ -206,58 +198,41 @@ impl SageCubeDecision {
     }
 }
 
-/// Which part of a cube evaluation the sidecar computes.
-#[derive(Clone, Copy)]
+/// Which part of a cube evaluation the engine computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CubeScope {
     /// Equities and the cubeless probabilities.
     Evaluation,
-    /// Equities only (`BgBotAnalyzer.cube_decision`).
+    /// Equities only.
     Decision,
 }
 
-pub(super) fn cube_request(
-    board: &[i32; 26],
-    context: &context::Context,
-    scope: CubeScope,
-) -> Value {
-    let mut payload = json!({"operation":"cube", "board":board, "context":context});
-    if matches!(scope, CubeScope::Decision) {
-        payload["decision_only"] = json!(true);
-    }
-    payload
-}
-
 /// Whether a saved NeonGammon engine version names a cubeful profile at
-/// `plies`, in the format [`SageEngine::new`] writes.
-pub(crate) fn sage_version_has_cubeful_depth(version: &str, plies: i32) -> bool {
+/// `plies`, in the format [`NeonGammonEngine::new`] writes.
+pub(crate) fn neongammon_version_has_cubeful_depth(version: &str, plies: i32) -> bool {
     version.starts_with("NeonGammon ") && version.contains(&format!("; {plies}ply cubeful;"))
 }
 
-pub(crate) fn valid_sage_depth(plies: i32) -> bool {
+pub(crate) fn valid_neongammon_depth(plies: i32) -> bool {
     (1..=4).contains(&plies)
 }
 
-fn valid_sage_threads(threads: u32) -> bool {
+fn valid_neongammon_threads(threads: u32) -> bool {
     i32::try_from(threads).is_ok_and(|threads| threads >= EngineId::NeonGammonNative.min_threads())
 }
 
 /// What benchmarks and engine lists name as the native engine's executable.
 pub(crate) const NATIVE_BINARY: &str = "NeonGammon (native)";
 
-impl SageEngine {
-    pub fn new(snapshot: SageSnapshot) -> Result<Self> {
+impl NeonGammonEngine {
+    pub fn new(snapshot: NeonGammonSnapshot) -> Result<Self> {
         ensure!(
-            valid_sage_depth(snapshot.plies) && valid_sage_threads(snapshot.threads),
+            valid_neongammon_depth(snapshot.plies) && valid_neongammon_threads(snapshot.threads),
             "Unsupported NeonGammon depth or thread count"
         );
         ensure!(
-            snapshot.plies != 1 || snapshot.one_ply_verified,
-            "NeonGammon 1-ply capability has not been verified"
-        );
-        ensure!(
-            snapshot.adapter_version == 1
-                && snapshot.package_version == super::native::PACKAGE_VERSION,
-            "Unsupported NeonGammon adapter or package version"
+            snapshot.package_version == super::native::PACKAGE_VERSION,
+            "Unsupported NeonGammon package version"
         );
         ensure!(
             snapshot.artifact_fingerprint.len() == 64
@@ -302,7 +277,7 @@ impl SageEngine {
         Ok(engine)
     }
 
-    pub(crate) fn for_play(snapshot: SageSnapshot) -> Result<Self> {
+    pub(crate) fn for_play(snapshot: NeonGammonSnapshot) -> Result<Self> {
         let mut engine = Self::new(snapshot)?;
         engine.slot = process::Slot::Play;
         Ok(engine)
@@ -312,20 +287,9 @@ impl SageEngine {
         process::warm_play(&self.snapshot).await
     }
 
-    /// Asks the engine which rollouts the profile's assets support.
-    pub(crate) async fn rollout_capabilities(
-        snapshot: &SageSnapshot,
-    ) -> Result<RolloutCapabilities> {
-        ensure!(
-            snapshot.supports_rollouts(),
-            "Rollouts need the pinned NeonGammon assets"
-        );
-        process::probe_rollouts(snapshot).await
-    }
-
     pub(crate) async fn rollout<F, Fut>(
         &self,
-        request: Value,
+        request: NeonGammonRolloutRequest,
         progress: F,
     ) -> Result<RolloutEvaluation>
     where
@@ -335,28 +299,27 @@ impl SageEngine {
         process::rollout(&self.snapshot, request, progress).await
     }
 
-    pub fn snapshot(&self) -> &SageSnapshot {
+    pub fn snapshot(&self) -> &NeonGammonSnapshot {
         &self.snapshot
     }
 
     /// The verified profile at `plies`: the bundled assets checked and the
-    /// opening played. The engine reproduces 4.1.0, so it has 1-ply, the
-    /// presets and both rollouts.
-    pub async fn probe(plies: i32, threads: u32) -> Result<SageSnapshot> {
-        ensure!(valid_sage_depth(plies), "Unsupported NeonGammon depth");
+    /// opening played.
+    pub async fn probe(plies: i32, threads: u32) -> Result<NeonGammonSnapshot> {
         ensure!(
-            valid_sage_threads(threads),
+            valid_neongammon_depth(plies),
+            "Unsupported NeonGammon depth"
+        );
+        ensure!(
+            valid_neongammon_threads(threads),
             "Unsupported NeonGammon thread count"
         );
-        let mut snapshot = SageSnapshot {
+        let mut snapshot = NeonGammonSnapshot {
             artifact_fingerprint: String::new(),
-            ..SageSnapshot::native(plies, threads)
+            ..NeonGammonSnapshot::native(plies, threads)
         };
         let identity = process::probe(&snapshot).await?;
-        snapshot.artifact_fingerprint = identity["artifact_fingerprint"]
-            .as_str()
-            .context("Missing NeonGammon asset identity")?
-            .into();
+        snapshot.artifact_fingerprint = identity.artifact_fingerprint;
         Self::new(snapshot.clone())?;
         Ok(snapshot)
     }
@@ -369,7 +332,7 @@ impl SageEngine {
         Some(&self.version)
     }
 
-    /// Checks in a separate process that this exact profile still runs and
+    /// Checks in an isolated runtime that this exact profile still runs and
     /// matches its saved identity.
     pub(crate) async fn verify(&self) -> Result<String> {
         let identity = process::probe(&self.snapshot).await?;
@@ -384,7 +347,7 @@ impl SageEngine {
     pub async fn version(&self) -> Result<String> {
         process::request(
             &self.snapshot,
-            json!({"operation":"identity"}),
+            Request::Identity,
             Duration::from_secs(120),
             self.slot,
         )
@@ -406,7 +369,7 @@ impl SageEngine {
         match_id: &str,
         dice: Option<[i32; 2]>,
         force_board: Option<[i32; 26]>,
-    ) -> Result<Vec<SageCheckerCandidate>> {
+    ) -> Result<Vec<NeonGammonCheckerCandidate>> {
         Ok(self
             .checker_boards_costed(position_id, match_id, dice, force_board)
             .await?
@@ -419,7 +382,7 @@ impl SageEngine {
         &self,
         position_id: &str,
         match_id: &str,
-    ) -> Result<Vec<SageCheckerCandidate>> {
+    ) -> Result<Vec<NeonGammonCheckerCandidate>> {
         Ok(self
             .checker_boards_scoped(position_id, match_id, None, CheckerScope::AllLegal, None)
             .await?
@@ -433,7 +396,7 @@ impl SageEngine {
         match_id: &str,
         dice: Option<[i32; 2]>,
         force_board: Option<[i32; 26]>,
-    ) -> Result<(Vec<SageCheckerCandidate>, Option<EngineCost>)> {
+    ) -> Result<(Vec<NeonGammonCheckerCandidate>, Option<EngineCost>)> {
         let scope = force_board.map_or(CheckerScope::Searched, CheckerScope::Played);
         self.checker_boards_scoped(position_id, match_id, dice, scope, None)
             .await
@@ -445,7 +408,7 @@ impl SageEngine {
         match_id: &str,
         top_two: bool,
         batch: Option<&mut VerifiedBatch<'_>>,
-    ) -> Result<(Vec<SageCheckerCandidate>, Option<EngineCost>)> {
+    ) -> Result<(Vec<NeonGammonCheckerCandidate>, Option<EngineCost>)> {
         let scope = if top_two {
             CheckerScope::BotTopTwo
         } else {
@@ -462,10 +425,15 @@ impl SageEngine {
         dice: Option<[i32; 2]>,
         scope: CheckerScope,
         batch: Option<&mut VerifiedBatch<'_>>,
-    ) -> Result<(Vec<SageCheckerCandidate>, Option<EngineCost>)> {
-        let (payload, player) = Self::checker_request(position_id, match_id, dice, scope)?;
-        let (result, cost) = self.scoped_request(payload, batch).await?;
-        Ok((Self::absolute_candidates(result, player)?, cost))
+    ) -> Result<(Vec<NeonGammonCheckerCandidate>, Option<EngineCost>)> {
+        let (request, player) = Self::checker_request(position_id, match_id, dice, scope)?;
+        let (response, cost) = self
+            .scoped_request(Request::Checker(request), batch)
+            .await?;
+        let Response::Checker(candidates) = response else {
+            anyhow::bail!("Unexpected NeonGammon checker response");
+        };
+        Ok((Self::absolute_candidates(candidates, player)?, cost))
     }
 
     pub(super) fn checker_request(
@@ -473,7 +441,7 @@ impl SageEngine {
         match_id: &str,
         dice: Option<[i32; 2]>,
         scope: CheckerScope,
-    ) -> Result<(Value, i32)> {
+    ) -> Result<(CheckerRequest, i32)> {
         let context = context::Context::decode(match_id)?;
         ensure!(
             !context.pending_double,
@@ -485,31 +453,35 @@ impl SageEngine {
             dice.iter().all(|die| (1..=6).contains(die)),
             "Invalid checker dice"
         );
-        let mut payload =
-            json!({"operation":"checker", "board":board, "context":context, "dice":dice});
-        match scope {
-            CheckerScope::Searched => {}
+        let scope = match scope {
             CheckerScope::Played(played) => {
-                payload["force_board"] = json!(context::to_sage(&played, context.player));
+                CheckerScope::Played(context::to_neongammon(&played, context.player))
             }
-            CheckerScope::AllLegal => payload["all_legal"] = json!(true),
-            CheckerScope::BotTopTwo => payload["top_two"] = json!(true),
-        }
-        Ok((payload, context.player))
+            other => other,
+        };
+        let player = context.player;
+        Ok((
+            CheckerRequest {
+                board,
+                dice,
+                context,
+                scope,
+            },
+            player,
+        ))
     }
 
     // The transport has already checked probability nesting, forced moves and
     // forced-pass legality for this exact row before releasing the worker.
     pub(super) fn absolute_candidates(
-        result: Value,
+        mut candidates: Vec<NeonGammonCheckerCandidate>,
         player: i32,
-    ) -> Result<Vec<SageCheckerCandidate>> {
-        let mut candidates: Vec<SageCheckerCandidate> = serde_json::from_value(result)?;
+    ) -> Result<Vec<NeonGammonCheckerCandidate>> {
         for candidate in &mut candidates {
             if candidate.notation.is_empty() {
                 candidate.notation = "Cannot move".into();
             }
-            candidate.board = context::from_sage(&candidate.board, player)?;
+            candidate.board = context::from_neongammon(&candidate.board, player)?;
         }
         candidates.sort_by(|a, b| b.equity.total_cmp(&a.equity));
         Ok(candidates)
@@ -519,7 +491,7 @@ impl SageEngine {
         &self,
         position_id: &str,
         match_id: &str,
-        difficulty: SageDifficulty,
+        difficulty: NeonGammonDifficulty,
         seed: u64,
     ) -> Result<[i32; 26]> {
         let context = context::Context::decode(match_id)?;
@@ -528,38 +500,44 @@ impl SageEngine {
             "Cannot play checkers before cube response"
         );
         let board = context.board(position_id, match_id)?;
-        let (result, _) = self
-            .request_costed(json!({
-                "operation":"opponent_checker",
-                "board":board,
-                "context":context,
-                "dice":context.dice,
-                "difficulty":difficulty,
-                "seed":seed
+        let player = context.player;
+        let dice = context.dice;
+        let (response, _) = self
+            .request_costed(Request::OpponentChecker(OpponentCheckerRequest {
+                board,
+                dice,
+                context,
+                difficulty,
+                seed,
             }))
             .await?;
-        context::from_sage(&serde_json::from_value(result)?, context.player)
+        let Response::OpponentChecker(chosen) = response else {
+            anyhow::bail!("Unexpected NeonGammon opponent checker response");
+        };
+        context::from_neongammon(&chosen, player)
     }
 
     pub(crate) async fn opponent_cube(
         &self,
         position_id: &str,
         match_id: &str,
-        difficulty: SageDifficulty,
+        difficulty: NeonGammonDifficulty,
         seed: u64,
-    ) -> Result<SageOpponentCube> {
+    ) -> Result<NeonGammonOpponentCube> {
         let context = context::Context::decode(match_id)?;
         let board = context.board(position_id, match_id)?;
-        let (result, _) = self
-            .request_costed(json!({
-                "operation":"opponent_cube",
-                "board":board,
-                "context":context,
-                "difficulty":difficulty,
-                "seed":seed
+        let (response, _) = self
+            .request_costed(Request::OpponentCube(OpponentCubeRequest {
+                board,
+                context,
+                difficulty,
+                seed,
             }))
             .await?;
-        Ok(serde_json::from_value(result)?)
+        let Response::OpponentCube(decision) = response else {
+            anyhow::bail!("Unexpected NeonGammon opponent cube response");
+        };
+        Ok(decision)
     }
 
     pub async fn analyze(
@@ -614,9 +592,7 @@ impl SageEngine {
                     .collect::<Result<Vec<_>>>()?
                     .into_iter()
                     .unzip();
-                let results = self
-                    .evaluate_rows("checker_batch", &rows, Some(&mut batch))
-                    .await?;
+                let results = self.evaluate_checker_rows(&rows, Some(&mut batch)).await?;
                 for (row, player) in results.into_iter().zip(players) {
                     let candidates = Self::absolute_candidates(row, player)?;
                     analyses.push(Analysis {
@@ -636,7 +612,7 @@ impl SageEngine {
 
     pub(super) fn ranked_candidates(
         &self,
-        candidates: Vec<SageCheckerCandidate>,
+        candidates: Vec<NeonGammonCheckerCandidate>,
     ) -> Vec<Candidate> {
         candidates
             .into_iter()
@@ -644,8 +620,8 @@ impl SageEngine {
             .map(|(index, candidate)| Candidate {
                 rank: index as i32 + 1,
                 notation: candidate.notation,
-                // MoveAnalysis contains the final board. The sidecar's notation
-                // is derived from it and does not describe a recorded engine path.
+                // MoveAnalysis contains the final board. The notation is
+                // derived from it and does not describe a recorded engine path.
                 path: None,
                 equity: candidate.equity,
                 probabilities: candidate.probabilities,
@@ -683,42 +659,54 @@ impl SageEngine {
             "Cannot resign with cube response pending"
         );
         let board = context.board(position_id, match_id)?;
-        let result = process::request(
+        let dice = context.dice;
+        let response = process::request(
             &self.snapshot,
-            json!({
-                "operation":"resignation",
-                "board":board,
-                "context":context,
-                "dice":context.dice,
-                "level":level
+            Request::Resignation(ResignationRequest {
+                board,
+                dice,
+                context,
+                level,
             }),
             Duration::from_secs(180),
             self.slot,
         )
         .await?;
-        result["accept"]
-            .as_bool()
-            .context("NeonGammon omitted resignation decision")
+        let Response::Resignation(res) = response else {
+            anyhow::bail!("Unexpected NeonGammon resignation response");
+        };
+        Ok(res.accept)
     }
 
-    pub async fn cube(&self, position_id: &str, match_id: &str) -> Result<SageCubeEvaluation> {
+    pub async fn cube(
+        &self,
+        position_id: &str,
+        match_id: &str,
+    ) -> Result<NeonGammonCubeEvaluation> {
         let context = context::Context::decode(match_id)?;
         let board = context.board(position_id, match_id)?;
-        let (value, _) = self
-            .request_costed(cube_request(&board, &context, CubeScope::Evaluation))
+        let (response, _) = self
+            .request_costed(Request::Cube(CubeRequest {
+                board,
+                context,
+                scope: CubeScope::Evaluation,
+            }))
             .await?;
-        Ok(serde_json::from_value(value)?)
+        let Response::CubeEvaluation(cube) = response else {
+            anyhow::bail!("Unexpected NeonGammon cube response");
+        };
+        Ok(cube)
     }
 
     /// The cube decision alone, plus the engine cost the worker measured for
-    /// it. The equities equal [`Self::cube`]'s; the sidecar skips the second,
-    /// cubeless search for probabilities, so use this whenever only the
+    /// it. The equities equal [`Self::cube`]'s; this skips the second,
+    /// cubeless search for probabilities, so use it whenever only the
     /// equities are compared.
     pub async fn cube_decision_costed(
         &self,
         position_id: &str,
         match_id: &str,
-    ) -> Result<(SageCubeDecision, Option<EngineCost>)> {
+    ) -> Result<(NeonGammonCubeDecision, Option<EngineCost>)> {
         self.play_cube_decision(position_id, match_id, None).await
     }
 
@@ -727,13 +715,22 @@ impl SageEngine {
         position_id: &str,
         match_id: &str,
         batch: Option<&mut VerifiedBatch<'_>>,
-    ) -> Result<(SageCubeDecision, Option<EngineCost>)> {
+    ) -> Result<(NeonGammonCubeDecision, Option<EngineCost>)> {
         let context = context::Context::decode(match_id)?;
         let board = context.board(position_id, match_id)?;
-        let (value, cost) = self
-            .scoped_request(cube_request(&board, &context, CubeScope::Decision), batch)
+        let (response, cost) = self
+            .scoped_request(
+                Request::Cube(CubeRequest {
+                    board,
+                    context,
+                    scope: CubeScope::Decision,
+                }),
+                batch,
+            )
             .await?;
-        let result: SageCubeDecision = serde_json::from_value(value)?;
+        let Response::CubeDecision(result) = response else {
+            anyhow::bail!("Unexpected NeonGammon cube decision response");
+        };
         result.validate()?;
         Ok((result, cost))
     }
@@ -743,38 +740,63 @@ impl SageEngine {
         if self.snapshot.plies >= 3 { 4 } else { 64 }
     }
 
-    pub(super) async fn evaluate_rows(
+    pub(super) async fn evaluate_checker_rows(
         &self,
-        operation: &str,
-        rows: &[Value],
+        rows: &[CheckerRequest],
         batch: Option<&mut VerifiedBatch<'_>>,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Vec<Vec<NeonGammonCheckerCandidate>>> {
         let mut results = Vec::with_capacity(rows.len());
         if let Some(batch) = batch {
             for chunk in rows.chunks(self.chunk_size()) {
-                let mut parts = vec![chunk];
-                while let Some(part) = parts.pop() {
-                    let (result, _) = batch
-                        .request_costed(
-                            json!({"operation": operation, "rows": part}),
-                            Duration::from_secs(180 * part.len() as u64),
-                        )
-                        .await?;
-                    match result {
-                        Value::Array(values) => results.extend(values),
-                        // A legal roll can have hundreds of moves. Retry smaller
-                        // frames inside the same integrity boundary.
-                        _ if part.len() > 1 && result == json!({"split": true}) => {
-                            let (left, right) = part.split_at(part.len() / 2);
-                            parts.extend([right, left]);
-                        }
-                        _ => anyhow::bail!("Invalid NeonGammon batch result"),
-                    }
-                }
+                let (response, _) = batch
+                    .request_costed(
+                        Request::CheckerBatch(chunk.to_vec()),
+                        Duration::from_secs(180 * chunk.len() as u64),
+                    )
+                    .await?;
+                let Response::CheckerBatch(values) = response else {
+                    anyhow::bail!("Invalid NeonGammon checker batch result");
+                };
+                results.extend(values);
             }
         } else {
             for row in rows {
-                results.push(self.request_costed(row.clone()).await?.0);
+                let (response, _) = self.request_costed(Request::Checker(row.clone())).await?;
+                let Response::Checker(candidates) = response else {
+                    anyhow::bail!("Invalid NeonGammon checker result");
+                };
+                results.push(candidates);
+            }
+        }
+        Ok(results)
+    }
+
+    pub(super) async fn evaluate_cube_rows(
+        &self,
+        rows: &[CubeRequest],
+        batch: Option<&mut VerifiedBatch<'_>>,
+    ) -> Result<Vec<NeonGammonCubeEvaluation>> {
+        let mut results = Vec::with_capacity(rows.len());
+        if let Some(batch) = batch {
+            for chunk in rows.chunks(self.chunk_size()) {
+                let (response, _) = batch
+                    .request_costed(
+                        Request::CubeBatch(chunk.to_vec()),
+                        Duration::from_secs(180 * chunk.len() as u64),
+                    )
+                    .await?;
+                let Response::CubeBatch(values) = response else {
+                    anyhow::bail!("Invalid NeonGammon cube batch result");
+                };
+                results.extend(values);
+            }
+        } else {
+            for row in rows {
+                let (response, _) = self.request_costed(Request::Cube(row.clone())).await?;
+                let Response::CubeEvaluation(cube) = response else {
+                    anyhow::bail!("Invalid NeonGammon cube result");
+                };
+                results.push(cube);
             }
         }
         Ok(results)
@@ -782,9 +804,9 @@ impl SageEngine {
 
     async fn scoped_request(
         &self,
-        payload: Value,
+        payload: Request,
         batch: Option<&mut VerifiedBatch<'_>>,
-    ) -> Result<(Value, Option<EngineCost>)> {
+    ) -> Result<(Response, Option<EngineCost>)> {
         match batch {
             Some(batch) => {
                 batch
@@ -795,7 +817,7 @@ impl SageEngine {
         }
     }
 
-    async fn request_costed(&self, payload: Value) -> Result<(Value, Option<EngineCost>)> {
+    async fn request_costed(&self, payload: Request) -> Result<(Response, Option<EngineCost>)> {
         process::request_costed(&self.snapshot, payload, Duration::from_secs(180), self.slot).await
     }
 }
@@ -804,14 +826,13 @@ impl SageEngine {
 mod tests {
     use super::*;
 
-    // The digests of the 4.1.0 networks and bearoff database (not the wheel's
-    // runtime fingerprint, which also covered its Python modules).
+    // The digests of the 4.1.0 networks and bearoff database.
     const PINNED: &str = "49c0ccc217b64782fcea6daa934d943f19c7e64043368534973e4ff0d3c8c1be";
 
-    fn snapshot(artifact_fingerprint: &str) -> SageSnapshot {
-        SageSnapshot {
+    fn snapshot(artifact_fingerprint: &str) -> NeonGammonSnapshot {
+        NeonGammonSnapshot {
             artifact_fingerprint: artifact_fingerprint.into(),
-            ..SageSnapshot::native(2, 4)
+            ..NeonGammonSnapshot::native(2, 4)
         }
     }
 
@@ -831,7 +852,7 @@ mod tests {
         assert!(!changed.has_verified_release_fingerprint());
         assert!(!changed.supports_rollouts());
         assert!(changed.known_fork().is_none());
-        let relabelled = SageSnapshot {
+        let relabelled = NeonGammonSnapshot {
             package_version: "4.0.0".into(),
             ..pinned
         };
@@ -841,7 +862,7 @@ mod tests {
 
     #[test]
     fn engine_surfaces_unverified_fingerprints_in_saved_version() {
-        let verified = SageEngine::new(snapshot(PINNED)).unwrap();
+        let verified = NeonGammonEngine::new(snapshot(PINNED)).unwrap();
         assert!(verified.has_verified_release_fingerprint());
         assert!(
             !verified
@@ -850,7 +871,7 @@ mod tests {
                 .contains("unverified fingerprint")
         );
 
-        let unverified = SageEngine::new(snapshot(&"a".repeat(64))).unwrap();
+        let unverified = NeonGammonEngine::new(snapshot(&"a".repeat(64))).unwrap();
         assert!(!unverified.has_verified_release_fingerprint());
         assert!(
             unverified
@@ -863,49 +884,43 @@ mod tests {
 
     #[test]
     fn engine_accepts_only_the_reproduced_package_version() {
-        assert!(SageEngine::new(snapshot(PINNED)).is_ok());
+        assert!(NeonGammonEngine::new(snapshot(PINNED)).is_ok());
         for version in ["4.0.1", "3.2.2", "2.0.20261118"] {
-            let snapshot = SageSnapshot {
+            let snapshot = NeonGammonSnapshot {
                 package_version: version.into(),
                 ..snapshot(PINNED)
             };
-            assert!(SageEngine::new(snapshot).is_err(), "{version}");
+            assert!(NeonGammonEngine::new(snapshot).is_err(), "{version}");
         }
     }
 
     #[test]
-    fn cube_requests_ask_for_probabilities_unless_only_the_decision_is_used() {
-        let context = context::Context::decode("cAkHAAAAAAAE").unwrap();
-        let board = context.board("4HPwATDgc/ABMA", "cAkHAAAAAAAE").unwrap();
-        let evaluation = cube_request(&board, &context, CubeScope::Evaluation);
-        let decision = cube_request(&board, &context, CubeScope::Decision);
-        // The full evaluation keeps the sidecar's default request unchanged.
-        assert_eq!(
-            evaluation,
-            serde_json::json!({"operation":"cube", "board":board, "context":context})
-        );
-        assert_eq!(decision["decision_only"], serde_json::json!(true));
-        let mut without_scope = decision.clone();
-        without_scope
-            .as_object_mut()
-            .unwrap()
-            .remove("decision_only");
-        assert_eq!(without_scope, evaluation);
+    fn difficulty_accepts_only_its_required_checker_depth() {
+        assert!(NeonGammonDifficulty::FullStrength.accepts_checker_plies(3));
+        assert!(!NeonGammonDifficulty::FullStrength.accepts_checker_plies(2));
+        for preset in [
+            NeonGammonDifficulty::Beginner,
+            NeonGammonDifficulty::Casual,
+            NeonGammonDifficulty::Intermediate,
+        ] {
+            assert!(preset.accepts_checker_plies(1));
+            assert!(!preset.accepts_checker_plies(2));
+        }
     }
 
     #[test]
     fn cube_decision_needs_finite_equities_but_no_probabilities() {
-        let decision: SageCubeDecision =
+        let decision: NeonGammonCubeDecision =
             serde_json::from_value(serde_json::json!({"no_double":0.2,"take":0.3,"pass":1.0}))
                 .unwrap();
         decision.validate().unwrap();
-        let invalid = SageCubeDecision {
+        let invalid = NeonGammonCubeDecision {
             take: f64::NAN,
             ..decision
         };
         assert!(invalid.validate().is_err());
         assert!(
-            serde_json::from_value::<SageCubeDecision>(
+            serde_json::from_value::<NeonGammonCubeDecision>(
                 serde_json::json!({"no_double":0.2,"take":0.3})
             )
             .is_err()

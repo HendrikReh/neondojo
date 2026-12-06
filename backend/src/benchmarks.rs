@@ -409,9 +409,9 @@ async fn enqueue(
             &settings.gnubg_path,
             None,
             if play.is_some() {
-                crate::settings::sage_default_play_threads()
+                crate::settings::neongammon_default_play_threads()
             } else {
-                crate::settings::sage_default_analysis_threads()
+                crate::settings::neongammon_default_analysis_threads()
             },
             depth,
         )

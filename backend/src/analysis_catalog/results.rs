@@ -185,7 +185,7 @@ pub(super) fn position_job_analysis(
         .filter(|a| !a.candidates.is_empty())?;
     // Historical NeonGammon results record the applied mode in their engine identity.
     let engine_rule = || {
-        let snapshot = job.engine_snapshot.as_ref()?.open_sage.as_ref()?;
+        let snapshot = job.engine_snapshot.as_ref()?.neongammon.as_ref()?;
         [("cubeful", true), ("cubeless", false)]
             .into_iter()
             .find_map(|(mode, enabled)| {

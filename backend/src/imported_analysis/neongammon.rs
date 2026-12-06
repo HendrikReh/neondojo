@@ -1,7 +1,9 @@
 //! Portable checker evaluations captured while NeonGammon plays an engine duel.
 use super::{ImportedAnalysisData, ImportedCandidate, base};
 use crate::{
-    engines::{SageCheckerCandidate, SageSnapshot, valid_sage_depth, validate_evaluation},
+    engines::{
+        NeonGammonCheckerCandidate, NeonGammonSnapshot, valid_neongammon_depth, validate_evaluation,
+    },
     import::sgf::{
         SourceMove, decode_retained_analysis, encode_retained_analysis, parse_sgf_events,
         parse_trees, serialize_trees,
@@ -19,17 +21,15 @@ pub(crate) struct RetainedChecker {
     artifact_fingerprint: String,
     plies: i32,
     threads: u32,
-    adapter_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cubeless: Option<bool>,
-    candidates: Vec<SageCheckerCandidate>,
+    cubeless: bool,
+    candidates: Vec<NeonGammonCheckerCandidate>,
 }
 
 impl RetainedChecker {
     pub(crate) fn new(
         native_id: String,
-        snapshot: &SageSnapshot,
-        mut candidates: Vec<SageCheckerCandidate>,
+        snapshot: &NeonGammonSnapshot,
+        mut candidates: Vec<NeonGammonCheckerCandidate>,
     ) -> Self {
         // The played move is the best candidate; retain the same top-five scope
         // as position analysis without copying host-local installation paths.
@@ -41,15 +41,14 @@ impl RetainedChecker {
             artifact_fingerprint: snapshot.artifact_fingerprint.clone(),
             plies: snapshot.plies,
             threads: snapshot.threads,
-            adapter_version: snapshot.adapter_version,
-            cubeless: Some(snapshot.cubeless),
+            cubeless: snapshot.cubeless,
             candidates,
         }
     }
 
-    fn record(self, source: &SourceMove, cube_enabled: bool) -> Result<ImportedAnalysisData> {
+    fn record(self, source: &SourceMove) -> Result<ImportedAnalysisData> {
         ensure!(
-            self.version == 1 && valid_sage_depth(self.plies),
+            self.version == 1 && valid_neongammon_depth(self.plies),
             "Unsupported retained NeonGammon evaluation"
         );
         ensure!(
@@ -75,13 +74,7 @@ impl RetainedChecker {
             Some(self.package_version.clone()),
         );
         record.method = "evaluation".into();
-        // Legacy duel exports omit the profile flag. Those duels used a
-        // cubeless evaluator exactly when the game's SGF rules disabled the cube.
-        let mode = if self.cubeless.unwrap_or(!cube_enabled) {
-            "cubeless"
-        } else {
-            "cubeful"
-        };
+        let mode = if self.cubeless { "cubeless" } else { "cubeful" };
         record.depth = Some(format!("{}-ply {mode}", self.plies));
         record.depth_plies = Some(self.plies);
         record.raw = serde_json::to_value(&self)?;
@@ -103,21 +96,17 @@ impl RetainedChecker {
     }
 }
 
-pub(super) fn extract(
-    source: &SourceMove,
-    cube_enabled: bool,
-    value: &str,
-) -> Result<ImportedAnalysisData> {
+pub(super) fn extract(source: &SourceMove, value: &str) -> Result<ImportedAnalysisData> {
     let saved: RetainedChecker = serde_json::from_value(decode_retained_analysis(value)?)
         .context("Invalid retained NeonGammon checker evaluation")?;
-    saved.record(source, cube_enabled)
+    saved.record(source)
 }
 
 pub(crate) fn retain(sgf: &str, evaluations: Vec<(usize, RetainedChecker)>) -> Result<String> {
     if evaluations.is_empty() {
         return Ok(sgf.to_owned());
     }
-    let (_, games, moves) = parse_sgf_events(sgf)?;
+    let (_, _, moves) = parse_sgf_events(sgf)?;
     let mut trees = parse_trees(sgf)?;
     let mut nodes: Vec<_> = trees
         .iter_mut()
@@ -133,7 +122,7 @@ pub(crate) fn retain(sgf: &str, evaluations: Vec<(usize, RetainedChecker)>) -> R
             .get(ordinal)
             .context("Missing engine duel checker move")?;
         let value = encode_retained_analysis(&serde_json::to_value(&evaluation)?)?;
-        evaluation.record(source, games[(source.game_no - 1) as usize].cube_enabled)?;
+        evaluation.record(source)?;
         ensure!(
             nodes[ordinal].insert("BGTSC".into(), vec![value]).is_none(),
             "Duplicate retained NeonGammon evaluation"
@@ -156,29 +145,18 @@ mod tests {
         RetainedChecker {
             version: 1,
             native_id: format!("{}:{}", m.position_id, m.match_id),
-            package_version: "3.0.0".into(),
+            package_version: "4.1.0".into(),
             artifact_fingerprint: "a".repeat(64),
             plies: 2,
             threads: 4,
-            adapter_version: 1,
-            cubeless: None,
-            candidates: vec![SageCheckerCandidate {
+            cubeless: false,
+            candidates: vec![NeonGammonCheckerCandidate {
                 board: m.after_board.clone().try_into().unwrap(),
                 notation: "8/5 6/5".into(),
                 equity: 0.125,
                 probabilities: vec![0.6, 0.2, 0.03, 0.4, 0.1, 0.01],
             }],
         }
-    }
-
-    fn legacy_source(source: &str) -> (String, serde_json::Value) {
-        let (_, moves) = parse_sgf_source_moves(source).unwrap();
-        let mut legacy = serde_json::to_value(evaluation()).unwrap();
-        legacy.as_object_mut().unwrap().remove("cubeless");
-        legacy["native_id"] = json!(format!("{}:{}", moves[0].position_id, moves[0].match_id));
-        let value = encode_retained_analysis(&legacy).unwrap();
-        let sgf = source.replace("W[31hefe]", &format!("W[31hefe]BGTSC[{value}]"));
-        (sgf, legacy)
     }
 
     #[test]
@@ -188,7 +166,7 @@ mod tests {
         assert_eq!(records.len(), 1);
         let r = &records[0];
         assert_eq!(r.engine, "NeonGammon");
-        assert_eq!(r.engine_version.as_deref(), Some("3.0.0"));
+        assert_eq!(r.engine_version.as_deref(), Some("4.1.0"));
         assert_eq!(r.depth_plies, Some(2));
         assert_eq!(r.candidates[0].equity, Some(0.125));
         assert_eq!(r.candidates[0].notation, "8/5 6/5");
@@ -210,14 +188,11 @@ mod tests {
             let (_, moves) = parse_sgf_source_moves(source).unwrap();
             let m = &moves[0];
             let original = evaluation();
-            let snapshot = SageSnapshot {
+            let snapshot = NeonGammonSnapshot {
                 package_version: original.package_version,
                 artifact_fingerprint: original.artifact_fingerprint,
                 plies: original.plies,
                 threads: original.threads,
-                adapter_version: original.adapter_version,
-                one_ply_verified: false,
-                rollouts: None,
                 cubeless,
             };
             let saved = RetainedChecker::new(
@@ -235,111 +210,6 @@ mod tests {
             assert_eq!(record.candidates[0].equity_kind, mode);
             assert_eq!(record.candidates[0].equity, Some(0.125));
         }
-    }
-
-    #[test]
-    fn legacy_retained_checker_uses_each_games_cube_rule() {
-        let (cube, cube_raw) = legacy_source(SOURCE);
-        let (cubeless, cubeless_raw) = legacy_source(CUBELESS_SOURCE);
-        let records = crate::imported_analysis::extract(&format!("{cube}{cubeless}")).unwrap();
-        assert_eq!(records.len(), 2);
-        for (record, (mode, legacy)) in records
-            .iter()
-            .zip([("cubeful", cube_raw), ("cubeless", cubeless_raw)])
-        {
-            assert_eq!(record.candidates[0].equity_kind, mode);
-            assert_eq!(record.depth, Some(format!("2-ply {mode}")));
-            assert_eq!(record.raw, legacy);
-        }
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn upgrading_repairs_only_legacy_cubeless_retained_labels(pool: sqlx::PgPool) {
-        use crate::historical_schema::{
-            insert_historical_match, insert_opening_checker, migrate_through,
-        };
-        migrate_through(&pool, 96).await;
-        let (cube, _) = legacy_source(SOURCE);
-        let (cubeless, _) = legacy_source(CUBELESS_SOURCE);
-        let sgf = format!("{cube}{cubeless}{cubeless}");
-        let id = insert_historical_match(&pool, "older-duel.sgf", &sgf).await;
-        for record in crate::imported_analysis::extract(&sgf).unwrap() {
-            let game = record.game_no;
-            let mut legacy = serde_json::to_value(record).unwrap();
-            // The old decoder labeled all retained checker decisions cubeful.
-            legacy["depth"] = json!("2-ply cubeful");
-            legacy["candidates"][0]["depth"] = json!("2-ply cubeful");
-            legacy["candidates"][0]["equity_kind"] = json!("cubeful");
-            insert_opening_checker(&pool, id, game, &legacy).await;
-        }
-        // Model a cube rule that migration 0095 marked for replay.
-        sqlx::query("UPDATE match_games SET cube_enabled=NULL WHERE match_uuid=$1 AND game_no=3")
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query(
-            "INSERT INTO imported_analysis_projections (imported_analysis_id,revision,projection)
-            SELECT id,2,'{}' FROM imported_analyses WHERE match_uuid=$1",
-        )
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let before: Vec<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
-            "SELECT id,data FROM imported_analyses WHERE match_uuid=$1 ORDER BY game_no",
-        )
-        .bind(id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-
-        // 0097 only invalidates the resolved cubeless game's projection.
-        migrate_through(&pool, 97).await;
-        let cached: Vec<uuid::Uuid> = sqlx::query_scalar(
-            "SELECT p.imported_analysis_id FROM imported_analysis_projections p
-             JOIN imported_analyses a ON a.id=p.imported_analysis_id ORDER BY a.game_no",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(cached, vec![before[0].0, before[2].0]);
-
-        crate::schema_migrations::run(&pool).await.unwrap();
-        crate::schema_migrations::resolve_game_cube_rules(
-            &pool,
-            &tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-        let after: Vec<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
-            "SELECT id,data FROM imported_analyses WHERE match_uuid=$1 ORDER BY game_no",
-        )
-        .bind(id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(after.len(), 3);
-        assert_eq!(after[0], before[0]);
-        for (original, repaired) in before[1..].iter().zip(&after[1..]) {
-            let (original_id, mut expected) = original.clone();
-            expected["depth"] = json!("2-ply cubeless");
-            expected["candidates"][0]["depth"] = json!("2-ply cubeless");
-            expected["candidates"][0]["equity_kind"] = json!("cubeless");
-            assert_eq!(repaired, &(original_id, expected));
-        }
-        // 0102 invalidates every projection for a match with a NoCube game.
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM imported_analysis_projections")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(count, 0);
-        let original: Vec<u8> = sqlx::query_scalar("SELECT original FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(original, sgf.as_bytes());
     }
 
     #[test]

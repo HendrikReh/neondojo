@@ -94,10 +94,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(other, 202, "{second}");
     assert_eq!(first["id"], second["id"]);
     assert_eq!(first["engine_snapshot"]["engine_id"], "neongammon");
-    assert_eq!(
-        first["engine_snapshot"]["open_sage"]["rollouts"],
-        json!({"checker":true,"cube":true})
-    );
+    assert!(first["engine_snapshot"]["neongammon"].is_object());
     let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
     // Recreate a pre-upgrade job, then advance the match as live play would.
     // Submitting through the HTTP API must retain the queued job and its provenance.
@@ -129,7 +126,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(resumed["id"], first["id"]);
     assert_eq!(resumed["result"]["source_revision"], legacy.source_revision);
     // Reproduce a queued checker job saved before the 2-ply rollout default.
-    sqlx::query("UPDATE jobs SET plies=1, engine_snapshot=jsonb_set(engine_snapshot,'{open_sage,plies}','1'), result=result || $2 WHERE id=$1")
+    sqlx::query("UPDATE jobs SET plies=1, engine_snapshot=jsonb_set(engine_snapshot,'{neongammon,plies}','1'), result=result || $2 WHERE id=$1")
         .bind(job)
         .bind(json!({"checker_plies":1,"cube_plies":1,"bearoff_db":false}))
         .execute(&pool)
@@ -221,7 +218,7 @@ async fn tachiai_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPo
     assert_eq!(first["id"], second["id"]);
     assert_eq!(first["engine_snapshot"]["engine_id"], "tachiai");
     assert!(first["engine_snapshot"]["tachiai"]["weights_fingerprint"].is_string());
-    assert_eq!(first["engine_snapshot"]["open_sage"], Value::Null);
+    assert_eq!(first["engine_snapshot"]["neongammon"], Value::Null);
     let run = |id: Value| {
         let (state, pool) = (state.clone(), pool.clone());
         async move {
@@ -349,7 +346,7 @@ async fn puretd_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPoo
             .unwrap_or(0)
             >= 1
     );
-    assert_eq!(first["engine_snapshot"]["open_sage"], Value::Null);
+    assert_eq!(first["engine_snapshot"]["neongammon"], Value::Null);
     let run = |id: Value| {
         let (state, pool) = (state.clone(), pool.clone());
         async move {

@@ -193,7 +193,7 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
     cx.update_window(window, |_, window, cx| {
         settings.update(cx, |view, cx| {
             view.draft.saved_host.gnubg_threads = Some(3);
-            view.draft.saved_host.open_sage_threads = Some(32);
+            view.draft.saved_host.neongammon_threads = Some(32);
             view.draft.draft_host = view.draft.saved_host.clone();
             cx.notify();
         });
@@ -205,14 +205,16 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
                 .checked(),
             Some(true)
         );
-        let old_limit = window.within("sage-analysis-threads").find_by_label("32");
+        let old_limit = window
+            .within("neongammon-analysis-threads")
+            .find_by_label("32");
         assert_eq!(old_limit.checked(), Some(true));
         assert_eq!(old_limit.disabled(), Some(true));
         let groups = [
             ("gnubg-analysis-threads", "1"),
             ("gnubg-play-threads", "1"),
-            ("sage-analysis-threads", "2"),
-            ("sage-play-threads", "2"),
+            ("neongammon-analysis-threads", "2"),
+            ("neongammon-play-threads", "2"),
             ("parallel-analysis-jobs", "1"),
         ];
         for (group, first_count) in groups {
@@ -230,8 +232,8 @@ fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppCont
         let host = &settings.read(cx).draft.saved_host;
         assert_eq!(host.gnubg_threads, Some(1));
         assert_eq!(host.gnubg_play_threads, Some(1));
-        assert_eq!(host.open_sage_threads, Some(2));
-        assert_eq!(host.open_sage_play_threads, Some(2));
+        assert_eq!(host.neongammon_threads, Some(2));
+        assert_eq!(host.neongammon_play_threads, Some(2));
         assert_eq!(host.parallel_analysis_jobs, Some(1));
 
         window.render_frame(cx);
@@ -369,7 +371,6 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
                 version: None,
                 fork: None,
                 plies: vec![2, 4],
-                difficulty_presets: None,
                 max_parallel_threads: None,
             });
             cx.notify();
@@ -579,7 +580,6 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
                 version: None,
                 fork: None,
                 plies: vec![1, 2, 3, 4],
-                difficulty_presets: Some(false),
                 max_parallel_threads: None,
             });
             cx.notify();

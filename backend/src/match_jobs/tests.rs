@@ -17,7 +17,7 @@ async fn saved_snapshot_is_ready_while_waiting_for_the_engine_gate(pool: PgPool)
     let snapshot = crate::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),
@@ -438,7 +438,7 @@ async fn resumed_snapshot_rejects_a_new_version_without_mixing_checkpoint_result
     let snapshot = crate::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),

@@ -12,7 +12,7 @@ use crate::{
     api::{MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest, MoveAnalysisQuery},
     benchmarks::estimate::EstimateQuery,
     domain_error::DomainError,
-    engines::{SageEngine, SageSnapshot},
+    engines::{NeonGammonEngine, NeonGammonSnapshot},
     facade::BackendFacade,
     jobs::JobStore,
     match_analysis::{AnalyzedGame, Decision},
@@ -39,11 +39,11 @@ const COMPETITION: &str = "WC2014.xg";
 
 /// The NeonGammon (native) profile, and the version its snapshot reports
 /// at 4 plies.
-fn sage() -> (SageSnapshot, String) {
-    let installed = SageSnapshot::native(2, 2);
-    let version = SageEngine::new(SageSnapshot {
+fn sage() -> (NeonGammonSnapshot, String) {
+    let installed = NeonGammonSnapshot::native(2, 2);
+    let version = NeonGammonEngine::new(NeonGammonSnapshot {
         plies: 4,
-        threads: crate::settings::sage_default_analysis_threads(),
+        threads: crate::settings::neongammon_default_analysis_threads(),
         ..installed.clone()
     })
     .unwrap()
@@ -88,12 +88,12 @@ const UNCATALOGED: &str = "tutorial.bgf";
 /// attempt and one whose lease expired; and finished jobs that the latest
 /// job and the comparison runs have to tell apart. Returns the NeonGammon
 /// profile at the benchmark's depth and its version.
-async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
+async fn seed_analysis(pool: &PgPool) -> (NeonGammonSnapshot, String) {
     let (installed, version) = sage();
     // An older matching run, the matching run, and newer runs that each
     // differ in one column the estimate has to match. Their rates tell them
     // apart.
-    let native = crate::engines::SageEngine::new(installed.clone()).unwrap();
+    let native = crate::engines::NeonGammonEngine::new(installed.clone()).unwrap();
     let native = native.binary();
     for (engine, version, path, plies, rate) in [
         ("neongammon", version.as_str(), native, 4, 1400.0),
@@ -243,9 +243,9 @@ async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
             .await
             .unwrap_or_else(|error| panic!("{sql}: {error}"));
     }
-    let installed = SageSnapshot {
+    let installed = NeonGammonSnapshot {
         plies: 4,
-        threads: crate::settings::sage_default_analysis_threads(),
+        threads: crate::settings::neongammon_default_analysis_threads(),
         ..installed
     };
     (installed, version)
@@ -261,7 +261,7 @@ struct Seeded {
     positions: Vec<(i32, [i32; 2])>,
     position_job: Uuid,
     /// The NeonGammon profile at the benchmark's depth, and its version.
-    sage: (SageSnapshot, String),
+    sage: (NeonGammonSnapshot, String),
     /// The second games of the seeded running jobs' matches.
     xg_second: Vec<(i32, [i32; 2])>,
     gnubg_second: Vec<(i32, [i32; 2])>,
@@ -285,7 +285,7 @@ async fn game_positions(pool: &PgPool, name: &str, game_no: i32) -> Vec<(i32, [i
         .collect()
 }
 
-async fn seeded(pool: &PgPool, sage: (SageSnapshot, String)) -> Seeded {
+async fn seeded(pool: &PgPool, sage: (NeonGammonSnapshot, String)) -> Seeded {
     let id = async |name: &str| -> Uuid {
         sqlx::query_scalar(&format!("SELECT {}", by_name(name)))
             .fetch_one(pool)
@@ -619,8 +619,9 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         outcome(crate::analysis_timing::start_game(store, &untimed, job(13)).await),
     )
     .unwrap();
-    let sage =
-        crate::engines::AnalysisEngine::OpenSage(SageEngine::new(at.sage.0.clone()).unwrap());
+    let sage = crate::engines::AnalysisEngine::NeonGammon(
+        NeonGammonEngine::new(at.sage.0.clone()).unwrap(),
+    );
     t.step(
         "initialize with a benchmark",
         outcome(
