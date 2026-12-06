@@ -1151,6 +1151,61 @@ async fn unrated_matches_follow_the_rating_rules(pool: PgPool) {
     library.close().await;
 }
 
+/// A whole-match analysis that left decisions without an evaluation, as
+/// TachiAI and PureTD do for a double with a dead cube, shows as partial and
+/// unrated on both stores. "Analyze unrated matches" still skips it, and a
+/// result that does not report its coverage stays completed.
+#[sqlx::test]
+async fn an_analysis_with_unevaluated_decisions_shows_as_partial(pool: PgPool) {
+    seed(&pool).await;
+    for statement in [
+        format!(
+            "UPDATE jobs SET result = jsonb_set(result, '{{players,1,unavailable}}', '2')
+             WHERE id = '{}'",
+            job(1)
+        ),
+        format!(
+            "UPDATE jobs SET result = result - 'players' WHERE id = '{}'",
+            job(2)
+        ),
+    ] {
+        sqlx::query(&statement).execute(&pool).await.unwrap();
+    }
+    let id = async |name: &str| -> Uuid {
+        sqlx::query_scalar("SELECT id FROM matches WHERE filename = $1")
+            .bind(name)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let (unevaluated, unreported) = (id("WC2014.gnubg.sgf").await, id("tutorial.bgf").await);
+    let check = async |facade: &BackendFacade| {
+        let shown = facade.get_match_metadata(unevaluated).await.unwrap();
+        assert_eq!(shown.analysis_status.as_deref(), Some("partial"));
+        assert_eq!((shown.white_pr, shown.black_pr), (None, None));
+        let statuses = facade
+            .library_analysis_statuses(&[unevaluated, unreported], None)
+            .await
+            .unwrap();
+        assert!(statuses.contains(&(unevaluated, Some("partial".into()))));
+        assert!(statuses.contains(&(unreported, Some("completed".into()))));
+        let unrated = facade
+            .unrated_match_ids(VIRTUAL_PLAYER, true)
+            .await
+            .unwrap();
+        assert!(!unrated.is_empty());
+        assert!(!unrated.contains(&unevaluated));
+    };
+    check(&BackendFacade::new(AppState::new(
+        pool.clone(),
+        Engine::new(MISSING_GNUBG.into()),
+    )))
+    .await;
+    let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
+    check(&library.facade).await;
+    library.close().await;
+}
+
 /// Replace the views of a library file with those of this build.
 pub(super) fn recreate_views(tx: &rusqlite::Connection) -> anyhow::Result<()> {
     let schema = include_str!("schema_v1.sql");

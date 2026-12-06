@@ -44,6 +44,9 @@ LEFT JOIN LATERAL (
         active_match_job.status,
         CASE WHEN selected.source='imported' THEN 'imported'
              WHEN selected_job.status='completed' AND (selected_job.kind='analysis' OR selected_job.game_no IS NOT NULL) THEN 'partial'
+             WHEN selected_job.status='completed' AND ",
+    crate::match_analysis::incomplete_match_result_sql!("selected_job.result"),
+    " THEN 'partial'
              ELSE selected_job.status END,
         (SELECT CASE WHEN c.source='imported' THEN 'imported'
                      WHEN c.scope<>'match' AND c.status='completed' THEN 'partial'
@@ -799,7 +802,9 @@ pub async fn browse(pool: &PgPool, mut p: LibraryQuery) -> ApiResult<LibraryPage
 /// player's sides count for a performance rating (`rated` in
 /// `player_match_sides`), its source can be analyzed, no whole-match analysis
 /// is queued, running or completed, and at least one of the player's sides
-/// has no performance rating.
+/// has no performance rating. A completed whole-match analysis counts even
+/// where the Library shows it as partial for the decisions it left without
+/// an evaluation: analysing the match again would not rate it either.
 pub(crate) async fn unrated_match_ids(
     pool: &PgPool,
     player_id: Uuid,
@@ -810,6 +815,7 @@ pub(crate) async fn unrated_match_ids(
          SELECT m.id FROM matches m{MATCH_PLAY_JOIN}{MATCH_ANALYSIS_JOINS}
          WHERE NOT m.collection_only AND m.id IN (SELECT match_id FROM sides)
            AND coalesce(analysis.status,'') NOT IN ('queued','running','completed')
+           AND NOT coalesce(selected_job.status='completed' AND selected_job.kind<>'analysis' AND selected_job.game_no IS NULL,false)
            AND EXISTS(SELECT 1 FROM sides s WHERE s.match_id=m.id AND CASE s.side
                WHEN 0 THEN prj.result #>> '{{performance_rating,players,0,value}}'
                WHEN 1 THEN prj.result #>> '{{performance_rating,players,1,value}}' END IS NULL)

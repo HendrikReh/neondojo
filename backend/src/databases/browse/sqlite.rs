@@ -70,6 +70,14 @@ const ANALYSIS_STATUS: &str = concat!(
     " HAVING count(*) > 0) END, ",
     "CASE WHEN s.analysis_id LIKE 'imported:%' THEN 'imported'",
     " WHEN j.status = 'completed' AND (j.kind = 'analysis' OR j.game_no IS NOT NULL) THEN 'partial'",
+    // A whole-match result with incomplete coverage: a game or move it did
+    // not analyse, or a decision its engine left without an evaluation. A
+    // result without these fields counts as complete.
+    " WHEN j.status = 'completed' AND (",
+    "CAST(j.result->>'completed_games' AS INTEGER) < CAST(j.result->>'total_games' AS INTEGER)",
+    " OR CAST(j.result->>'analyzed_moves' AS INTEGER) < CAST(j.result->>'total_moves' AS INTEGER)",
+    " OR CAST(j.result->>'$.players[0].unavailable' AS INTEGER) > 0",
+    " OR CAST(j.result->>'$.players[1].unavailable' AS INTEGER) > 0) THEN 'partial'",
     " ELSE j.status END, ",
     // The newest catalog entry, completed ones first, of the three kinds.
     // Each key orders like `(status = 'completed', created_at, analysis_id)`:
@@ -266,6 +274,10 @@ pub(crate) async fn unrated_match_ids_on_library(
                  {analyzed}
                  SELECT x.id FROM analyzed x
                  WHERE coalesce(x.analysis_status, '') NOT IN ('queued', 'running', 'completed')
+                   AND NOT EXISTS (SELECT 1 FROM jobs j
+                       WHERE j.id = CASE WHEN x.analysis_id LIKE 'job:%'
+                           THEN unhex(replace(substr(x.analysis_id, 5), '-', '')) END
+                         AND j.status = 'completed' AND j.kind <> 'analysis' AND j.game_no IS NULL)
                    AND EXISTS (SELECT 1 FROM sides s WHERE s.match_id = x.id AND CASE s.side
                        WHEN 0 THEN x.pr_result->>'$.performance_rating.players[0].value'
                        WHEN 1 THEN x.pr_result->>'$.performance_rating.players[1].value' END IS NULL)

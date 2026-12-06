@@ -48,6 +48,31 @@ macro_rules! rated_match_pr_where_sql {
 }
 pub(crate) use rated_match_pr_where_sql;
 
+/// Whether the result of a completed whole-match job, a `jsonb` expression,
+/// reports incomplete coverage: a game or move it did not analyse, or a
+/// decision its engine left without an evaluation. A result without these
+/// fields counts as complete.
+macro_rules! incomplete_match_result_sql {
+    ($result:literal) => {
+        concat!(
+            "(",
+            $result,
+            "->'completed_games'<",
+            $result,
+            "->'total_games' OR ",
+            $result,
+            "->'analyzed_moves'<",
+            $result,
+            "->'total_moves' OR ",
+            $result,
+            " #> '{players,0,unavailable}'>'0'::jsonb OR ",
+            $result,
+            " #> '{players,1,unavailable}'>'0'::jsonb)"
+        )
+    };
+}
+pub(crate) use incomplete_match_result_sql;
+
 pub(crate) fn performance_rating_value(loss: f64, decisions: i64) -> Option<f64> {
     (decisions > 0).then(|| 500.0 * loss / decisions as f64)
 }
