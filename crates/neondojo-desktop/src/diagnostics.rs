@@ -7,7 +7,7 @@ use neondojo_i18n::{I18n, Locale};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -157,27 +157,42 @@ impl RecordedDomainError {
     }
 }
 
-static LAST_DOMAIN_ERROR: LazyLock<Mutex<Option<RecordedDomainError>>> =
-    LazyLock::new(|| Mutex::new(None));
+#[cfg(not(test))]
+static LAST_DOMAIN_ERROR: std::sync::LazyLock<Mutex<Option<RecordedDomainError>>> =
+    std::sync::LazyLock::new(|| Mutex::new(None));
+
+// Tests run in parallel in one process and each on its own thread. A slot per
+// thread keeps the error one test recorded from being replaced by another's.
+#[cfg(test)]
+thread_local! {
+    static LAST_DOMAIN_ERROR: std::cell::RefCell<Option<RecordedDomainError>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(not(test))]
+fn with_last_domain_error<R>(f: impl FnOnce(&mut Option<RecordedDomainError>) -> R) -> Option<R> {
+    LAST_DOMAIN_ERROR.lock().ok().map(|mut slot| f(&mut slot))
+}
+
+#[cfg(test)]
+fn with_last_domain_error<R>(f: impl FnOnce(&mut Option<RecordedDomainError>) -> R) -> Option<R> {
+    Some(LAST_DOMAIN_ERROR.with_borrow_mut(f))
+}
 
 /// Records the most recent backend [`DomainError`] kind and code for diagnostics.
 pub fn record_domain_error(err: &DomainError) {
     let recorded = RecordedDomainError::from_domain_error(err);
-    if let Ok(mut slot) = LAST_DOMAIN_ERROR.lock() {
-        *slot = Some(recorded);
-    }
+    with_last_domain_error(|slot| *slot = Some(recorded));
 }
 
 /// Returns the most recently recorded backend [`DomainError`] kind/code, if any.
 pub fn last_domain_error() -> Option<RecordedDomainError> {
-    LAST_DOMAIN_ERROR.lock().ok().and_then(|slot| slot.clone())
+    with_last_domain_error(|slot| slot.clone()).flatten()
 }
 
 /// Clears the recorded last backend error (primarily for tests and app resets).
 pub fn clear_last_domain_error() {
-    if let Ok(mut slot) = LAST_DOMAIN_ERROR.lock() {
-        *slot = None;
-    }
+    with_last_domain_error(|slot| *slot = None);
 }
 
 /// Privacy-safe storage diagnostics snapshot.
