@@ -60,10 +60,16 @@ async fn match_job(
     plies: i32,
     status: &str,
 ) -> Job {
-    let job =
-        store::create_match_job_scoped(pool, id, plies, if game.is_some() { 1 } else { 2 }, game)
-            .await
-            .unwrap();
+    let job = store::create_match_job_scoped(
+        pool,
+        id,
+        plies,
+        if game.is_some() { 1 } else { 2 },
+        game,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     let (notation, player, ply, game_no): (String, i32, i32, i32) =
         sqlx::query_as("SELECT notation,player,ply,game_no FROM positions WHERE id=$1")
             .bind(position)
@@ -72,7 +78,7 @@ async fn match_job(
             .unwrap();
     let decision = json!({"decision_no":ply,"checker_no":ply,"player":player,"kind":"checker","played":notation,"best":notation,"played_equity":0.42,"best_equity":0.42,"equity_loss":0.0,"severity":"none","dice":[3,1],"evaluation_status":"evaluated"});
     sqlx::query("INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,$2,$3,$4,$5,'checker',0,$6)").bind(job.id).bind(position).bind(game_no).bind(ply).bind(player).bind(decision).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,$2)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,$2,'{}')")
         .bind(job.id)
         .bind(game_no)
         .execute(pool)
@@ -87,7 +93,7 @@ async fn match_job(
         .unwrap();
     if status == "completed" && game.is_none() {
         sqlx::query(
-            "INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,2) ON CONFLICT DO NOTHING",
+            "INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,2,'{}') ON CONFLICT DO NOTHING",
         )
         .bind(job.id)
         .execute(pool)
@@ -102,9 +108,15 @@ async fn match_job(
     store::get_job(pool, job.id).await.unwrap().unwrap()
 }
 async fn position_job(pool: &PgPool, position: Uuid, plies: i32) -> Job {
-    let job = store::create_job(pool, position, "analysis", plies)
-        .await
-        .unwrap();
+    let job = store::create_job(
+        pool,
+        position,
+        "analysis",
+        plies,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE jobs SET status='completed',result=$2 WHERE id=$1").bind(job.id).bind(json!({"engine":"Position engine","plies":plies,"candidates":[{"rank":1,"notation":"8/5 6/5","equity":0.314159265,"probabilities":[0.6,0.1,0.01,0.1,0.01]}]})).execute(pool).await.unwrap();
     store::get_job(pool, job.id).await.unwrap().unwrap()
 }
@@ -147,9 +159,15 @@ async fn library_job_notifications_resolve_game_and_position_analysis_to_the_vis
                 .is_empty()
         );
     }
-    let dice = store::create_job(&pool, positions[0], "dice", 1)
-        .await
-        .unwrap();
+    let dice = store::create_job(
+        &pool,
+        positions[0],
+        "dice",
+        1,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     assert!(
         facade
             .library_analysis_statuses(&visible, Some(dice.id))
@@ -370,7 +388,9 @@ async fn selection_requires_committed_current_results_and_keeps_stale_selection_
     pool: PgPool,
 ) {
     let (app, id, p) = setup(&pool).await;
-    let empty = store::create_match_job(&pool, id, 2, 2).await.unwrap();
+    let empty = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='completed',result='{}' WHERE id=$1")
         .bind(empty.id)
         .execute(&pool)
@@ -515,13 +535,15 @@ async fn placeholders_and_empty_or_malformed_results_do_not_become_selections(po
     imported(&pool, id, p[0]).await;
     sqlx::query("UPDATE imported_analyses SET data=jsonb_set(jsonb_set(data,'{candidates}','[]'),'{cube}','{\"equity_kind\":\"unknown\"}') WHERE match_uuid=$1")
         .bind(id).execute(&pool).await.unwrap();
-    let empty = store::create_match_job(&pool, id, 2, 2).await.unwrap();
+    let empty = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
+        .await
+        .unwrap();
     sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
         .bind(empty.id)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(empty.id)
         .execute(&pool)
         .await
@@ -591,7 +613,7 @@ async fn retained_native_occurrences_remain_automatically_readable_without_full_
 ) {
     let (app, id, p) = setup(&pool).await;
     let job = match_job(&pool, id, p[0], None, "GNU Backgammon", 2, "completed").await;
-    sqlx::query("UPDATE matches SET source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Fixture',database_id='00000000-0000-0000-0000-000000000002',collection_only=true,original=''::bytea,sgf='',moves_cataloged=true,imported_analysis_loaded=true,source_metadata_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Fixture',database_id='00000000-0000-0000-0000-000000000002',collection_only=true,original=''::bytea,sgf='' WHERE id=$1")
         .bind(id).execute(&pool).await.unwrap();
     let (status, catalog) = get(&app, &format!("/api/matches/{id}/analyses")).await;
     assert_eq!(status, 200, "{catalog}");
@@ -607,7 +629,7 @@ async fn calculation_monitor_uses_explicit_engine_filter_only(pool: PgPool) {
     let (_, id, p) = setup(&pool).await;
     let legacy = match_job(&pool, id, p[0], None, "GNU Backgammon", 2, "completed").await;
     let sage = match_job(&pool, id, p[0], None, "NeonGammon", 1, "completed").await;
-    sqlx::query("UPDATE jobs SET engine_snapshot=$2 WHERE id=$1").bind(sage.id).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"open_sage":null})).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE jobs SET engine_snapshot=$2 WHERE id=$1").bind(sage.id).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"neongammon":null})).execute(&pool).await.unwrap();
     sqlx::query("UPDATE app_settings SET analysis_engine='gnubg'")
         .execute(&pool)
         .await
@@ -754,9 +776,15 @@ async fn imported_primary_is_stable_and_original_records_are_preserved(pool: PgP
 }
 
 async fn dice_job(pool: &PgPool, position: Uuid, plies: i32, status: &str) -> Job {
-    let job = store::create_job(pool, position, "dice", plies)
-        .await
-        .unwrap();
+    let job = store::create_job(
+        pool,
+        position,
+        "dice",
+        plies,
+        &crate::support::gnubg_snapshot(),
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE jobs SET status=$2,result=$3 WHERE id=$1")
         .bind(job.id)
         .bind(status)
@@ -874,15 +902,16 @@ async fn native_eligibility_needs_a_checkpointed_decision_and_selection_skips_th
     sqlx::query("INSERT INTO move_analyses(job_id,game_no,decision_no,player,kind,equity_loss,data) VALUES($1,1,99,0,'cube',0,'{}')")
         .bind(partial.id).execute(&pool).await.unwrap();
     // A saved decision makes a job eligible only once its game is checkpointed.
-    let orphan = store::create_match_job_scoped(&pool, id, 4, 2, None)
-        .await
-        .unwrap();
+    let orphan =
+        store::create_match_job_scoped(&pool, id, 4, 2, None, &crate::support::gnubg_snapshot())
+            .await
+            .unwrap();
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
         .bind(orphan.id)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,1)")
+    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{}')")
         .bind(orphan.id)
         .execute(&pool)
         .await
@@ -999,7 +1028,7 @@ mod library_job_watcher {
         .await
         .unwrap();
         let match_id = imported.r#match.id;
-        let job = store::create_match_job(&pool, match_id, 1, 1)
+        let job = store::create_match_job(&pool, match_id, 1, 1, &crate::support::gnubg_snapshot())
             .await
             .unwrap();
         let facade = BackendFacade::new(AppState::new(pool.clone(), Engine::new("unused".into())));

@@ -87,15 +87,13 @@ if [ ! -f "$logo_svg" ]; then
     exit 1
 fi
 
-# NeonGammon runs on the networks and bearoff database of the
-# NeonGammon 4.1.1 wheel (identical SHA-256-verified assets to 4.1.0). Without
-# --neongammon-assets or NEONDOJO_NEONGAMMON_ASSETS, use the locked local
-# install in this checkout or a parent checkout (worktrees live under
-# target/worktrees). The app verifies every file against the pinned digests
-# when it loads them.
+# NeonGammon runs on the networks and bearoff database extracted from
+# the NeonGammon 4.1.1 wheel. Without --neongammon-assets or
+# NEONDOJO_NEONGAMMON_ASSETS, use the extracted assets in this checkout or a
+# parent checkout (worktrees live under target/worktrees). The app verifies
+# every file against the pinned digests when it loads them.
 neongammon_wheel_assets_candidates=(
-    "local-data/neongammon-4.1.1/venv/lib/python3.12/site-packages/neongammon/_assets"
-    "local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets"
+    "local-data/neongammon-4.1.1/assets"
 )
 if [ -z "$neongammon_assets" ]; then
     search_dir="$root"
@@ -120,7 +118,7 @@ if [ -n "$neongammon_assets" ]; then
     fi
 else
     printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
-    printf 'Install NeonGammon 4.1.1 as docs/open-sage-local.md describes, or pass --neongammon-assets DIR.\n' >&2
+    printf 'Extract NeonGammon 4.1.1 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 
 out_parent=$(dirname -- "$app_out")

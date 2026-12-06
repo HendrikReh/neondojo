@@ -109,13 +109,10 @@ pub(super) fn project(
         }
         let saved_engine = job
             .engine_snapshot
-            .as_ref()
-            .map(|s| {
-                s.provider()
-                    .map_or(s.engine_id.as_str(), |engine| engine.product_name())
-            })
-            // Legacy jobs without a snapshot ran on GNUbg.
-            .unwrap_or(crate::engines::EngineId::Gnubg.product_name());
+            .provider()
+            .map_or(job.engine_snapshot.engine_id.as_str(), |engine| {
+                engine.product_name()
+            });
         let engine = job
             .result
             .as_ref()

@@ -258,7 +258,7 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         return "GNUbg".to_string();
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("neongammon") || lower.contains("sage") {
+    if lower.contains("neongammon") {
         "NeonGammon".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()
@@ -319,12 +319,8 @@ pub fn render_play_history_panel(
         .iter()
         .map(|entry| (entry.history_index, &entry.result))
         .collect();
-    let engine_label = short_engine_label(
-        session
-            .engine_snapshots
-            .as_ref()
-            .and_then(|s| s.analysis.engine_version.as_deref()),
-    );
+    let engine_label =
+        short_engine_label(session.engine_snapshots.analysis.engine_version.as_deref());
     let depth_label = format_ply(locale, session.analysis_plies.max(1) as u32);
 
     struct PreparedHistoryItem {

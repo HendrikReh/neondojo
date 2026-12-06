@@ -17,23 +17,16 @@ async fn saved_snapshot_is_ready_while_waiting_for_the_engine_gate(pool: PgPool)
     let snapshot = crate::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),
         gnubg_path: "/missing-native-engine".into(),
         engine_version: Some("GNU Backgammon saved".into()),
     };
-    let job = store::create_match_job_scoped_with_snapshot(
-        &pool,
-        imported.r#match.id,
-        1,
-        1,
-        None,
-        Some(&snapshot),
-    )
-    .await
-    .unwrap();
+    let job = store::create_match_job_scoped(&pool, imported.r#match.id, 1, 1, None, &snapshot)
+        .await
+        .unwrap();
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let exclusive = tokio::spawn(crate::engine::benchmark_exclusive(async move {
@@ -206,7 +199,8 @@ async fn scoped_checkpoint_recovery_keeps_source_game_and_completed_count_separa
     )
     .await
     .unwrap();
-    let job = store::create_match_job_scoped(&pool, imported.r#match.id, 1, 1, Some(2))
+    let snapshot = crate::settings::EngineSnapshot::gnubg(engine.binary());
+    let job = store::create_match_job_scoped(&pool, imported.r#match.id, 1, 1, Some(2), &snapshot)
         .await
         .unwrap();
     let token = Uuid::new_v4();
@@ -294,7 +288,8 @@ async fn checkpoints_survive_restarts_and_reject_stale_workers(pool: PgPool) {
     let imported = store::import_match(&pool, "resume.mat", "mat", mat, &sgf, &parsed)
         .await
         .unwrap();
-    let job = store::create_match_job(&pool, imported.r#match.id, 1, 2)
+    let snapshot = crate::settings::EngineSnapshot::gnubg(engine.binary());
+    let job = store::create_match_job(&pool, imported.r#match.id, 1, 2, &snapshot)
         .await
         .unwrap();
     let token = Uuid::new_v4();
@@ -438,7 +433,7 @@ async fn resumed_snapshot_rejects_a_new_version_without_mixing_checkpoint_result
     let snapshot = crate::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),
@@ -456,16 +451,9 @@ async fn resumed_snapshot_rejects_a_new_version_without_mixing_checkpoint_result
     )
     .await
     .unwrap();
-    let job = store::create_match_job_scoped_with_snapshot(
-        &pool,
-        imported.r#match.id,
-        1,
-        2,
-        None,
-        Some(&snapshot),
-    )
-    .await
-    .unwrap();
+    let job = store::create_match_job_scoped(&pool, imported.r#match.id, 1, 2, None, &snapshot)
+        .await
+        .unwrap();
     let token = Uuid::new_v4();
     sqlx::query("UPDATE jobs SET status='running',attempts=1,lease_token=$2,lease_until=now()+make_interval(secs=>$3) WHERE id=$1")
         .bind(job.id)

@@ -113,91 +113,38 @@ pub(crate) fn preparing(state: &AppState, name: &str) -> ApiError {
 
 #[derive(Default)]
 pub struct BackfillCursor {
-    catalogs: Option<Uuid>,
-    legacy: Option<Uuid>,
     decisions: Option<Uuid>,
-    catalogs_complete: bool,
     saved_complete: bool,
     decisions_complete: bool,
 }
 
 impl BackfillCursor {
     fn in_progress(&self) -> bool {
-        self.catalogs.is_some()
-            || self.legacy.is_some()
-            || self.decisions.is_some()
-            || self.catalogs_complete
-            || self.saved_complete
-            || self.decisions_complete
+        self.decisions.is_some() || self.saved_complete || self.decisions_complete
     }
 }
 
-async fn ensure_match_catalogs(pool: &PgPool, id: Uuid) {
-    let catalog = async {
-        crate::store::game_catalog(pool, id).await?;
-        sqlx::query("UPDATE matches SET games_cataloged=true WHERE id=$1 AND NOT games_cataloged")
-            .bind(id)
-            .execute(pool)
-            .await?;
-        crate::move_catalog::ensure_catalog(pool, id).await?;
-        crate::imported_analysis::ensure_catalog(pool, id).await?;
-        anyhow::Ok(())
-    };
-    if let Err(error) = catalog.await {
-        tracing::warn!(%id, %error, "Failed to backfill legacy match catalogs");
-    }
-}
-
-async fn backfill_match_catalogs(pool: &PgPool, after: &mut Option<Uuid>) -> anyhow::Result<bool> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT m.id FROM matches m
-         WHERE NOT m.collection_only
-           AND (NOT m.moves_cataloged
-                OR NOT m.imported_analysis_loaded
-                OR NOT m.games_cataloged)
-           AND ($1::uuid IS NULL OR m.id > $1)
-         ORDER BY m.id LIMIT 16",
-    )
-    .bind(*after)
-    .fetch_all(pool)
-    .await?;
-    let full = ids.len() == 16;
-    *after = if full { ids.last().copied() } else { None };
-    for id in ids {
-        ensure_match_catalogs(pool, id).await;
-    }
-    Ok(full)
-}
-
-async fn refresh_saved_positions(
-    pool: &PgPool,
-    legacy_cursor: &mut Option<Uuid>,
-) -> ApiResult<bool> {
-    let legacy = projections::backfill_legacy(pool, legacy_cursor).await?;
+async fn refresh_saved_positions(pool: &PgPool) -> ApiResult<bool> {
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     let plans = position_game_plans::refresh(&mut tx, None)
         .await
         .map_err(anyhow::Error::from)?;
     let projections = projections::refresh(&mut tx, None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(legacy || plans || projections)
+    Ok(plans || projections)
 }
 
 async fn drain_dirty_matches(state: &AppState) -> ApiResult<bool> {
     let (batch, more_matches) = state.browse_dirty.take_match_batch(DIRTY_BATCH_SIZE);
     for id in batch {
-        let pending_catalogs: Option<bool> = sqlx::query_scalar(
-            "SELECT (NOT moves_cataloged OR NOT imported_analysis_loaded OR NOT games_cataloged)
-             FROM matches WHERE id=$1 AND NOT collection_only",
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1 AND NOT collection_only)",
         )
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_one(&state.pool)
         .await
         .map_err(anyhow::Error::from)?;
-        if pending_catalogs == Some(true) {
-            ensure_match_catalogs(&state.pool, id).await;
-        }
-        if pending_catalogs.is_some()
+        if exists
             && let Err(ApiError(status, body)) =
                 crate::recurring_mistakes::refresh_match(&state.pool, id).await
         {
@@ -205,8 +152,7 @@ async fn drain_dirty_matches(state: &AppState) -> ApiResult<bool> {
         }
     }
     let more_saved = if state.browse_dirty.take_saved_positions_dirty() {
-        let mut legacy = None;
-        let more = refresh_saved_positions(&state.pool, &mut legacy).await?;
+        let more = refresh_saved_positions(&state.pool).await?;
         if more {
             state.browse_dirty.mark_saved_positions();
         }
@@ -220,17 +166,14 @@ async fn drain_dirty_matches(state: &AppState) -> ApiResult<bool> {
 /// Run one bounded page, including after an upgrade or a database restore.
 /// A full page asks the worker to continue from the cursor immediately.
 pub async fn backfill_batch(pool: &PgPool, cursor: &mut BackfillCursor) -> ApiResult<bool> {
-    if !cursor.catalogs_complete {
-        cursor.catalogs_complete = !backfill_match_catalogs(pool, &mut cursor.catalogs).await?;
-    }
     if !cursor.saved_complete {
-        cursor.saved_complete = !refresh_saved_positions(pool, &mut cursor.legacy).await?;
+        cursor.saved_complete = !refresh_saved_positions(pool).await?;
     }
     if !cursor.decisions_complete {
         cursor.decisions_complete =
             !crate::recurring_mistakes::backfill_batch(pool, &mut cursor.decisions).await?;
     }
-    if cursor.catalogs_complete && cursor.saved_complete && cursor.decisions_complete {
+    if cursor.saved_complete && cursor.decisions_complete {
         *cursor = BackfillCursor::default();
         Ok(false)
     } else {

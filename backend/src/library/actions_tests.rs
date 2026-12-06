@@ -41,11 +41,13 @@ async fn seed_actions(pool: &PgPool) {
     let rollout = |n: u128, occurrence: &str, minute: i32| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, result, engine_config,
-                 created_at)
+                 engine_snapshot, created_at)
              SELECT '{}', m.id, 'rollout', 2, 'completed',
                  jsonb_build_object('occurrence_id', ({occurrence})::text, 'match_uuid',
                      m.id::text, 'equity', 0.25),
-                 'r{n}', timestamptz '2026-02-05 08:00:00+00' + interval '{minute} minutes'
+                 'r{n}',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
+                 timestamptz '2026-02-05 08:00:00+00' + interval '{minute} minutes'
              FROM matches m WHERE m.filename = '{GNUBG}'",
             job(n)
         )
@@ -80,14 +82,10 @@ async fn seed_actions(pool: &PgPool) {
             by_name(TUTORIAL),
             by_name("rollout-54.sgf"),
         ),
-        // Without a game catalog or rollout rules: deletion recovers them.
+        // Without persisted rollout rules: deletion recovers them from original.
         format!(
-            "DELETE FROM match_games WHERE match_uuid = {}",
-            by_name(TUTORIAL)
-        ),
-        format!(
-            "UPDATE matches SET games_cataloged = false, moves_cataloged = false,
-                 beaver_enabled = NULL, max_cube_value = NULL WHERE filename = '{TUTORIAL}'"
+            "UPDATE matches SET beaver_enabled = NULL, max_cube_value = NULL
+             WHERE filename = '{TUTORIAL}'"
         ),
         // A source platform the retained host fills in from the place.
         format!("UPDATE matches SET place = 'BackgammonGalaxy' WHERE filename = '{TUTORIAL}'"),
@@ -95,8 +93,9 @@ async fn seed_actions(pool: &PgPool) {
         // competition.
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
-                 engine_config, created_at)
+                 engine_config, engine_snapshot, created_at)
              SELECT '{}', id, 'match', 2, 'completed', 1, 1, 'a11',
+                 '{{\"engine_id\":\"gnubg\",\"gnubg_path\":\"/missing/gnubg\",\"engine_version\":null}}'::jsonb,
                  timestamptz '2026-02-06 08:00:00+00'
              FROM matches WHERE filename = 'WC2014.xg'",
             job(11)
@@ -548,9 +547,7 @@ const TABLES: [(&str, &str, &str); 17] = [
              m.source_match_id::text, m.source_match_no, m.source_database_id::text,
              m.source_database_name, m.white, m.black, m.match_length, m.display_name,
              m.played_on::text, m.tournament, m.round, m.place, m.result_state, m.white_score,
-             m.black_score, m.metadata_version, m.source_metadata_loaded::int,
-             m.moves_cataloged::int, m.imported_analysis_loaded::int, m.games_cataloged::int,
-             m.native_match_context_pending::int, encode(m.played_record_fingerprint, 'hex'),
+             m.black_score, m.metadata_version, encode(m.played_record_fingerprint, 'hex'),
              m.player_source_platform, m.beaver_enabled::int, m.max_cube_value,
              (extract(epoch FROM m.created_at) * 1000000)::bigint, m.position_count,
              m.play_mode, m.play_assisted::int, m.play_human_side, m.source_revision,
@@ -562,8 +559,7 @@ const TABLES: [(&str, &str, &str); 17] = [
              nd_uuid(m.source_match_id), m.source_match_no, nd_uuid(m.source_database_id),
              m.source_database_name, m.white, m.black, m.match_length, m.display_name,
              m.played_on, m.tournament, m.round, m.place, m.result_state, m.white_score,
-             m.black_score, m.metadata_version, m.source_metadata_loaded, m.moves_cataloged,
-             m.imported_analysis_loaded, m.games_cataloged, m.native_match_context_pending,
+             m.black_score, m.metadata_version,
              CASE WHEN m.played_record_fingerprint IS NOT NULL
                  THEN lower(hex(m.played_record_fingerprint)) END,
              m.player_source_platform, m.beaver_enabled, m.max_cube_value, m.created_at,

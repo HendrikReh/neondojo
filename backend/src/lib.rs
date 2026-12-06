@@ -12,6 +12,7 @@ mod export_file;
 pub mod facade;
 pub mod game_plan;
 #[cfg(test)]
+#[allow(dead_code)]
 #[path = "../tests/support/historical_schema.rs"]
 mod historical_schema;
 pub mod import;

@@ -23,4 +23,4 @@ To play against the computer, press **⌘N** and choose a play mode. **Tutor** c
 
 ## Development
 
-Start with the [architecture overview](development/architecture.md), the [API reference](development/api.md), or the [testing guide](development/testing.md). For the built-in NeonGammon engine, its bundled assets and the developer setup, see [NeonGammon](open-sage-local.md).
+Start with the [architecture overview](development/architecture.md), the [API reference](development/api.md), or the [testing guide](development/testing.md). For the built-in NeonGammon engine, its bundled assets and the developer setup, see [NeonGammon](neongammon-native.md).

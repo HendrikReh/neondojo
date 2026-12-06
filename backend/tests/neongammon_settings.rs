@@ -69,11 +69,14 @@ async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(poo
     let legacy = Uuid::new_v4();
     let sage = Uuid::new_v4();
     for (id, snapshot) in [
-        (legacy, Value::Null),
+        (
+            legacy,
+            json!({"engine_id":"gnubg","gnubg_path":"gnubg","engine_version":null}),
+        ),
         (sage, json!({"engine_id":"neongammon"})),
     ] {
-        sqlx::query("INSERT INTO jobs(id,kind,plies,status,engine_snapshot,position_uuid,result) VALUES($1,'analysis',2,'completed',$2,$3,'{\"engine\":\"fixture\",\"plies\":2,\"candidates\":[{\"rank\":1,\"notation\":\"8/5 6/5\",\"equity\":0.1,\"probabilities\":[]}]}')")
-            .bind(id).bind(if snapshot.is_null() {None} else {Some(snapshot)}).bind(position).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO jobs(id,kind,plies,status,engine_config,engine_snapshot,position_uuid,result) VALUES($1,'analysis',2,'completed','test:2',$2,$3,'{\"engine\":\"fixture\",\"plies\":2,\"candidates\":[{\"rank\":1,\"notation\":\"8/5 6/5\",\"equity\":0.1,\"probabilities\":[]}]}')")
+            .bind(id).bind(snapshot).bind(position).execute(&pool).await.unwrap();
     }
     let selected: Vec<Uuid> = sqlx::query_scalar(
         "SELECT job_id FROM analysis_catalog_sources WHERE source='native' ORDER BY job_id",
@@ -248,7 +251,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
     settings["analysis_engine"] = json!("neongammon");
     settings["analysis_plies"] = json!(2);
     let custom_threads = std::thread::available_parallelism().unwrap().get().min(6);
-    settings["open_sage_threads"] = json!(custom_threads);
+    settings["neongammon_threads"] = json!(custom_threads);
     let (status, saved) = call(app.clone(), "PUT", "/api/settings", settings).await;
     assert_eq!(status, 200, "{saved}");
     let (status, sage) = call(
@@ -270,7 +273,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
     let mut settings = saved;
     settings["analysis_engine"] = json!("gnubg");
     settings["analysis_plies"] = json!(1);
-    settings["open_sage_threads"] = Value::Null;
+    settings["neongammon_threads"] = Value::Null;
     assert_eq!(
         call(app.clone(), "PUT", "/api/settings", settings).await.0,
         200
@@ -304,7 +307,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
         assert_eq!(done["engine_snapshot"], job["engine_snapshot"]);
         if provider == "neongammon" {
             assert_eq!(
-                done["engine_snapshot"]["open_sage"]["threads"],
+                done["engine_snapshot"]["neongammon"]["threads"],
                 json!(custom_threads)
             );
         }
@@ -353,7 +356,7 @@ async fn provider_lookup_uses_index_with_many_other_engine_results(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result,engine_snapshot) SELECT md5('provider-'||n)::uuid,$1,'analysis',CASE WHEN n=10000 THEN 2 ELSE 4 END,'completed','{}'::jsonb,CASE WHEN n=10000 THEN '{\"engine_id\":\"neongammon\"}'::jsonb END FROM generate_series(1,10000) n")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,result,engine_snapshot) SELECT md5('provider-'||n)::uuid,$1,'analysis',CASE WHEN n=10000 THEN 2 ELSE 4 END,'completed','test','{}'::jsonb,CASE WHEN n=10000 THEN '{\"engine_id\":\"neongammon\"}'::jsonb ELSE '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\"}'::jsonb END FROM generate_series(1,10000) n")
         .bind(position).execute(&pool).await.unwrap();
     sqlx::query("ANALYZE jobs").execute(&pool).await.unwrap();
     let plan:Value=sqlx::query_scalar("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT id,result FROM jobs WHERE coalesce(engine_snapshot->>'engine_id','gnubg')='neongammon' AND position_uuid=$1 AND kind='analysis' AND status='completed' AND result IS NOT NULL ORDER BY plies DESC,created_at DESC,id DESC LIMIT 1")
@@ -391,7 +394,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
     assert_eq!(status, 201, "{session}");
     for side in ["bot", "analysis"] {
         assert_eq!(session["engine_snapshots"][side]["engine_id"], "neongammon");
-        assert_eq!(session["engine_snapshots"][side]["open_sage"]["plies"], 1);
+        assert_eq!(session["engine_snapshots"][side]["neongammon"]["plies"], 1);
     }
     let (status, series) = call(app.clone(), "POST", "/api/engine-matches", json!({"a":{"engine_id":"neongammon","plies":1},"b":{"engine_id":"neongammon","plies":2},"match_length":1,"count":1})).await;
     assert_eq!(status, 201, "{series}");
@@ -401,8 +404,8 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(engines["a"]["open_sage"]["plies"], 1);
-    assert_eq!(engines["b"]["open_sage"]["plies"], 2);
+    assert_eq!(engines["a"]["neongammon"]["plies"], 1);
+    assert_eq!(engines["b"]["neongammon"]["plies"], 2);
     let (status, runs) = call(
         app.clone(),
         "POST",
@@ -419,7 +422,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(saved["engine"]["open_sage"]["plies"], depth);
+        assert_eq!(saved["engine"]["neongammon"]["plies"], depth);
         assert_eq!(
             runs[index]["protocol"]["id"],
             format!("neongammon-match-v1-{depth}ply-4threads")
@@ -469,7 +472,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
         .await
         .unwrap();
     assert_eq!(
-        saved["open_sage"]["plies"], 2,
+        saved["neongammon"]["plies"], 2,
         "request overrides the 1-ply default"
     );
     assert!(neondojo::jobs::run_one(&state).await.unwrap());

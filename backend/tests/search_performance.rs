@@ -179,26 +179,31 @@ SELECT md5('position-'||n||'-'||p)::uuid,md5('match-'||n)::uuid,p,1+(p-1)/5,p,p%
        substr(md5(g||'-'||p),1,14),'MIEEAAAAAAAE','8/5 6/5'
 FROM generate_series(1,10000) n, LATERAL (SELECT CASE WHEN n<=2000 THEN (n+1)/2 ELSE n END AS g) k,
      generate_series(1,10) p;
-INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,created_at)
-SELECT md5('job-'||n)::uuid,md5('match-'||n)::uuid,'match',3,'completed',2,2,
+INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,created_at)
+SELECT md5('job-'||n)::uuid,md5('match-'||n)::uuid,'match',3,'completed',2,2,'gnubg:3',
+       '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,
        timestamptz '2026-01-01'+n*interval '1 minute'
 FROM generate_series(1,10000) n;
-INSERT INTO jobs(id,position_uuid,kind,plies,status,created_at)
-SELECT md5('position-job-'||n)::uuid,md5('position-'||n||'-3')::uuid,'analysis',2,'completed',
+INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,created_at)
+SELECT md5('position-job-'||n)::uuid,md5('position-'||n||'-3')::uuid,'analysis',2,'completed','gnubg:2',
+       '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,
        timestamptz '2026-01-01'+n*interval '1 minute'
 FROM generate_series(5,10000,5) n;
-INSERT INTO jobs(id,position_uuid,kind,plies,status,created_at)
-SELECT md5('dice-job-'||n)::uuid,md5('position-'||n||'-4')::uuid,'dice',2,'failed',
+INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot,created_at)
+SELECT md5('dice-job-'||n)::uuid,md5('position-'||n||'-4')::uuid,'dice',2,'failed','gnubg:2',
+       '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,
        timestamptz '2026-01-01'+n*interval '1 minute'
 FROM generate_series(1,10000,5) n;
 -- Active jobs, all in the default database.
-INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,created_at)
-SELECT md5('active-match-'||n)::uuid,md5('match-'||n)::uuid,'match',2,'queued',2,now()
+INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,engine_config,engine_snapshot,created_at)
+SELECT md5('active-match-'||n)::uuid,md5('match-'||n)::uuid,'match',2,'queued',2,'gnubg:2',
+       '{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,now()
 FROM generate_series(2001,2009,2) n;
-INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until,created_at)
+INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until,engine_config,engine_snapshot,created_at)
 SELECT md5('active-position-'||n)::uuid,md5('position-'||n||'-1')::uuid,'analysis',1,
        CASE WHEN n<2007 THEN 'running' ELSE 'queued' END,CASE WHEN n<2007 THEN 1 ELSE 0 END,
-       CASE WHEN n<2007 THEN gen_random_uuid() END,CASE WHEN n<2007 THEN now()+interval '1 hour' END,now()
+       CASE WHEN n<2007 THEN gen_random_uuid() END,CASE WHEN n<2007 THEN now()+interval '1 hour' END,
+       'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}'::jsonb,now()
 FROM generate_series(2001,2009,2) n;
 ";
 

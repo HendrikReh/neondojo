@@ -24,10 +24,6 @@ pub(crate) async fn resolve_selection(
     match_id: Uuid,
     requested: Option<&str>,
 ) -> ApiResult<Option<SelectedAnalysis>> {
-    crate::play::require_review_available(pool, match_id).await?;
-    if !crate::imported_analysis::ensure_catalog(pool, match_id).await? {
-        return Err(ApiError::missing());
-    }
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     let result = resolve_selection_on(&mut tx, match_id, requested).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
@@ -35,7 +31,6 @@ pub(crate) async fn resolve_selection(
 }
 
 /// Resolve in the caller's snapshot without acquiring a second pool connection.
-/// Callers must load the lazy imported catalog before opening read-only snapshots.
 pub(crate) async fn resolve_selection_on(
     connection: &mut PgConnection,
     match_id: Uuid,

@@ -54,8 +54,8 @@ async fn export_archive(app: &axum::Router) -> Bytes {
 
 async fn insert_match(pool: &PgPool, name: &str) -> (uuid::Uuid, i64) {
     sqlx::query_as(
-        "INSERT INTO matches (id,filename,format,sha256,white,black,match_length,position_count,original,sgf,source_metadata_loaded)
-         VALUES(gen_random_uuid(),$1,'sgf',$1,'Héndrik','Opponent',7,0,$2,'(;GM[6])',true)
+        "INSERT INTO matches (id,filename,format,sha256,white,black,match_length,position_count,original,sgf)
+         VALUES(gen_random_uuid(),$1,'sgf',$1,'Héndrik','Opponent',7,0,$2,'(;GM[6])')
          RETURNING id,match_no",
     )
     .bind(name)
@@ -91,6 +91,43 @@ async fn analysis_snapshot(pool: &PgPool, match_id: uuid::Uuid) -> serde_json::V
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn round_trips_duel_game_checkpoints(pool: PgPool) {
+    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
+    let id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO engine_match_runs(id,configuration,engines,dice_version,status,total_matches)
+        VALUES($1,'{}','{}','test','cancelled',1)",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = vec![0_u8, 255, 128, 64];
+    sqlx::query("INSERT INTO engine_match_game_checkpoints VALUES($1,0,1,0,'(;GM[6])',$2)")
+        .bind(id)
+        .bind(&state)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let new_archive = export_archive(&app).await;
+    sqlx::query("DELETE FROM engine_match_runs WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.oneshot(restore(new_archive, true))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let restored = sqlx::query_scalar::<_, Vec<u8>>("SELECT state FROM engine_match_game_checkpoints WHERE run_id=$1 AND unit_index=0 AND game_number=1")
+        .bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(restored, state);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let (source_id, source_number) = insert_match(&pool, "source-ä.sgf").await;
@@ -107,8 +144,8 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
             .await
             .unwrap();
     let pending: uuid::Uuid = sqlx::query_scalar(
-        "INSERT INTO jobs(id,match_uuid,kind,plies,status,lease_token,lease_until)
-         VALUES(gen_random_uuid(),$1,'match',2,'running',gen_random_uuid(),now()+interval '1 hour')
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,engine_config,engine_snapshot,lease_token,lease_until)
+         VALUES(gen_random_uuid(),$1,'match',2,'running','gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',gen_random_uuid(),now()+interval '1 hour')
          RETURNING id",
     )
     .bind(source_id)
@@ -148,8 +185,8 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
     let selected_job = uuid::Uuid::new_v4();
     for (job, depth, loss) in [(selected_job, 1, 0.125), (uuid::Uuid::new_v4(), 3, 0.25)] {
         sqlx::query(
-            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result)
-             VALUES($1,$2,'match',$3,'completed',1,1,$4)",
+            "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,result)
+             VALUES($1,$2,'match',$3,'completed',1,1,'gnubg:1','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$4)",
         )
         .bind(job)
         .bind(source_id)
@@ -231,11 +268,9 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
     sqlx::query(
         "INSERT INTO matches (id,filename,format,sha256,white,black,match_length,
              position_count,original,sgf,database_id,collection_only,source_match_id,
-             source_match_no,source_database_id,source_database_name,moves_cataloged,
-             imported_analysis_loaded,source_metadata_loaded)
+             source_match_no,source_database_id,source_database_name)
          VALUES(gen_random_uuid(),'position host','sgf','position-host','A','B',7,0,
-             ''::bytea,'','00000000-0000-0000-0000-000000000002',true,$1,$2,$3,'Fixture',
-             true,true,true)",
+             ''::bytea,'','00000000-0000-0000-0000-000000000002',true,$1,$2,$3,'Fixture')",
     )
     .bind(source_id)
     .bind(source_number)
@@ -861,8 +896,8 @@ async fn restore_copies_history_without_derived_triggers_or_notifications(pool: 
         for &(status, decisions) in jobs {
             let job = uuid::Uuid::new_v4();
             sqlx::query(
-                "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,lease_token,lease_until)
-                 VALUES($1,$2,'match',2,$3,1,$4,
+                "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,engine_config,engine_snapshot,lease_token,lease_until)
+                 VALUES($1,$2,'match',2,$3,1,$4,'gnubg:2','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',
                      CASE WHEN $3='running' THEN gen_random_uuid() END,
                      CASE WHEN $3='running' THEN now()+interval '1 hour' END)",
             )
@@ -1011,7 +1046,7 @@ async fn rollout_backup_round_trips_completed_evidence(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let (id, _) = insert_match(&pool, "rollout-backup").await;
     let evidence = serde_json::json!({"occurrence_id":uuid::Uuid::new_v4(),"match_uuid":id,"subject":"cube","lines":[{"label":"double_pass","equity":1.0,"trials":0}],"gap_interval":null});
-    let job:uuid::Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'completed',$2) RETURNING id")
+    let job:uuid::Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_config,engine_snapshot,result) VALUES(gen_random_uuid(),'rollout',$1,1,'completed','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id")
         .bind(id).bind(&evidence).fetch_one(&pool).await.unwrap();
     let archive = export_archive(&app).await;
     sqlx::query("DELETE FROM jobs WHERE id=$1")
@@ -1038,19 +1073,20 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
         Engine::new("/fallback/gnubg".into()),
     ));
     let duel_id = uuid::Uuid::new_v4();
-    let profile =
-        |plies| serde_json::to_value(neondojo::engines::SageSnapshot::native(plies, 2)).unwrap();
+    let profile = |plies| {
+        serde_json::to_value(neondojo::engines::NeonGammonSnapshot::native(plies, 2)).unwrap()
+    };
     let engines = serde_json::json!({
         "rules_version": "GNU Backgammon 1.08",
         "a": {
             "engine_id": "neongammon",
             "gnubg_path": "/attacker/gnubg-a",
-            "open_sage": profile(2)
+            "neongammon": profile(2)
         },
         "b": {
             "engine_id": "neongammon",
             "gnubg_path": "/attacker/gnubg-b",
-            "open_sage": profile(3)
+            "neongammon": profile(3)
         }
     });
     sqlx::query(
@@ -1087,7 +1123,7 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
     for side in ["a", "b"] {
         assert_eq!(rebound[side]["gnubg_path"], "/host/gnubg");
         // The native profile names no host path and is restored unchanged.
-        assert_eq!(rebound[side]["open_sage"], engines[side]["open_sage"]);
+        assert_eq!(rebound[side]["neongammon"], engines[side]["neongammon"]);
     }
 }
 

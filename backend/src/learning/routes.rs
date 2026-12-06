@@ -283,11 +283,9 @@ pub(crate) async fn add_cards_to_deck_service(
     body: AddCards,
 ) -> Result<AddCardsResult, crate::domain_error::DomainError> {
     require_deck(&state.pool, id).await?;
-    if body.position_id.is_some() && body.job_id.is_some()
-        || body.position_id.is_none() && body.job_id.is_none() && body.match_id.is_none()
-    {
+    if body.position_id.is_none() && body.match_id.is_none() {
         return Err(crate::domain_error::DomainError::invalid(
-            "Supply position_id, or match_id / saved match-analysis job_id",
+            "Supply position_id or match_id",
         ));
     }
     if body.min_loss.is_some_and(|n| !n.is_finite() || n < 0.0)

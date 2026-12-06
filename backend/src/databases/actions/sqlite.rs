@@ -136,14 +136,12 @@ fn copy_match(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> ApiResult<Uuid> {
         "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
              position_count, original, sgf, created_at, database_id, display_name, played_on,
              tournament, round, place, result_state, white_score, black_score, metadata_version,
-             moves_cataloged, games_cataloged, source_metadata_loaded,
-             native_match_context_pending, source_revision, play_mode, play_assisted,
+             source_revision, play_mode, play_assisted,
              play_human_side, player_source_platform, import_warnings, beaver_enabled,
              max_cube_value, match_no)
          SELECT ?2, filename, format, sha256, white, black, match_length, position_count,
              original, sgf, created_at, ?3, display_name, played_on, tournament, round, place,
-             result_state, white_score, black_score, metadata_version, moves_cataloged,
-             games_cataloged, source_metadata_loaded, native_match_context_pending,
+             result_state, white_score, black_score, metadata_version,
              source_revision, play_mode, play_assisted, play_human_side, ?4, import_warnings,
              beaver_enabled, max_cube_value, ?5
          FROM matches WHERE id = ?1",
@@ -216,12 +214,6 @@ fn copy_children(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> ApiResult<()> 
     if copied > 0 {
         derived::mark_imported_analysis_rows(tx, &[target])?;
     }
-    tx.execute(
-        "UPDATE matches SET imported_analysis_loaded =
-             (SELECT imported_analysis_loaded FROM matches WHERE id = ?1)
-         WHERE id = ?2",
-        params![Id(source), Id(target)],
-    )?;
     let moves = new_ids(
         tx,
         "SELECT id FROM match_moves WHERE match_uuid = ?1",
