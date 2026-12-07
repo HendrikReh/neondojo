@@ -382,7 +382,7 @@ pub(in crate::learning) async fn set_settings(
 ) -> ApiResult<Json<AutoSyncSettings>> {
     if !input.enabled {
         require_deck_in(&state, id).await?;
-        sqlite::unlink(state.library(), id).await?
+        sqlite::unlink(state.library(), id).await?;
         state.notify_anki_sync_update(Some(id));
         return Ok(Json(AutoSyncSettings::default()));
     }

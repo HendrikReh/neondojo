@@ -214,9 +214,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'a, StandaloneImportReport> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            let Some(library) = self.state.library() else {
-                return Err(DomainError::unavailable(api::STORE_CLOSED));
-            };
+            let library = self.state.library();
             import_standalone_library(library, path, database_id).await
         })
     }

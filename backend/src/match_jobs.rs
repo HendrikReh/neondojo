@@ -1,5 +1,5 @@
 //! Durable per-game checkpoints. All writes are fenced by the worker lease.
-use crate::{api::AppState, jobs::JobStore, match_analysis::AnalyzedGame, model::*};
+use crate::{api::AppState,  match_analysis::AnalyzedGame, model::*};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -60,7 +60,7 @@ pub(crate) async fn execute(
         completed == prior && summary.completed_games == job.completed_games,
         "Inconsistent match analysis checkpoint"
     );
-    let store = JobStore::of(state);
+    let store = state.library();
     crate::analysis_timing::initialize(
         store,
         &job,
@@ -124,7 +124,7 @@ pub(crate) async fn execute(
 
 
 pub(crate) async fn checkpoint<'a>(
-    store: impl Into<JobStore<'a>>,
+    store: &'a crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     game: &AnalyzedGame,
@@ -138,7 +138,7 @@ pub(crate) async fn checkpoint<'a>(
             && summary.completed_games < job.total_games,
         "Unexpected analyzed game order"
     );
-    let store = store.into();
+    
     let positions: Vec<Position> = {
             let (match_id, game_no) = (
                 job.match_uuid.context("Match job has no match target")?,

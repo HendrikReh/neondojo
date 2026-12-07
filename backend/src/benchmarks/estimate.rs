@@ -290,7 +290,7 @@ pub(crate) async fn estimate_match_analysis(
     }
     let move_filter = GnubgMoveFilter::for_analysis(&result.engine_id, plies);
     if let Some(benchmark) = matching_benchmark(
-        crate::jobs::JobStore::of(state),
+        state.library(),
         &result.engine_id,
         &path,
         &version,
@@ -312,14 +312,14 @@ pub(crate) async fn estimate_match_analysis(
 
 /// Shared read-only compatibility lookup. Callers supply their saved engine basis.
 pub(crate) async fn matching_benchmark<'a>(
-    store: impl Into<crate::jobs::JobStore<'a>>,
+    store: &'a crate::sqlite_store::Store,
     engine_id: &str,
     path: &str,
     version: &str,
     plies: i32,
     move_filter: Option<GnubgMoveFilter>,
 ) -> anyhow::Result<Option<EstimateBenchmark>> {
-    let store = store.into();
+    
     let Some(machine) = machine::current_in(store).await? else {
         return Ok(None);
     };

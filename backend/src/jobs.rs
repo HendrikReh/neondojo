@@ -413,7 +413,7 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     let claim = state.running_jobs.register(job.id, token);
     // The job future is large; keep it on the heap rather than in this frame.
     let work = Box::pin(with_heartbeat(
-        JobStore::of(state),
+        state.library(),
         job.id,
         token,
         execute(state, job, token),
@@ -430,37 +430,14 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     }
 }
 
-pub(crate) use crate::api::StorageRef as JobStore;
-
-
-impl<'a> From<&'a crate::sqlite_store::Store> for JobStore<'a> {
-    fn from(library: &'a crate::sqlite_store::Store) -> Self {
-        Self::Library(library)
-    }
-}
-
-impl<'a> JobStore<'a> {
-    /// The store `state` runs on.
-    pub(crate) fn of(state: &'a AppState) -> Self {
-        state.storage()
-    }
-
-    /// Extend a running job's lease; whether it was still held.
-    async fn renew(self, id: Uuid, token: Uuid) -> Result<bool> {
-        match self {
-            Self::Library(library) => sqlite::renew(library, id, token).await,
-        }
-    }
-}
-
 pub(crate) async fn with_heartbeat<'a>(
-    leases: impl Into<JobStore<'a>>,
+    leases: &'a crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     execution: impl std::future::Future<Output = Result<Value>>,
     interval: Duration,
 ) -> Result<Value> {
-    let leases = leases.into();
+    
     // A library renewal waits for the writer without a deadline: the claim
     // stays this task's while its token and status hold, however long another
     // write keeps the writer (see `jobs::sqlite`).
@@ -474,7 +451,7 @@ pub(crate) async fn with_heartbeat<'a>(
         loop {
             tokio::time::sleep(interval).await;
             let attempt = std::time::Instant::now();
-            match leases.renew(id, token).await {
+            match sqlite::renew(leases, id, token).await {
                 Ok(held) => {
                     ensure!(held, "Job lease was lost");
                     renewed = attempt;

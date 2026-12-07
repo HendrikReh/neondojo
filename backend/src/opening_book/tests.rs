@@ -519,7 +519,7 @@ async fn xg_provider_and_automatic_keep_references_separate_from_candidates() {
 #[tokio::test]
 async fn sqlite_money_book_lookup_uses_the_stored_rule_and_source_format() {
     use crate::{
-        library::parity::{MISSING_GNUBG, OnLibrary},
+        library::test_support::{MISSING_GNUBG, OnLibrary},
         sqlite_store::codec::Id,
     };
     let fixture = OnLibrary::open(MISSING_GNUBG, |state| state).await;
@@ -543,7 +543,6 @@ async fn sqlite_money_book_lookup_uses_the_stored_rule_and_source_format() {
     ] {
         state
             .library()
-            .unwrap()
             .write(move |tx| -> anyhow::Result<()> {
                 tx.execute(
                     "UPDATE matches SET format=?1, beaver_enabled=?2 WHERE id=?3",

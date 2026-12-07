@@ -65,7 +65,7 @@ pub(super) async fn snapshot_in(library: &crate::sqlite_store::Store) -> anyhow:
 
 /// [`current`] on the store a job or estimate runs on.
 pub(super) async fn current_in(
-    store: crate::jobs::JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
 ) -> anyhow::Result<Option<Machine>> {
     let id = store.read(super::sqlite::machine_id).await?;
     match id {

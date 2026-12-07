@@ -6,7 +6,7 @@ use crate::{
     api::AppState,
     engine::Engine,
     import::{ImportedMatch, parse_sgf, sgf::escape_value},
-    jobs::JobStore,
+    
     play::engine_match::{self, DuelPlayback, DuelUnit, GameDice, SideCost},
     store::MatchImport,
 };
@@ -31,7 +31,7 @@ pub async fn worker(state: AppState) {
                     return Ok(false);
                 };
                 run_one_with_updates(
-                    JobStore::of(&state),
+                    state.library(),
                     state.engine.binary(),
                     Some(&state.engine_match_updates),
                 )
@@ -61,7 +61,7 @@ pub(super) async fn run_one(pool: &PgPool) -> Result<bool> {
 
 /// Run the next queued series on `store` to its end; whether one was queued.
 pub(crate) async fn run_one_with_updates(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     default_gnubg: &str,
     updates: Option<&broadcast::Sender<Uuid>>,
 ) -> Result<bool> {
@@ -109,7 +109,7 @@ pub(crate) async fn run_one_with_updates(
 /// Requeue or fail the series whose lease expired, then claim the oldest
 /// queued series for `token` while none runs.
 pub(super) async fn claim_in(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     token: Uuid,
 ) -> Result<Option<(Series, tokio::time::Instant)>> {
     sqlite::claim(store, token).await
@@ -117,7 +117,7 @@ pub(super) async fn claim_in(
 
 /// Fail the series the lease `token` holds with `message`; whether it held it.
 pub(super) async fn fail_in(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     message: &str,
@@ -127,7 +127,7 @@ pub(super) async fn fail_in(
 
 
 async fn verify_host_paths(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     series: &Series,
     default_gnubg: &str,
 ) -> Result<()> {
@@ -160,7 +160,7 @@ async fn verify_host_paths(
 }
 
 async fn execute(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     series: &Series,
     default_gnubg: &str,
     token: Uuid,
@@ -305,7 +305,7 @@ pub(crate) struct UnitResult {
 /// Publish the unit `index` the lease `token` played: advance the series,
 /// archive its match, store its result and drop its live state.
 pub(super) async fn commit_in(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     index: i32,

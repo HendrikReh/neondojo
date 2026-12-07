@@ -1,6 +1,6 @@
 //! Durable confirmed work and read-only adaptive job estimates.
 use crate::domain_error::DomainError;
-use crate::{api::AppState, jobs::JobStore, model::Job, store};
+use crate::{api::AppState,  model::Job, store};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -142,7 +142,7 @@ pub(crate) async fn load_remaining_time(
 
 
 pub(crate) async fn initialize<'a>(
-    store: impl Into<JobStore<'a>>,
+    store: &'a crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     engine: &crate::engines::AnalysisEngine,
@@ -150,7 +150,7 @@ pub(crate) async fn initialize<'a>(
     total_moves: i32,
     completed_moves: i32,
 ) -> Result<()> {
-    let store = store.into();
+    
     // The engine is the job's own snapshot engine.
     let engine_id = engine.id().id();
     // Benchmarks measure GNUbg single-threaded.
@@ -181,7 +181,7 @@ pub(crate) async fn initialize<'a>(
         }
 }
 pub(crate) async fn start_game<'a>(
-    store: impl Into<JobStore<'a>>,
+    store: &'a crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
 ) -> Result<()> {
@@ -197,13 +197,13 @@ pub(crate) async fn start_game<'a>(
 /// connection is free, is only logged: the estimate misses one sample, and the
 /// lease heartbeat decides whether the job still owns its lease.
 pub(crate) async fn sample_until_lease_lost<'a>(
-    store: impl Into<JobStore<'a>>,
+    store: &'a crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     started: std::time::Instant,
     interval: std::time::Duration,
 ) -> Result<()> {
-    let store = store.into();
+    
     loop {
         tokio::time::sleep(interval).await;
         match sample_game(store, job, token, started.elapsed().as_secs_f64() * 1000.0).await {
@@ -219,7 +219,7 @@ pub(crate) async fn sample_until_lease_lost<'a>(
 /// Save the running game's elapsed time. Returns `false` when the job no
 /// longer owns its lease.
 pub(crate) async fn sample_game<'a>(
-    store: impl Into<JobStore<'a>>,
+    store: &'a crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     elapsed_ms: f64,

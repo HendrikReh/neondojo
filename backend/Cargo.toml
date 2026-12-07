@@ -22,7 +22,7 @@ neongammon-engine = { path = "../crates/neongammon-engine" }
 puretd-nn = { path = "../../puretd/rust/puretd-nn" }
 puretd-search = { path = "../../puretd/rust/puretd-search" }
 puretd-sys = { path = "../../puretd/rust/puretd-sys" }
-rusqlite = { version = "=0.39.0", features = ["bundled", "backup", "functions"] }
+rusqlite = { version = "=0.39.0", features = ["bundled", "backup", "functions", "fallible_uint"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

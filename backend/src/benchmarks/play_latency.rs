@@ -56,7 +56,7 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
 }
 
 pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f64> {
-    let store = crate::jobs::JobStore::of(state);
+    let store = state.library();
     let expected = reference_for(&run.engine_id, run.plies)?;
     ensure!(
         run.play_reference.as_ref() == Some(&expected),

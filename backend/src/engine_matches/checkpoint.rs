@@ -1,5 +1,5 @@
 use super::sqlite;
-use crate::jobs::JobStore;
+
 use crate::play::engine_match::{GameCheckpoint, SavedGame};
 use anyhow::{Context, Result, ensure};
 use uuid::Uuid;
@@ -55,7 +55,7 @@ impl Restore {
 
 /// [`load`] on `store`.
 pub(super) async fn load_in(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     id: Uuid,
     index: i32,
 ) -> Result<Option<SavedGame>> {
@@ -75,7 +75,7 @@ pub(super) struct Checkpoint {
 }
 
 pub(super) fn save<'a>(
-    store: JobStore<'a>,
+    store: &'a crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     index: i32,

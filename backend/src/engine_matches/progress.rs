@@ -1,5 +1,5 @@
 use super::{Series, sqlite};
-use crate::jobs::JobStore;
+
 use crate::play::engine_match::{DuelUnit, GameProgress};
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ pub struct LiveProgress {
 
 
 pub(super) struct ProgressReporter<'a> {
-    store: JobStore<'a>,
+    store: &'a crate::sqlite_store::Store,
     updates: Option<&'a broadcast::Sender<Uuid>>,
     series: &'a Series,
     token: Uuid,
@@ -37,7 +37,7 @@ pub(super) struct ProgressReporter<'a> {
 
 impl<'a> ProgressReporter<'a> {
     pub fn new(
-        store: JobStore<'a>,
+        store: &'a crate::sqlite_store::Store,
         updates: Option<&'a broadcast::Sender<Uuid>>,
         series: &'a Series,
         token: Uuid,
@@ -135,7 +135,7 @@ fn estimate(
 }
 
 async fn store(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     updates: Option<&broadcast::Sender<Uuid>>,
     id: Uuid,
     token: Uuid,

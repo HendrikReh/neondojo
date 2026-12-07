@@ -226,18 +226,14 @@ pub(super) async fn sync_deck(
 
 /// Whether `link` still links the deck `id` to Anki.
 async fn linked(state: &AppState, id: Uuid, link: Uuid) -> ApiResult<bool> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => sqlite::linked(library, id, link).await,
-    }
+    sqlite::linked(state.library(), id, link).await
 }
 
 /// Count `sent` reviews towards the link `link` of the deck `id`.
 async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::count_sent(library, id, link, sent).await
+    {
+            sqlite::count_sent(state.library(), id, link, sent).await
         }
-    }
 }
 
 impl Collection {
@@ -358,11 +354,9 @@ async fn reconcile_in(
     remote: &HashMap<i64, RemoteReview>,
     auto_link: Option<Uuid>,
 ) -> ApiResult<(usize, Vec<OutgoingReview>)> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::reconcile(library, deck_id, matched.clone(), remote.clone(), auto_link).await
+    {
+            sqlite::reconcile(state.library(), deck_id, matched.clone(), remote.clone(), auto_link).await
         }
-    }
 }
 
 

@@ -5,7 +5,7 @@ use super::{
 use crate::{
     api::AppState,
     engine::{Engine, benchmark_exclusive},
-    jobs::JobStore,
+    
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -28,7 +28,7 @@ pub(crate) async fn release_in(state: &AppState, token: Uuid) -> Result<Option<U
 
 /// [`run_one`] with a claim token the caller keeps for [`release`].
 pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool> {
-    let store = JobStore::of(state);
+    let store = state.library();
     let claimed_at = Instant::now();
     let run = sqlite::claim(store, token).await?;
     let Some(run) = run else {
@@ -63,11 +63,11 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
 
 
 /// Record `progress` on the run the worker holds; whether it still held it.
-async fn record(store: JobStore<'_>, id: Uuid, token: Uuid, progress: Progress) -> Result<bool> {
+async fn record(store: &'_ crate::sqlite_store::Store, id: Uuid, token: Uuid, progress: Progress) -> Result<bool> {
     return sqlite::record(store, id, token, progress).await
 }
 
-pub(super) async fn mark_started(store: JobStore<'_>, id: Uuid, token: Uuid) -> Result<()> {
+pub(super) async fn mark_started(store: &'_ crate::sqlite_store::Store, id: Uuid, token: Uuid) -> Result<()> {
     let started = record(store, id, token, Progress::Started).await?;
     ensure!(started, "Benchmark cancelled");
     Ok(())
@@ -75,7 +75,7 @@ pub(super) async fn mark_started(store: JobStore<'_>, id: Uuid, token: Uuid) -> 
 
 /// The turns a play measurement timed, fenced by the lease.
 pub(super) async fn record_turns(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     turns: i32,
@@ -86,7 +86,7 @@ pub(super) async fn record_turns(
 }
 
 async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f64> {
-    let store = JobStore::of(state);
+    let store = state.library();
     if run.play_reference.is_some() {
         return super::play_latency::measure(state, run, token).await;
     }
@@ -217,13 +217,13 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
 }
 
 pub(super) async fn saved_snapshot(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     id: Uuid,
 ) -> Result<Option<serde_json::Value>> {
     store.read(move |db| sqlite::saved_snapshot(db, id)).await
 }
 pub(super) async fn saved_engine(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     run: &BenchmarkRun,
 ) -> Result<crate::engines::AnalysisEngine> {
     if let Some(value) = saved_snapshot(store, run.id).await? {
@@ -248,7 +248,7 @@ pub(super) async fn saved_engine(
 }
 
 pub(super) async fn prepare(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     run: &BenchmarkRun,
     token: Uuid,
     engine: &crate::engines::AnalysisEngine,

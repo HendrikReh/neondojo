@@ -35,18 +35,8 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 #[derive(Clone)]
-pub(crate) enum OwnedStorage {
-    Library(crate::library::Library),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum StorageRef<'a> {
-    Library(&'a crate::sqlite_store::Store),
-}
-
-#[derive(Clone)]
 pub struct AppState {
-    pub(crate) storage: OwnedStorage,
+    library: crate::library::Library,
     pub engine: Engine,
     pub wake: Arc<Notify>,
     pub(crate) browse_wake: Arc<Notify>,
@@ -85,14 +75,14 @@ impl AppState {
 
 
     fn with_storage(
-        storage: OwnedStorage,
+        library: crate::library::Library,
         engine: Engine,
         openai: AssessmentProvider,
         anki_connect_key: Option<String>,
         anki_python: Option<std::ffi::OsString>,
     ) -> Self {
         Self {
-            storage,
+            library,
             engine,
             wake: Arc::new(Notify::new()),
             browse_wake: Arc::default(),
@@ -135,7 +125,7 @@ impl AppState {
     ) -> anyhow::Result<Self> {
         crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
         Ok(Self::with_storage(
-            OwnedStorage::Library(library),
+            library,
             engine,
             openai,
             anki_connect_key,
@@ -143,28 +133,16 @@ impl AppState {
         ))
     }
 
-    pub(crate) fn storage(&self) -> StorageRef<'_> {
-        match &self.storage {
-            OwnedStorage::Library(library) => StorageRef::Library(library.store()),
-        }
+    pub(crate) fn library(&self) -> &crate::sqlite_store::Store {
+        self.library.store()
     }
 
-    pub(crate) fn library(&self) -> Option<&crate::sqlite_store::Store> {
-        self.library_handle().map(crate::library::Library::store)
+    pub(crate) fn library_handle(&self) -> &crate::library::Library {
+        &self.library
     }
-
-    pub(crate) fn library_handle(&self) -> Option<&crate::library::Library> {
-        match &self.storage {
-            OwnedStorage::Library(library) => Some(library),
-        }
-    }
-
 
     pub(crate) async fn close_library(&self) -> anyhow::Result<()> {
-        match self.library_handle() {
-            Some(library) => library.close().await,
-            None => Ok(()),
-        }
+        self.library.close().await
     }
 
     pub fn set_desktop_assessment_provider(&self, provider: Option<AssessmentProvider>) {
@@ -400,12 +378,10 @@ pub struct Health {
 }
 
 pub async fn check_health(state: &AppState) -> (bool, Health) {
-    let database = match state.storage() {
-        crate::api::StorageRef::Library(library) => library
+    let database = state.library()
             .read(|db| Ok::<i64, anyhow::Error>(db.query_row("SELECT 1", [], |row| row.get(0))?))
             .await
-            .is_ok(),
-    };
+            .is_ok();
     let gnubg = match crate::settings::load(state).await {
         Ok(settings) => {
             match crate::benchmarks::running_engine_version_in(state, &settings.gnubg_path).await {

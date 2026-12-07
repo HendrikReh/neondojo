@@ -2,14 +2,14 @@
 //! that drive them without an engine.
 
 use super::{LiveProgress, checkpoint, progress, runner, sqlite};
-use crate::{api::AppState, jobs::JobStore};
+use crate::{api::AppState};
 use anyhow::Result;
 use serde_json::json;
 use uuid::Uuid;
 
 /// Claim the next series for `token`; its id.
 pub(crate) async fn claim(state: &AppState, token: Uuid) -> Option<Uuid> {
-    runner::claim_in(JobStore::of(state), token)
+    runner::claim_in(state.library(), token)
         .await
         .unwrap()
         .map(|(series, _)| series.id)
@@ -17,7 +17,7 @@ pub(crate) async fn claim(state: &AppState, token: Uuid) -> Option<Uuid> {
 
 /// Fail the series `id` for `token`; whether the lease held.
 pub(crate) async fn fail(state: &AppState, id: Uuid, token: Uuid, message: &str) -> bool {
-    runner::fail_in(JobStore::of(state), id, token, message)
+    runner::fail_in(state.library(), id, token, message)
         .await
         .unwrap()
 }
@@ -40,7 +40,7 @@ pub(crate) async fn save_checkpoint(
         "evaluations": [],
     }))?;
     checkpoint::save(
-        JobStore::of(state),
+        state.library(),
         id,
         token,
         index,
@@ -57,7 +57,7 @@ pub(crate) async fn load_checkpoint(
     id: Uuid,
     index: i32,
 ) -> Result<Option<(String, i32)>> {
-    Ok(checkpoint::load_in(JobStore::of(state), id, index)
+    Ok(checkpoint::load_in(state.library(), id, index)
         .await?
         .map(|saved| (saved.sgf, saved.state.progress.completed_games)))
 }
@@ -89,7 +89,7 @@ pub(crate) async fn commit(
     let archive = runner::prepare_archive(&series, index, source).await?;
     let prepared = archive.prepare().await?;
     runner::commit_in(
-        JobStore::of(state),
+        state.library(),
         id,
         token,
         index,
@@ -120,7 +120,7 @@ pub(crate) fn result(
 /// Run the queued series on the store `state` runs on, with `gnubg` as the
 /// default engine path; whether one ran.
 pub(crate) async fn run_one(state: &AppState, gnubg: &str) -> Result<bool> {
-    runner::run_one_with_updates(JobStore::of(state), gnubg, None).await
+    runner::run_one_with_updates(state.library(), gnubg, None).await
 }
 
 /// Watch the lease `token` holds on the series `id` until it is lost.

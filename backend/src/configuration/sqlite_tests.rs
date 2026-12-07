@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     domain_error::{DomainError, ErrorKind},
     facade::BackendFacade,
-    library::parity::{self, MISSING_GNUBG, Transcript},
+    library::test_support::{self, MISSING_GNUBG, Transcript},
     opening_book::BookConfigWrite,
     profiles::{
         ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
@@ -754,7 +754,6 @@ async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
     facade
         .state()
         .library()
-        .unwrap()
         .write(|tx| -> anyhow::Result<()> {
             tx.execute_batch(
                 "CREATE TRIGGER reject_book BEFORE UPDATE ON opening_book_settings
@@ -784,7 +783,7 @@ async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
 
 #[tokio::test]
 async fn a_failed_projection_rolls_back_on_a_library() {
-    parity::on_library(
+    test_support::on_library(
         MISSING_GNUBG,
         AppState::assuming_resources,
         rollback_scenario,
@@ -794,12 +793,12 @@ async fn a_failed_projection_rolls_back_on_a_library() {
 
 #[tokio::test]
 async fn configuration_on_a_library() {
-    parity::on_library(MISSING_GNUBG, |state| state, configuration_scenario).await;
+    test_support::on_library(MISSING_GNUBG, |state| state, configuration_scenario).await;
 }
 
 #[tokio::test]
 async fn profiles_on_a_library() {
-    parity::on_library(
+    test_support::on_library(
         MISSING_GNUBG,
         AppState::assuming_resources,
         profiles_scenario,
@@ -809,7 +808,7 @@ async fn profiles_on_a_library() {
 
 #[tokio::test]
 async fn host_settings_on_a_library() {
-    parity::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
+    test_support::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
 }
 
 

@@ -5,9 +5,7 @@ pub(in crate::learning::anki) async fn deck_cards(
     state: &AppState,
     id: Uuid,
 ) -> ApiResult<HashMap<String, Uuid>> {
-    let rows = match state.storage() {
-        crate::api::StorageRef::Library(library) => sqlite::deck_card_rows(library, id).await?,
-    };
+    let rows = sqlite::deck_card_rows(state.library(), id).await?;
     identities(rows)
 }
 

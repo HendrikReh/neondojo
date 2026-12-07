@@ -52,9 +52,7 @@ impl BackendFacade {
 
     /// The stable root of this facade's main SQLite library, across restore generations.
     pub fn library_root(&self) -> Option<&std::path::Path> {
-        self.state
-            .library_handle()
-            .map(crate::library::Library::root)
+        Some(self.state.library_handle().root())
     }
 
     /// Acquires a non-blocking shared read guard against active database
