@@ -1,6 +1,6 @@
 //! Internal Tokio <-> GPUI executor bridge.
 //!
-//! NeonDojo's backend (`sqlx`, `tokio::process`, and
+//! NeonDojo's backend (`tokio::process` and
 //! `tokio::task_local! ENGINE_ACCESS`) requires a Tokio multi-threaded runtime,
 //! while GPUI runs its own foreground/background executors. Routing all backend
 //! futures through [`TokioBridge`] keeps the UI thread non-blocking and

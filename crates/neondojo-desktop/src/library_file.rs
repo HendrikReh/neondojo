@@ -1,11 +1,6 @@
-//! The Library File sheet: create a main SQLite library, open one, transfer
-//! the PostgreSQL library into a new one, or go back to PostgreSQL.
-//!
-//! Every choice saves `library_path` in `bootstrap.json` and restarts the
-//! backend on the chosen store. Until the cutover the sheet is reached from
-//! the File menu; launch behaviour is unchanged.
+//! Create or open a library, or transfer an earlier PostgreSQL library.
 
-use crate::app_context::{DesktopAppContext, library_error_message, shutdown_core_runtime};
+use crate::app_context::{DesktopAppContext, library_error_message};
 use crate::i18n::{UiText, current_locale};
 use crate::local_state::LocalUiState;
 use crate::shell::{AppNotice, AppShell};
@@ -21,15 +16,13 @@ use gpui_kit::{
     component::WindowExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::library::transfer::{
-    CancellationToken, TransferError, TransferProgress, TransferReport, transfer_with,
+    CancellationToken, TransferError, TransferProgress, TransferReport, transfer_url_with,
 };
 use neondojo::library::{Library, OpenError};
 use neondojo_i18n::{I18n, Locale, Param};
-use sqlx::postgres::PgPoolOptions;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::time::Duration;
 
 /// Default file name offered for a new library.
 pub const DEFAULT_FILE_NAME: &str = "library.sqlite3";
@@ -57,15 +50,7 @@ pub async fn transfer_postgres(
     cancel: CancellationToken,
 ) -> anyhow::Result<TransferReport> {
     neondojo::sqlite_store::ensure_supported_sqlite()?;
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(database_url)
-        .await
-        .context("Could not connect to PostgreSQL")?;
-    let report = transfer_with(&pool, destination, progress, cancel).await;
-    pool.close().await;
-    report
+    transfer_url_with(database_url, destination, progress, cancel).await
 }
 
 /// Explain a failed choice in the user's language. Errors the sheet does not
@@ -75,7 +60,7 @@ pub fn error_message(locale: Locale, error: &anyhow::Error) -> String {
         return library_error_message(locale, error);
     }
     let Some(error) = error.downcast_ref::<TransferError>() else {
-        return format!("{error:#}");
+        return crate::diagnostics::redact_postgres_uri(&format!("{error:#}"));
     };
     let t = |key| I18n::t(locale, "library-file", key).to_owned();
     match error {
@@ -112,7 +97,7 @@ pub enum Phase {
     Idle,
     /// Creating or checking a library file.
     Opening,
-    /// Stopping the backend and connecting to PostgreSQL.
+    /// Connecting to the transfer source.
     Connecting,
     Copied {
         done: usize,
@@ -220,7 +205,7 @@ impl AppShell {
                         "currentLibrary",
                         &[("path", Param::from(path.display().to_string()))],
                     ),
-                    None => I18n::t(locale, "library-file", "currentPostgres").to_owned(),
+                    None => I18n::t(locale, "library-file", "chooseFirstLibrary").to_owned(),
                 };
                 let phase = body_sheet.read(cx).phase.clone();
                 let failed = matches!(phase, Phase::Failed(_));
@@ -270,41 +255,17 @@ impl AppShell {
                         )
                         .into_any_element();
                 }
-                let on_library = current_library(cx).is_some();
                 // A start in flight would race the switch.
                 let connecting = cx
                     .try_global::<DesktopAppContext>()
                     .is_some_and(|ctx| ctx.connection.is_connecting());
-                let (s1, s2, s3, s4) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
-                let pg_sheet = footer_sheet.clone();
+                let (s2, s3, s4) = (shell.clone(), shell.clone(), shell.clone());
                 let (k1, k2, k3) = (
                     footer_sheet.clone(),
                     footer_sheet.clone(),
                     footer_sheet.clone(),
                 );
-                row.when(on_library, |row| {
-                    row.child(
-                        ActionButton::new("library-file-postgres")
-                            .disabled(connecting)
-                            .label(t("usePostgres"))
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                s1.update(cx, |shell, cx| {
-                                    if let Err(err) = shell.switch_library(None, window, cx) {
-                                        pg_sheet.update(cx, |s, cx| {
-                                            s.set_phase(
-                                                Phase::Failed(error_message(locale, &err)),
-                                                cx,
-                                            )
-                                        });
-                                    } else {
-                                        window.close_dialog(cx);
-                                    }
-                                });
-                            }),
-                    )
-                })
-                .child(
+                row.child(
                     ActionButton::new("library-file-open")
                         .disabled(connecting)
                         .label(t("openLibrary"))
@@ -345,11 +306,11 @@ impl AppShell {
         );
     }
 
-    /// Save `library` (or PostgreSQL for `None`) as the store and restart the
+    /// Save the selected library and restart the
     /// backend on it. The workspaces start over, as after a restore.
     pub fn switch_library(
         &mut self,
-        library: Option<PathBuf>,
+        library: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
@@ -392,7 +353,11 @@ impl AppShell {
                 return;
             };
             let current = cx.update(|_, cx| current_library(cx)).ok().flatten();
-            if current.as_ref() == Some(&path) {
+            if current.as_ref() == Some(&path)
+                && cx
+                    .update(|_, cx| cx.global::<DesktopAppContext>().connection.is_connected())
+                    .unwrap_or(false)
+            {
                 let _ = cx.update(|window, cx| window.close_dialog(cx));
                 return;
             }
@@ -410,7 +375,7 @@ impl AppShell {
             };
             let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update_in(cx, |shell, window, cx| {
-                match result.and_then(|()| shell.switch_library(Some(path), window, cx)) {
+                match result.and_then(|()| shell.switch_library(path, window, cx)) {
                     Ok(()) => {
                         sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
                         window.close_dialog(cx);
@@ -424,9 +389,7 @@ impl AppShell {
         .detach();
     }
 
-    /// Stop the backend, copy the PostgreSQL library into a new file and
-    /// switch to it. A failed or cancelled transfer starts the previous store
-    /// again and leaves no file.
+    /// Copy the previous PostgreSQL library and switch only after verification.
     fn transfer_library(
         &mut self,
         sheet: Entity<LibraryFileSheet>,
@@ -447,17 +410,13 @@ impl AppShell {
                     s.set_phase(Phase::Connecting, cx);
                     s.cancel = Some(cancel.clone());
                 });
-                let (prior, database_url) = cx.update_global::<DesktopAppContext, _>(|ctx, _| {
-                    (
-                        ctx.take_runtime_for_connecting(),
-                        ctx.bootstrap.database_url.clone(),
-                    )
-                });
+                let database_url = cx
+                    .global::<DesktopAppContext>()
+                    .bootstrap
+                    .transfer_source
+                    .clone();
                 let destination = destination.clone();
                 TokioBridge::spawn_write(cx, async move {
-                    if let Some(prior) = prior {
-                        shutdown_core_runtime(prior).await;
-                    }
                     let report = move |step: &TransferProgress| {
                         let _ = sender.send(Phase::from(step));
                     };
@@ -475,9 +434,7 @@ impl AppShell {
             }
             let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update_in(cx, |shell, window, cx| {
-                match result
-                    .and_then(|_| shell.switch_library(Some(destination.clone()), window, cx))
-                {
+                match result.and_then(|_| shell.switch_library(destination.clone(), window, cx)) {
                     Ok(()) => {
                         sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
                         window.close_dialog(cx);
@@ -500,7 +457,6 @@ impl AppShell {
                         sheet.update(cx, |s, cx| {
                             s.set_phase(Phase::Failed(error_message(locale, &err)), cx)
                         });
-                        shell.boot_backend_async(window, cx);
                     }
                 }
             });
@@ -512,6 +468,44 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn legacy_launch_offers_a_transfer_before_opening_a_main_library(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app_context::{BootstrapConfig, resolve_bootstrap_from_path};
+        use gpui_kit::test::TestWindowExt;
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("bootstrap.json");
+        BootstrapConfig {
+            database_url: Some("postgres://localhost/neondojo".into()),
+            ..Default::default()
+        }
+        .save_atomic(&config_path)
+        .unwrap();
+        let window = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            cx.set_global(DesktopAppContext::new(resolve_bootstrap_from_path(
+                &config_path,
+                &[],
+            )));
+            crate::open_main_window(dir.path().join("ui-state.json"), cx);
+            cx.windows()[0]
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("library-file-transfer").visible());
+            assert!(window.find("library-file-new").visible());
+            assert!(window.find("library-file-open").visible());
+            assert!(matches!(
+                cx.global::<DesktopAppContext>().connection,
+                crate::app_context::BackendConnectionState::Idle
+            ));
+        })
+        .unwrap();
+        assert!(!dir.path().join(DEFAULT_FILE_NAME).exists());
+    }
 
     #[gpui_kit::test]
     fn failed_bootstrap_save_keeps_the_current_library_and_workspace(
@@ -537,7 +531,7 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 let before = shell.reset_generation();
                 let err = shell
-                    .switch_library(Some(dir.path().join("B.sqlite3")), window, cx)
+                    .switch_library(dir.path().join("B.sqlite3"), window, cx)
                     .unwrap_err();
                 assert!(err.to_string().contains("bootstrap.json"));
                 assert_eq!(current_library(cx).as_ref(), Some(&old));

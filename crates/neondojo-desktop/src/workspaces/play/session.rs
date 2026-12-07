@@ -205,7 +205,7 @@ impl PlaySessionEntity {
         self.retry_session_id
     }
 
-    /// Injects a session directly (used in headless/unit tests without PostgreSQL).
+    /// Injects a session directly (used in headless/unit tests without an open library).
     pub fn set_session_for_test(
         &mut self,
         session: PlaySession,

@@ -4311,22 +4311,10 @@ mod tests {
             })
             .unwrap()
         });
-        let pool = cx.update(|cx| {
-            let handle = TokioBridge::handle(cx);
-            let _guard = handle.enter();
-            sqlx::PgPool::connect_lazy_with(
-                sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-study-test-socket"),
-            )
-        });
-        cx.update(|cx| TokioBridge::handle(cx).block_on(pool.close()));
+        let facade = cx.update(|cx| crate::app_context::closed_test_facade(cx));
         let (metadata, cards) = cx
             .update_window(window, |_, window, cx| {
-                cx.set_global(TestStudyBackend(BackendFacade::new(
-                    neondojo::api::AppState::new(
-                        pool,
-                        neondojo::engine::Engine::new("unused".into()),
-                    ),
-                )));
+                cx.set_global(TestStudyBackend(facade));
                 study.update(cx, |ws, cx| {
                     ws.initialized_backend = true;
                     ws.select_tab(StudyTab::Flashcards, window, cx);
@@ -6851,23 +6839,11 @@ mod tests {
             })
             .unwrap()
         });
-        let pool = cx.update(|cx| {
-            let handle = TokioBridge::handle(cx);
-            let _guard = handle.enter();
-            sqlx::PgPool::connect_lazy_with(
-                sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-study-test-socket"),
-            )
-        });
-        cx.update(|cx| TokioBridge::handle(cx).block_on(pool.close()));
+        let facade = cx.update(|cx| crate::app_context::closed_test_facade(cx));
         let topic = saved_topic("Prime vs prime");
         let (decks, history) = cx
             .update_window(window, |_, window, cx| {
-                cx.set_global(TestStudyBackend(BackendFacade::new(
-                    neondojo::api::AppState::new(
-                        pool,
-                        neondojo::engine::Engine::new("unused".into()),
-                    ),
-                )));
+                cx.set_global(TestStudyBackend(facade));
                 study.update(cx, |ws, cx| {
                     ws.initialized_backend = true;
                     ws.select_tab(StudyTab::Flashcards, window, cx);

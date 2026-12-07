@@ -15,8 +15,7 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("--sqlite-library requires a database path"))?
                 .into(),
         )),
-        Some("--main-library") if !cfg!(feature = "standalone-sqlite") => {
-            // The main app on a SQLite library, for the areas already ported.
+        Some("--main-library") => {
             let library: std::path::PathBuf = args
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("--main-library requires a library path"))?
@@ -26,18 +25,8 @@ fn main() -> anyhow::Result<()> {
             neondojo_desktop::app_context::open_main_library(library);
             None
         }
-        Some("--postgres-review") => Some(Storage::Postgres),
-        None if cfg!(feature = "standalone-sqlite") => {
-            let directory = dirs::data_dir()
-                .ok_or_else(|| anyhow::anyhow!("Application Support directory unavailable"))?
-                .join("NeonDojo Standalone");
-            std::fs::create_dir_all(&directory)?;
-            Some(Storage::Sqlite(directory.join("library.sqlite3")))
-        }
-        Some(arg) if cfg!(feature = "standalone-sqlite") => {
-            anyhow::bail!("Unknown standalone argument {arg}")
-        }
-        _ => None,
+        None => None,
+        Some(arg) => anyhow::bail!("Unknown argument {arg}"),
     };
     if let Some(storage) = storage {
         let source = args.next().map(Into::into);

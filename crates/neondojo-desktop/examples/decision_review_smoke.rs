@@ -1,5 +1,5 @@
 //! Exercise the real macOS review window with GPUI pointer and keyboard events.
-//! Run each phase as a separate process with its own disposable SQLite file or PG database.
+//! Run each phase as a separate process with its own disposable SQLite file.
 use anyhow::{Result, ensure};
 use gpui_kit::{
     App, Window,
@@ -65,59 +65,32 @@ fn main() -> Result<()> {
         "Review SQLite runtime {}",
         neondojo::decision_library::sqlite_version()
     );
-    let storage = if args[1] == "--postgres-review" {
-        Storage::Postgres
-    } else {
-        Storage::Sqlite(PathBuf::from(&args[1]))
-    };
+    let storage = Storage::Sqlite(PathBuf::from(&args[1]));
     match args[0].to_str() {
-        Some("practice-history-compare") => {
-            ensure!(
-                args.len() == 2,
-                "Usage: decision_review_smoke practice-history-compare SQLITE_PATH"
-            );
-            let Storage::Sqlite(sqlite) = storage else {
-                anyhow::bail!("History comparison needs a disposable SQLite library");
-            };
-            return practice::compare_history(sqlite);
-        }
-        Some("practice-compare" | "practice-native") => {
+        Some("practice-native") => {
             ensure!(
                 args.len() == 3,
-                "Usage: decision_review_smoke practice-compare|practice-native STORAGE PLAN"
+                "Usage: decision_review_smoke practice-native SQLITE_PATH PLAN"
             );
             let path = PathBuf::from(&args[2]);
-            if args[0] == "practice-compare" {
-                let Storage::Sqlite(sqlite) = storage else {
-                    anyhow::bail!("Comparison needs a disposable SQLite library");
-                };
-                return practice::compare(sqlite, path);
-            }
             let cases: Vec<practice::Case> = serde_json::from_slice(&std::fs::read(path)?)?;
             ensure!(!cases.is_empty(), "No practice cases");
             let mut round = practice::NativeRound::default();
-            let expect_history = matches!(storage, Storage::Sqlite(_));
             return run_smoke(
                 storage,
                 None,
                 0,
-                move |stage, window, cx| round.advance(&cases, expect_history, stage, window, cx),
+                move |stage, window, cx| round.advance(&cases, stage, window, cx),
                 launch,
                 "WC2014 imported practice results",
             );
         }
-        Some("error-search-compare" | "error-search-native") => {
+        Some("error-search-native") => {
             ensure!(
                 args.len() == 3,
-                "Usage: decision_review_smoke error-search-compare|error-search-native STORAGE PLAN"
+                "Usage: decision_review_smoke error-search-native SQLITE_PATH PLAN"
             );
             let path = PathBuf::from(&args[2]);
-            if args[0] == "error-search-compare" {
-                let Storage::Sqlite(sqlite) = storage else {
-                    anyhow::bail!("Comparison needs a disposable SQLite library");
-                };
-                return error_search::compare(sqlite, path);
-            }
             let cases: Vec<error_search::Case> = serde_json::from_slice(&std::fs::read(path)?)?;
             ensure!(!cases.is_empty(), "No search cases");
             let mut index = 0;
@@ -132,21 +105,15 @@ fn main() -> Result<()> {
                 "library-wide error search and decision navigation",
             );
         }
-        Some("decision-list-compare" | "decision-list-native") => {
-            let Storage::Sqlite(path) = storage else {
-                anyhow::bail!("Decision-list checks need a disposable SQLite path");
-            };
+        Some("decision-list-native") => {
             ensure!(
                 args.len() == 3,
-                "Usage: decision_review_smoke decision-list-compare|decision-list-native SQLITE_PATH PLAN"
+                "Usage: decision_review_smoke decision-list-native SQLITE_PATH PLAN"
             );
             let plan = PathBuf::from(&args[2]);
-            if args[0] == "decision-list-compare" {
-                return decision_list::compare(path, plan);
-            }
             let plan: decision_list::Plan = serde_json::from_slice(&std::fs::read(plan)?)?;
             return run_smoke(
-                Storage::Sqlite(path),
+                storage,
                 Some(metadata::fixture()),
                 0,
                 move |stage, window, cx| plan.advance(stage, window, cx),
@@ -156,7 +123,7 @@ fn main() -> Result<()> {
         }
         Some("delete-match" | "delete-reopen") => {
             ensure!(
-                args.len() == 2 && matches!(storage, Storage::Sqlite(_)),
+                args.len() == 2,
                 "Usage: decision_review_smoke delete-match|delete-reopen SQLITE_PATH"
             );
             let deleting = args[0] == "delete-match";
@@ -174,15 +141,8 @@ fn main() -> Result<()> {
                 "WC2014 match deletion and retained decisions",
             );
         }
-        Some("delete-postgres" | "delete-postgres-reopen") => {
-            ensure!(
-                args.len() == 3 && matches!(storage, Storage::Postgres),
-                "Usage: decision_review_smoke delete-postgres|delete-postgres-reopen --postgres-review PLAN"
-            );
-            return deletion::postgres(args[0] == "delete-postgres", PathBuf::from(&args[2]));
-        }
         Some("metadata-edit" | "metadata-reopen" | "metadata-restore") => {
-            let plan = metadata::Plan::new(&args, matches!(storage, Storage::Sqlite(_)))?;
+            let plan = metadata::Plan::new(&args)?;
             let source = plan.importing().then(metadata::fixture);
             return run_smoke(
                 storage,
@@ -196,7 +156,7 @@ fn main() -> Result<()> {
         Some("metadata-bench") => {
             ensure!(
                 args.len() == 3,
-                "Usage: decision_review_smoke metadata-bench STORAGE FOLDER"
+                "Usage: decision_review_smoke metadata-bench SQLITE_PATH FOLDER"
             );
             return metadata::bench(storage, PathBuf::from(&args[2]));
         }
@@ -226,7 +186,7 @@ fn main() -> Result<()> {
     {
         ensure!(
             args.len() == 3,
-            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen|recovery-switch STORAGE PLAN [RESTORE_PHASE]"
+            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen|recovery-switch SQLITE_PATH PLAN [RESTORE_PHASE]"
         );
         let plan: recovery::RecoveryPlan = serde_json::from_slice(&std::fs::read(&args[2])?)?;
         let advance = match args[0].to_str() {
@@ -248,7 +208,7 @@ fn main() -> Result<()> {
     if args[0] == "library-bench" {
         ensure!(
             args.len() == 3,
-            "Usage: decision_review_smoke library-bench STORAGE WORKLOAD"
+            "Usage: decision_review_smoke library-bench SQLITE_PATH WORKLOAD"
         );
         let plan: LibraryBenchmark = serde_json::from_slice(&std::fs::read(&args[2])?)?;
         let mut round = 0;
@@ -264,7 +224,7 @@ fn main() -> Result<()> {
     if args[0] == "library" {
         ensure!(
             args.len() == 3,
-            "Usage: decision_review_smoke library STORAGE DIRECTORY"
+            "Usage: decision_review_smoke library SQLITE_PATH DIRECTORY"
         );
         return run_smoke(
             storage,
@@ -277,7 +237,7 @@ fn main() -> Result<()> {
     }
     ensure!(
         args.len() == 2 || (args.len() == 3 && args[2] == "--cube"),
-        "Usage: decision_review_smoke import|reopen SQLITE_PATH|--postgres-review [--cube]"
+        "Usage: decision_review_smoke import|reopen SQLITE_PATH [--cube]"
     );
     let cube = args.len() == 3;
     let importing = args[0] == "import";

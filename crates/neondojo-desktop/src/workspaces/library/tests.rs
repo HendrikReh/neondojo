@@ -473,21 +473,13 @@ async fn delete_preview_scrolls_to_last_match_and_cancel_keeps_selection(
         })
         .unwrap();
     cx.update_window(window, |_, window, cx| {
-        let handle = TokioBridge::handle(cx);
-        let _guard = handle.enter();
-        // A lazy pool lets this test open and cancel the real dialog offline.
-        let pool = sqlx::PgPool::connect_lazy_with(
-            sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-neondojo-test-socket"),
-        );
+        let facade = crate::app_context::closed_test_facade(cx);
         let db = sample_database(Uuid::new_v4(), "League", false, false, 20);
         let matches = (1..=20)
             .map(|no| sample_match(Uuid::from_u128(no), no as i64, db.id))
             .collect::<Vec<_>>();
         workspace.update(cx, |ws, cx| {
-            ws.facade = Some(BackendFacade::new(neondojo::api::AppState::new(
-                pool,
-                neondojo::engine::Engine::new("gnubg".into()),
-            )));
+            ws.facade = Some(facade);
             ws.databases = vec![db].into();
             ws.selection.set_many(&matches, true);
             ws.open_batch_modal(dialogs::BatchDialogKind::Delete, window, cx);
@@ -1350,17 +1342,11 @@ pub(super) fn open_library_for_batch_action(
     databases: Vec<Database>,
     source: Uuid,
 ) -> (gpui_kit::AnyWindowHandle, Entity<LibraryWorkspace>) {
-    use neondojo::{api::AppState, engine::Engine};
-    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-
     cx.update(|cx| {
         gpui_kit::init(cx);
         configure_app(LocalUiState::default(), false, cx);
         TokioBridge::init(cx).unwrap();
-        let facade = TokioBridge::handle(cx).block_on(async {
-            let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
-            BackendFacade::new(AppState::new(pool, Engine::new("unused-gnubg".into())))
-        });
+        let facade = crate::app_context::closed_test_facade(cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
                 let mut ws = LibraryWorkspace::new(window, cx);

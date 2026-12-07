@@ -284,34 +284,34 @@ impl VersionInfoView {
                 BackendConnectionState::Idle => StorageDiagnostics {
                     mode: ctx.bootstrap.storage_mode().into(),
                     health: "Idle".into(),
-                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    target_redacted: Some(ctx.bootstrap.library_display_path()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Connecting => StorageDiagnostics {
                     mode: ctx.bootstrap.storage_mode().into(),
                     health: "Connecting".into(),
-                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    target_redacted: Some(ctx.bootstrap.library_display_path()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Connected { .. } => StorageDiagnostics {
                     mode: ctx.bootstrap.storage_mode().into(),
                     health: "Connected".into(),
-                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    target_redacted: Some(ctx.bootstrap.library_display_path()),
                     error_redacted: None,
                 },
                 BackendConnectionState::Failed {
-                    database_url_redacted,
+                    library_path,
                     message,
                     ..
                 } => StorageDiagnostics {
                     mode: ctx.bootstrap.storage_mode().into(),
                     health: "Failed".into(),
-                    target_redacted: Some(redact_postgres_uri(database_url_redacted)),
+                    target_redacted: Some(redact_postgres_uri(library_path)),
                     error_redacted: Some(redact_postgres_uri(message)),
                 },
             },
             None => StorageDiagnostics {
-                mode: "PostgreSQL".into(),
+                mode: "SQLite library".into(),
                 health: "Unavailable".into(),
                 target_redacted: None,
                 error_redacted: None,

@@ -790,7 +790,7 @@ impl LibraryWorkspace {
                     )
                 });
             let desc = if self.facade.is_none() {
-                "Connect to PostgreSQL to browse your match library.".to_string()
+                I18n::t(locale, "library", "openLibraryToBrowse").to_owned()
             } else {
                 I18n::t(locale, "workspace", "databaseDescription").to_string()
             };

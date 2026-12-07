@@ -152,6 +152,7 @@ pub struct PositionsUiPrefs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PracticeStore {
     Library(PathBuf),
+    /// Retained to deserialize queued rounds from older releases.
     Postgres {
         host: String,
         socket: Option<PathBuf>,
@@ -161,30 +162,13 @@ pub enum PracticeStore {
 }
 
 impl PracticeStore {
-    pub fn postgres(options: &sqlx::postgres::PgConnectOptions) -> Self {
-        Self::Postgres {
-            host: options.get_host().to_owned(),
-            socket: options.get_socket().cloned(),
-            port: options.get_port(),
-            database: options
-                .get_database()
-                .unwrap_or(options.get_username())
-                .to_owned(),
-        }
-    }
-
     pub fn configured(bootstrap: &crate::app_context::ResolvedBootstrap) -> Option<Self> {
         if let Some(path) = &bootstrap.library {
             return Some(Self::Library(
                 path.canonicalize().unwrap_or_else(|_| path.clone()),
             ));
         }
-        bootstrap
-            .database_url
-            .parse()
-            .ok()
-            .as_ref()
-            .map(Self::postgres)
+        None
     }
 }
 

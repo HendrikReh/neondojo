@@ -184,7 +184,7 @@ impl RestoreReviewDialog {
         let filename = path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("backup.neondojo-backup")
+            .unwrap_or("backup.neondojo-sqlite")
             .to_string();
         let mut dlg = Self {
             path,
@@ -564,14 +564,7 @@ impl DatabaseBackupWorkspace {
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let extension = if cx
-            .try_global::<crate::app_context::DesktopAppContext>()
-            .is_some_and(|ctx| ctx.bootstrap.library.is_some())
-        {
-            "neondojo-sqlite"
-        } else {
-            "neondojo-backup"
-        };
+        let extension = "neondojo-sqlite";
         let suggested = format!(
             "neondojo-{}.{extension}",
             Utc::now().format("%Y-%m-%d-%H%M%S")
@@ -830,13 +823,8 @@ impl DatabaseBackupWorkspace {
 
 impl EventEmitter<DatabaseBackupEvent> for DatabaseBackupWorkspace {}
 
-fn restore_guidance(locale: Locale, sqlite: bool) -> &'static str {
-    let key = if sqlite {
-        "importHelpSqlite"
-    } else {
-        "importHelp"
-    };
-    I18n::t(locale, "database-backup", key)
+fn restore_guidance(locale: Locale) -> &'static str {
+    I18n::t(locale, "database-backup", "importHelpSqlite")
 }
 
 impl Render for DatabaseBackupWorkspace {
@@ -854,7 +842,7 @@ impl Render for DatabaseBackupWorkspace {
         let busy = exporting || checking || importing_standalone;
         let on_sqlite_library = cx
             .try_global::<crate::app_context::DesktopAppContext>()
-            .is_some_and(|ctx| ctx.bootstrap.library.is_some());
+            .is_some_and(|ctx| ctx.connection.is_connected());
         let compatible = matches!(self.check_phase, Some(CheckPhase::Compatible(_)));
         let filename = self
             .selected_file
@@ -986,7 +974,7 @@ impl Render for DatabaseBackupWorkspace {
                         div()
                             .text_body()
                             .text_color(p.muted)
-                            .child(restore_guidance(locale, on_sqlite_library)),
+                            .child(restore_guidance(locale)),
                     )
                     .child(
                         div()
@@ -1281,7 +1269,7 @@ mod tests {
 
     #[test]
     fn parses_valid_backup_filename_timestamps_and_rejects_impossible_dates() {
-        let valid = parse_backup_filename_timestamp("neondojo-2026-11-22-140509.neondojo-backup");
+        let valid = parse_backup_filename_timestamp("neondojo-2026-11-22-140509.neondojo-sqlite");
         assert!(valid.is_some());
         assert_eq!(valid.unwrap().to_rfc3339(), "2026-11-22T14:05:09+00:00");
         let valid_sqlite =
@@ -1291,15 +1279,15 @@ mod tests {
             "2026-11-22T14:05:09+00:00"
         );
         assert!(
-            parse_backup_filename_timestamp("neondojo-2026-02-30-120000.neondojo-backup").is_none()
+            parse_backup_filename_timestamp("neondojo-2026-02-30-120000.neondojo-sqlite").is_none()
         );
         assert!(
-            parse_backup_filename_timestamp("neondojo-2026-11-22-240000.neondojo-backup").is_none()
+            parse_backup_filename_timestamp("neondojo-2026-11-22-240000.neondojo-sqlite").is_none()
         );
         assert!(
             parse_backup_filename_timestamp("neondojo-2026-12-07-1é345.neondojo-sqlite").is_none()
         );
-        assert!(parse_backup_filename_timestamp("other.neondojo-backup").is_none());
+        assert!(parse_backup_filename_timestamp("other.neondojo-sqlite").is_none());
     }
 
     #[test]
@@ -1370,11 +1358,9 @@ mod tests {
     #[test]
     fn restore_instructions_match_the_active_store_in_both_languages() {
         for locale in [Locale::En, Locale::De] {
-            for (sqlite, extension) in [(true, ".neondojo-sqlite"), (false, ".neondojo-backup")] {
-                let guidance = restore_guidance(locale, sqlite);
-                assert!(guidance.contains(extension));
-                assert_eq!(guidance.contains("Standalone"), sqlite);
-            }
+            let guidance = restore_guidance(locale);
+            assert!(guidance.contains(".neondojo-sqlite"));
+            assert!(guidance.contains("Standalone"));
         }
     }
 
@@ -1434,12 +1420,12 @@ mod tests {
             })
             .expect("open backup window");
 
-        // On PostgreSQL bootstrap (`library: None`), the Standalone import panel stays hidden.
+        // Import becomes available once the target library has opened.
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("backup-standalone-import-panel").is_none());
         })
-        .expect("render on postgres");
+        .expect("render before opening library");
 
         // Build a real Standalone library and boot the main app runtime on a SQLite library.
         let handle = cx.update(|cx| TokioBridge::handle(cx));

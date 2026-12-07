@@ -266,11 +266,10 @@ async fn save_pending(
     (succeeded, first_error)
 }
 
-fn practice_store(facade: &BackendFacade) -> PracticeStore {
-    match facade.library_root() {
-        Some(root) => PracticeStore::Library(root.to_owned()),
-        None => PracticeStore::postgres(&facade.state().pool.connect_options()),
-    }
+fn practice_store(facade: &BackendFacade) -> Option<PracticeStore> {
+    facade
+        .library_root()
+        .map(|root| PracticeStore::Library(root.to_owned()))
 }
 
 impl EventEmitter<SimilarPositionsEvent> for SimilarPositionsView {}
@@ -284,7 +283,7 @@ impl SimilarPositionsView {
         let app_ctx = cx.try_global::<DesktopAppContext>().cloned();
         let facade = app_ctx.as_ref().and_then(|c| c.facade());
         let local_state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
-        let store = facade.as_ref().map(practice_store).or_else(|| {
+        let store = facade.as_ref().and_then(practice_store).or_else(|| {
             app_ctx
                 .as_ref()
                 .and_then(|ctx| PracticeStore::configured(&ctx.bootstrap))
@@ -329,7 +328,7 @@ impl SimilarPositionsView {
                 if let Some(facade) = &self.facade {
                     self.pending_queue = PendingSimilarPracticeQueue::load_from_local_state(
                         cx.global::<LocalUiState>(),
-                        Some(practice_store(facade)),
+                        practice_store(facade),
                     );
                 }
             }
@@ -2009,7 +2008,7 @@ mod tests {
         let origin = open(a.clone()).await.unwrap();
         let mut queue = PendingSimilarPracticeQueue::load_from_local_state(
             &local,
-            Some(practice_store(&origin.facade())),
+            practice_store(&origin.facade()),
         );
         assert!(queue.entries.is_empty());
         queue.enqueue(round.clone(), &mut local, None).unwrap();
@@ -2018,10 +2017,8 @@ mod tests {
         for (path, should_save) in [(b, false), (a, true)] {
             let runtime = open(path).await.unwrap();
             let facade = runtime.facade();
-            let mut queue = PendingSimilarPracticeQueue::load_from_local_state(
-                &local,
-                Some(practice_store(&facade)),
-            );
+            let mut queue =
+                PendingSimilarPracticeQueue::load_from_local_state(&local, practice_store(&facade));
             let (saved, error) = save_pending(facade.clone(), queue.entries.clone()).await;
             assert!(error.is_none());
             assert_eq!(saved.contains(&round.id), should_save);

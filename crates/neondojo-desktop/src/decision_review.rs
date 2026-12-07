@@ -1,4 +1,4 @@
-//! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
+//! Native first-workflow view for Standalone libraries.
 mod error_search;
 mod library;
 mod list;
@@ -49,7 +49,6 @@ pub enum Storage {
     Sqlite(PathBuf),
     #[cfg(test)]
     SqliteUnchecked(PathBuf),
-    Postgres,
 }
 
 pub fn run(storage: Storage, source: Option<PathBuf>) {
@@ -81,12 +80,7 @@ pub fn open_window(
     source: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<gpui_kit::AnyWindowHandle> {
-    let name = match storage {
-        Storage::Sqlite(_) => "SQLite",
-        #[cfg(test)]
-        Storage::SqliteUnchecked(_) => "SQLite",
-        Storage::Postgres => "PostgreSQL",
-    };
+    let name = "SQLite";
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(format!("NeonDojo · {name}").into()),
@@ -269,13 +263,6 @@ impl Review {
                 Storage::Sqlite(path) => DecisionLibrary::sqlite(path).await,
                 #[cfg(test)]
                 Storage::SqliteUnchecked(path) => DecisionLibrary::sqlite_unchecked(path).await,
-                Storage::Postgres => {
-                    DecisionLibrary::postgres(
-                        &std::env::var("DATABASE_URL")
-                            .context("Set DATABASE_URL for PostgreSQL review")?,
-                    )
-                    .await
-                }
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -893,7 +880,7 @@ impl Render for Review {
         let palette = NeonTheme::current_palette(cx);
         let dirty = self.dirty(cx);
         let locked = self.busy || dirty;
-        let standalone = matches!(self.db.as_deref(), Some(DecisionLibrary::Sqlite(_)));
+        let standalone = self.db.is_some();
         let mut layout = div()
             .on_action(|_: &crate::keybindings::CloseWindow, window, cx| {
                 exit_guard::request_close(window.window_handle(), cx);
@@ -972,7 +959,7 @@ impl Render for Review {
             layout = layout.child(self.errors.render(
                 self.busy,
                 self.decision.is_some(),
-                matches!(self.db.as_deref(), Some(DecisionLibrary::Sqlite(_))),
+                self.db.is_some(),
                 cx,
             ));
         } else if self.library.visible {

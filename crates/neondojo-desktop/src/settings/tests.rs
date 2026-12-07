@@ -852,15 +852,7 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     let (window, settings) = open_settings(cx, SettingsCategory::AiProvider);
     let facade = cx.update(|cx| {
         TokioBridge::init(cx).unwrap();
-        let handle = TokioBridge::handle(cx);
-        let _guard = handle.enter();
-        let pool = sqlx::PgPool::connect_lazy_with(
-            sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-neondojo-test-socket"),
-        );
-        BackendFacade::new(
-            neondojo::api::AppState::new(pool, neondojo::engine::Engine::new("gnubg".into()))
-                .with_openai_key(""),
-        )
+        crate::app_context::closed_test_facade(cx)
     });
     let fallback_model = facade.state().assessment_model();
     cx.update_window(window, |_, window, cx| {
@@ -964,15 +956,7 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
     let _subscription = cx.update(|cx| {
         cx.background_executor().allow_parking();
         TokioBridge::init(cx).unwrap();
-        let handle = TokioBridge::handle(cx);
-        let _guard = handle.enter();
-        let pool = sqlx::PgPool::connect_lazy_with(
-            sqlx::postgres::PgConnectOptions::new().socket(dir.path()),
-        );
-        let facade = BackendFacade::new(neondojo::api::AppState::new(
-            pool,
-            neondojo::engine::Engine::new("unused".into()),
-        ));
+        let facade = crate::app_context::closed_test_facade(cx);
         settings.update(cx, |view, _| {
             view.facade = Some(facade);
             view.draft.draft_host.gnubg_path = binary.to_str().unwrap().into();
