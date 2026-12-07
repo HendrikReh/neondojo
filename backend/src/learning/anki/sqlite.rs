@@ -270,6 +270,11 @@ fn merge_source_tags(
     Ok(())
 }
 
+pub(super) const INSERT_IMPORTED_MEMBERSHIP: &str =
+    "INSERT INTO deck_cards(deck_id,card_id) SELECT ?1,?2
+     WHERE NOT EXISTS (SELECT 1 FROM removed_deck_memberships WHERE deck_id=?1 AND card_id=?2)
+     ON CONFLICT DO NOTHING";
+
 /// Save `card` of `package` into `deck`; whether it joined the deck.
 fn save_card(
     tx: &WriteTx<'_>,
@@ -348,10 +353,7 @@ fn save_card(
             )?;
         }
     }
-    Ok(tx.execute(
-        "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-        params![Id(deck), Id(id)],
-    )? == 1)
+    Ok(tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(deck), Id(id)])? == 1)
 }
 
 /// Render from the persisted source in the same transaction that publishes

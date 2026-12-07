@@ -64,7 +64,7 @@ fn measure(db: &Connection, name: &str, sql: &str, args: &[Value]) -> Result<Vec
 fn check_queue(row: &[Value], items: &[u128], all: &[u128]) -> Result<()> {
     // Index zero holds native cards. Each imported home has separate daily limits.
     let home = |id: u128| {
-        if id % 7 == 0 {
+        if id.is_multiple_of(7) {
             0
         } else {
             ((id - 1) / 750 + 1) as usize
@@ -141,7 +141,7 @@ fn metrics(db: &Connection) -> Result<()> {
     let deck = Uuid::from_u128(DECK);
     let member = |i: u128| {
         let home = (i - 1) / 750 + 1;
-        home == DECK || (i % 31 == 0 && home % 64 + 1 == DECK)
+        home == DECK || (i.is_multiple_of(31) && home % 64 + 1 == DECK)
     };
     let card_page =
         |name: &str, selected: Option<Uuid>, q: CardQuery, expected: Vec<u128>| -> Result<()> {

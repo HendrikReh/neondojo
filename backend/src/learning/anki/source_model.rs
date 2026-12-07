@@ -524,10 +524,33 @@ mod tests {
                     tx.execute("UPDATE learning_cards SET tags='[\"keep\",\"mine\",\"obsolete\"]',tags_version=1,review_count=3",[])?;
                     Ok(())
                 }).await?;
+                use crate::{
+                    learning::{RemoveCards, sqlite},
+                    sqlite_store::codec::Id,
+                };
+                let (deck, version, card) = store.read(|db| -> Result<_> {
+                    Ok(db.query_row("SELECT d.id,d.version,dc.card_id FROM decks d JOIN deck_cards dc ON dc.deck_id=d.id",
+                        [], |r| Ok((r.get::<_,Id>(0)?.0,r.get(1)?,r.get::<_,Id>(2)?.0)))?)
+                }).await?;
+                sqlite::remove_cards(
+                    &store,
+                    deck,
+                    RemoveCards {
+                        expected_version: version,
+                        card_ids: vec![card],
+                    },
+                )
+                .await
+                .unwrap();
             }
         }
         store
             .read(|db| -> Result<()> {
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM deck_cards", [], |r| r
+                        .get::<_, usize>(0))?,
+                    0
+                );
                 let (tags, version, reviews, fields): (String, i64, i64, String) = db.query_row(
                     "SELECT c.tags,c.tags_version,c.review_count,n.fields FROM learning_cards c
                  JOIN anki_card_notes l ON c.id=l.card_id JOIN anki_notes n USING(package,guid)",

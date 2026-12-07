@@ -373,7 +373,7 @@ def snapshot(package, review_scenarios=()):
                 shutil.copyfileobj(member, target)
             original = legacy
         source = original_rows(original)
-        directory = tag_directory(original)
+        registered_tags = tag_directory(original)
         settings = original_presets(original)
         with closing(Collection(str(path))) as col:
             records = collect_reference(col)
@@ -397,7 +397,7 @@ def snapshot(package, review_scenarios=()):
         source["links"] = {sig: sig[5:].rsplit(":", 1)[0] for sig in records["faces"]}
     return {
         "format": 3, "source": source, "anki": version("anki"), "package": file_hash(package),
-        "generation": generation, "tag_directory": directory, **records,
+        "generation": generation, "tag_directory": registered_tags, **records,
         "counts": {
             "notes": len(records["notes"]), "cards": len(records["cards"]),
             "decks": len(records["decks"]), "media": len(records["media"]),

@@ -54,8 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    // 63 PostgreSQL tables, counters and sixteen native Anki tables.
-    assert_eq!(tables.len(), 81);
+    // Includes the package source tables and local deck membership edits.
+    assert_eq!(tables.len(), 82);
     assert_eq!(
         collections,
         [
@@ -110,6 +110,14 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         ],
         ..V1
     };
+    static V6: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(6).0,
+        ..V1
+    };
+    static V7: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(7).0,
+        ..V1
+    };
     for (schema, has_source) in [
         (&V1, false),
         (&V1, true),
@@ -117,6 +125,8 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         (&V3, true),
         (&V4, true),
         (&V5, true),
+        (&V6, true),
+        (&V7, true),
     ] {
         let fixture = fixture();
         let store = Store::open(fixture.path.clone(), schema).await?;

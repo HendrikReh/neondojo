@@ -246,7 +246,12 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
                     tables::insert_sql(t),
                     t.key
                 );
-                let inserted = db.prepare_cached(&sql)?.execute(params_from_iter(&r))?;
+                let insert = if t.name == "deck_cards" {
+                    super::super::sqlite::INSERT_IMPORTED_MEMBERSHIP
+                } else {
+                    &sql
+                };
+                let inserted = db.prepare_cached(insert)?.execute(params_from_iter(&r))?;
                 if inserted > 0 && matches!(t.name, "card_reviews" | "anki_received_reviews") {
                     let id = uuid(&r, 0)?;
                     if ids.keep_progress.contains(&id) {

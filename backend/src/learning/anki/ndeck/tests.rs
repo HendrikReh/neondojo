@@ -265,6 +265,99 @@ async fn selected_deck_round_trip_merges_media_notes_presets_and_both_histories(
 }
 
 #[tokio::test]
+async fn portable_reimport_respects_a_move_and_explicit_readdition() -> Result<()> {
+    use crate::learning::{AddDeckCards, MoveCards, sqlite};
+    let temp = tempfile::tempdir()?;
+    let source = crate::library::open(temp.path().join("source.sqlite")).await?;
+    source.write(|tx| seed(tx)).await?;
+    let path = temp.path().join("deck.ndeck");
+    export(&source, &path, true, false).await?;
+    let target = crate::library::open(temp.path().join("target.sqlite")).await?;
+    import(&target, &path, true).await?;
+    let (version, other_version) = target
+        .write(|tx| -> Result<_> {
+            tx.execute(
+                "INSERT INTO decks(id,name,created_at) VALUES(?,'My study deck',0)",
+                [Id(OTHER)],
+            )?;
+            Ok(tx.query_row(
+                "SELECT version,(SELECT version FROM decks WHERE id=?2) FROM decks WHERE id=?1",
+                params![Id(DECK), Id(OTHER)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await?;
+    sqlite::move_cards(
+        &target,
+        DECK,
+        MoveCards {
+            source_version: version,
+            target_id: OTHER,
+            target_version: other_version,
+            card_ids: vec![CARD],
+        },
+    )
+    .await
+    .unwrap();
+    import(&target, &path, true).await?;
+    let version = target
+        .read(|db| -> Result<_> {
+            let (count, deck): (usize, Id) = db.query_row(
+                "SELECT count(*),deck_id FROM deck_cards WHERE card_id=?",
+                [Id(CARD)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!((count, deck.0), (1, OTHER));
+            assert_eq!(
+                db.query_row(
+                    "SELECT source_id FROM anki_card_homes WHERE card_id=?",
+                    [Id(CARD)],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                8
+            );
+            Ok(
+                db.query_row("SELECT version FROM decks WHERE id=?", [Id(DECK)], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .await?;
+    sqlite::add_deck_cards(
+        &target,
+        DECK,
+        AddDeckCards {
+            expected_version: version,
+            card_ids: vec![CARD],
+        },
+    )
+    .await
+    .unwrap();
+    import(&target, &path, true).await?;
+    target
+        .read(|db| -> Result<()> {
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM deck_cards WHERE card_id=?",
+                    [Id(CARD)],
+                    |r| r.get::<_, usize>(0)
+                )?,
+                2
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM removed_deck_memberships", [], |r| {
+                    r.get::<_, usize>(0)
+                })?,
+                0
+            );
+            Ok(())
+        })
+        .await?;
+    target.close().await?;
+    source.close().await
+}
+
+#[tokio::test]
 async fn uuid_collision_rolls_back_whole_package() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let source = crate::library::open(temp.path().join("source.sqlite")).await?;

@@ -307,6 +307,13 @@ pub(super) async fn write_cards(
 
 /// Remove `cards` from `deck_id`; every one must be a member.
 fn remove_memberships(tx: &WriteTx<'_>, deck_id: Uuid, cards: &[Uuid]) -> ApiResult<()> {
+    tx.execute(
+        "INSERT INTO removed_deck_memberships(deck_id,card_id)
+         SELECT deck_id,card_id FROM deck_cards
+         WHERE deck_id=?1 AND card_id IN (SELECT unhex(value) FROM json_each(?2))
+         ON CONFLICT DO NOTHING",
+        params![Id(deck_id), Ids(cards)],
+    )?;
     let removed = tx.execute(
         "DELETE FROM deck_cards
          WHERE deck_id = ?1 AND card_id IN (SELECT unhex(value) FROM json_each(?2))",
