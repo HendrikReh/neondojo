@@ -31,20 +31,16 @@ fn anki_cards() -> ApiError {
 pub(super) struct ExportSnapshot {
     pub name: String,
     pub cards: Vec<(Uuid, CardContent, CardAnswer)>,
-    pub previous: Vec<Option<i64>>,
-}
-
-pub(super) struct ExportStamp {
-    pub card: Uuid,
-    pub fingerprint: String,
-    pub candidate: i64,
-    pub previous: Option<i64>,
+    pub order: tokio::sync::OwnedMutexGuard<()>,
 }
 
 /// The name of the deck `id` and its cards with their answers, in signature
 /// order, for an export. Read in one snapshot: the library needs no lock to
 /// keep the deck's membership still while it reads.
 pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportSnapshot> {
+    // All decks share the same notes. Serialize only snapshot preparation and
+    // stamping, leaving the writer free during rendering and ZIP builds parallel.
+    let order = library.anki_export_order.clone().lock_owned().await;
     library
         .read(move |db| {
             let name: String = db
@@ -65,24 +61,21 @@ pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportS
             }
             let rows = db
                 .prepare(&format!(
-                    "SELECT {CARD}, e.modified AS previous FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
-                     LEFT JOIN learning_card_exports e ON e.card_id=c.id
+                    "SELECT {CARD} FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
                      WHERE dc.deck_id = ?1 ORDER BY c.signature LIMIT ?2"
                 ))?
-                .query_map(params![Id(id), MAX_CARDS + 1], |row| Ok((card_row(row)?, row.get("previous")?)))?
+                .query_map(params![Id(id), MAX_CARDS + 1], card_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if rows.len() > MAX_CARDS as usize {
                 return Err(ApiError::invalid("Export exceeds 1000 cards"));
             }
             let mut cards = Vec::with_capacity(rows.len());
-            let mut previous = Vec::with_capacity(rows.len());
-            for (row, modified) in rows {
-                previous.push(modified);
+            for row in rows {
                 let content = row.decision().ok_or_else(anki_cards)?.clone();
                 let answer = answer(db, &row)?;
                 cards.push((row.id, content, answer));
             }
-            Ok(ExportSnapshot {name, cards, previous})
+            Ok(ExportSnapshot { name, cards, order })
         })
         .await
 }
@@ -93,39 +86,16 @@ pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportS
 /// card deleted since it was read keeps `modified` and records nothing.
 pub(super) async fn record_exports(
     library: &Store,
-    exports: Vec<ExportStamp>,
-) -> ApiResult<Option<Vec<i64>>> {
+    _order: tokio::sync::OwnedMutexGuard<()>,
+    exports: Vec<(Uuid, String, i64)>,
+) -> ApiResult<Vec<i64>> {
     library
-        .write(move |tx| Ok(commit_stamps(tx, &exports)?))
-        .await
-}
-
-fn commit_stamps(
-    db: &rusqlite::Connection,
-    exports: &[ExportStamp],
-) -> rusqlite::Result<Option<Vec<i64>>> {
-    // Check the whole snapshot before writing. A concurrent export that
-    // committed first may already have published a newer version of a card.
-    let mut lookup = db.prepare("SELECT modified FROM learning_card_exports WHERE card_id=?1")?;
-    for stamp in exports {
-        let current = lookup
-            .query_row([Id(stamp.card)], |row| row.get(0))
-            .optional()?;
-        if current != stamp.previous {
-            return Ok(None);
-        }
-    }
-    let mut modified = Vec::with_capacity(exports.len());
-    for ExportStamp {
-        card,
-        fingerprint,
-        candidate,
-        ..
-    } in exports
-    {
-        let stored: Option<i64> = db
-            .query_row(
-                "INSERT INTO learning_card_exports (card_id, fingerprint, modified)
+        .write(move |tx| {
+            let mut modified = Vec::with_capacity(exports.len());
+            for (card, fingerprint, candidate) in exports {
+                let stored: Option<i64> = tx
+                    .query_row(
+                        "INSERT INTO learning_card_exports (card_id, fingerprint, modified)
                          SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM learning_cards WHERE id = ?1)
                          ON CONFLICT (card_id) DO UPDATE SET fingerprint = excluded.fingerprint,
                              modified = CASE
@@ -134,13 +104,15 @@ fn commit_stamps(
                                  ELSE max(learning_card_exports.modified + 1, excluded.modified)
                              END
                          RETURNING modified",
-                params![Id(*card), fingerprint, candidate],
-                |row| row.get(0),
-            )
-            .optional()?;
-        modified.push(stored.unwrap_or(*candidate));
-    }
-    Ok(Some(modified))
+                        params![Id(card), fingerprint, candidate],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                modified.push(stored.unwrap_or(candidate));
+            }
+            Ok(modified)
+        })
+        .await
 }
 
 /// [`load_card_face_parts`](super::flashcards::load_card_face_parts) on the
@@ -325,34 +297,61 @@ pub(super) async fn save_rendered_package(
 mod export_tests {
     use super::*;
 
-    #[test]
-    fn late_export_retries_after_newer_shared_card_was_published() {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE learning_cards(id BLOB PRIMARY KEY);
-            CREATE TABLE learning_card_exports(card_id BLOB PRIMARY KEY, fingerprint TEXT, modified INTEGER);").unwrap();
-        let card = Uuid::new_v4();
-        db.execute("INSERT INTO learning_cards VALUES (?1)", [Id(card)])
+    #[tokio::test]
+    async fn overlapping_exports_snapshot_and_stamp_in_edit_order() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::library::open(folder.path().join("library.sqlite3"))
+            .await
             .unwrap();
-        let stamp = |fingerprint: &str, previous| ExportStamp {
-            card,
-            fingerprint: fingerprint.into(),
-            candidate: 100,
-            previous,
-        };
-        // Both readers saw an empty ledger. The newer card finishes preparation first.
-        assert_eq!(
-            commit_stamps(&db, &[stamp("new", None)]).unwrap(),
-            Some(vec![100])
-        );
-        assert_eq!(commit_stamps(&db, &[stamp("old", None)]).unwrap(), None);
-        // Re-reading the current card preserves the already-published timestamp.
-        assert_eq!(
-            commit_stamps(&db, &[stamp("new", Some(100))]).unwrap(),
-            Some(vec![100])
-        );
-        assert_eq!(
-            commit_stamps(&db, &[stamp("edited", Some(100))]).unwrap(),
-            Some(vec![101])
-        );
+        let deck = Uuid::new_v4();
+        let card = Uuid::new_v4();
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "INSERT INTO decks(id,name,created_at) VALUES(?1,'before',0)",
+                    [Id(deck)],
+                )?;
+                tx.execute(
+                    "INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at)
+                VALUES(?1,'shared','{}',0,0,0)",
+                    [Id(card)],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let snapshot = export_cards(&store, deck)
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap();
+        assert_eq!(snapshot.name, "before");
+        let later = export_cards(&store, deck);
+        tokio::pin!(later);
+        tokio::select! {
+            biased;
+            _ = &mut later => panic!("second export read before the first was stamped"),
+            _ = std::future::ready(()) => {}
+        }
+        // Render work holds no writer lock: an edit can land while both exports are open.
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute("UPDATE decks SET name='after' WHERE id=?1", [Id(deck)])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(store.anki_export_order.try_lock().is_err());
+        let before = record_exports(&store, snapshot.order, vec![(card, "a".repeat(64), 100)])
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap();
+        let snapshot = later.await.map_err(|e| (e.0, e.1)).unwrap();
+        assert_eq!(snapshot.name, "after");
+        let after = record_exports(&store, snapshot.order, vec![(card, "b".repeat(64), 100)])
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap();
+        assert!(after[0] > before[0]);
+        store.close().await.unwrap();
     }
 }

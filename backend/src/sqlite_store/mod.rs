@@ -141,6 +141,8 @@ struct Inner {
 /// every clone atomically onto a replacement file.
 #[derive(Clone)]
 pub struct Store {
+    /// Serializes Anki snapshot reads through recording their note modification times.
+    pub(crate) anki_export_order: Arc<tokio::sync::Mutex<()>>,
     inner: Arc<RwLock<Arc<Inner>>>,
 }
 
@@ -591,6 +593,7 @@ impl Store {
         let inner = Inner::open(path, schema, initialize).await?;
         Ok(Self {
             inner: Arc::new(RwLock::new(inner)),
+            anki_export_order: Default::default(),
         })
     }
 
