@@ -1067,32 +1067,6 @@ fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::V
     Ok((items, total))
 }
 
-/// The query plans of the count and the page of a search of `names`, for
-/// the parity test.
-#[cfg(test)]
-pub(crate) fn search_plans(
-    db: &Connection,
-    query: super::DecisionSearchQuery,
-    sort: DecisionSearchSort,
-    names: Vec<String>,
-) -> ApiResult<[Vec<String>; 2]> {
-    let mut search = Search::validated(query)?;
-    search.sort = sort;
-    search.player = names;
-    let (count, page) = search_sql(&search);
-    let filters = search_values(&search);
-    let mut values: Vec<&dyn ToSql> = filters.iter().map(|value| &**value as &dyn ToSql).collect();
-    let plan = |sql: &str, values: &[&dyn ToSql]| -> rusqlite::Result<Vec<String>> {
-        db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
-            .query_map(values, |row| row.get::<_, String>(3))?
-            .collect()
-    };
-    let counted = plan(&count, &values)?;
-    let (limit, offset) = (50_i64, 0_i64);
-    values.extend([&limit as &dyn ToSql, &offset]);
-    Ok([counted, plan(&page, &values)?])
-}
-
 /// [`search_decisions_sorted_service`](super::search_decisions_sorted_service)
 /// on a library, for a validated search whose player is not yet resolved.
 pub(super) async fn search(
@@ -1111,4 +1085,68 @@ pub(super) async fn search(
             Ok((items, total, search))
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
+
+    fn search_plans(
+        db: &Connection,
+        query: crate::recurring_mistakes::DecisionSearchQuery,
+        sort: DecisionSearchSort,
+        names: Vec<String>,
+    ) -> ApiResult<[Vec<String>; 2]> {
+        let mut search = Search::validated(query)?;
+        search.sort = sort;
+        search.player = names;
+        let (count, page) = search_sql(&search);
+        let filters = search_values(&search);
+        let mut values: Vec<&dyn ToSql> =
+            filters.iter().map(|value| &**value as &dyn ToSql).collect();
+        let plan = |sql: &str, values: &[&dyn ToSql]| -> rusqlite::Result<Vec<String>> {
+            db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map(values, |row| row.get::<_, String>(3))?
+                .collect()
+        };
+        let counted = plan(&count, &values)?;
+        let (limit, offset) = (50_i64, 0_i64);
+        values.extend([&limit as &dyn ToSql, &offset]);
+        Ok([counted, plan(&page, &values)?])
+    }
+
+    #[tokio::test]
+    async fn loss_search_pages_use_the_player_loss_index() {
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        library
+            .store()
+            .read(|db| -> ApiResult<()> {
+                let query = serde_json::from_value(serde_json::json!({"player":"Alice"})).unwrap();
+                let [count, page] = search_plans(
+                    db,
+                    query,
+                    DecisionSearchSort::Loss,
+                    vec!["alice".to_owned()],
+                )?;
+                let covering = "SEARCH d USING COVERING INDEX decision_index_player_loss";
+                assert!(
+                    count.iter().any(|step| step.starts_with(covering)),
+                    "{count:?}"
+                );
+                let key_steps = &page[..page.iter().position(|step| step == "SCAN d").unwrap()];
+                assert!(
+                    key_steps.iter().any(|step| step.starts_with(covering)),
+                    "{page:?}"
+                );
+                assert!(
+                    key_steps.iter().all(|step| !step.contains("TEMP B-TREE")),
+                    "{page:?}"
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        library.close().await;
+    }
 }

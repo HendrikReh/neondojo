@@ -108,6 +108,7 @@ fn metadata(m: &crate::databases::DatabaseMatch) -> MetadataWrite {
     }
 }
 
+#[tokio::test]
 async fn a_new_played_date_drops_the_match_from_the_decision_index() {
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let facade = &library.facade;

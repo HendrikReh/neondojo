@@ -165,24 +165,21 @@ impl From<String> for ConvertedMatch {
 mod tests {
     use super::*;
 
-    /// The formats a list like `IN ('xg', 'bgf')` names.
-    fn named(sql: &str) -> Vec<&str> {
-        let mut named: Vec<_> = sql
-            .split(['\'', '"'])
-            .filter(|part| MatchFormat::ALL.iter().any(|format| format.id() == *part))
+    #[test]
+    fn library_schema_accepts_the_supported_format_ids() {
+        let schema = include_str!("../library/schema_v1.sql");
+        let (_, definition) = schema
+            .split_once("matches_format_check CHECK (format IN (")
+            .unwrap();
+        let (formats, _) = definition.split_once("))").unwrap();
+        let actual: std::collections::BTreeSet<_> = formats
+            .split(',')
+            .map(|format| format.trim().trim_matches('\''))
             .collect();
-        named.sort_unstable();
-        named
-    }
-
-    fn ids(keep: impl Fn(MatchFormat) -> bool) -> Vec<&'static str> {
-        let mut ids: Vec<_> = MatchFormat::ALL
-            .into_iter()
-            .filter(|format| keep(*format))
-            .map(MatchFormat::id)
-            .collect();
-        ids.sort_unstable();
-        ids
+        assert_eq!(
+            actual,
+            MatchFormat::ALL.into_iter().map(MatchFormat::id).collect()
+        );
     }
 
     #[test]

@@ -192,7 +192,7 @@ async fn an_unreleased_version_refuses_files_from_another_draft() -> Result<()> 
     let redrafted = refused.to_string();
     assert!(
         redrafted.contains("index notes_body is missing")
-            && redrafted.contains("Transfer the PostgreSQL library again"),
+            && redrafted.contains("Open a compatible backup or create a new library file"),
         "{redrafted}"
     );
     assert_eq!(std::fs::read(&f.path)?, before, "refusal must not write");

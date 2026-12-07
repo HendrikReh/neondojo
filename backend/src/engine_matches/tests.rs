@@ -546,13 +546,6 @@ fn saved_configuration_selects_a_validated_duel_unit() {
     }
 }
 
-async fn read_json(response: axum::response::Response) -> serde_json::Value {
-    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .unwrap();
-    serde_json::from_slice(&bytes).unwrap()
-}
-
 #[tokio::test]
 #[ignore = "requires local GNUbg and the NeonGammon assets"]
 async fn neongammon_and_gnubg_complete_both_legs() {

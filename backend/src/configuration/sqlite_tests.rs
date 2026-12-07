@@ -1,5 +1,4 @@
-//! The settings area through [`BackendFacade`], on a SQLite library alone and
-//! compared with PostgreSQL.
+//! Settings and profiles through [`BackendFacade`] on temporary SQLite libraries.
 
 use super::*;
 use crate::{
@@ -744,8 +743,7 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
 }
 
 /// A save whose second projection fails leaves the configuration and the
-/// settings as they were. The router test
-/// `a_failure_in_the_second_projection_rolls_back_the_first` covers PostgreSQL.
+/// settings as they were.
 async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
     initialized(facade, t, base()).await;
     let state = facade.get_configuration().await.unwrap();
@@ -836,4 +834,11 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .step("availability", facade.configuration_availability().await)
         .unwrap();
     assert!(availability.valid, "{:?}", availability.issues);
+}
+
+#[tokio::test]
+#[ignore = "requires a configured GNUbg installation"]
+async fn native_profile_checks_on_a_library() {
+    let path = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());
+    test_support::on_library(&path, |state| state, native_scenario).await;
 }
