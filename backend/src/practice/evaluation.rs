@@ -128,6 +128,8 @@ fn proven_checker_depth(solution: &SavedEvaluation<'_>) -> Option<i32> {
     }
 }
 
+pub(crate) const FORCED_PASS_ANSWER: &str = "Cannot move";
+
 impl PracticeEvaluation {
     /// Verdict name and loss, for practice history.
     pub(crate) fn outcome(&self) -> (&'static str, f64) {
@@ -208,8 +210,8 @@ impl PracticeEvaluation {
     fn forced_pass() -> Self {
         Self {
             verdict: PracticeVerdict::Forced,
-            chosen: "Cannot move".into(),
-            best: "Cannot move".into(),
+            chosen: FORCED_PASS_ANSWER.into(),
+            best: FORCED_PASS_ANSWER.into(),
             chosen_equity: None,
             best_equity: None,
             equity_loss: 0.0,

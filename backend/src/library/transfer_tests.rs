@@ -616,3 +616,47 @@ async fn a_transfer_reports_its_progress_and_stops_when_cancelled(pool: PgPool) 
     assert!(cancelled.files().is_empty());
     Ok(())
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn competing_transfers_preserve_existing_siblings_and_publish_once(
+    pool: PgPool,
+) -> Result<()> {
+    let fixture = fixture();
+    let sentinel = fixture.directory.path().join("library.sqlite3.transfer");
+    fs::write(&sentinel, b"unrelated user file")?;
+    let competing = |ready: std::sync::mpsc::Sender<()>, other: std::sync::mpsc::Receiver<()>| {
+        transfer_with(
+            &pool,
+            &fixture.path,
+            move |progress| {
+                if matches!(progress, TransferProgress::Verifying) {
+                    ready.send(()).unwrap();
+                    other.recv_timeout(Duration::from_secs(15)).unwrap();
+                }
+            },
+            CancellationToken::new(),
+        )
+    };
+    let (a_ready, wait_for_a) = std::sync::mpsc::channel();
+    let (b_ready, wait_for_b) = std::sync::mpsc::channel();
+    let (a, b) = tokio::join!(
+        competing(a_ready, wait_for_b),
+        competing(b_ready, wait_for_a)
+    );
+    let refused = match (a, b) {
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) => error,
+        other => panic!("expected exactly one published transfer, got {other:?}"),
+    };
+    assert_eq!(
+        refused.downcast_ref(),
+        Some(&TransferError::DestinationExists {
+            path: fixture.path.clone()
+        })
+    );
+    assert_eq!(fs::read(sentinel)?, b"unrelated user file");
+    assert_eq!(
+        fixture.files(),
+        ["library.sqlite3", "library.sqlite3.transfer"]
+    );
+    library::open(fixture.path.clone()).await?.close().await
+}
