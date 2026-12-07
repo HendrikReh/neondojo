@@ -62,6 +62,10 @@ New duels retain NeonGammon's checker evaluations from play, including up to fiv
 
 ## Database backup
 
+With a main SQLite library open, **Export backup** saves a `.neondojo-sqlite` snapshot. Choose a main-library snapshot under **Restore backup** to replace the current library. To add decisions from a NeonDojo Standalone library or its snapshot, use **Import NeonDojo Standalone library** in this workspace. The Standalone import adds records to the current library.
+
+The remaining instructions describe PostgreSQL backups.
+
 Backups include saved engine-duel games from unfinished matches and blocks. NeonDojo also restores older archives created before migration 0099. Those archives resume at the next unarchived match or block. Archives created before migration `0110` end up as the migration left the library: work saved on the retired Python NeonGammon is deleted and its settings choose NeonGammon. [Retirement of the Python engine](../neongammon-native.md#retirement-of-the-python-engine)
 
 On the source installation, open **Extras → Database backup** and select **Export backup**. The downloaded `.neondojo-backup` file (media type `application/vnd.neondojo.backup`) contains the PostgreSQL application data, including all match databases, original match files, import notes, user notes, completed analyses, saved positions, real and virtual player profiles, configuration profiles, preferences, benchmarks, engine duels and learning history. Derived read-model tables (`decision_index`, `decision_index_matches`, `native_analysis_revisions`, `imported_analysis_revisions`, `review_hits`, `review_hit_sets`) are omitted from the archive; restore clears them, writes the analysis revisions once from the restored analyses, and on-demand queries rebuild the decision index and review hits. The restore copies each table without its derived insert triggers: the archive already holds the player catalog and the played-record fingerprints, and historical job events are not announced to open job event streams. Foreign keys and other constraints stay enforced.

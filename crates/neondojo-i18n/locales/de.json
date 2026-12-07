@@ -817,6 +817,7 @@
     "exporting": "Sicherung wird erstellt …",
     "exported": "Der Download der Sicherung wurde gestartet.",
     "importTitle": "Sicherung wiederherstellen",
+    "importHelpSqlite": "Wähle eine .neondojo-sqlite-Sicherung aus einer NeonDojo-Hauptbibliothek. Verwende für eine Datei aus NeonDojo Standalone „NeonDojo-Standalone-Bibliothek importieren“.",
     "importHelp": "Verwende eine .neondojo-backup-Datei aus einer NeonDojo-Installation mit demselben Datenbankschema.",
     "file": "Sicherungsdatei",
     "chooseFile": "Sicherungsdatei wählen",

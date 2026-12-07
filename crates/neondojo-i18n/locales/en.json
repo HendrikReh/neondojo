@@ -817,6 +817,7 @@
     "exporting": "Preparing backup …",
     "exported": "Backup download started.",
     "importTitle": "Restore backup",
+    "importHelpSqlite": "Choose a .neondojo-sqlite backup exported from a main NeonDojo library. For a NeonDojo Standalone file, use Import NeonDojo Standalone library.",
     "importHelp": "Use a .neondojo-backup file from a NeonDojo installation with the same database schema.",
     "file": "Backup file",
     "chooseFile": "Choose backup file",
