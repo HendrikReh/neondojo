@@ -107,7 +107,6 @@ fn locale_to_config_locale(locale: Locale) -> ConfigurationLocale {
 
 /// Top-level native GPUI Study workspace.
 pub struct StudyWorkspace {
-    importing_packages: bool,
     tab_views: [Option<Entity<StudyTabView>>; 5],
     visible: bool,
     active_tab: StudyTab,
@@ -407,7 +406,6 @@ impl StudyWorkspace {
 
         let mut ws = Self {
             visible: true,
-            importing_packages: false,
             tab_views: Default::default(),
             active_tab: StudyTab::Overview,
             focus_handle: cx.focus_handle(),
@@ -1591,6 +1589,23 @@ impl StudyWorkspace {
 
     // ── Native macOS .apkg File Pickers & AnkiConnect Actions ───────────────
 
+    fn begin_deck_transfer(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.flashcards.read(cx).transfer_busy {
+            return false;
+        }
+        let mut flashcards = self.flashcards.as_mut(cx);
+        flashcards.transfer_busy = true;
+        flashcards.transfer_error = None;
+        cx.notify();
+        true
+    }
+
+    fn finish_deck_transfer(&mut self, cx: &mut Context<Self>) {
+        self.flashcards.as_mut(cx).transfer_busy = false;
+        self.import_pending_documents(cx);
+        cx.notify();
+    }
+
     fn prompt_and_export_deck(
         &mut self,
         deck_id: Uuid,
@@ -1600,6 +1615,9 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
+        if !self.begin_deck_transfer(cx) {
+            return;
+        }
         let deck_name = self
             .flashcards
             .read(cx)
@@ -1622,11 +1640,10 @@ impl StudyWorkspace {
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else {
+                let _ = this.update(cx, Self::finish_deck_transfer);
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
-                ws.flashcards.as_mut(cx).transfer_busy = true;
-                ws.flashcards.as_mut(cx).transfer_error = None;
                 ws.flashcards.as_mut(cx).transfer_status =
                     Some(I18n::t(locale, "learning", "exporting").to_string());
                 cx.notify();
@@ -1661,26 +1678,28 @@ impl StudyWorkspace {
                     }
                 })
             });
-            let Ok(res) = write_task.await else {
-                return;
-            };
+            let result = write_task.await;
             let _ = this.update(cx, |ws, cx| {
-                ws.flashcards.as_mut(cx).transfer_busy = false;
-                match res {
-                    Ok(saved) => {
-                        ws.flashcards.as_mut(cx).transfer_status = Some(format!(
-                            "{}: {}",
-                            I18n::t(locale, "learning", "export"),
-                            saved.display()
+                let mut flashcards = ws.flashcards.as_mut(cx);
+                match result {
+                    Ok(Ok(saved)) => {
+                        flashcards.transfer_status = Some(I18n::format(
+                            locale,
+                            "card-practice",
+                            "deckExportSaved",
+                            &[("path", Param::from(saved.to_string_lossy().as_ref()))],
                         ));
                     }
+                    Ok(Err(err)) => {
+                        flashcards.transfer_status = None;
+                        flashcards.transfer_error = Some(format_domain_error(locale, &err));
+                    }
                     Err(err) => {
-                        ws.flashcards.as_mut(cx).transfer_status = None;
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
+                        flashcards.transfer_status = None;
+                        flashcards.transfer_error = Some(err.to_string());
                     }
                 }
-                cx.notify();
+                ws.finish_deck_transfer(cx);
             });
         })
         .detach();
@@ -1693,6 +1712,9 @@ impl StudyWorkspace {
         cx: &mut Context<Self>,
     ) {
         let locale = current_locale(cx);
+        if !self.begin_deck_transfer(cx) {
+            return;
+        }
         let prompt_label = if deck_id.is_some() {
             I18n::t(locale, "card-practice", "ankiImport")
         } else if with_progress {
@@ -1709,6 +1731,7 @@ impl StudyWorkspace {
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
+                let _ = this.update(cx, Self::finish_deck_transfer);
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
@@ -1719,16 +1742,22 @@ impl StudyWorkspace {
     }
 
     pub(crate) fn import_pending_documents(&mut self, cx: &mut Context<Self>) {
-        if self.importing_packages || !cx.has_global::<crate::deck_documents::DeckDocuments>() {
+        if self.flashcards.read(cx).transfer_busy
+            || Self::facade(cx).is_none()
+            || !cx
+                .try_global::<crate::deck_documents::DeckDocuments>()
+                .is_some_and(|documents| !documents.paths.is_empty())
+        {
             return;
         }
+        self.begin_deck_transfer(cx);
         let paths = cx.update_global::<crate::deck_documents::DeckDocuments, _>(|d, _| {
             std::mem::take(&mut d.paths)
         });
         self.import_deck_files(paths, None, false, cx);
     }
 
-    pub(crate) fn import_deck_files(
+    fn import_deck_files(
         &mut self,
         paths: Vec<PathBuf>,
         deck_id: Option<Uuid>,
@@ -1736,14 +1765,14 @@ impl StudyWorkspace {
         cx: &mut Context<Self>,
     ) {
         if paths.is_empty() {
+            self.finish_deck_transfer(cx);
             return;
         }
         let Some(facade) = Self::facade(cx) else {
+            self.finish_deck_transfer(cx);
             return;
         };
         let policy = self.flashcards.read(cx).reimport_policy;
-        self.importing_packages = true;
-        self.flashcards.as_mut(cx).transfer_busy = true;
         let locale = current_locale(cx);
         cx.spawn(async move |this, cx| {
             let total = paths.len();
@@ -1758,8 +1787,6 @@ impl StudyWorkspace {
                     .unwrap_or("package.apkg")
                     .to_string();
                 let _ = this.update(cx, |ws, cx| {
-                    ws.flashcards.as_mut(cx).transfer_busy = true;
-                    ws.flashcards.as_mut(cx).transfer_error = None;
                     ws.flashcards.as_mut(cx).transfer_status = Some(I18n::format(
                         locale,
                         "card-practice",
@@ -1836,7 +1863,6 @@ impl StudyWorkspace {
             }
 
             let _ = this.update(cx, |ws, cx| {
-                ws.flashcards.as_mut(cx).transfer_busy = false;
                 ws.flashcards.as_mut(cx).transfer_status = Some(I18n::format(
                     locale,
                     "card-practice",
@@ -1854,11 +1880,9 @@ impl StudyWorkspace {
                 }
                 ws.flashcards.as_mut(cx).transfer_error =
                     (!errors.is_empty()).then(|| errors.join("\n"));
-                ws.importing_packages = false;
-                ws.import_pending_documents(cx);
                 ws.load_decks_and_cards(cx);
                 ws.load_overview(cx);
-                cx.notify();
+                ws.finish_deck_transfer(cx);
             });
         })
         .detach();
@@ -1870,6 +1894,9 @@ impl StudyWorkspace {
         };
         let locale = current_locale(cx);
         let cfg_locale = Some(locale_to_config_locale(locale));
+        if !self.begin_deck_transfer(cx) {
+            return;
+        }
         let deck_name = self
             .flashcards
             .read(cx)
@@ -1878,11 +1905,6 @@ impl StudyWorkspace {
             .find(|d| d.id == deck_id)
             .map(|d| d.name.clone())
             .unwrap_or_default();
-        {
-            let mut flashcards = self.flashcards.as_mut(cx);
-            flashcards.transfer_busy = true;
-            flashcards.transfer_error = None;
-        }
         self.flashcards.as_mut(cx).transfer_status =
             Some(I18n::t(locale, "card-practice", "sendingAnki").to_string());
         cx.notify();
@@ -1891,13 +1913,10 @@ impl StudyWorkspace {
             facade.send_deck_to_anki(deck_id, cfg_locale).await
         });
         cx.spawn(async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update(cx, |ws, cx| {
-                ws.flashcards.as_mut(cx).transfer_busy = false;
-                match res {
-                    Ok(()) => {
+                match result {
+                    Ok(Ok(())) => {
                         ws.flashcards.as_mut(cx).transfer_status = Some(I18n::format(
                             locale,
                             "card-practice",
@@ -1906,13 +1925,17 @@ impl StudyWorkspace {
                         ));
                         ws.load_deck_auto_sync(deck_id, cx);
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         ws.flashcards.as_mut(cx).transfer_status = None;
                         ws.flashcards.as_mut(cx).transfer_error =
                             Some(format_domain_error(locale, &err));
                     }
+                    Err(err) => {
+                        ws.flashcards.as_mut(cx).transfer_status = None;
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    }
                 }
-                cx.notify();
+                ws.finish_deck_transfer(cx);
             });
         })
         .detach();
@@ -1923,6 +1946,9 @@ impl StudyWorkspace {
             return;
         };
         let locale = current_locale(cx);
+        if !self.begin_deck_transfer(cx) {
+            return;
+        }
         let deck_name = self
             .flashcards
             .read(cx)
@@ -1931,11 +1957,6 @@ impl StudyWorkspace {
             .find(|d| d.id == deck_id)
             .map(|d| d.name.clone())
             .unwrap_or_default();
-        {
-            let mut flashcards = self.flashcards.as_mut(cx);
-            flashcards.transfer_busy = true;
-            flashcards.transfer_error = None;
-        }
         self.flashcards.as_mut(cx).transfer_status =
             Some(I18n::t(locale, "card-practice", "syncingAnkiReviews").to_string());
         cx.notify();
@@ -1944,13 +1965,10 @@ impl StudyWorkspace {
             facade.sync_deck_with_anki(deck_id).await
         });
         cx.spawn(async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update(cx, |ws, cx| {
-                ws.flashcards.as_mut(cx).transfer_busy = false;
-                match res {
-                    Ok(sync) => {
+                match result {
+                    Ok(Ok(sync)) => {
                         ws.flashcards.as_mut(cx).transfer_status = Some(I18n::format(
                             locale,
                             "card-practice",
@@ -1967,13 +1985,17 @@ impl StudyWorkspace {
                         ws.load_decks_and_cards(cx);
                         ws.load_overview(cx);
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         ws.flashcards.as_mut(cx).transfer_status = None;
                         ws.flashcards.as_mut(cx).transfer_error =
                             Some(format_domain_error(locale, &err));
                     }
+                    Err(err) => {
+                        ws.flashcards.as_mut(cx).transfer_status = None;
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    }
                 }
-                cx.notify();
+                ws.finish_deck_transfer(cx);
             });
         })
         .detach();
@@ -4418,6 +4440,41 @@ mod tests {
     // error. The GPUI test decides exactly when each completion reaches the workspace.
     pub(super) struct TestStudyBackend(pub(super) BackendFacade);
     impl gpui_kit::Global for TestStudyBackend {}
+
+    #[gpui_kit::test]
+    fn finder_waits_until_the_active_deck_transfer_releases_the_picker(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let facade = cx.update(crate::app_context::closed_test_facade);
+        cx.update_window(window, |_, _, cx| {
+            use crate::deck_documents::DeckDocuments;
+            cx.set_global(TestStudyBackend(facade));
+            cx.set_global(DeckDocuments {
+                paths: vec![PathBuf::from("finder.apkg")],
+                ..Default::default()
+            });
+            study.update(cx, |ws, cx| {
+                assert!(ws.begin_deck_transfer(cx));
+                assert!(!ws.begin_deck_transfer(cx));
+                ws.import_pending_documents(cx);
+                assert_eq!(cx.global::<DeckDocuments>().paths.len(), 1);
+                ws.finish_deck_transfer(cx);
+                assert!(cx.global::<DeckDocuments>().paths.is_empty());
+                assert!(ws.flashcards.read(cx).transfer_busy);
+            });
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     async fn filters_preserve_metadata_and_review_actions_release_the_card_on_failure(

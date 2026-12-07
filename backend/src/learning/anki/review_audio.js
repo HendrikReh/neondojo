@@ -1,6 +1,7 @@
 // Runs inside one sandboxed card document, after its template and media base.
 (() => {
-    const {question, answer, side} = JSON.parse(document.currentScript.previousElementSibling.textContent);
+    const {question, answer, side, play_label} =
+        JSON.parse(document.currentScript.previousElementSibling.textContent);
     let player;
 
     function stop() {
@@ -48,7 +49,7 @@
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = "▶";
-            button.title = button.ariaLabel = "Play " + file;
+            button.title = button.ariaLabel = play_label + " " + file;
             button.addEventListener("click", () => play([file]));
             fragment.append(node.data.slice(end, match.index), button);
             end = match.index + match[0].length;

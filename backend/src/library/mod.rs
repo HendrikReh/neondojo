@@ -58,11 +58,11 @@ pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
     steps: &[
         version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
-        version_9,
+        version_9, version_10,
     ],
     functions: functions::register,
-    // Version 1 is frozen. Only the new Anki schema is under development.
-    latest_unreleased: true,
+    // Released schemas are immutable. Add future changes in a new step.
+    latest_unreleased: false,
 };
 
 /// Canonical JSON of the seeded `'Standard'` profile. Empty opening-book paths
@@ -152,6 +152,11 @@ fn version_9(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+fn version_10(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v10.sql"))?;
+    Ok(())
+}
+
 /// Open the library at `path`, creating it when the file does not exist.
 ///
 /// This checks neither the volume nor other processes. The running app opens
@@ -226,8 +231,17 @@ impl Library {
         })
         .await??;
         // A failed open drops the lock.
-        let store =
-            Store::open_with(selection.current, &SCHEMA, mode != OpenMode::Existing).await?;
+        let backup_root = root.clone();
+        let backup_source = selection.current.clone();
+        let store = Store::open_with(
+            selection.current,
+            &SCHEMA,
+            mode != OpenMode::Existing,
+            Some(Box::new(move |from, to| {
+                backup::snapshot_before_upgrade(&backup_root, &backup_source, from, to)
+            })),
+        )
+        .await?;
         Ok(Self {
             root,
             store,

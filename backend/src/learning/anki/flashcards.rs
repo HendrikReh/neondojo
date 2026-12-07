@@ -244,13 +244,26 @@ impl AnkiCardFaceParts {
 
     /// Reviewer content with its side-specific replay and autoplay controls.
     pub fn reviewer_body(&self) -> std::borrow::Cow<'_, str> {
+        self.reviewer_body_with_play_label("Play")
+    }
+
+    pub fn reviewer_body_with_play_label(&self, play_label: &str) -> std::borrow::Cow<'_, str> {
         let Some(audio) = &self.audio else {
             return (&self.content).into();
         };
+        #[derive(Serialize)]
+        struct Playback<'a> {
+            #[serde(flatten)]
+            face: &'a super::audio::FaceAudio,
+            play_label: &'a str,
+        }
         // The HTML parser treats a closing script tag inside JSON as markup.
-        let data = serde_json::to_string(audio)
-            .expect("serializable playback list")
-            .replace('<', "\\u003c");
+        let data = serde_json::to_string(&Playback {
+            face: audio,
+            play_label,
+        })
+        .expect("serializable playback list")
+        .replace('<', "\\u003c");
         format!(
             r#"{}<script type="application/json">{data}</script><script>{}</script>"#,
             self.content,
@@ -638,6 +651,27 @@ mod tests {
     use std::io::{Cursor, Write};
 
     const MIB: u64 = 1024 * 1024;
+
+    #[test]
+    fn audio_replay_embeds_an_escaped_localized_label() {
+        let face = AnkiCardFaceParts {
+            xg2anki: false,
+            audio: Some(super::super::audio::FaceAudio {
+                clips: super::super::audio::CardAudio {
+                    question: vec!["clip.wav".into()],
+                    answer: vec![],
+                },
+                side: Side::Front,
+            }),
+            package: "a".repeat(64),
+            css: String::new(),
+            content: "[anki:play:q:0]".into(),
+            template_number: 1,
+        };
+        let document = face.reviewer_body_with_play_label("Abspielen </script>");
+        assert!(document.contains(r#""play_label":"Abspielen </script>""#));
+        assert!(document.contains(r#""question":["clip.wav"]"#));
+    }
 
     #[tokio::test]
     async fn media_reads_enforce_individual_and_remaining_package_bytes() {

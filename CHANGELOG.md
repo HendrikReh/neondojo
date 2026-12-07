@@ -6,6 +6,9 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+- Import Anki decks and whole collections in Rust. Study preserves note fields, templates, CSS, tags, media and deck presets, with optional due dates and review history. Export full-fidelity NeonDojo decks as versioned `.ndeck` files. The former `NEONDOJO_ANKI_PYTHON` setting was removed. Anki Desktop and AnkiConnect are still used for optional Anki review sync. [Study and Anki](docs/reference/study.md#flashcards-and-anki)
+- On its first open of an older main library, NeonDojo saves a `NeonDojo-before-v…-to-v…-….neondojo-sqlite` snapshot beside the library before updating it. If the snapshot cannot be written, the upgrade stops. Older builds cannot open an upgraded library. To run an older build, keep the current file and open a separate copy of the pre-upgrade snapshot with that build. [Library backup and restore](docs/reference/library.md)
+
 - Opening or switching libraries preserves the current library on failure. Pending practice rounds resume in their originating store, and Study history and flashcards retain their place during overlapping reads.
 - Standalone imports preserve retained cube notes and practice grades. Concurrent transfers protect an existing destination, and cancelled restores finish reopening the library. Restored analyses resolve locally installed engine weights.
 - Anki review sync skips unchanged review histories. Concurrent deck exports preserve the order of edits to shared cards.

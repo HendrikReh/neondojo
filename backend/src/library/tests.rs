@@ -76,6 +76,74 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
 }
 
 #[tokio::test]
+async fn upgrading_backfills_anki_home_and_preserves_a_moved_membership() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V4: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(4).0,
+        ..super::SCHEMA
+    };
+    static V7: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(7).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let v4 = Store::open(fixture.path.clone(), &V4).await?;
+    let card = Uuid::new_v4();
+    let home = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    v4.write(move |tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO anki_source_packages VALUES('package');
+             INSERT INTO anki_note_types VALUES ('package',1,'{}');
+             INSERT INTO anki_notes VALUES ('package','guid',1,1,0,0,0,0,0,'','','prompt');
+             INSERT INTO anki_package_decks VALUES ('package',123,'Home',NULL),('package',234,'Filtered',NULL);
+             INSERT INTO anki_collection_timing VALUES ('package',0,NULL,4);
+             INSERT INTO anki_card_schedules VALUES ('package',567,1,123,0,0,-1,2,2,10,5,2500,1,0,0,0,0,0,'');",
+        )?;
+        tx.execute("INSERT INTO decks(id,name,created_at) VALUES(?1,'Home',0),(?2,'Moved',0)",
+            rusqlite::params![Id(home),Id(other)])?;
+        tx.execute("INSERT INTO anki_source_decks VALUES('Home',?)",[Id(home)])?;
+        tx.execute("INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at)
+                    VALUES(?,'anki:guid:1','{}',0,0,0)",[Id(card)])?;
+        tx.execute("INSERT INTO anki_imported_progress VALUES(?,'package',567,NULL)",[Id(card)])?;
+        tx.execute("INSERT INTO deck_cards VALUES(?,?)",rusqlite::params![Id(other),Id(card)])?;
+        Ok(())
+    }).await?;
+    v4.close().await?;
+    let v7 = Store::open(fixture.path.clone(), &V7).await?;
+    v7.read(move |db| -> Result<()> {
+        let home: (String, i64, i64) = db.query_row(
+            "SELECT package,source_id,source_card_id FROM anki_card_homes WHERE card_id=?",
+            [Id(card)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(home, ("package".into(), 123, 567));
+        Ok(())
+    })
+    .await?;
+    v7.close().await?;
+    let upgraded = Library::open_existing(fixture.path).await?;
+    upgraded
+        .store()
+        .read(move |db| -> Result<()> {
+            let removed = db.query_row(
+                "SELECT deck_id FROM removed_deck_memberships WHERE card_id=?",
+                [Id(card)],
+                |r| r.get::<_, Id>(0),
+            )?;
+            assert_eq!(removed.0, home);
+            assert!(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deck_cards WHERE deck_id=? AND card_id=?)",
+                rusqlite::params![Id(other), Id(card)],
+                |r| r.get::<_, bool>(0)
+            )?);
+            Ok(())
+        })
+        .await?;
+    upgraded.close().await
+}
+
+#[tokio::test]
 async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes() -> Result<()> {
     use crate::sqlite_store::{Schema, SnapshotSchema, Store, validate_snapshot};
     static V1: Schema = Schema {
@@ -122,6 +190,10 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         steps: super::SCHEMA.steps.split_at(8).0,
         ..V1
     };
+    static V9: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(9).0,
+        ..V1
+    };
     for (schema, has_source) in [
         (&V1, false),
         (&V1, true),
@@ -132,6 +204,7 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         (&V6, true),
         (&V7, true),
         (&V8, true),
+        (&V9, true),
     ] {
         let fixture = fixture();
         let store = Store::open(fixture.path.clone(), schema).await?;
@@ -170,17 +243,38 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
                 })
                 .await?;
         }
+        store.close().await?;
         if schema.steps.len() == 1 && !has_source {
-            let backup = fixture.path.with_extension("neondojo-sqlite");
-            let destination = backup.clone();
-            store
-                .read(move |db| -> Result<()> {
-                    db.backup(rusqlite::MAIN_DB, &destination, None)?;
-                    Ok(())
-                })
+            // Exercise the first real app open and verify the snapshot survives it.
+            Library::open_existing(fixture.path.clone())
+                .await?
+                .close()
                 .await?;
-            // Portable backups use DELETE mode, including when their live library uses WAL.
-            rusqlite::Connection::open(&backup)?.pragma_update(None, "journal_mode", "delete")?;
+            Library::open_existing(fixture.path.clone())
+                .await?
+                .close()
+                .await?;
+            let backups: Vec<_> = std::fs::read_dir(fixture.path.parent().unwrap())?
+                .collect::<std::io::Result<Vec<_>>>()?
+                .into_iter()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "neondojo-sqlite"))
+                .collect();
+            assert_eq!(backups.len(), 1);
+            let backup = backups.into_iter().next().unwrap();
+            {
+                let saved = rusqlite::Connection::open_with_flags(
+                    &backup,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )?;
+                let row: (i64, i64, String) = saved.query_row(
+                    "SELECT user_version,(SELECT review_count FROM learning_cards),journal_mode
+                     FROM pragma_user_version,pragma_journal_mode",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                assert_eq!(row, (1, 7, "delete".into()));
+            }
             let active = Library::open(fixture.path.with_file_name("destination.sqlite3")).await?;
             let mut staged = active
                 .stage_restore(backup, "/missing/gnubg".into())
@@ -196,9 +290,9 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
                 Ok(())
             }).await?;
             active.close().await?;
+        } else {
+            open(fixture.path.clone()).await?.close().await?;
         }
-        store.close().await?;
-        open(fixture.path.clone()).await?.close().await?;
         let upgraded = open(fixture.path.clone()).await?;
         upgraded
             .read(move |db| -> Result<()> {

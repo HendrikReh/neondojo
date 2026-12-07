@@ -33,7 +33,7 @@ INSERT INTO anki_scheduler_collections VALUES('fixture',1,0,0,4);
 INSERT INTO anki_deck_presets(package,source_id,name,settings) VALUES('fixture',1,'Study','{"new":{"perDay":20},"rev":{"perDay":200}}');
 INSERT INTO anki_package_decks(package,source_id,name,preset_id)
     SELECT DISTINCT 'fixture',home,printf('Study::Deck %02d',home),1 FROM fixture;
-INSERT INTO anki_card_homes SELECT card,'fixture',home,i FROM fixture WHERE i%7!=0;
+INSERT INTO anki_card_homes(card_id,package,source_id,source_card_id) SELECT card,'fixture',home,i FROM fixture WHERE i%7!=0;
 CREATE TEMP TABLE events AS SELECT i,card,home,k, unhex(printf('%032x',i*16+k)) AS request,
     -- Cards divisible by 499 have their first review today.
     iif(i%499=0,1796644800000000-k*1000000,1796644800000000-(7-k)*86400000000-i) AS stamp

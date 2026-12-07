@@ -269,6 +269,12 @@ pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
             "otherDraft",
             &[("differences", Param::from(differences.as_str()))],
         ),
+        OpenError::SchemaMismatch { differences } => I18n::format(
+            locale,
+            "library-file",
+            "schemaMismatch",
+            &[("differences", Param::from(differences.as_str()))],
+        ),
         OpenError::NoWal => I18n::t(locale, "library-file", "noWal").to_owned(),
     }
 }

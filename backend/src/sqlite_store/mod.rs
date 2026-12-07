@@ -162,20 +162,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
     /// A new library must never replace an existing file.
-    AlreadyExists { path: PathBuf },
+    AlreadyExists {
+        path: PathBuf,
+    },
     /// Another window or process holds the library's lock.
-    AlreadyOpen { path: PathBuf },
+    AlreadyOpen {
+        path: PathBuf,
+    },
     /// The library's folder is on a network volume.
-    NetworkVolume { folder: PathBuf },
+    NetworkVolume {
+        folder: PathBuf,
+    },
     /// The file belongs to another application.
     NotALibrary,
     /// A newer NeonDojo wrote the file.
-    Newer { found: i32, supported: i32 },
+    Newer {
+        found: i32,
+        supported: i32,
+    },
     /// The file carries NeonDojo's id but no schema version.
     Unsupported,
     /// Another development build created the file with a different draft of
     /// the unreleased schema.
-    OtherDraft { differences: String },
+    OtherDraft {
+        differences: String,
+    },
+    SchemaMismatch {
+        differences: String,
+    },
     /// The volume cannot hold a write-ahead log.
     NoWal,
 }
@@ -205,6 +219,10 @@ impl std::fmt::Display for OpenError {
                 f,
                 "This library was created by another development build of NeonDojo, and its \
                  schema differs from this build's ({differences}). Open a compatible backup or create a new library file."
+            ),
+            Self::SchemaMismatch { differences } => write!(
+                f,
+                "The library schema is incomplete or invalid ({differences}). Restore a compatible backup."
             ),
             Self::NoWal => f.write_str("The library volume does not support SQLite WAL"),
         }
@@ -237,10 +255,17 @@ fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i64)> {
 }
 
 pub(crate) fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
-    writer_for_open(path, schema, true)
+    writer_for_open(path, schema, true, None)
 }
 
-fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Connection> {
+pub(crate) type BeforeUpgrade = Box<dyn FnOnce(i32, i32) -> Result<()> + Send>;
+
+fn writer_for_open(
+    path: &Path,
+    schema: &Schema,
+    initialize: bool,
+    before_upgrade: Option<BeforeUpgrade>,
+) -> Result<Connection> {
     let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if initialize {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
@@ -273,9 +298,17 @@ fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Con
         }
         // Pre-release builds used user_version 1 for several incompatible drafts.
         // Compare that version even after release, including before an upgrade.
-        if found.1 == 1 || (schema.latest_unreleased && found.1 == latest) {
+        if found.1 == 1
+            || schema.application_id == crate::library::APPLICATION_ID
+            || (schema.latest_unreleased && found.1 == latest)
+        {
             ensure_schema_objects(&db, schema, found.1 as usize)?;
         }
+    }
+    if (1..latest).contains(&found.1)
+        && let Some(before_upgrade) = before_upgrade
+    {
+        before_upgrade(found.1, latest)?;
     }
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
@@ -300,7 +333,9 @@ fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Con
         for (index, step) in schema.steps.iter().enumerate().skip(current.1 as usize) {
             step(&tx).with_context(|| format!("Library schema step {}", index + 1))?;
         }
-        if current.1 > 0 && schema.latest_unreleased {
+        if current.1 > 0
+            && (schema.latest_unreleased || schema.application_id == crate::library::APPLICATION_ID)
+        {
             // Validate the upgraded objects before committing the new version.
             ensure_schema_objects(&tx, schema, latest as usize)?;
         }
@@ -351,7 +386,9 @@ pub(crate) fn validate_snapshot(db: &Connection, schema: &Schema) -> Result<Snap
             "Unsupported SQLite page size ({page_size})"
         )));
     }
-    if (found.1 == 1 || schema.latest_unreleased)
+    if (found.1 == 1
+        || schema.latest_unreleased
+        || schema.application_id == crate::library::APPLICATION_ID)
         && let Err(error) = ensure_schema_objects(db, schema, found.1 as usize)
     {
         return Ok(SnapshotSchema::Incompatible(error.to_string()));
@@ -408,10 +445,15 @@ fn ensure_schema_objects(db: &Connection, schema: &Schema, version: usize) -> Re
     } else {
         String::new()
     };
-    Err(OpenError::OtherDraft {
-        differences: format!("{}{more}", differences.join(", ")),
-    }
-    .into())
+    let differences = format!("{}{more}", differences.join(", "));
+    Err(
+        if version == 1 || (schema.latest_unreleased && version == schema.steps.len()) {
+            OpenError::OtherDraft { differences }
+        } else {
+            OpenError::SchemaMismatch { differences }
+        }
+        .into(),
+    )
 }
 
 pub(crate) fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {
@@ -537,11 +579,17 @@ impl Drop for ReadCancel {
 }
 
 impl Inner {
-    async fn open(path: PathBuf, schema: &'static Schema, initialize: bool) -> Result<Arc<Self>> {
+    async fn open(
+        path: PathBuf,
+        schema: &'static Schema,
+        initialize: bool,
+        before_upgrade: Option<BeforeUpgrade>,
+    ) -> Result<Arc<Self>> {
         let writer_path = path.clone();
-        let db =
-            tokio::task::spawn_blocking(move || writer_for_open(&writer_path, schema, initialize))
-                .await??;
+        let db = tokio::task::spawn_blocking(move || {
+            writer_for_open(&writer_path, schema, initialize, before_upgrade)
+        })
+        .await??;
         let inner = Arc::new(Self {
             path: path.clone(),
             queue: Arc::default(),
@@ -593,15 +641,16 @@ impl Store {
 
     /// Open or create the library at `path` and bring it to the latest schema version.
     pub async fn open(path: PathBuf, schema: &'static Schema) -> Result<Self> {
-        Self::open_with(path, schema, true).await
+        Self::open_with(path, schema, true, None).await
     }
 
     pub(crate) async fn open_with(
         path: PathBuf,
         schema: &'static Schema,
         initialize: bool,
+        before_upgrade: Option<BeforeUpgrade>,
     ) -> Result<Self> {
-        let inner = Inner::open(path, schema, initialize).await?;
+        let inner = Inner::open(path, schema, initialize, before_upgrade).await?;
         Ok(Self {
             inner: Arc::new(RwLock::new(inner)),
             anki_export_order: Default::default(),
@@ -612,7 +661,7 @@ impl Store {
     /// closing the previous writer and read connections after the swap.
     /// Callers must drain active operations before replacing.
     pub async fn replace(&self, path: PathBuf, schema: &'static Schema) -> Result<()> {
-        let next = Inner::open(path, schema, false).await?;
+        let next = Inner::open(path, schema, false, None).await?;
         let previous = {
             let mut slot = self
                 .inner

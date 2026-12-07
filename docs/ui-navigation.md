@@ -334,10 +334,11 @@ recommendation or the group table and returns focus to the button on close. Over
 card when the due list is empty.
 
 In Flashcards & Anki, **Manage decks** opens a list searchable by deck name.
-**Import Anki package** accepts several `.apkg` files at once and imports their
-source decks and rendered card faces when the backend has Anki's Python package
-configured. The import shows progress and lists failed files by name. To add
-multiple NeonDojo packages to the selected deck, use **Import NeonDojo Anki deck**.
+**Deck actions → Import deck package** accepts several `.apkg`, `.colpkg` or
+`.ndeck` files and merges them into the current library. Use **Import deck package
+with learning progress** to include saved review progress. The import shows
+progress and lists failed files by name. To add multiple Anki-compatible NeonDojo
+packages to the selected deck, use **Import NeonDojo Anki deck**.
 In **Manage decks**, create, open, rename or delete a deck. When a specific deck
 is selected, its study and export actions appear below the search.
 **Send to Anki** transfers the selected native deck to local Anki Desktop

@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use neondojo::learning::AnkiCardFaceParts;
 pub use neondojo::learning::{Side as AnkiCardSide, anki_flashcards::is_valid_package_hash};
-use neondojo_i18n::I18n;
+use neondojo_i18n::{I18n, Locale};
 use uuid::Uuid;
 
 /// Custom WebKit URL scheme registered exclusively for imported Anki cards.
@@ -235,6 +235,7 @@ fn prepare_anki_face(
     parts: &AnkiCardFaceParts,
     palette: NeonPalette,
     review_state: &str,
+    locale: Locale,
 ) -> CardFaceDocument {
     let (base_tag, base_uri) = if is_valid_package_hash(&parts.package) {
         let base = format!("{ANKI_SCHEME}://media/{}/", parts.package);
@@ -269,10 +270,12 @@ fn prepare_anki_face(
     } else {
         ""
     };
+    let body =
+        parts.reviewer_body_with_play_label(I18n::t(locale, "card-practice", "ankiPlayAudio"));
     let reviewer = if parts.xg2anki {
-        xg2anki::document_body(review_state, &parts.reviewer_body()).into()
+        xg2anki::document_body(review_state, &body).into()
     } else {
-        parts.reviewer_body()
+        body
     };
     let html = format!(
         r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}{occlusion}</head><body class="card card{} mac{night_classes}">{reviewer}</body></html>"#,
@@ -287,8 +290,8 @@ fn prepare_anki_face(
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{
-        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, is_allowed_navigation_url,
-        parse_anki_scheme_url, prepare_anki_face,
+        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, Locale, current_locale,
+        is_allowed_navigation_url, parse_anki_scheme_url, prepare_anki_face,
     };
     use crate::keybindings::{
         CheckOrContinue, CloseModal, FocusSearch, GoHome, OpenCommandPalette, OpenSettings, Quit,
@@ -338,7 +341,7 @@ mod macos {
     struct SchemeHandlerIvars {
         facade: BackendFacade,
         tokio: Handle,
-        palette: Arc<Mutex<NeonPalette>>,
+        appearance: Arc<Mutex<(NeonPalette, Locale)>>,
         active_tasks: Arc<Mutex<HashMap<usize, Arc<AtomicBool>>>>,
         review_state: super::xg2anki::FaceState,
     }
@@ -512,7 +515,7 @@ mod macos {
 
                 let review_state = ivars.review_state.clone();
                 let facade = ivars.facade.clone();
-                let palette = Arc::clone(&ivars.palette);
+                let appearance = Arc::clone(&ivars.appearance);
                 let tokio_handle = ivars.tokio.clone();
 
                 tokio_handle.spawn(async move {
@@ -520,7 +523,7 @@ mod macos {
                         AnkiSchemeRoute::Card { card_id, side } => {
                             match facade.get_anki_card_face_parts(card_id, side).await {
                                 Ok(parts) => {
-                                    let active_palette = palette
+                                    let (active_palette, locale) = appearance
                                         .lock()
                                         .map(|guard| *guard)
                                         .unwrap_or_else(|err| *err.into_inner());
@@ -529,7 +532,8 @@ mod macos {
                                     } else {
                                         String::new()
                                     };
-                                    let doc = prepare_anki_face(&parts, active_palette, &state);
+                                    let doc =
+                                        prepare_anki_face(&parts, active_palette, &state, locale);
                                     SchemeFetchOutcome::Ok {
                                         content_range: None,
                                         status: 200,
@@ -607,13 +611,13 @@ mod macos {
             mtm: MainThreadMarker,
             facade: BackendFacade,
             tokio: Handle,
-            palette: Arc<Mutex<NeonPalette>>,
+            appearance: Arc<Mutex<(NeonPalette, Locale)>>,
             review_state: super::xg2anki::FaceState,
         ) -> Retained<Self> {
             let this = mtm.alloc::<Self>().set_ivars(SchemeHandlerIvars {
                 facade,
                 tokio,
-                palette,
+                appearance,
                 active_tasks: Arc::new(Mutex::new(HashMap::new())),
                 review_state,
             });
@@ -750,7 +754,7 @@ mod macos {
         _handler: Retained<NeondojoAnkiSchemeHandler>,
         _nav_delegate: Retained<NeondojoAnkiNavigationDelegate>,
         _ui_delegate: Retained<NeondojoAnkiUiDelegate>,
-        palette: Arc<Mutex<NeonPalette>>,
+        appearance: Arc<Mutex<(NeonPalette, Locale)>>,
         loaded_url: Option<String>,
         navigation_generation: std::rc::Rc<std::cell::Cell<u64>>,
         torn_down: bool,
@@ -777,12 +781,12 @@ mod macos {
             }
             let mtm = MainThreadMarker::new()?;
 
-            let shared_palette = Arc::new(Mutex::new(palette));
+            let appearance = Arc::new(Mutex::new((palette, current_locale(cx))));
             let handler = NeondojoAnkiSchemeHandler::new(
                 mtm,
                 facade,
                 tokio,
-                Arc::clone(&shared_palette),
+                Arc::clone(&appearance),
                 review_state,
             );
             let nav_delegate = NeondojoAnkiNavigationDelegate::new(mtm);
@@ -823,7 +827,7 @@ mod macos {
                 _handler: handler,
                 _nav_delegate: nav_delegate,
                 _ui_delegate: ui_delegate,
-                palette: shared_palette,
+                appearance,
                 loaded_url: None,
                 navigation_generation: Default::default(),
                 torn_down: false,
@@ -865,10 +869,13 @@ mod macos {
 
         pub(super) fn set_palette(&mut self, palette: NeonPalette, cx: &mut App) {
             let changed = {
-                let mut guard = self.palette.lock().unwrap_or_else(|err| err.into_inner());
+                let mut guard = self
+                    .appearance
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
                 let prev = *guard;
-                *guard = palette;
-                prev != palette
+                *guard = (palette, current_locale(cx));
+                prev != *guard
             };
             self.native_view.set_background(palette.surface, cx);
             if changed {
@@ -1461,7 +1468,7 @@ mod tests {
         };
 
         let club_light = NeonPalette::resolve(NeonPaletteId::Club, ResolvedMode::Light);
-        let light = prepare_anki_face(&parts, club_light, "{}");
+        let light = prepare_anki_face(&parts, club_light, "{}", Locale::En);
         let policy = light.policy;
         assert!(policy.contains(&format!("base-uri neondojo-anki://media/{VALID_PKG}/;")));
         assert!(!policy.contains("base-uri 'none'"));
@@ -1481,7 +1488,7 @@ mod tests {
         assert!(!light.contains("nightMode"));
 
         let paper_dark = NeonPalette::resolve(NeonPaletteId::Paper, ResolvedMode::Dark);
-        let dark = prepare_anki_face(&parts, paper_dark, "{}").html;
+        let dark = prepare_anki_face(&parts, paper_dark, "{}", Locale::En).html;
         assert!(dark.contains(&format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
@@ -1501,7 +1508,7 @@ mod tests {
             content: "<p>Hello</p>".into(),
             ..parts
         };
-        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark, "{}");
+        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark, "{}", Locale::En);
         assert!(!fragment_doc.html.contains("<base "));
         assert!(fragment_doc.policy.contains(ANKI_CARD_CSP));
         assert!(fragment_doc.policy.contains("base-uri 'none';"));

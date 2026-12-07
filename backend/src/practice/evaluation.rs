@@ -686,13 +686,23 @@ pub(crate) async fn evaluate_xg2anki(
         });
     }
     let thresholds = practice_thresholds(state).await?;
-    let (plies, snapshot) = crate::settings::snapshot_for_xg2anki(state).await?;
+    let (plies, snapshot) = crate::settings::snapshot_for_practice(state).await?;
+    if snapshot.engine_id != "neongammon" && xg2anki_needs_extended_cube_rules(position, rules)? {
+        return Err(ApiError::invalid(
+            "Select NeonGammon to evaluate this card’s imported cube cap or beaver setting",
+        ));
+    }
     with_practice_engine(state, Some((plies, snapshot)), |engine, plies| async move {
-        let AnalysisEngine::NeonGammon(native) = engine else {
-            anyhow::bail!("Expected native NeonGammon")
+        let engine = match engine {
+            AnalysisEngine::NeonGammon(native) => AnalysisEngine::NeonGammon(
+                native.with_cube_rules(rules.beaver, rules.max_cube_value),
+            ),
+            selected => selected,
         };
-        let engine =
-            AnalysisEngine::NeonGammon(native.with_cube_rules(rules.beaver, rules.max_cube_value));
+        let engine = engine.for_checker_rules(
+            position.cube_enabled.unwrap_or(true),
+            &position.gnubg_match_id,
+        )?;
         match checked {
             CheckedAnswer::Checker { board } => {
                 fresh_checker(engine, plies, position, &board, thresholds).await
@@ -704,6 +714,25 @@ pub(crate) async fn evaluate_xg2anki(
         }
     })
     .await
+}
+
+fn xg2anki_needs_extended_cube_rules(
+    position: &Position,
+    rules: &crate::learning::Xg2AnkiContext,
+) -> ApiResult<bool> {
+    use crate::backgammon::ids::{Field, MatchId};
+
+    if position.cube_enabled == Some(false) {
+        return Ok(false);
+    }
+    let id = MatchId::decode(&position.gnubg_match_id)
+        .ok_or_else(|| ApiError::invalid("This question has no valid match context"))?;
+    let length = id.get(Field::LENGTH);
+    let largest_away = length - id.get(Field::SCORE_0).min(id.get(Field::SCORE_1));
+    // Once the cube covers both players' away scores it is already dead.
+    // In money play an explicit XG cap can always affect future doubles.
+    Ok(id.get(Field::CRAWFORD) == 0
+        && (rules.beaver || length == 0 || rules.max_cube_value < largest_away))
 }
 
 /// Grade an answer with a fresh evaluation by the practice engine, for
@@ -911,6 +940,26 @@ mod tests {
 
         assert!(score(0.400, 0.340000, defaults).is_none());
         assert!(score(f64::NAN, 0.340000, defaults).is_none());
+    }
+
+    #[test]
+    fn xg2anki_standard_match_rules_can_use_the_selected_engine() {
+        let mut question = position(0, [3, 1]);
+        let mut rules = crate::learning::Xg2AnkiContext {
+            xgid: String::new(),
+            beaver: false,
+            max_cube_value: 256,
+        };
+        question.gnubg_match_id =
+            crate::backgammon::ids::match_id(7, [2, 4], 1, 3, false, false, 0, [3, 1]);
+        assert!(!xg2anki_needs_extended_cube_rules(&question, &rules).unwrap());
+        rules.max_cube_value = 4;
+        assert!(xg2anki_needs_extended_cube_rules(&question, &rules).unwrap());
+        question.gnubg_match_id =
+            crate::backgammon::ids::match_id(0, [0, 0], 1, 3, false, false, 0, [3, 1]);
+        assert!(xg2anki_needs_extended_cube_rules(&question, &rules).unwrap());
+        question.cube_enabled = Some(false);
+        assert!(!xg2anki_needs_extended_cube_rules(&question, &rules).unwrap());
     }
 
     #[cfg(unix)]
