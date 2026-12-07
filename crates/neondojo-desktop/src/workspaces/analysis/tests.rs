@@ -4510,6 +4510,7 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
 ) {
     use crate::app_context::DesktopAppContext;
     use gpui_kit::BorrowAppContext;
+    use neondojo::move_assessments::MoveAssessmentQuery;
     use neondojo::runtime::{CoreConfig, CoreRuntime};
     use std::{
         path::Path,
