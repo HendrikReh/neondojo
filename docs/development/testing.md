@@ -252,7 +252,7 @@ NEONDOJO_CORPUS_REPORT=/tmp/neondojo-import-results.json \
 The `mat_corpus` tests replay each file in `games/mat` through GNUbg and check that it normalizes to strictly replayable SGF. They need GNUbg but no database.
 
 ```sh
-cargo test -p neondojo --features postgres-reference --test integration mat_corpus:: -- --ignored --nocapture
+cargo test -p neondojo --test library_facade mat_corpus:: -- --ignored --nocapture
 ```
 
 The November 8, 2026 rerun imported 33 of 42 files and rejected nine XG tournament transcripts. On November 20, 2026, after the importer started resolving their irregularities, 41 of 41 local XG files imported. The earlier 37-of-37 result used a different corpus with 17 distinct contents and 20 recognized duplicates. The corpus test requires every supplied file to pass. See the [import corpus report](../import-corpus-results.md).
