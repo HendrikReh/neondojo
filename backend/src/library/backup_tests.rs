@@ -44,6 +44,20 @@ async fn backup_export_enforces_restore_size_before_replacing_destination() -> R
 }
 
 #[tokio::test]
+async fn renamed_backup_uses_modification_time_for_non_ascii_clock() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let library = Library::open(dir.path().join("library.sqlite3")).await?;
+    let dest = dir.path().join("neondojo-2026-12-07-1é345.neondojo-sqlite");
+    backup::export_snapshot(&library, &dest)?;
+    let checked = backup::check_snapshot(&dest)?;
+    assert_eq!(
+        checked.contents.unwrap().created_at,
+        Some(dest.metadata()?.modified()?.into())
+    );
+    library.close().await
+}
+
+#[tokio::test]
 async fn backup_export_protects_library_paths() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("library.sqlite3");
@@ -255,7 +269,7 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
                      id, gnubg_path, native_id, created_at, updated_at, state, sgf
                  ) VALUES (
                      ?1, '/source/play-gnubg', 'nat-1', ?2, ?2,
-                     '{\"engine_snapshots\":{\"rules\":{\"gnubg_path\":\"/source/r\"},\"bot\":{\"gnubg_path\":\"/source/b\"},\"analysis\":{\"gnubg_path\":\"/source/a\"}}}',
+                     '{\"engine_snapshots\":{\"rules\":{\"gnubg_path\":\"/source/r\"},\"bot\":{\"gnubg_path\":\"/source/b\",\"puretd\":{\"puretd_home\":\"/source/puretd\",\"engine_version\":\"v1\",\"weights_fingerprint\":\"pinned-p\"}},\"analysis\":{\"gnubg_path\":\"/source/a\",\"tachiai\":{\"bgblitz_home\":\"/source/bgblitz\",\"port_version\":\"v2\",\"weights_fingerprint\":\"pinned-t\"}}}}',
                      '(;)'
                  )",
                 params![Id(session_id), now],
@@ -432,6 +446,20 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
             )?;
             assert_eq!([ps_path, ps_r, ps_b, ps_a], ["/dest/gnubg"; 4]);
 
+            let saved: serde_json::Value = db.query_row(
+                "SELECT state FROM play_sessions WHERE id = ?1", [Id(session_id)],
+                |row| Ok(row.get::<_, crate::sqlite_store::codec::Json<serde_json::Value>>(0)?.0),
+            )?;
+            let profiles = &saved["engine_snapshots"];
+            assert_eq!(profiles["bot"]["puretd"], serde_json::json!({
+                "puretd_home": crate::engines::puretd_home().unwrap_or_default().to_string_lossy(),
+                "engine_version": "v1", "weights_fingerprint": "pinned-p"
+            }));
+            assert_eq!(profiles["analysis"]["tachiai"], serde_json::json!({
+                "bgblitz_home": crate::engines::bgblitz_home().to_string_lossy(),
+                "port_version": "v2", "weights_fingerprint": "pinned-t"
+            }));
+            assert!(profiles["rules"].get("puretd").is_none());
             let (duel_a, duel_b, duel_status, duel_err): (String, String, String, Option<String>) =
                 db.query_row(
                     "SELECT engines ->> '$.a.gnubg_path', engines ->> '$.b.gnubg_path', status, error
@@ -864,4 +892,140 @@ async fn backup_target_counts_and_restore_match_postgres(pool: sqlx::PgPool) {
     assert_eq!(sqlite_after.learning_cards, pg_after.learning_cards);
 
     app.close().await;
+}
+
+#[tokio::test]
+async fn cancelled_restore_finishes_publication_under_maintenance() -> Result<()> {
+    use tokio::{
+        sync::oneshot,
+        time::{Duration, timeout},
+    };
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("library.sqlite3");
+    let library = Library::open(root.clone()).await?;
+    let state = crate::api::AppState::on_library(
+        library.clone(),
+        crate::engine::Engine::new(MISSING_GNUBG.into()),
+        crate::match_assessment::AssessmentProvider::from_env(&[]),
+        None,
+        None,
+    )
+    .await?;
+    let facade = crate::facade::BackendFacade::new(state.clone());
+    import_sgf_via(&facade, "snapshot.sgf", SAMPLE_SGF).await;
+    let snapshot = facade.export_backup_to_path(dir.path()).await.unwrap();
+    import_sgf_via(&facade, "later.sgf", SECOND_SGF).await;
+
+    // Pin an old-generation reader. Store::replace publishes the new store
+    // and waits for this reader before activation can finish.
+    let old = library.store().clone();
+    let (started, ready) = oneshot::channel();
+    let (release, barrier) = oneshot::channel();
+    let reader = tokio::spawn(async move {
+        old.read(move |_| -> Result<()> {
+            let _ = started.send(());
+            let _ = barrier.blocking_recv();
+            Ok(())
+        })
+        .await
+    });
+    ready.await?;
+    let mut completed = state.subscribe_database_restores();
+    let caller = tokio::spawn(async move { facade.restore_backup_path(&snapshot, true).await });
+    let old_path = library.root().to_path_buf();
+    timeout(Duration::from_secs(10), async {
+        while library.active_path() == old_path {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    assert!(state.backup.try_job().is_none());
+    assert_eq!(
+        backup::read_selection(&old_path)?.current,
+        library.active_path()
+    );
+    release.send(()).unwrap();
+    reader.await??;
+    timeout(Duration::from_secs(10), completed.changed()).await??;
+    let restored = library.active_path();
+    library.close().await?;
+    let reopened = Library::open(root).await?;
+    assert_eq!(reopened.active_path(), restored);
+    assert_eq!(
+        backup::read_target_counts(reopened.store()).await?.matches,
+        1
+    );
+    reopened.close().await
+}
+
+#[tokio::test]
+#[ignore = "requires installed PureTD and BGBlitz weights"]
+async fn restored_play_engines_verify_the_same_weights_under_destination_paths() -> Result<()> {
+    use crate::{
+        engines::{PureTdEngine, PureTdSnapshot, TachiEngine, TachiSnapshot},
+        sqlite_store::codec::Json,
+    };
+    let dir = tempfile::tempdir()?;
+    let mut puretd = PureTdSnapshot::probe(1).await?;
+    let mut tachi = TachiSnapshot::probe(1).await?;
+    let old_puretd = dir.path().join("source-puretd");
+    let old_tachi = dir.path().join("source-bgblitz");
+    std::os::unix::fs::symlink(&puretd.puretd_home, &old_puretd)?;
+    std::os::unix::fs::symlink(&tachi.bgblitz_home, &old_tachi)?;
+    puretd.puretd_home = old_puretd.to_string_lossy().into_owned();
+    tachi.bgblitz_home = old_tachi.to_string_lossy().into_owned();
+    PureTdEngine::new(puretd.clone()).verify().await?;
+    TachiEngine::new(tachi.clone()).verify().await?;
+
+    let main = OnLibrary::open(MISSING_GNUBG, |s| s).await;
+    let state = serde_json::json!({
+        "engine_snapshots": {
+            "bot": {"puretd": puretd},
+            "analysis": {"tachiai": tachi}
+        }
+    })
+    .to_string();
+    main.store().write(move |tx| -> Result<()> {
+        tx.execute("INSERT INTO play_sessions(id, gnubg_path, native_id, created_at, updated_at, state, sgf)
+            VALUES (?1, '', 'checkpoint', 1, 1, ?2, '(;)')", params![Id(Uuid::new_v4()), state])?;
+        Ok(())
+    }).await?;
+    let backup = main.facade.export_backup_to_path(dir.path()).await.unwrap();
+    fs::remove_file(old_puretd)?;
+    fs::remove_file(old_tachi)?;
+    main.facade
+        .restore_backup_path(&backup, true)
+        .await
+        .unwrap();
+    let (mut restored_puretd, mut restored_tachi) = main
+        .store()
+        .read(|db| -> Result<_> {
+            db.query_row(
+                "SELECT state -> '$.engine_snapshots.bot.puretd',
+                    state -> '$.engine_snapshots.analysis.tachiai'
+             FROM play_sessions",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, Json<PureTdSnapshot>>(0)?.0,
+                        row.get::<_, Json<TachiSnapshot>>(1)?.0,
+                    ))
+                },
+            )
+            .map_err(Into::into)
+        })
+        .await?;
+    assert_ne!(puretd.puretd_home, restored_puretd.puretd_home);
+    assert_ne!(tachi.bgblitz_home, restored_tachi.bgblitz_home);
+    PureTdEngine::new(restored_puretd.clone()).verify().await?;
+    TachiEngine::new(restored_tachi.clone()).verify().await?;
+    restored_puretd.engine_version.push_str("-different");
+    restored_tachi.port_version.push_str("-different");
+    assert!(PureTdEngine::new(restored_puretd).verify().await.is_err());
+    assert!(TachiEngine::new(restored_tachi).verify().await.is_err());
+    main.close().await;
+    Ok(())
 }

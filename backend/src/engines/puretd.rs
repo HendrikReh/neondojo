@@ -215,8 +215,21 @@ fn search_err(err: SearchError) -> anyhow::Error {
 }
 
 fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
+    ensure!(
+        snapshot.engine_version == ENGINE_VERSION,
+        "This PureTD profile was saved by engine version {}, not {}",
+        snapshot.engine_version,
+        ENGINE_VERSION
+    );
+    // A restore performed before PureTD is installed leaves this path empty.
+    // Resolve the local install at use time, retaining the pinned fingerprint.
+    let home = if snapshot.puretd_home.is_empty() {
+        puretd_home().context("PureTD weights are missing; set NEONDOJO_PURETD_HOME")?
+    } else {
+        PathBuf::from(&snapshot.puretd_home)
+    };
     let key = (
-        snapshot.puretd_home.clone(),
+        home.to_string_lossy().into_owned(),
         snapshot.weights_fingerprint.clone(),
         snapshot.threads,
     );
@@ -227,19 +240,12 @@ fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
         return Ok(Arc::clone(loaded));
     }
     ensure!(
-        snapshot.engine_version == ENGINE_VERSION,
-        "This PureTD profile was saved by engine version {}, not {}",
-        snapshot.engine_version,
-        ENGINE_VERSION
-    );
-    let home = Path::new(&snapshot.puretd_home);
-    ensure!(
-        fingerprint(home)? == snapshot.weights_fingerprint,
+        fingerprint(&home)? == snapshot.weights_fingerprint,
         "The PureTD weights in {} changed since this profile was saved",
         home.display()
     );
 
-    let [cf_path, p5_path, bo_path] = data_files(home);
+    let [cf_path, p5_path, bo_path] = data_files(&home);
     let bearoff: Arc<dyn BearoffLookup> = Arc::new(
         BearoffStore::open(&bo_path)
             .map_err(|e| anyhow!("PureTD cannot open bearoff {}: {e}", bo_path.display()))?,

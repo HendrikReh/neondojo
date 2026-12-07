@@ -152,6 +152,12 @@ fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<Evaluator>>> {
 /// The evaluator for `snapshot`, loading it when its files still have the
 /// saved fingerprint.
 fn load(snapshot: &TachiSnapshot) -> Result<Arc<Evaluator>> {
+    ensure!(
+        snapshot.port_version == neondojo_tachiai::VERSION,
+        "This TachiAI profile was saved by port version {}, not {}",
+        snapshot.port_version,
+        neondojo_tachiai::VERSION
+    );
     let key = (
         snapshot.bgblitz_home.clone(),
         snapshot.weight_set.clone(),
@@ -164,12 +170,6 @@ fn load(snapshot: &TachiSnapshot) -> Result<Arc<Evaluator>> {
     if let Some(evaluator) = cache.get(&key) {
         return Ok(Arc::clone(evaluator));
     }
-    ensure!(
-        snapshot.port_version == neondojo_tachiai::VERSION,
-        "This TachiAI profile was saved by port version {}, not {}",
-        snapshot.port_version,
-        neondojo_tachiai::VERSION
-    );
     let home = Path::new(&snapshot.bgblitz_home);
     ensure!(
         fingerprint(home, &snapshot.weight_set)? == snapshot.weights_fingerprint,

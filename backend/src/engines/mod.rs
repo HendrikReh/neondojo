@@ -33,6 +33,6 @@ pub(crate) fn native_assets_available() -> bool {
     native::assets_dir().is_some()
 }
 pub use puretd::{PureTdEngine, PureTdSnapshot};
-pub(crate) use puretd::{PureTdRollout, PureTdRolloutLine, PureTdRolloutLines};
+pub(crate) use puretd::{PureTdRollout, PureTdRolloutLine, PureTdRolloutLines, puretd_home};
 pub use tachiai::{TachiEngine, TachiSnapshot};
-pub(crate) use tachiai::{TachiRollout, TachiRolloutLine, TachiRolloutLines};
+pub(crate) use tachiai::{TachiRollout, TachiRolloutLine, TachiRolloutLines, bgblitz_home};

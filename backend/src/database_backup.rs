@@ -14,7 +14,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
@@ -35,6 +35,30 @@ use utoipa::{
 const MEDIA_TYPE: &str = "application/vnd.neondojo.backup";
 const MAX_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_DATA_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+
+/// UTC export timestamp in a standard SQLite or PostgreSQL backup filename.
+pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
+    let basename = filename.strip_prefix("neondojo-")?;
+    let rest = basename
+        .strip_suffix(".neondojo-sqlite")
+        .or_else(|| basename.strip_suffix(".neondojo-backup"))?;
+    let (date_part, time_part) = rest.rsplit_once('-')?;
+    if date_part.len() != 10
+        || time_part.len() != 6
+        || !time_part.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let date = NaiveDate::parse_from_str(date_part, "%Y-%m-%d").ok()?;
+    let h: u32 = time_part[0..2].parse().ok()?;
+    let m: u32 = time_part[2..4].parse().ok()?;
+    let s: u32 = time_part[4..6].parse().ok()?;
+    let time = NaiveTime::from_hms_opt(h, m, s)?;
+    Some(DateTime::from_naive_utc_and_offset(
+        NaiveDateTime::new(date, time),
+        Utc,
+    ))
+}
 
 /// Derived read models and temporary progress. A restore clears them with the
 /// data they describe; they are never written to an archive.
@@ -750,18 +774,26 @@ pub(crate) async fn restore_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     if let Some(library) = state.library_handle() {
-        let _permit = permit;
         let mut staged = library
             .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
             .await?;
         let default_gnubg = state.engine.binary().to_owned();
-        return drain_and_replace(state, || async {
-            library
-                .activate_restore(&mut staged, &default_gnubg)
-                .await
-                .map_err(DomainError::from)
+        let library = library.clone();
+        let state = state.clone();
+        // Once activation starts, the maintenance guard and staged generation
+        // must outlive a caller that stops waiting for its result.
+        return tokio::spawn(async move {
+            let _permit = permit;
+            drain_and_replace(&state, || async {
+                library
+                    .activate_restore(&mut staged, &default_gnubg)
+                    .await
+                    .map_err(DomainError::from)
+            })
+            .await
         })
-        .await;
+        .await
+        .map_err(anyhow::Error::from)?;
     }
     let file = open_backup_path(path).await?;
     restore_backup_file(state, file, Arc::new(permit)).await

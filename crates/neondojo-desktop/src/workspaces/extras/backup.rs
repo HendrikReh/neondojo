@@ -19,7 +19,7 @@ use crate::ui::table::{
     ColumnWidth::{Fill, Fixed},
 };
 use crate::workspaces::extras::{spawn_facade_read, spawn_facade_write};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::Utc;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
     ParentElement, PathPromptOptions, Render, SharedString, Styled, Task, TestSupportExt, Window,
@@ -27,6 +27,7 @@ use gpui_kit::{
 };
 use neondojo::database_backup::{
     BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
+    parse_backup_filename_timestamp,
 };
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::library::standalone_import::StandaloneImportReport;
@@ -96,33 +97,6 @@ pub fn compute_backup_diff(
             target.learning_cards,
         ),
     ]
-}
-
-/// Parses UTC timestamp from a standard export filename
-/// (`neondojo-YYYY-MM-DD-HHMMSS.neondojo-backup` or `.neondojo-sqlite`),
-/// rejecting impossible dates.
-pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
-    let rest = filename
-        .strip_prefix("neondojo-")?
-        .strip_suffix(".neondojo-backup")
-        .or_else(|| {
-            filename
-                .strip_prefix("neondojo-")?
-                .strip_suffix(".neondojo-sqlite")
-        })?;
-    let (date_part, time_part) = rest.rsplit_once('-')?;
-    if date_part.len() != 10 || time_part.len() != 6 {
-        return None;
-    }
-    let date = NaiveDate::parse_from_str(date_part, "%Y-%m-%d").ok()?;
-    let h: u32 = time_part[0..2].parse().ok()?;
-    let m: u32 = time_part[2..4].parse().ok()?;
-    let s: u32 = time_part[4..6].parse().ok()?;
-    let time = NaiveTime::from_hms_opt(h, m, s)?;
-    Some(DateTime::from_naive_utc_and_offset(
-        NaiveDateTime::new(date, time),
-        Utc,
-    ))
 }
 
 /// Semantic category for restore errors so 409 busy and 503 drain surface clear guidance.
@@ -1311,6 +1285,9 @@ mod tests {
         );
         assert!(
             parse_backup_filename_timestamp("neondojo-2026-11-22-240000.neondojo-backup").is_none()
+        );
+        assert!(
+            parse_backup_filename_timestamp("neondojo-2026-12-07-1é345.neondojo-sqlite").is_none()
         );
         assert!(parse_backup_filename_timestamp("other.neondojo-backup").is_none());
     }
