@@ -25,6 +25,7 @@ const RULE_AWARE_RATING_PROFILE_SUFFIX: &str = "-ply source cube rules determini
 /// SQL predicate selecting a validated whole-match native PR result for library
 /// queries (`rawpr` from the match's selected completed whole-match job, `m`
 /// from `matches`, `ps` from `play_sessions`). Mirrors [`match_performance_rating`].
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! rated_match_pr_where_sql {
     () => {
         concat!(
@@ -47,12 +48,14 @@ macro_rules! rated_match_pr_where_sql {
         )
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use rated_match_pr_where_sql;
 
 /// Whether the result of a completed whole-match job, a `jsonb` expression,
 /// reports incomplete coverage: a game or move it did not analyse, or a
 /// decision its engine left without an evaluation. A result without these
 /// fields counts as complete.
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! incomplete_match_result_sql {
     ($result:literal) => {
         concat!(
@@ -72,6 +75,7 @@ macro_rules! incomplete_match_result_sql {
         )
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use incomplete_match_result_sql;
 
 pub(crate) fn performance_rating_value(loss: f64, decisions: i64) -> Option<f64> {

@@ -302,6 +302,7 @@ pub(super) async fn start_transfer(
     finish(tx, round).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const RETRY_PREDICATE: &str = "(marked OR result#>>'{evaluation,verdict}'='error')";
 
 #[cfg(any(test, feature = "postgres-reference"))]

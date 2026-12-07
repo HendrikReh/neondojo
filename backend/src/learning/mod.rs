@@ -662,6 +662,7 @@ struct AttemptRow {
     evaluation: PracticeEvaluation,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct DueCardRow {
     #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]

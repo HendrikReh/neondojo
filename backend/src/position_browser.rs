@@ -357,6 +357,7 @@ pub struct DeletePositionFilter {
     pub expected_version: i64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) const SAVED_VISIBLE: &str = concat!("NOT ", crate::play::review_blocked_sql!("m.id"));
 
 #[derive(Debug, Serialize)]

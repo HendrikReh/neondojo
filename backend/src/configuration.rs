@@ -6,6 +6,7 @@ pub(crate) mod store;
 pub(crate) mod validation;
 
 use crate::api::{ApiError, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
 #[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
@@ -527,6 +528,7 @@ impl IntoResponse for ConfigurationError {
         ApiError::from(self).into_response()
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn payload<T>(value: std::result::Result<Json<T>, ApiError>) -> Result<T> {
     value
         .map(|Json(v)| v)

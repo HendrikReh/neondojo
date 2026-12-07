@@ -175,6 +175,7 @@ impl CardQuery {
 // Each game lookup names one game by its key. A single subquery joining both
 // lookups with OR made PostgreSQL scan every game for each card and note pair.
 // Resolve move IDs as an array so the planner can combine the annotation indexes.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const NOTE_SCOPE: &str = r#"(
     a.match_uuid=(c.payload#>>'{source,match_id}')::uuid
     OR a.position_uuid=(c.payload#>>'{source,position_id}')::uuid
@@ -427,6 +428,7 @@ pub(super) async fn all_cards(
 ) -> ApiResult<Json<CardPage>> {
     load(&state, None, query).await
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load(
     state: &AppState,
     path: Option<Uuid>,

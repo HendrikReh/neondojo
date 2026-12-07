@@ -16,6 +16,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 const PAGE_SIZE: usize = 25;
+#[cfg(any(test, feature = "postgres-reference"))]
 const COLUMNS: &str =
     "id, completed_at, total_positions, scored_moves, missed_moves, total_equity_loss, is_retry";
 

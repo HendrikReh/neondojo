@@ -287,6 +287,7 @@ impl Collection {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]

@@ -28,6 +28,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod history;
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use history::SimilarPracticeHistoryDoc;
 pub(crate) mod sqlite;
 pub use history::{
     HistoryQuery, SaveSimilarPracticeSummary, SimilarPracticeHistory, SimilarPracticeSummary,
@@ -37,6 +39,7 @@ pub(crate) use history::{
 };
 
 const RESULT_LIMIT: usize = 50;
+#[cfg(any(test, feature = "postgres-reference"))]
 const REVIEW_BLOCKED: &str = crate::play::review_blocked_sql!("m.id");
 
 #[derive(Debug, Default, Deserialize)]
@@ -116,6 +119,7 @@ pub struct CheckerPracticeScore {
     pub equity_loss: f64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct Target {
     board: Vec<i32>,
@@ -932,6 +936,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use history::SimilarPracticeHistoryDoc;

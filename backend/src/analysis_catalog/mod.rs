@@ -178,6 +178,7 @@ pub struct AnalysisSelection {
     pub analysis_id: Option<String>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
@@ -212,6 +213,7 @@ pub(crate) fn routes() -> Router<AppState> {
 
 // A native match can span games with different cube rules. The selected
 // position result reports the applied unit for its own game or position job.
+#[cfg(any(test, feature = "postgres-reference"))]
 const CATALOG_ENTRY: &str = "SELECT a.*,to_jsonb(j) AS job,
     CASE WHEN j.id IS NOT NULL THEN j.plies || '-ply' ELSE a.depth END AS catalog_depth
     FROM analysis_catalog_sources a LEFT JOIN jobs j ON j.id=a.job_id";

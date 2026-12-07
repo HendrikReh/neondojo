@@ -123,26 +123,25 @@ pub(crate) fn analysis_job_slots(configured: Option<i32>) -> usize {
 
 /// [`load_analysis_job_slots`] on the store `state` runs on.
 pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Result<usize> {
-    let library = match state.storage() {
-        crate::api::StorageRef::Library(library) => library,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            return load_analysis_job_slots(pool).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let configured: Option<Option<i32>> = library
+                .read(|db| -> anyhow::Result<_> {
+                    use rusqlite::OptionalExtension as _;
+                    Ok(db
+                        .query_row(
+                            "SELECT parallel_analysis_jobs FROM app_settings WHERE singleton = 1",
+                            [],
+                            |row| row.get(0),
+                        )
+                        .optional()?)
+                })
+                .await?;
+            Ok(analysis_job_slots(configured.flatten()))
         }
-    };
-    let configured: Option<Option<i32>> = library
-        .read(|db| -> anyhow::Result<_> {
-            use rusqlite::OptionalExtension as _;
-            Ok(db
-                .query_row(
-                    "SELECT parallel_analysis_jobs FROM app_settings WHERE singleton = 1",
-                    [],
-                    |row| row.get(0),
-                )
-                .optional()?)
-        })
-        .await?;
-    Ok(analysis_job_slots(configured.flatten()))
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => load_analysis_job_slots(pool).await,
+    }
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -195,6 +194,7 @@ impl EngineInfo {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 struct EngineCheckRequest {

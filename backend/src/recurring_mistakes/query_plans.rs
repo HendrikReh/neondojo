@@ -12,6 +12,7 @@ use serde_json::Value;
 #[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const EXPLAIN: &str = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ";
 
 #[cfg(any(test, feature = "postgres-reference"))]

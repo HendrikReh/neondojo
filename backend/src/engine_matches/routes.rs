@@ -28,6 +28,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use serde::Deserialize;
 use sha2::Digest;
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -36,11 +37,13 @@ use sqlx::PgPool;
 use utoipa::OpenApi;
 use uuid::Uuid;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 struct HistoryQuery {
     before: Option<Uuid>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 struct ResultPage {
     #[serde(default)]
@@ -48,6 +51,7 @@ struct ResultPage {
 }
 
 const PAGE_SIZE: usize = 50;
+#[cfg(any(test, feature = "postgres-reference"))]
 const SERIES_QUERY: &str = "SELECT r.*, CASE WHEN r.status IN ('cancelled','failed') THEN (
     SELECT game_number FROM engine_match_game_checkpoints
     WHERE run_id=r.id AND unit_index=r.completed_matches ORDER BY game_number DESC LIMIT 1
@@ -77,7 +81,6 @@ pub(crate) async fn list_series(
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut runs: Vec<Series> = sqlx::query_as(&format!(
                 "{SERIES_QUERY}
          WHERE $1::uuid IS NULL OR (r.created_at,r.id) <
@@ -262,7 +265,6 @@ pub(crate) async fn series_details(
         crate::api::StorageRef::Library(library) => sqlite::details(library, id).await?,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let series = load(pool, id).await?;
             let live_progress = progress::load(pool, &series)
                 .await

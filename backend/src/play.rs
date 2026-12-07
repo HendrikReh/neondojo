@@ -28,11 +28,12 @@ use native::*;
 pub(crate) use native::{benchmark_checker_turn, benchmark_external_checker_turn, probe_native};
 use repo::*;
 pub(crate) use review_gate::ACTIVE_COMPETITION_SQLITE;
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use review_gate::{active_competition_sql, finished_session_sql, review_blocked_sql};
 pub(crate) use review_gate::{
-    active_competition_sql, active_competition_sqlite, finished_session_sql,
-    finished_session_sqlite, require_job_review_available_in, require_position_review_available_in,
-    require_review_available_in, require_review_available_sqlite, review_blocked,
-    review_blocked_sql,
+    active_competition_sqlite, finished_session_sqlite, require_job_review_available_in,
+    require_position_review_available_in, require_review_available_in,
+    require_review_available_sqlite, review_blocked,
 };
 #[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use review_gate::{
@@ -188,6 +189,7 @@ pub struct LiveCheckerTurn {
     pub move_index: usize,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 struct CheckerTurnsRequest {
@@ -224,6 +226,7 @@ pub struct PlayHistorySnapshot {
     pub before: Position,
     pub after: Position,
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Debug, Deserialize)]
 struct HistoryQuery {
     version: i64,

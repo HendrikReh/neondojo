@@ -20,6 +20,7 @@ pub(super) struct Saved {
     pub(super) paused_from_database_id: Option<Uuid>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const SAVED_STATE: &str = "state || jsonb_build_object('library_match_id', library_match_id, 'paused', paused_from_database_id IS NOT NULL)";
 
 pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainError> {
@@ -293,7 +294,6 @@ pub(super) async fn recent_sessions(
         crate::api::StorageRef::Library(library) => super::sqlite::recent_sessions(library).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let rows: Vec<(sqlx::types::Json<StoredPlaySession>, String)> = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE},sgf FROM play_sessions ORDER BY updated_at DESC,id DESC LIMIT 100"
     ))

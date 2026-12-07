@@ -3,6 +3,7 @@
 use crate::api::ErrorBody;
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
 #[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Path, Query};
@@ -157,6 +158,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tags", get(tags))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const ANNOTATION_COLUMNS: &str = "id,target_kind,target_id,tags,comment,version,updated_at";
 pub(crate) const MAX_TAGS: usize = 30;
 /// Joins an `annotations` row (`a`) to every target table that resolves back to
@@ -345,6 +347,7 @@ pub(crate) async fn load_game_move_annotations(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn get_target_annotation(
     state: AppState,
     kind: AnnotationKind,
@@ -483,6 +486,7 @@ pub(crate) async fn save_target_annotation(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn put_target_annotation(
     state: AppState,
     kind: AnnotationKind,

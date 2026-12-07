@@ -193,19 +193,25 @@ pub struct PlayerPage {
     pub total: Option<i64>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) const DISPLAY_NAME: &str = "coalesce(nullif(concat_ws(' ',nullif(p.first_name,''),nullif(p.last_name,'')),''),p.source_name)";
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Profiles the directory lists: those with a match or a name of their own.
 const LISTED: &str =
     "(EXISTS (SELECT 1 FROM player_aliases a JOIN match_players mp ON mp.alias_id=a.id
                  WHERE a.profile_id=p.id) OR p.first_name<>'' OR p.last_name<>'')";
+#[cfg(any(test, feature = "postgres-reference"))]
 const MATCHING_ALIAS: &str =
     "FROM player_aliases a WHERE a.profile_id=p.id AND lower(a.name) LIKE $2";
+#[cfg(any(test, feature = "postgres-reference"))]
 const MATCH_COUNT: &str = "(SELECT count(DISTINCT mp.match_id) FROM player_aliases a
      JOIN match_players mp ON mp.alias_id=a.id WHERE a.profile_id=p.id)";
+#[cfg(any(test, feature = "postgres-reference"))]
 const GAME_COUNT: &str = "(SELECT count(*) FROM match_games g WHERE EXISTS (
         SELECT 1 FROM player_aliases a JOIN match_players mp ON mp.alias_id=a.id
         WHERE a.profile_id=p.id AND mp.match_id=g.match_uuid
     ))";
+#[cfg(any(test, feature = "postgres-reference"))]
 const VIRTUAL_PROFILE: &str = "(SELECT jsonb_build_object('id',vp.id,'name',vp.name)
      FROM virtual_player_members v JOIN virtual_player_profiles vp ON vp.id=v.virtual_id
      WHERE v.profile_id=p.id)";
@@ -287,7 +293,6 @@ pub(crate) async fn list_players_service(
         crate::api::StorageRef::Library(library) => sqlite::list(library, params, plan).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let ListPlan {
                 search,
                 pattern,
@@ -621,7 +626,6 @@ pub(crate) async fn update_player_service(
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let changed = sqlx::query(
         "UPDATE player_profiles SET first_name=$2,last_name=$3,version=version+1 WHERE id=$1 AND version=$4",
     )
@@ -683,7 +687,6 @@ pub(crate) async fn merge_players_service(
         crate::api::StorageRef::Library(library) => sqlite::merge(library, id, body).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             let profiles: Vec<(Uuid, i64)> = sqlx::query_as(
                 "SELECT id,version FROM player_profiles WHERE id=ANY($1) ORDER BY id FOR UPDATE",
@@ -764,7 +767,6 @@ pub(crate) async fn add_player_alias_service(
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             let changed = sqlx::query(
                 "UPDATE player_profiles SET version=version+1 WHERE id=$1 AND version=$2",

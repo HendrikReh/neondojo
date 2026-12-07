@@ -69,6 +69,7 @@ pub(super) struct Row {
 /// The library matches a request covers: `$1` database, `$2` match, `$3`
 /// lowercase player names; each may be NULL. Matches in a live competition
 /// session are left out until it ends.
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! eligible {
     () => {
         concat!(
@@ -85,11 +86,13 @@ WITH eligible AS (
         )
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Only `eligible`. A query that reads no other CTE of `CHOSEN` uses this, so
 /// PostgreSQL can inline it and apply the query's own filters to `matches`.
 pub(super) const ELIGIBLE: &str = eligible!();
 // Pick a job for the entire game, including when its best saved decisions are
 // unavailable. A lower-depth job must never fill holes or replace smaller losses.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const CHOSEN: &str = concat!(
     eligible!(),
     r#", chosen AS (

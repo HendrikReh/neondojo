@@ -12,7 +12,9 @@ mod xg;
 mod xg_export;
 pub use bgf::bgf_to_sgf;
 pub use format::ConvertedMatch;
-pub(crate) use format::{BeaverRule, MatchFormat, supplies_decisions_sql, supported_extensions};
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use format::supplies_decisions_sql;
+pub(crate) use format::{BeaverRule, MatchFormat, supported_extensions};
 pub use ogxm::ogxm_to_sgf;
 pub use sgf::parse_sgf;
 pub use xg::{XgRolloutDetail, convert_xg, xg_to_sgf};

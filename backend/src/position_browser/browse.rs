@@ -17,9 +17,11 @@ pub(super) fn text_filter(q: &mut QueryBuilder<'_, Postgres>, column: &str, text
 
 pub(super) const NOTE_SCOPE: &str = "(a.match_uuid=p.match_uuid OR a.position_uuid=p.id OR a.game_uuid=g.id OR a.move_uuid IN (SELECT mv.id FROM match_moves mv WHERE mv.position_uuid=p.id AND mv.match_uuid=p.match_uuid AND mv.game_no=p.game_no AND mv.kind='checker'))";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const LOSS: &str =
     "coalesce(native.equity_loss,(imported.projection#>>'{decision,equity_loss}')::float8)";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const NAME: &str = "lower(coalesce(nullif(m.display_name,''),m.filename))";
 
 // A global-library cursor must never resume inside the explicit saved collection.
@@ -33,6 +35,7 @@ pub(super) const CHECKER_SIGNATURE: &str = crate::learning::card_signature_sql!(
     "g.cube_enabled IS FALSE"
 );
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn table_sort_expression(sort: PositionBrowserSort) -> String {
     match sort {
         PositionBrowserSort::Match => NAME.into(),
@@ -72,8 +75,10 @@ pub(super) fn table_order(sql: &mut QueryBuilder<'_, Postgres>, alias: &str, dir
 
 // Read the same chosen catalog entry as card creation. A missing result in the
 // selected scope never exposes an older hint or another engine's match result.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const READY: &str = "CASE WHEN selected_job.kind='analysis' AND selected_job.position_uuid=p.id THEN jsonb_array_length(selected_job.result->'candidates')>0 AND btrim(coalesce(selected_job.result#>>'{candidates,0,notation}',''))<>'' ELSE native.job_id IS NOT NULL OR imported.projection IS NOT NULL END";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const NATIVE_SOLUTION: &str = "btrim(coalesce(chosen.data->>'best',''))<>'' AND ((chosen.data->>'evaluation_status'='forced' AND chosen.equity_loss=0 AND chosen.data->'equity_loss'='0'::jsonb) OR (chosen.data->>'evaluation_status'='evaluated' AND jsonb_typeof(chosen.data->'played_equity')='number' AND jsonb_typeof(chosen.data->'best_equity')='number'))";
 
 #[cfg(any(test, feature = "postgres-reference"))]

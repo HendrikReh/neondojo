@@ -184,12 +184,14 @@ impl From<JobRow> for AssessmentJob {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 struct AssessmentQuery {
     language: ConfigurationLocale,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
@@ -563,6 +565,7 @@ async fn requeue(pool: &sqlx::PgPool, id: Uuid, token: Uuid) -> sqlx::Result<boo
     Ok(updated.rows_affected() == 1)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// How long the final write keeps retrying a busy pool or dropped connection.
 const SAVE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 

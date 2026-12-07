@@ -10,6 +10,7 @@ use uuid::Uuid;
 pub(crate) mod sqlite;
 
 // Keep large source artifacts out of every summary/list response at the SQL boundary.
+#[cfg(any(test, feature = "postgres-reference"))]
 const MATCH_SUMMARY: &str = "SELECT id,NOT collection_only AS source_available,filename,format,white,black,match_length,position_count,created_at FROM matches";
 
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -91,11 +92,16 @@ pub(crate) async fn import_source(
     warnings: Vec<ImportWarning>,
     database_id: Uuid,
 ) -> Result<ImportResponse> {
-    let library = match state.storage() {
-        crate::api::StorageRef::Library(library) => library,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
+                .await?
+                .with_warnings(warnings);
+            sqlite::insert_match_import(library, database_id, prepared).await
+        }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            return import_source_in_database(
+            import_source_in_database(
                 pool,
                 filename,
                 format,
@@ -105,13 +111,9 @@ pub(crate) async fn import_source(
                 warnings,
                 database_id,
             )
-            .await;
+            .await
         }
-    };
-    let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
-        .await?
-        .with_warnings(warnings);
-    sqlite::insert_match_import(library, database_id, prepared).await
+    }
 }
 
 /// [`get_match`] on the store `state` runs on.
@@ -330,6 +332,7 @@ async fn insert_games(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The game catalog of a match. Results are not derived; scope checks need
 /// only the games.
 const GAME_CATALOG: &str = "SELECT game_no,position_count,white_score,black_score,crawford,cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no";

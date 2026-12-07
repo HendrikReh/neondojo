@@ -2,6 +2,7 @@ use super::*;
 
 pub(crate) mod sqlite;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Whether a queued or running job belongs to one of the matches `$1`. The
 /// status filter reads the few active jobs from `jobs_active_claim`, so the
 /// cost does not depend on the number of matches or finished jobs.
@@ -309,6 +310,7 @@ pub(super) async fn new_ids(
     Ok(ids.into_iter().map(|old| (old, Uuid::new_v4())).collect())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Parallel source and copy ID arrays for `unnest($old, $new)`.
 pub(super) fn id_arrays(ids: &HashMap<Uuid, Uuid>) -> (Vec<Uuid>, Vec<Uuid>) {
     ids.iter().map(|(old, new)| (*old, *new)).unzip()

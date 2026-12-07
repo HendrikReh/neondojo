@@ -174,19 +174,18 @@ pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid>
 
 /// [`require_library_destination`] on the store `state` runs on.
 pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
-    let library = match state.storage() {
-        crate::api::StorageRef::Library(library) => library,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            return require_library_destination(pool, id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            match library
+                .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
+                .await?
+            {
+                Some(refusal) => Err(refusal),
+                None => Ok(()),
+            }
         }
-    };
-    match library
-        .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
-        .await?
-    {
-        Some(refusal) => Err(refusal),
-        None => Ok(()),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => require_library_destination(pool, id).await,
     }
 }
 
@@ -510,6 +509,7 @@ pub struct ExportRequest {
     pub format: ExportFormat,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const DB_SELECT: &str = "SELECT d.*, (SELECT count(*) FROM matches m WHERE m.database_id=d.id) AS match_count FROM databases d";
 fn validate_database(w: &DatabaseWrite) -> ApiResult<()> {
     if w.name.trim().is_empty()

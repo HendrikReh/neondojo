@@ -7,17 +7,17 @@ use super::{
 };
 #[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::{ApiError, ApiResult};
-use crate::{
-    game_plan,
-    import::{MatchFormat, supplies_decisions_sql},
-    imported_analysis::ImportedAnalysisData,
-};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::import::supplies_decisions_sql;
+use crate::{game_plan, import::MatchFormat, imported_analysis::ImportedAnalysisData};
 #[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, Postgres, Transaction};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const DECISION_FORMATS: &str = supplies_decisions_sql!("m");
+#[cfg(any(test, feature = "postgres-reference"))]
 const FOREIGN: &str = concat!(
     "FROM eligible m JOIN match_games g ON g.match_uuid=m.id WHERE ",
     supplies_decisions_sql!("m"),

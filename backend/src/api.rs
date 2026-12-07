@@ -94,6 +94,7 @@ pub struct AppState {
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
     environment_provider: Arc<AssessmentProvider>,
     desktop_provider: Arc<std::sync::RwLock<Option<Arc<AssessmentProvider>>>>,
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(crate) review_hit_queue: Arc<crate::review_decisions::HitRefreshQueue>,
     /// Tests of what a configuration write stores skip the engine and book checks.
     #[cfg(test)]
@@ -151,6 +152,7 @@ impl AppState {
             running_jobs: Arc::default(),
             environment_provider: Arc::new(openai),
             desktop_provider: Default::default(),
+            #[cfg(any(test, feature = "postgres-reference"))]
             review_hit_queue: Arc::default(),
             #[cfg(test)]
             resources_assumed: false,
@@ -389,6 +391,7 @@ impl ApiError {
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
         Self(StatusCode::UNPROCESSABLE_ENTITY, message.into().into())
     }
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// The same error as HTTP 422, for a path that documents that status.
     pub(crate) fn into_invalid(self) -> Self {
         Self(StatusCode::UNPROCESSABLE_ENTITY, self.1)

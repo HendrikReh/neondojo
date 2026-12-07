@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const SAVED_SELECT: &str = "SELECT f.*,coalesce((f.definition->>'database_id') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM databases d WHERE d.id=(f.definition->>'database_id')::uuid),false) AS database_missing FROM position_filters f";
 
 #[cfg(any(test, feature = "postgres-reference"))]

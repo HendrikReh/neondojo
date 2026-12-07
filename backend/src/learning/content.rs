@@ -143,6 +143,7 @@ pub(crate) async fn saved_position_cards(
     pooled_position_cards(pool, ids, None, true).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Card content of the occurrences `$1` from analysis `$2`, or from each
 /// match's effective selection, limited to saved positions when `$3`.
 /// OFFSET 0 keeps the selection and catalog lookups per match; joined

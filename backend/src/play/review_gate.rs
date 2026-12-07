@@ -7,16 +7,15 @@ pub(crate) async fn require_review_available(pool: &sqlx::PgPool, match_id: Uuid
 
 /// [`require_review_available`] on the store `state` runs on.
 pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid) -> ApiResult<()> {
-    let library = match state.storage() {
-        crate::api::StorageRef::Library(library) => library,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            return require_review_available_on(pool, match_id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library
+                .read(move |db| require_review_available_sqlite(db, match_id))
+                .await
         }
-    };
-    library
-        .read(move |db| require_review_available_sqlite(db, match_id))
-        .await
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => require_review_available_on(pool, match_id).await,
+    }
 }
 
 /// [`require_review_available_in`] inside a library read or write.
@@ -85,6 +84,7 @@ pub(super) fn finished(session: &PlaySession) -> bool {
 }
 
 /// SQL for [`finished`], given the alias of a `play_sessions` row.
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! finished_session_sql {
     ($session:literal) => {
         concat!(
@@ -98,11 +98,13 @@ macro_rules! finished_session_sql {
         )
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use finished_session_sql;
 
 /// SQL for a session that must not be reviewed yet: an unfinished Competition
 /// match. Sessions saved before play modes existed count as Competition.
 /// The views of the migrations repeat this rule; a test compares them.
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! active_competition_sql {
     ($session:literal) => {
         concat!(
@@ -114,10 +116,12 @@ macro_rules! active_competition_sql {
         )
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use active_competition_sql;
 
 /// SQL for whether a library match, given its id expression, belongs to an
 /// unfinished Competition match.
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! review_blocked_sql {
     ($match_id:literal) => {
         concat!(
@@ -129,6 +133,7 @@ macro_rules! review_blocked_sql {
         )
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use review_blocked_sql;
 
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -184,29 +189,30 @@ pub(crate) async fn require_position_review_available_in(
     state: &AppState,
     position_id: Uuid,
 ) -> ApiResult<()> {
-    let library = match state.storage() {
-        crate::api::StorageRef::Library(library) => library,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let match_id: Option<Uuid> = library
+                .read(move |db| -> anyhow::Result<_> {
+                    use rusqlite::OptionalExtension as _;
+                    Ok(db
+                        .query_row(
+                            "SELECT match_uuid FROM positions WHERE id = ?1",
+                            [crate::sqlite_store::codec::Id(position_id)],
+                            |row| row.get::<_, crate::sqlite_store::codec::Id>(0),
+                        )
+                        .optional()?
+                        .map(Uuid::from))
+                })
+                .await?;
+            match match_id {
+                Some(match_id) => require_review_available_in(state, match_id).await,
+                None => Ok(()),
+            }
+        }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            return require_position_review_available(pool, position_id).await;
+            require_position_review_available(pool, position_id).await
         }
-    };
-    let match_id: Option<Uuid> = library
-        .read(move |db| -> anyhow::Result<_> {
-            use rusqlite::OptionalExtension as _;
-            Ok(db
-                .query_row(
-                    "SELECT match_uuid FROM positions WHERE id = ?1",
-                    [crate::sqlite_store::codec::Id(position_id)],
-                    |row| row.get::<_, crate::sqlite_store::codec::Id>(0),
-                )
-                .optional()?
-                .map(Uuid::from))
-        })
-        .await?;
-    match match_id {
-        Some(match_id) => require_review_available_in(state, match_id).await,
-        None => Ok(()),
     }
 }
 

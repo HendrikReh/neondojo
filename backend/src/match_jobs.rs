@@ -13,6 +13,7 @@ pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const CHECKPOINT_BATCH_SIZE: usize = 500;
 
 pub(crate) async fn execute(

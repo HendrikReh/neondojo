@@ -357,8 +357,10 @@ struct Claimed {
     token: Uuid,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Requeue or fail the jobs whose worker lease expired.
 const RECOVER_EXPIRED: &str = "UPDATE jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, error=CASE WHEN attempts>=3 THEN 'Worker lease expired after 3 attempts' ELSE NULL END, lease_token=NULL, lease_until=NULL, progress=CASE WHEN kind='match' THEN progress WHEN kind='rollout' THEN CASE WHEN result->>'subject'='checker' THEN least(99,jsonb_array_length(result->'lines')*50) WHEN jsonb_array_length(result->'lines') IN (3,4) THEN 99 ELSE 0 END ELSE 0 END, updated_at=now() WHERE status='running' AND lease_until<now() RETURNING id";
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Claim the oldest queued job with lease token `$1` and lease seconds `$2`.
 const CLAIM_NEXT: &str = "UPDATE jobs SET status='running',lease_token=$1,lease_until=now()+make_interval(secs=>$2),attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *";
 

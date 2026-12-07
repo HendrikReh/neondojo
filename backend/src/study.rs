@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 mod sqlite;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const REPORT_SOURCES:&str="WITH report_sources AS (
     SELECT id,session_id,library_match_id,game_no,state,sgf,created_at,updated_at,true AS archived
       FROM study_report_snapshots
@@ -301,6 +302,7 @@ pub(crate) async fn sqlite_report_checkpoint(
 ) -> anyhow::Result<Option<(PlaySession, String)>> {
     sqlite::report_checkpoint(library, id).await
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 struct ReportHistoryQuery {
     version: i64,

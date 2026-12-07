@@ -5,8 +5,10 @@ mod archive;
 mod restore;
 
 #[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ApiResult;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::ErrorBody;
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::{ApiError, AppState};
 use crate::domain_error::DomainError;
 #[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Query};
@@ -24,7 +26,9 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
-use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
+use serde::Deserialize;
+use serde::Serialize;
 #[cfg(any(test, feature = "postgres-reference"))]
 use sha2::Digest;
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -45,8 +49,11 @@ use utoipa::{
     openapi::{KnownFormat, Object, RefOr, Schema, SchemaFormat, Type},
 };
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const MEDIA_TYPE: &str = "application/vnd.neondojo.backup";
+#[cfg(any(test, feature = "postgres-reference"))]
 const MAX_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+#[cfg(any(test, feature = "postgres-reference"))]
 const MAX_DATA_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 /// UTC export timestamp in a standard SQLite or PostgreSQL backup filename.
@@ -73,6 +80,7 @@ pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> 
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Derived read models and temporary progress. A restore clears them with the
 /// data they describe; they are never written to an archive.
 const DERIVED_TABLES: &[&str] = &[
@@ -87,6 +95,7 @@ const DERIVED_TABLES: &[&str] = &[
 
 // Parent tables precede their children so foreign keys remain enforced. Host
 // installations and the benchmark machine identity belong to the destination.
+#[cfg(any(test, feature = "postgres-reference"))]
 const TABLES: &[&str] = &[
     "app_settings",
     "opening_book_settings",
@@ -162,6 +171,7 @@ pub(crate) enum BackgroundWork {
     EngineDuel,
     AiAssessment,
     AnkiSync,
+    #[cfg(any(test, feature = "postgres-reference"))]
     BrowseIndexes,
 }
 
@@ -172,6 +182,7 @@ impl BackgroundWork {
             Self::EngineDuel => "engine duel",
             Self::AiAssessment => "AI assessment",
             Self::AnkiSync => "Anki sync",
+            #[cfg(any(test, feature = "postgres-reference"))]
             Self::BrowseIndexes => "browse index maintenance",
         }
     }
@@ -324,6 +335,7 @@ impl Access {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -334,6 +346,7 @@ struct Manifest {
     created_at: Option<DateTime<Utc>>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct Sequence {
@@ -357,10 +370,12 @@ async fn schema(connection: &mut PgConnection) -> Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn relation(name: &str) -> String {
     format!("public.{}", identifier(name))
 }
@@ -485,10 +500,12 @@ async fn export(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn schema_mismatch() -> ApiError {
     ApiError::invalid("Backup schema differs from this NeonDojo installation")
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn validate_sequences(manifest: &Manifest, count: usize) -> ApiResult<()> {
     if manifest.sequences.len() != count
         || manifest
@@ -830,7 +847,7 @@ pub(crate) async fn restore_path(
             let state = state.clone();
             // Once activation starts, the maintenance guard and staged generation
             // must outlive a caller that stops waiting for its result.
-            return tokio::spawn(async move {
+            tokio::spawn(async move {
                 let _permit = permit;
                 drain_and_replace(&state, || async {
                     library
@@ -841,7 +858,7 @@ pub(crate) async fn restore_path(
                 .await
             })
             .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(anyhow::Error::from)?
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::OwnedStorage::Postgres(_) => {
@@ -868,6 +885,7 @@ async fn check(
     Ok(Json(check_backup_file(&state, file, permit).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]

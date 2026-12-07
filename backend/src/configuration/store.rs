@@ -53,6 +53,7 @@ pub(super) fn configuration(value: Value) -> Result<ProfileConfiguration> {
 pub(crate) fn value(config: &ProfileConfiguration) -> Value {
     serde_json::to_value(config).expect("serializable configuration")
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 const PROFILE_SELECT: &str =
     "SELECT id,name,revision,configuration,created_at,updated_at FROM configuration_profiles";
 #[cfg(any(test, feature = "postgres-reference"))]

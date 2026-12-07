@@ -15,17 +15,21 @@ use uuid::Uuid;
 pub(crate) mod sqlite;
 
 pub(crate) const REVISION: i32 = 3;
+#[cfg(any(test, feature = "postgres-reference"))]
 const BATCH: usize = 2_000;
 
 // OFFSET 0 keeps the primary-record lookup local to each saved position.
+#[cfg(any(test, feature = "postgres-reference"))]
 const SOURCES: &str = "FROM saved_positions saved JOIN positions p ON p.id=saved.position_uuid
     JOIN matches m ON m.id=p.match_uuid
     JOIN LATERAL (SELECT primary_record.* FROM primary_imported_analyses primary_record
         WHERE primary_record.position_uuid=p.id AND primary_record.match_uuid=m.id AND primary_record.kind='checker' OFFSET 0) ia ON true
     LEFT JOIN imported_analysis_projections cached ON cached.imported_analysis_id=ia.id
         AND cached.revision=$1 AND cached.source_revision=m.source_revision";
+#[cfg(any(test, feature = "postgres-reference"))]
 const IN_DATABASE: &str = "($2::uuid IS NULL OR coalesce(m.source_database_id,m.database_id)=$2)";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn pending_sql() -> String {
     format!(
         "SELECT EXISTS(SELECT 1 {SOURCES} WHERE cached.imported_analysis_id IS NULL AND {IN_DATABASE})"

@@ -8,7 +8,9 @@ use sqlx::{PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 pub(crate) mod sqlite;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const BATCH: i64 = 512;
+#[cfg(any(test, feature = "postgres-reference"))]
 const MISSING: &str = "FROM saved_positions s
     JOIN positions p ON p.id=s.position_uuid JOIN matches m ON m.id=p.match_uuid
     WHERE NOT EXISTS(SELECT 1 FROM position_game_plans c WHERE c.position_uuid=p.id AND c.classifier=$1)";

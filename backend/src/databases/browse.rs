@@ -7,12 +7,15 @@ pub(crate) use sqlite::{
     unrated_match_ids_on_library,
 };
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const MATCH_PLAY_JOIN: &str = " LEFT JOIN play_sessions ps ON ps.library_match_id=m.id";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const MATCH_NOTE_JOIN: &str = " LEFT JOIN annotations a ON a.match_uuid=m.id";
 
 // Select the PR source independently of any active whole-match job.
 // Incomplete or imported selected results never borrow another source's rating.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const MATCH_ANALYSIS_JOINS: &str = concat!(
     "
 LEFT JOIN LATERAL (
@@ -59,6 +62,7 @@ LEFT JOIN LATERAL (
 ) analysis ON true"
 );
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) const MATCH_COLUMNS: &str = "coalesce((SELECT r.id FROM study_report_snapshots r WHERE r.session_id=ps.id ORDER BY r.game_no DESC,r.created_at DESC LIMIT 1),CASE WHEN ps.state->>'phase'='match_over' AND jsonb_typeof(ps.state->'review')='object' THEN ps.id END) AS study_report_id,ps.id AS play_session_id,ps.paused_from_database_id IS NOT NULL AS play_paused,ps.state->>'phase' AS play_phase,m.play_mode,m.play_assisted,m.id,NOT m.collection_only AS source_available,coalesce(m.source_match_no,m.match_no) AS match_no,m.filename,m.format,m.white,m.black,m.match_length,m.position_count,m.created_at,coalesce(m.source_database_id,m.database_id) AS database_id,coalesce(nullif(m.display_name,''),m.filename) AS display_name,m.played_on,m.tournament,m.round,m.place,m.result_state,m.white_score,m.black_score,(prj.result #>> '{performance_rating,players,0,value}')::float8 AS white_pr,(prj.result #>> '{performance_rating,players,1,value}')::float8 AS black_pr,prj.result #>> '{performance_rating,method}' AS pr_method,prj.result #>> '{performance_rating,profile}' AS pr_profile,analysis.status AS analysis_status,(SELECT count(*) FROM match_games g WHERE g.match_uuid=m.id) AS game_count,jsonb_array_length(m.import_warnings) AS import_warning_count,coalesce(a.tags,'{}'::text[]) AS tags,coalesce(a.comment,'') AS comment,m.metadata_version AS version";
 
 pub(crate) const DATE_FIELDS: &[&str] = &["played", "imported"];
@@ -326,6 +330,7 @@ pub(super) fn library_row_projection(
 
 struct BrowsePlan {
     sort: String,
+    #[cfg(any(test, feature = "postgres-reference"))]
     expr: &'static str,
     cast: &'static str,
     direction: String,
@@ -336,10 +341,12 @@ struct BrowsePlan {
     occurrences: bool,
     compact: bool,
     sort_uses_analysis: bool,
+    #[cfg(any(test, feature = "postgres-reference"))]
     sort_uses_player: bool,
 }
 
 impl BrowsePlan {
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn occurrence_join(&self) -> &'static str {
         if self.occurrences {
             " JOIN positions hit ON hit.match_uuid=m.id JOIN databases occurrence_db ON occurrence_db.id=m.database_id"
@@ -348,6 +355,7 @@ impl BrowsePlan {
         }
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn occurrence_columns(&self) -> &'static str {
         if self.occurrences {
             ",hit.id AS occurrence_id,hit.ordinal AS occurrence_ordinal,hit.game_no AS occurrence_game_no,hit.ply AS occurrence_move_no,occurrence_db.name AS occurrence_database_name"
@@ -356,6 +364,7 @@ impl BrowsePlan {
         }
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn projected_occurrence_columns(&self) -> &'static str {
         if self.occurrences {
             ",ranked.occurrence_id,ranked.occurrence_ordinal,ranked.occurrence_game_no,ranked.occurrence_move_no,ranked.occurrence_database_name"
@@ -405,7 +414,7 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
             "Player-relative sorting requires a player profile",
         ));
     }
-    let (expr, cast) = sort_spec(&sort).ok_or_else(|| ApiError::invalid("Unknown sort field"))?;
+    let (_expr, cast) = sort_spec(&sort).ok_or_else(|| ApiError::invalid("Unknown sort field"))?;
     let direction = p.direction.clone().unwrap_or("desc".into());
     if !["asc", "desc"].contains(&direction.as_str()) {
         return Err(ApiError::invalid("direction must be asc or desc"));
@@ -450,7 +459,8 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     Ok((
         BrowsePlan {
             sort,
-            expr,
+            #[cfg(any(test, feature = "postgres-reference"))]
+            expr: _expr,
             cast,
             direction,
             date_field,
@@ -460,6 +470,7 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
             occurrences,
             compact,
             sort_uses_analysis,
+            #[cfg(any(test, feature = "postgres-reference"))]
             sort_uses_player,
         },
         after,

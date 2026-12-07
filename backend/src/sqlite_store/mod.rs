@@ -348,13 +348,11 @@ pub(crate) fn validate_snapshot(db: &Connection, schema: &Schema) -> Result<Snap
             "Unsupported SQLite page size ({page_size})"
         )));
     }
-    if schema.latest_unreleased {
-        if found.1 != latest {
-            return Ok(SnapshotSchema::Incompatible(format!(
-                "This backup uses schema version {}, expected {latest}",
-                found.1
-            )));
-        }
+    if schema.latest_unreleased && found.1 != latest {
+        return Ok(SnapshotSchema::Incompatible(format!(
+            "This backup uses schema version {}, expected {latest}",
+            found.1
+        )));
     }
     if (found.1 == 1 || schema.latest_unreleased)
         && let Err(error) = ensure_schema_objects(db, schema, found.1 as usize)

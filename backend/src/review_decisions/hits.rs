@@ -1,18 +1,24 @@
 use super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use std::collections::BTreeSet;
+#[cfg(any(test, feature = "postgres-reference"))]
 use std::sync::Mutex;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const MAX_QUEUED_HIT_SETS: usize = 128;
 
 /// Bounded in-memory queue of `(match_id, analysis_id)` review hit sets that
 /// read-only GET requests found missing or stale. `browse_indexes::worker`
 /// drains and builds them outside HTTP GET transactions.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Default)]
 pub(crate) struct HitRefreshQueue {
     pending: Mutex<BTreeSet<(Uuid, String)>>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 impl HitRefreshQueue {
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(crate) fn enqueue(&self, match_id: Uuid, analysis_id: &str) {
         let mut pending = self
             .pending
@@ -23,6 +29,7 @@ impl HitRefreshQueue {
         }
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(crate) fn take_batch(&self, limit: usize) -> Vec<(Uuid, String)> {
         let mut pending = self
             .pending
@@ -316,6 +323,7 @@ pub(super) async fn build_hits(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// A numbered page answered from a current hit set.
 pub(super) struct HitPage<'a> {
     pub(super) match_id: Uuid,
@@ -332,6 +340,7 @@ pub(super) struct HitPage<'a> {
     pub(super) limit: i64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 impl HitPage<'_> {
     #[cfg(any(test, feature = "postgres-reference"))]
     /// None when the page's decisions no longer project as the set recorded;

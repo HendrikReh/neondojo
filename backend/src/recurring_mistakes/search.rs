@@ -119,6 +119,7 @@ pub enum DecisionSearchSort {
 }
 
 impl DecisionSearchSort {
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Match => &["lower(d.hit->'players'->>0)", "lower(d.hit->'players'->>1)"],
@@ -241,6 +242,7 @@ impl DecisionHit {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Filters on the indexed decision; $3 kind, $4 mistake kind, $5 game plan,
 /// $6/$7 loss range, $8/$9 away scores, $10/$11 cube. Every column is a key
 /// or an included column of decision_index_player_loss, so the filters are
@@ -345,10 +347,12 @@ impl Search {
         })
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) fn player(&self) -> &[String] {
         &self.player
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) fn database(&self) -> Option<Uuid> {
         self.database
     }
@@ -357,6 +361,7 @@ impl Search {
         (self.page - 1) * self.limit
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// A database filter joins the match. Without one, no join is needed:
     /// every indexed decision belongs to an existing match.
     pub(super) fn scope(&self) -> (&'static str, &'static str) {
@@ -367,6 +372,7 @@ impl Search {
         }
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) fn count_sql(&self) -> String {
         let (join, scope) = self.scope();
         format!(
@@ -375,6 +381,7 @@ impl Search {
         )
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// $12 limit, $13 offset. Each of the player's names is read in index
     /// order up to the end of the page, so only those entries are sorted, and
     /// only the hits of the chosen page are read from the table.
@@ -468,6 +475,7 @@ impl Search {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn search_decisions_service(
     s: &AppState,
     q: DecisionSearchQuery,

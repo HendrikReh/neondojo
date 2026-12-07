@@ -53,11 +53,13 @@ type Read<T> = fn(&[u8]) -> Result<T>;
 
 /// Matches whose file can hold evaluations that count as decisions, see
 /// [`MatchFormat::supplies_decisions`].
+#[cfg(any(test, feature = "postgres-reference"))]
 macro_rules! supplies_decisions_sql {
     ($match_row:literal) => {
         concat!($match_row, ".format IN ('xg','bgf','sgf')")
     };
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use supplies_decisions_sql;
 
 impl MatchFormat {

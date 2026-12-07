@@ -175,6 +175,7 @@ pub(super) async fn cancel_job(
     Ok(Json(cancel_job_by_id(&state, id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub(super) struct JobStatusRequest {

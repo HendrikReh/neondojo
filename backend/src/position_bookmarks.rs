@@ -1,9 +1,12 @@
 //! Explicit collection membership for an exact imported position occurrence.
+use crate::api::AppState;
 #[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::ErrorBody;
-use crate::api::{ApiError, ApiResult, AppState};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiError, ApiResult};
 #[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Path;
 #[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, http::StatusCode, routing::get};
@@ -34,6 +37,7 @@ pub fn routes() -> Router<AppState> {
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn position_id(path: Result<Path<Uuid>, ApiError>) -> ApiResult<Uuid> {
     path.map(|Path(id)| id).map_err(ApiError::into_invalid)
 }

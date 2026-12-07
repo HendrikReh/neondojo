@@ -21,9 +21,11 @@ use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
 pub(super) const INDEX_VERSION: &str = "3";
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Bound both fingerprint checks on a warm library and costly projections
 /// when a new classifier or restored backup leaves the whole index stale.
 const SCAN_SIZE: usize = 128;
+#[cfg(any(test, feature = "postgres-reference"))]
 const BATCH_SIZE: usize = 16;
 /// Loads of one match per worker pass while its saved decisions keep changing.
 pub(super) const MAX_PUBLISH_ATTEMPTS: usize = 3;
@@ -38,7 +40,9 @@ pub(super) struct Candidate {
     pub(super) played: NaiveDate,
     pub(super) white: String,
     pub(super) black: String,
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) native_revision_job: Option<Uuid>,
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) imported_revision_match: Option<Uuid>,
     pub(super) stored: Option<String>,
 }
@@ -49,6 +53,7 @@ impl Candidate {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Each match's current fingerprint and stored index entry. `$1` is the index
 /// version; callers append their filter. Transactional revision tokens describe
 /// the displayed analysis, including changes that leave its row IDs intact.
@@ -94,8 +99,10 @@ const CANDIDATES: &str = concat!(
          WHERE NOT m.collection_only"
 );
 
+#[cfg(any(test, feature = "postgres-reference"))]
 const STALE: &str = "stored IS DISTINCT FROM fingerprint";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Plan the player scope independently so PostgreSQL uses its participant
 /// indexes even under EXISTS. Only a boolean per visited match is buffered,
 /// and the reader can stop at the first stale one.

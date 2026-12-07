@@ -95,6 +95,7 @@ async fn duplicate_matches(
     Ok(Json(find_in(&state, q).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// One page of duplicate groups with the totals over all pages. Binds the
 /// Paused Matches database, the optional scope, the listed members per group,
 /// the cursor and the page size plus one. `matches_played_record_idx`

@@ -173,7 +173,6 @@ pub(crate) async fn load(state: &AppState) -> Result<BookConfig> {
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             sqlx::query("INSERT INTO opening_book_settings(singleton,path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
         .bind(default_path()).execute(pool).await?;
             sqlx::query(

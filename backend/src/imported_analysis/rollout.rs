@@ -13,6 +13,7 @@ use crate::{
 };
 #[cfg(any(test, feature = "postgres-reference"))]
 use axum::extract::State;
+#[cfg(any(test, feature = "postgres-reference"))]
 use serde::Deserialize;
 #[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::IntoParams;
@@ -42,6 +43,7 @@ impl ImportedAnalysisData {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]

@@ -26,6 +26,7 @@ mod hits;
 mod projection;
 mod routes;
 pub(crate) mod sqlite;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use hits::HitRefreshQueue;
 #[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use hits::drain_hit_queue;
@@ -38,6 +39,7 @@ pub use routes::{ReviewDoc, routes};
 
 // Native decision numbering includes skipped doubles that share a source
 // checker event. Recover the source ordinal before filtering out any decisions.
+#[cfg(any(test, feature = "postgres-reference"))]
 const REVIEW_SQL: &str = r#"
         WITH native_order AS (
           SELECT a.*,
@@ -516,6 +518,7 @@ fn single_position_review(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 enum HitPageLookup {
     Hit(ReviewDecisionPage),
     Stale(String),

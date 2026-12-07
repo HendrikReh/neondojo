@@ -114,6 +114,7 @@ pub struct VirtualPlayerMemberWrite {
     pub version: i64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize)]
 #[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
@@ -169,7 +170,6 @@ pub(crate) async fn list_virtual_service(
         crate::api::StorageRef::Library(library) => library.read(sqlite::list).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let items = sqlx::query_as(&format!(
                 "SELECT vp.id,vp.name,vp.is_me,vp.version,{MEMBER_COUNT} AS member_count,
            {MATCH_COUNT} AS match_count,{RATEABLE_MATCH_COUNT} AS rateable_match_count,
@@ -194,7 +194,6 @@ pub(crate) async fn create_virtual_service(
         crate::api::StorageRef::Library(library) => sqlite::create(library, name.to_owned()).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let id: Option<Uuid> = sqlx::query_scalar(
                 "INSERT INTO virtual_player_profiles(name) VALUES($1)
          ON CONFLICT ((lower(name))) DO NOTHING RETURNING id",
@@ -235,7 +234,6 @@ pub(crate) async fn rename_virtual_service(
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             lock(&mut tx, id, version).await?;
             let renamed = sqlx::query(
@@ -266,7 +264,6 @@ pub(crate) async fn delete_virtual_service(
         crate::api::StorageRef::Library(library) => sqlite::delete(library, id, version).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             lock(&mut tx, id, version).await?;
             // Members cascade; the real profiles stay untouched.
@@ -293,7 +290,6 @@ pub(crate) async fn add_virtual_member_service(
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             lock(&mut tx, id, version).await?;
             // Lock the real profile so a concurrent merge cannot delete it meanwhile.
@@ -354,7 +350,6 @@ pub(crate) async fn remove_virtual_member_service(
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             lock(&mut tx, id, version).await?;
             let removed = sqlx::query(
@@ -398,7 +393,6 @@ pub(crate) async fn set_my_profile_service(
         crate::api::StorageRef::Library(library) => sqlite::set_me(library, id).await,
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::api::StorageRef::Postgres(pool) => {
-            let pool = pool;
             let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             // Serializes concurrent choices, the only writers of `is_me`; the partial
             // unique index enforces one "me". Other edits lock only their own row.

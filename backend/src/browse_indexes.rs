@@ -1,17 +1,23 @@
 //! Maintain derived Saved Positions and Study indexes outside browse requests.
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::{ApiError, AppState};
 #[cfg(any(test, feature = "postgres-reference"))]
 use crate::{api::ApiResult, imported_analysis::projections, position_game_plans};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::http::StatusCode;
 #[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 #[cfg(any(test, feature = "postgres-reference"))]
+use std::time::Duration;
+#[cfg(any(test, feature = "postgres-reference"))]
 use std::time::Instant;
-use std::{collections::BTreeSet, sync::Mutex, time::Duration};
+use std::{collections::BTreeSet, sync::Mutex};
 use uuid::Uuid;
 
 const MAX_DIRTY_MATCHES: usize = 512;
+#[cfg(any(test, feature = "postgres-reference"))]
 const DIRTY_BATCH_SIZE: usize = 16;
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Periodic safety-net reconciliation for external edits or missed notifications.
 const FULL_RECONCILE_INTERVAL: Duration = Duration::from_secs(12 * 60);
 
@@ -75,6 +81,7 @@ impl DirtyBrowseQueue {
         self.lock().full_reconcile_requested = true;
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn take_match_batch(&self, limit: usize) -> (Vec<Uuid>, bool) {
         let mut state = self.lock();
         let mut batch = Vec::with_capacity(limit.min(state.matches.len()));
@@ -88,17 +95,20 @@ impl DirtyBrowseQueue {
         (batch, more)
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn take_saved_positions_dirty(&self) -> bool {
         let mut state = self.lock();
         std::mem::take(&mut state.saved_positions_dirty)
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn take_full_reconcile(&self) -> bool {
         let mut state = self.lock();
         std::mem::take(&mut state.full_reconcile_requested)
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn preparing(state: &AppState, name: &str) -> ApiError {
     state.wake_browse_full();
     let mut error = crate::api::ErrorBody::from(format!(
@@ -108,6 +118,7 @@ pub(crate) fn preparing(state: &AppState, name: &str) -> ApiError {
     ApiError(StatusCode::SERVICE_UNAVAILABLE, error)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Default)]
 pub struct BackfillCursor {
     decisions: Option<Uuid>,
@@ -115,7 +126,9 @@ pub struct BackfillCursor {
     decisions_complete: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 impl BackfillCursor {
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn in_progress(&self) -> bool {
         self.decisions.is_some() || self.saved_complete || self.decisions_complete
     }

@@ -395,9 +395,9 @@ pub(crate) async fn matching_benchmark<'a>(
                     )
                 })
                 .await?;
-            return Ok(runs
+            Ok(runs
                 .into_iter()
-                .find_map(|run| compatible_estimate(run, &machine, move_filter)));
+                .find_map(|run| compatible_estimate(run, &machine, move_filter)))
         }
         #[cfg(any(test, feature = "postgres-reference"))]
         crate::jobs::JobStore::Postgres(pool) => {

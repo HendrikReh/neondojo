@@ -438,7 +438,9 @@ fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
         })?,
         white: row.get(12)?,
         black: row.get(13)?,
+        #[cfg(any(test, feature = "postgres-reference"))]
         native_revision_job: row.get::<_, Option<Id>>(14)?.map(Uuid::from),
+        #[cfg(any(test, feature = "postgres-reference"))]
         imported_revision_match: row.get::<_, Option<Id>>(15)?.map(Uuid::from),
         stored: row.get(16)?,
     };

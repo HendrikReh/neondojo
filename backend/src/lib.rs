@@ -1,3 +1,4 @@
+#[cfg(any(test, feature = "postgres-reference"))]
 mod advisory_locks;
 pub mod api;
 mod async_temp_dir;

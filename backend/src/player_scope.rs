@@ -22,6 +22,7 @@ use sqlx::PgPool;
 #[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Match sides `(match_id, side)` of one player scope. Bind the profile or
 /// virtual profile id as `$1`; `rated_only` keeps the sides that count for a
 /// performance rating.

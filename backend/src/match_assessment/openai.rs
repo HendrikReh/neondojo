@@ -110,6 +110,7 @@ impl AssessmentProvider {
         Self::new(None, None, None)
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(crate) fn from_env(dotenv: &[u8]) -> Self {
         Self::from_env_layers(&[dotenv])
     }

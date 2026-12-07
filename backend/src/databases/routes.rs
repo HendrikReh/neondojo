@@ -231,6 +231,7 @@ pub(crate) async fn apply_actions_service(
 
 struct ExportArtifact {
     filename: String,
+    #[cfg(any(test, feature = "postgres-reference"))]
     content_type: &'static str,
     bytes: Vec<u8>,
 }
@@ -296,7 +297,7 @@ async fn build_export_service(
     };
     let mut files = files.into_iter();
     let first = files.next().ok_or_else(DomainError::missing)?;
-    let (filename, bytes, content_type) = if files.len() == 0 {
+    let (filename, bytes, _content_type) = if files.len() == 0 {
         let (id, name, data) = first;
         if data.len() > MAX_EXPORT_UNCOMPRESSED_BYTES {
             return Err(DomainError::invalid(format!(
@@ -315,7 +316,8 @@ async fn build_export_service(
     };
     Ok(ExportArtifact {
         filename,
-        content_type,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        content_type: _content_type,
         bytes,
     })
 }
