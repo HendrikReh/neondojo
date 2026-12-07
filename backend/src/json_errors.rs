@@ -1,7 +1,6 @@
 //! Extractors whose rejections are an [`ErrorBody`], like every other API
 //! error. Axum's own extractors reject with plain text, so `clippy.toml` bans
-//! them outside this module. The type names match Axum's so that utoipa still
-//! infers request bodies and query parameters from handler signatures.
+//! them outside this module.
 //!
 //! A malformed body or query is HTTP 422. A malformed path and a request that
 //! is not multipart keep Axum's status, normally HTTP 400.

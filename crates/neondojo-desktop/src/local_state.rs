@@ -365,11 +365,21 @@ impl LocalUiState {
     /// Returns the NeonDojo application-support directory.
     ///
     /// On macOS this resolves to `~/Library/Application Support/NeonDojo`.
+    #[cfg(not(test))]
     pub fn app_support_dir() -> PathBuf {
         let base = dirs::data_local_dir()
             .or_else(dirs::config_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         base.join("NeonDojo")
+    }
+
+    #[cfg(test)]
+    pub fn app_support_dir() -> PathBuf {
+        static DIRECTORY: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        DIRECTORY
+            .get_or_init(|| tempfile::tempdir().expect("create isolated desktop test settings"))
+            .path()
+            .join("NeonDojo")
     }
 
     /// Returns the default application-support path for `ui-state.json`.
