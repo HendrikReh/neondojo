@@ -166,6 +166,13 @@ class SourceHeaderTests(unittest.TestCase):
         self.assertIn("expected header version 'v2.0.0'", errors[1])
         self.assertIn('unexpected data-md-component="source"', errors[2])
 
+    def test_each_repository_widget_needs_its_own_version(self):
+        widget = '<div class="md-source__repository">repo{}</div>'
+        version = '<li class="md-source__fact--version">v2</li>'
+        for versions in [(version, ""), ("", version), (version + version, "")]:
+            page = check_docs_site.Page("".join(widget.format(v) for v in versions))
+            self.assertTrue(check_docs_site.check_source_header(Path("index.html"), page, "repo", "v2"))
+
     def test_expected_release_version_checks_both_manifests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

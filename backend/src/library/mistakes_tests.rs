@@ -796,6 +796,17 @@ fn sorted(mut rows: Vec<Value>, before: &HashSet<String>) -> Vec<Value> {
 /// require the same answers and rows.
 async fn compare(pool: PgPool) -> (parity::OnLibrary, Transcript, String, Uuid) {
     assert_eq!(SOURCES.len(), 8);
+    // SQLite groups by UTC day. Use that same day boundary for every
+    // PostgreSQL connection participating in this cross-store comparison.
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_with(
+            pool.connect_options()
+                .as_ref()
+                .clone()
+                .options([("timezone", "UTC")]),
+        )
+        .await
+        .unwrap();
     let events = seed(&pool).await.events;
     seed_catalog(&pool).await;
     seed_statistics(&pool).await;

@@ -172,7 +172,6 @@ pub struct StudyWorkspace {
     mistakes_read: Option<Task<()>>,
     unanalyzed_read: Option<Task<()>>,
     history_load_task: Option<Task<()>>,
-    history_load_gen: u64,
     pub(super) fsrs_next_task: Option<Task<()>>,
     pub(super) fsrs_next_gen: u64,
     pub(super) fsrs_action_task: Option<Task<()>>,
@@ -450,7 +449,6 @@ impl StudyWorkspace {
             mistakes_read: None,
             unanalyzed_read: None,
             history_load_task: None,
-            history_load_gen: 0,
             fsrs_next_task: None,
             fsrs_next_gen: 0,
             fsrs_action_task: None,
@@ -1901,6 +1899,7 @@ impl StudyWorkspace {
             error: None,
             status_notice: None,
             only_open_errors: false,
+            history_generation: 0,
             expanded_history_deck: None,
             history_rows: Vec::new(),
             history_loading: false,
@@ -2001,24 +2000,13 @@ impl StudyWorkspace {
             on_toggle_history: Rc::new({
                 let ms = modal_state.clone();
                 move |deck_id, _, cx| {
-                    let closing = ms.read(cx).expanded_history_deck == Some(deck_id);
-                    if closing {
-                        ms.update(cx, |s, cx| {
-                            s.expanded_history_deck = None;
-                            s.history_loading = false;
-                            s.history_error = None;
-                            s.history_rows.clear();
-                            cx.notify();
-                        });
-                        return;
-                    }
-                    ms.update(cx, |s, cx| {
-                        s.expanded_history_deck = Some(deck_id);
-                        s.history_loading = true;
-                        s.history_error = None;
-                        s.history_rows.clear();
+                    let Some(generation) = ms.update(cx, |s, cx| {
+                        let generation = s.toggle_history(deck_id);
                         cx.notify();
-                    });
+                        generation
+                    }) else {
+                        return;
+                    };
                     let Some(facade) = Self::facade(cx) else {
                         return;
                     };
@@ -2035,7 +2023,7 @@ impl StudyWorkspace {
                         };
                         cx.update(|cx| {
                             ms2.update(cx, |s, cx| {
-                                s.finish_history_load(deck_id, result);
+                                s.finish_history_load(generation, result);
                                 cx.notify();
                             });
                         });
@@ -3696,15 +3684,8 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
-        {
-            let mut history = self.history.as_mut(cx);
-            history.loading = true;
-            history.error = None;
-            history.loading_more_similar = false;
-            history.similar_more_error = None;
-        }
-        self.history_load_gen = self.history_load_gen.wrapping_add(1);
-        let seq = self.history_load_gen;
+        let seq = self.history.as_mut(cx).begin_refresh();
+        cx.notify();
         let locale = current_locale(cx);
 
         let read = TokioBridge::read(cx, move || async move {
@@ -3716,7 +3697,7 @@ impl StudyWorkspace {
         self.history_load_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |ws, cx| {
-                if ws.history_load_gen != seq {
+                if ws.history.read(cx).generation != seq {
                     return;
                 }
                 ws.history.as_mut(cx).loading = false;
@@ -3754,7 +3735,7 @@ impl StudyWorkspace {
     }
 
     fn load_more_similar_history(&mut self, cx: &mut Context<Self>) {
-        let Some(cursor) = self.history.read(cx).similar_next_cursor else {
+        let Some(cursor) = self.history.read(cx).next_similar_page() else {
             return;
         };
         let Some(facade) = Self::facade(cx) else {
@@ -3765,7 +3746,8 @@ impl StudyWorkspace {
             history.loading_more_similar = true;
             history.similar_more_error = None;
         }
-        let seq = self.history_load_gen;
+        cx.notify();
+        let seq = self.history.read(cx).generation;
         let locale = current_locale(cx);
         let read = TokioBridge::read(cx, move || async move {
             facade.list_similar_practice_history(Some(cursor)).await
@@ -3777,12 +3759,8 @@ impl StudyWorkspace {
                 Err(err) => Err(err.to_string()),
             };
             let _ = this.update(cx, |ws, cx| {
-                // A full refresh since the request replaced the list this page would extend.
-                if ws.history_load_gen != seq {
-                    return;
-                }
                 ws.history
-                    .update(cx, |state, cx| state.finish_more_similar(result, cx));
+                    .update(cx, |state, cx| state.finish_more_similar(seq, result, cx));
                 cx.notify();
             });
         })
@@ -6946,10 +6924,15 @@ mod tests {
                 {
                     let mut history = ws.history.as_mut(cx);
                     history.similar_next_cursor = Some(cursor);
+                    history.loading = true;
+                    assert_eq!(history.next_similar_page(), None, "refresh owns the list");
+                    history.loading = false;
+                    assert_eq!(history.next_similar_page(), Some(cursor));
                     history.loading_more_similar = true;
+                    assert_eq!(history.next_similar_page(), None, "one append at a time");
                 }
                 ws.history.update(cx, |history, cx| {
-                    history.finish_more_similar(Err("offline".into()), cx)
+                    history.finish_more_similar(history.generation, Err("offline".into()), cx)
                 });
                 let history = ws.history.read(cx);
                 assert!(!history.loading_more_similar);
@@ -6988,20 +6971,26 @@ mod tests {
             error: None,
             status_notice: None,
             only_open_errors: false,
-            expanded_history_deck: Some(deck),
+            history_generation: 0,
+            expanded_history_deck: None,
             history_rows: Vec::new(),
             history_loading: true,
             history_error: None,
             history_open_only: false,
             retry_progress: None,
         };
-        state.finish_history_load(Uuid::new_v4(), Err("stale".into()));
+        let stale = state.toggle_history(deck).unwrap();
+        assert_eq!(state.toggle_history(deck), None);
+        let current = state.toggle_history(deck).unwrap();
+        state.finish_history_load(stale, Err("stale".into()));
         assert!(state.history_loading && state.history_error.is_none());
-        state.finish_history_load(deck, Err("offline".into()));
+        state.finish_history_load(current, Err("offline".into()));
         assert!(!state.history_loading);
         assert_eq!(state.history_error.as_deref(), Some("offline"));
-        state.history_loading = true;
-        state.finish_history_load(deck, Ok(Vec::new()));
+        assert_eq!(state.toggle_history(deck), None);
+        let retry = state.toggle_history(deck).unwrap();
+        state.finish_history_load(retry, Ok(Vec::new()));
+        state.finish_history_load(current, Err("stale failure".into()));
         assert!(!state.history_loading && state.history_error.is_none());
     }
 }

@@ -19,6 +19,8 @@ pub enum Storage {
     Postgres(Box<PgConnectOptions>),
     /// A SQLite library file. Only the areas already ported work on it.
     Library(PathBuf),
+    /// A library selected through the file picker. Never initialize a replacement.
+    ExistingLibrary(PathBuf),
 }
 
 /// Configuration for the transport-agnostic NeonDojo core runtime (storage,
@@ -35,6 +37,7 @@ pub struct CoreConfig {
     /// Optional Python interpreter path for rendering imported Anki packages.
     pub anki_python: Option<PathBuf>,
     max_connections: u32,
+    check_sqlite_version: bool,
 }
 
 impl CoreConfig {
@@ -48,9 +51,21 @@ impl CoreConfig {
         Self::on(Storage::Library(path))
     }
 
+    pub fn on_existing_library(path: PathBuf) -> Self {
+        Self::on(Storage::ExistingLibrary(path))
+    }
+
+    /// Exercise library behavior in tests linked to Cargo's older bundled SQLite.
+    #[doc(hidden)]
+    pub fn allow_test_sqlite(mut self) -> Self {
+        self.check_sqlite_version = false;
+        self
+    }
+
     fn on(storage: Storage) -> Self {
         Self {
             storage,
+            check_sqlite_version: true,
             gnubg_binary: "gnubg".into(),
             desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
@@ -138,6 +153,7 @@ impl RuntimeConfig {
     fn into_core_and_http(self) -> (CoreConfig, String) {
         let core = CoreConfig {
             storage: Storage::Postgres(Box::new(self.database)),
+            check_sqlite_version: true,
             gnubg_binary: self.gnubg_binary,
             desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
@@ -191,7 +207,12 @@ enum Opened {
     Library(crate::library::Library),
 }
 
-async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> {
+async fn open_storage(
+    storage: Storage,
+    max_connections: u32,
+    check_sqlite_version: bool,
+) -> Result<Opened> {
+    let existing_only = matches!(storage, Storage::ExistingLibrary(_));
     match storage {
         Storage::Postgres(database) => {
             let pool = database_pool::options()
@@ -205,8 +226,15 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             Ok(Opened::Postgres(pool))
         }
         // Recovery of interrupted work moves here with the areas that own it.
-        Storage::Library(path) => {
-            let library = crate::library::Library::open(path).await?;
+        Storage::Library(path) | Storage::ExistingLibrary(path) => {
+            if check_sqlite_version {
+                crate::sqlite_store::ensure_supported_sqlite()?;
+            }
+            let library = if existing_only {
+                crate::library::Library::open_existing(path).await?
+            } else {
+                crate::library::Library::open(path).await?
+            };
             // This process owns the library and its worker has not started,
             // so every running job was interrupted: resume it now instead of
             // after its lease.
@@ -219,7 +247,12 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
 }
 
 async fn init_state(config: CoreConfig) -> Result<api::AppState> {
-    let storage = open_storage(config.storage, config.max_connections).await?;
+    let storage = open_storage(
+        config.storage,
+        config.max_connections,
+        config.check_sqlite_version,
+    )
+    .await?;
     let engine = Engine::new(config.gnubg_binary);
     match engine.version().await {
         Ok(version) => tracing::info!(%version, "Local engine ready"),
@@ -394,7 +427,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
         let config = || {
-            let mut config = CoreConfig::on_library(library.clone());
+            let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             config
         };
@@ -454,7 +487,7 @@ mod tests {
         let workers = crate::engines::hold_workers().await;
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
-        let mut config = CoreConfig::on_library(library.clone());
+        let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
         config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
         let runtime = CoreRuntime::start(config).await.unwrap();
         let facade = runtime.facade();
@@ -521,7 +554,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
         let config = || {
-            let mut config = CoreConfig::on_library(library.clone());
+            let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             config
         };
@@ -659,7 +692,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
         let config = || {
-            let mut config = CoreConfig::on_library(library.clone());
+            let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             config
         };

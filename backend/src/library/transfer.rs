@@ -737,37 +737,6 @@ fn carry_sequences(
     Ok(counters)
 }
 
-/// The staging file and its SQLite side files, removed unless the transfer
-/// completes.
-struct Staging {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Staging {
-    fn side_files(&self) -> [PathBuf; 2] {
-        ["-wal", "-shm"].map(|suffix| {
-            let mut name = self.path.clone().into_os_string();
-            name.push(suffix);
-            PathBuf::from(name)
-        })
-    }
-
-    fn remove(&self) {
-        for path in std::iter::once(&self.path).chain(&self.side_files()) {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        if !self.keep {
-            self.remove();
-        }
-    }
-}
-
 fn set_journal_mode(target: &Connection, mode: &str) -> Result<()> {
     let active: String =
         target.pragma_update_and_check(None, "journal_mode", mode, |row| row.get(0))?;
@@ -786,33 +755,31 @@ fn run(
     cancel: &CancellationToken,
 ) -> Result<TransferReport> {
     let started = Instant::now();
-    let refuse_existing = || -> Result<()> {
-        if destination.try_exists()? {
-            return Err(TransferError::DestinationExists {
-                path: destination.to_owned(),
-            }
-            .into());
-        }
-        Ok(())
+    let destination_exists = || TransferError::DestinationExists {
+        path: destination.to_owned(),
     };
-    refuse_existing()?;
-    let mut staging_name = destination
-        .file_name()
-        .with_context(|| format!("{} is not a file path", destination.display()))?
-        .to_owned();
-    staging_name.push(".transfer");
-    let mut staging = Staging {
-        path: destination.with_file_name(staging_name),
-        keep: false,
+    if destination.try_exists()? {
+        return Err(destination_exists().into());
+    }
+    let directory = destination
+        .parent()
+        .context("Expected a destination file")?;
+    let directory = if directory.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        directory
     };
-    staging.remove();
+    let staging = tempfile::Builder::new()
+        .prefix(".neondojo-transfer-")
+        .tempdir_in(directory)?;
+    let staged_file = staging.path().join("library.sqlite3");
 
     // The library creates its own file, so the result is what the app opens.
     let open_and_close =
-        || runtime.block_on(async { super::open(staging.path.clone()).await?.close().await });
+        || runtime.block_on(async { super::open(staged_file.clone()).await?.close().await });
     open_and_close().context("Creating the SQLite library")?;
     let target = Connection::open_with_flags(
-        &staging.path,
+        &staged_file,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     (SCHEMA.functions)(&target)?;
@@ -948,28 +915,32 @@ fn run(
     );
     target.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
     target.close().map_err(|(_, problem)| problem)?;
-    fs::File::open(&staging.path)?.sync_all()?;
+    fs::File::open(&staged_file)?.sync_all()?;
     open_and_close().context("Opening the transferred library")?;
     let verify_time = verify_started.elapsed();
 
-    for side_file in staging.side_files() {
+    for name in [
+        "library.sqlite3-wal",
+        "library.sqlite3-shm",
+        "library.sqlite3-journal",
+    ] {
         ensure!(
-            !side_file.try_exists()?,
-            "{} was left behind",
-            side_file.display()
+            !staging.path().join(name).try_exists()?,
+            "{name} was left behind"
         );
     }
     go_on(cancel)?;
-    refuse_existing()?;
-    let file_bytes = fs::metadata(&staging.path)?.len();
-    fs::rename(&staging.path, destination)?;
-    staging.keep = true;
-    if let Some(directory) = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
+    let file_bytes = fs::metadata(&staged_file)?.len();
+    // Publish only if the destination name is still unused.
+    if let Err(failure) =
+        tempfile::TempPath::try_from_path(staged_file)?.persist_noclobber(destination)
     {
-        fs::File::open(directory)?.sync_all()?;
+        if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(destination_exists().into());
+        }
+        return Err(failure.error.into());
     }
+    fs::File::open(directory)?.sync_all()?;
     Ok(TransferReport {
         source_migration,
         tables: reports,

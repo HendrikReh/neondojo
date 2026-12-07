@@ -179,6 +179,24 @@ async fn unrated_card_takes_fsrs_memory_from_its_anki_reviews(pool: PgPool) {
     // Each app keeps its own due date, and open review sessions stay valid.
     assert_eq!((due_at, version), (created, 3));
 
+    let row_version = async || {
+        sqlx::query_scalar::<_, String>("SELECT xmin::text FROM learning_cards WHERE id=$1")
+            .bind(card)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = row_version().await;
+    assert_eq!(
+        reconcile(&pool, deck, &matched, &remote, None)
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap()
+            .0,
+        0
+    );
+    assert_eq!(row_version().await, before);
+
     // A later Anki review replays the whole history.
     remote.insert(later, review(later, Rating::Easy));
     reconcile(&pool, deck, &matched, &remote, None)

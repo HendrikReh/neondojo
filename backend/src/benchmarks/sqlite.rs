@@ -154,22 +154,22 @@ pub(crate) fn completed_runs(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Whether a run is queued or holds a live lease: a new submission waits.
-pub(super) fn has_active(db: &Connection, now: Micros) -> rusqlite::Result<bool> {
+/// A queued or running row reserves the engines until the worker finishes or reaps it.
+pub(super) fn has_active(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM benchmark_runs
-             WHERE status = 'queued' OR (status = 'running' AND lease_until > ?1))",
-        [now],
+             WHERE status IN ('queued', 'running'))",
+        [],
         |row| row.get(0),
     )
 }
 
-/// Whether a run holds a live lease, and with it the engines.
-pub(super) fn has_live_run(db: &Connection, now: Micros) -> Result<bool> {
+/// Whether a worker still owns the engines, including while its renewal is queued.
+pub(super) fn has_live_run(db: &Connection) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM benchmark_runs
-             WHERE status = 'running' AND lease_until > ?1)",
-        [now],
+             WHERE status = 'running')",
+        [],
         |row| row.get(0),
     )?)
 }
@@ -187,13 +187,12 @@ pub(super) fn needs_worker(db: &Connection, now: Micros) -> Result<bool> {
 /// The engine path, version and snapshot of the run that holds a live lease.
 pub(super) fn running_engine(
     db: &Connection,
-    now: Micros,
 ) -> Result<Option<(String, String, Option<serde_json::Value>)>> {
     Ok(db
         .query_row(
             "SELECT engine_path, engine_version, engine_snapshot FROM benchmark_runs
-             WHERE status = 'running' AND lease_until > ?1 LIMIT 1",
-            [now],
+             WHERE status = 'running' LIMIT 1",
+            [],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -207,7 +206,7 @@ pub(super) fn running_engine(
 }
 
 /// The newest 1,000 runs, and whether one is queued or running.
-pub(super) fn history(db: &Connection, now: Micros) -> Result<BenchmarkHistory> {
+pub(super) fn history(db: &Connection) -> Result<BenchmarkHistory> {
     let runs = db
         .prepare(&format!(
             "SELECT {RUN} FROM benchmark_runs
@@ -217,7 +216,7 @@ pub(super) fn history(db: &Connection, now: Micros) -> Result<BenchmarkHistory> 
         .collect::<rusqlite::Result<_>>()?;
     Ok(BenchmarkHistory {
         runs,
-        active: has_active(db, now)?,
+        active: has_active(db)?,
     })
 }
 
@@ -243,7 +242,7 @@ pub(super) async fn enqueue(
     library
         .write(move |tx| {
             let now = Micros(tx.now());
-            if has_active(tx, now)? {
+            if has_active(tx)? {
                 return Err(DomainError::conflict(ALREADY_RUNNING));
             }
             let mut queued = Vec::with_capacity(runs.len());

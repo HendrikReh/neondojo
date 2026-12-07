@@ -148,9 +148,52 @@ pub struct PositionsUiPrefs {
     pub show_played: bool,
 }
 
+/// The store that owns a queued round. PostgreSQL credentials never enter UI state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PracticeStore {
+    Library(PathBuf),
+    Postgres {
+        host: String,
+        socket: Option<PathBuf>,
+        port: u16,
+        database: String,
+    },
+}
+
+impl PracticeStore {
+    pub fn postgres(options: &sqlx::postgres::PgConnectOptions) -> Self {
+        Self::Postgres {
+            host: options.get_host().to_owned(),
+            socket: options.get_socket().cloned(),
+            port: options.get_port(),
+            database: options
+                .get_database()
+                .unwrap_or(options.get_username())
+                .to_owned(),
+        }
+    }
+
+    pub fn configured(bootstrap: &crate::app_context::ResolvedBootstrap) -> Option<Self> {
+        if let Some(path) = &bootstrap.library {
+            return Some(Self::Library(
+                path.canonicalize().unwrap_or_else(|_| path.clone()),
+            ));
+        }
+        bootstrap
+            .database_url
+            .parse()
+            .ok()
+            .as_ref()
+            .map(Self::postgres)
+    }
+}
+
 /// Pending similar-practice result queued for retry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSimilarPractice {
+    /// Older UI-state files have no reliable evidence of the originating store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<PracticeStore>,
     pub id: Uuid,
     pub payload_json: String,
 }
@@ -686,6 +729,7 @@ mod tests {
                 practice_round_id: Some("round-9".into()),
                 independent_only: true,
                 pending_similar_practice: vec![PendingSimilarPractice {
+                    store: None,
                     id: pending_id,
                     payload_json: "{\"ok\":true}".into(),
                 }],

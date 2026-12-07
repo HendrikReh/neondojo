@@ -46,9 +46,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    ffi::OsString,
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -238,7 +236,7 @@ pub async fn import_standalone_library(
     // 2. Retained saved-position hosts from deleted Standalone matches.
     for host in snapshot.retained_hosts {
         report.skipped_cube_bookmarks += host.skipped_cube_bookmarks;
-        if host.decisions.is_empty() {
+        if host.decisions.is_empty() && host.moves.is_empty() {
             continue;
         }
         let delta: StandaloneImportReport = target_library
@@ -292,7 +290,10 @@ async fn resolve_target_database(
 }
 
 fn resolve_standalone_active_path(path: &Path) -> Result<PathBuf, DomainError> {
-    let metadata = fs::metadata(path).map_err(|error| {
+    let selected = crate::decision_library::selected_library_path(path).map_err(|error| {
+        DomainError::invalid(format!("Cannot select Standalone library: {error}"))
+    })?;
+    let metadata = fs::metadata(&selected).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             DomainError::missing()
         } else {
@@ -309,30 +310,7 @@ fn resolve_standalone_active_path(path: &Path) -> Result<PathBuf, DomainError> {
             "Standalone library exceeds the 16 GiB file limit",
         ));
     }
-    // Live Standalone libraries track their active restored generation in `<root>.current`.
-    let selector_path = sibling(path, ".current");
-    let Ok(file) = File::open(&selector_path) else {
-        return Ok(path.to_path_buf());
-    };
-    let mut value = String::new();
-    if file.take(75).read_to_string(&mut value).is_err() {
-        return Ok(path.to_path_buf());
-    }
-    let Some(current_token) = value.lines().next() else {
-        return Ok(path.to_path_buf());
-    };
-    if current_token == "root" {
-        return Ok(path.to_path_buf());
-    }
-    if Uuid::parse_str(current_token).is_ok_and(|id| id.to_string() == current_token) {
-        let candidate = sibling(path, ".generations")
-            .join(current_token)
-            .join("library.sqlite3");
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Ok(path.to_path_buf())
+    Ok(selected)
 }
 
 fn read_standalone_snapshot(path: &Path) -> Result<StandaloneSnapshot, DomainError> {
@@ -917,8 +895,13 @@ fn import_retained_host(
     }
     // Also ensure any game referenced by retained cube moves exists in match_games.
     for mv in &host.moves {
+        let decoded = MatchId::decode(&mv.gnubg_match_id);
+        if match_length == 0
+            && let Some(id) = &decoded
+        {
+            match_length = id.get(Field::LENGTH);
+        }
         games.entry(mv.game_no).or_insert_with(|| {
-            let decoded = MatchId::decode(&mv.gnubg_match_id);
             let (ws, bs, crawford) = match decoded {
                 Some(ref id) => (
                     id.get(Field::SCORE_0),
@@ -1204,9 +1187,11 @@ fn import_practice_attempts(
         } else {
             "checker"
         };
-        let verdict = if attempt.best {
+        let verdict = if attempt.answer == crate::practice::evaluation::FORCED_PASS_ANSWER {
+            "forced"
+        } else if attempt.best {
             "best"
-        } else if attempt.equity_loss < 0.04 {
+        } else if attempt.equity_loss < crate::configuration::ErrorThresholds::default().error {
             "playable"
         } else {
             "error"
@@ -1238,12 +1223,6 @@ fn is_cube_answer(answer: &str) -> bool {
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
-}
-
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut value = OsString::from(path.as_os_str());
-    value.push(suffix);
-    value.into()
 }
 
 fn merge_report(total: &mut StandaloneImportReport, delta: &StandaloneImportReport) {

@@ -18,7 +18,8 @@ pub(in crate::learning) async fn build_deck_package(
             )
         })?;
     if let Some(library) = state.library() {
-        let (name, cards) = super::sqlite::export_cards(library, id).await?;
+        let super::sqlite::ExportSnapshot { name, cards, order } =
+            super::sqlite::export_cards(library, id).await?;
         let (mut prepared, permit) = tokio::task::spawn_blocking(move || {
             apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
         })
@@ -28,7 +29,7 @@ pub(in crate::learning) async fn build_deck_package(
             .iter()
             .map(|card| (card.id, card.fingerprint(), card.modified))
             .collect();
-        let modified = super::sqlite::record_exports(library, exports).await?;
+        let modified = super::sqlite::record_exports(library, order, exports).await?;
         for (card, modified) in prepared.iter_mut().zip(modified) {
             card.modified = modified;
         }

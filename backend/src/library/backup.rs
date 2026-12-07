@@ -12,7 +12,10 @@
 
 use super::{SCHEMA, derived, functions};
 use crate::{
-    database_backup::{BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts},
+    database_backup::{
+        BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
+        parse_backup_filename_timestamp,
+    },
     domain_error::DomainError,
     engine_matches::ENGINE_DUELS_DATABASE_ID,
     jobs::RESTORE_INTERRUPTED_ERROR,
@@ -25,7 +28,7 @@ use crate::{
     untrusted_sqlite,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior,
     backup::{Backup, StepResult},
@@ -714,30 +717,6 @@ fn backup_created_at(path: &Path) -> Option<DateTime<Utc>> {
     Some(DateTime::<Utc>::from(modified))
 }
 
-fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
-    let rest = filename
-        .strip_prefix("neondojo-")?
-        .strip_suffix(".neondojo-sqlite")
-        .or_else(|| {
-            filename
-                .strip_prefix("neondojo-")?
-                .strip_suffix(".neondojo-backup")
-        })?;
-    let (date_part, time_part) = rest.rsplit_once('-')?;
-    if date_part.len() != 10 || time_part.len() != 6 {
-        return None;
-    }
-    let date = NaiveDate::parse_from_str(date_part, "%Y-%m-%d").ok()?;
-    let h: u32 = time_part[0..2].parse().ok()?;
-    let m: u32 = time_part[2..4].parse().ok()?;
-    let s: u32 = time_part[4..6].parse().ok()?;
-    let time = NaiveTime::from_hms_opt(h, m, s)?;
-    Some(DateTime::from_naive_utc_and_offset(
-        NaiveDateTime::new(date, time),
-        Utc,
-    ))
-}
-
 struct HostAppSettings {
     gnubg_path: String,
     gnubg_version: Option<String>,
@@ -932,14 +911,23 @@ fn preserve_host_settings(
     // Bind executable paths in checkpoints to the destination host so a backup
     // can never select an arbitrary program to launch.
     tx.execute("UPDATE play_sessions SET gnubg_path = ?1", [gnubg_path])?;
+    let puretd_home = crate::engines::puretd_home().unwrap_or_default();
+    let bgblitz_home = crate::engines::bgblitz_home();
     for part in ["rules", "bot", "analysis"] {
         tx.execute(
             &format!(
                 "UPDATE play_sessions
-                 SET state = json_set(state, '$.engine_snapshots.{part}.gnubg_path', gnubg_path)
+                 SET state = json_replace(
+                     json_set(state, '$.engine_snapshots.{part}.gnubg_path', gnubg_path),
+                     '$.engine_snapshots.{part}.puretd.puretd_home', ?1,
+                     '$.engine_snapshots.{part}.tachiai.bgblitz_home', ?2
+                 )
                  WHERE json_type(state, '$.engine_snapshots.{part}') = 'object'"
             ),
-            [],
+            params![
+                puretd_home.to_string_lossy(),
+                bgblitz_home.to_string_lossy()
+            ],
         )?;
     }
     for side in ["a", "b"] {

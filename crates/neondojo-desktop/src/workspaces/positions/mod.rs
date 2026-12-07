@@ -933,7 +933,10 @@ mod tests {
         };
 
         let mut local = LocalUiState::default();
-        let mut queue = PendingSimilarPracticeQueue::default();
+        let origin = Some(crate::local_state::PracticeStore::Library(
+            dir.path().join("A"),
+        ));
+        let mut queue = PendingSimilarPracticeQueue::load_from_local_state(&local, origin.clone());
         queue
             .enqueue(p1.clone(), &mut local, Some(&path))
             .expect("enqueue p1");
@@ -958,7 +961,21 @@ mod tests {
         // Reload from disk and verify intact recovery
         LocalUiState::flush_pending_saves();
         let reloaded_local = LocalUiState::load_or_default(&path);
-        let mut recovered = PendingSimilarPracticeQueue::load_from_local_state(&reloaded_local);
+        // Open B and complete a retry there. A's pending rounds must survive the switch.
+        let mut reloaded_local = reloaded_local;
+        let mut other = PendingSimilarPracticeQueue::load_from_local_state(
+            &reloaded_local,
+            Some(crate::local_state::PracticeStore::Library(
+                dir.path().join("B"),
+            )),
+        );
+        assert!(other.entries.is_empty());
+        other
+            .enqueue(p1.clone(), &mut reloaded_local, None)
+            .unwrap();
+        other.remove(id1, &mut reloaded_local, None).unwrap();
+        let mut recovered =
+            PendingSimilarPracticeQueue::load_from_local_state(&reloaded_local, origin.clone());
         assert_eq!(recovered.entries.len(), 2);
         assert_eq!(recovered.entries[0].id, id2);
         assert_eq!(recovered.entries[1].id, id1);
@@ -970,7 +987,7 @@ mod tests {
             .expect("remove id1");
         LocalUiState::flush_pending_saves();
         let final_local = LocalUiState::load_or_default(&path);
-        let final_queue = PendingSimilarPracticeQueue::load_from_local_state(&final_local);
+        let final_queue = PendingSimilarPracticeQueue::load_from_local_state(&final_local, origin);
         assert_eq!(final_queue.entries.len(), 1);
         assert_eq!(final_queue.entries[0].id, id2);
     }
@@ -1663,7 +1680,10 @@ mod tests {
             is_retry: false,
         };
         let mut initial_state = LocalUiState::default();
-        let mut q = PendingSimilarPracticeQueue::default();
+        let store = crate::local_state::PracticeStore::configured(
+            &crate::app_context::resolve_bootstrap_config(),
+        );
+        let mut q = PendingSimilarPracticeQueue::load_from_local_state(&initial_state, store);
         q.enqueue(pending_payload, &mut initial_state, Some(&persist_path))
             .expect("seed pending retry queue");
         LocalUiState::flush_pending_saves();

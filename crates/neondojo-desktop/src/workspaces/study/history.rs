@@ -47,6 +47,7 @@ pub enum SelectedHistoryEntry {
 
 /// Interactive state for Study → Practice History.
 pub struct PracticeHistoryState {
+    pub(super) generation: u64,
     pub mistake_days: Vec<MistakePracticeDay>,
     pub similar_chart: Entity<SimilarPracticeChartView>,
     pub similar_next_cursor: Option<Uuid>,
@@ -61,6 +62,7 @@ pub struct PracticeHistoryState {
 impl PracticeHistoryState {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            generation: 0,
             mistake_days: Vec::new(),
             similar_chart: cx.new(SimilarPracticeChartView::new),
             similar_next_cursor: None,
@@ -71,6 +73,20 @@ impl PracticeHistoryState {
             error: None,
             selected: None,
         }
+    }
+
+    pub(super) fn begin_refresh(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.loading = true;
+        self.error = None;
+        self.loading_more_similar = false;
+        self.similar_more_error = None;
+        self.generation
+    }
+
+    pub fn next_similar_page(&self) -> Option<Uuid> {
+        self.similar_next_cursor
+            .filter(|_| !self.loading && !self.loading_more_similar)
     }
 
     pub fn apply_similar_page(&mut self, page: SimilarPracticeHistory, append: bool, cx: &mut App) {
@@ -90,9 +106,13 @@ impl PracticeHistoryState {
     /// can try the same page again.
     pub fn finish_more_similar(
         &mut self,
+        generation: u64,
         result: Result<SimilarPracticeHistory, String>,
         cx: &mut App,
     ) {
+        if self.generation != generation {
+            return;
+        }
         self.loading_more_similar = false;
         match result {
             Ok(page) => {
@@ -500,7 +520,7 @@ pub fn render_practice_history(
                 div().p(px(8.0)).h_flex().justify_center().child(
                     ActionButton::new("history-similar-load-more")
                         .label(I18n::t(locale, "study", "more"))
-                        .disabled(state.loading_more_similar)
+                        .disabled(state.next_similar_page().is_none())
                         .palette(palette)
                         .on_click(move |_, window, cx| on_more(window, cx)),
                 ),
@@ -898,4 +918,52 @@ fn detail_kv(label: &str, value: String, palette: NeonPalette) -> impl IntoEleme
                 .text_color(palette.text)
                 .child(value),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neondojo::similar_positions::SimilarPracticeSummary;
+
+    #[gpui_kit::test]
+    fn refresh_excludes_stale_pages_in_either_completion_order(cx: &mut gpui_kit::TestAppContext) {
+        let ids = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        let page = |index: usize| SimilarPracticeHistory {
+            items: vec![SimilarPracticeSummary {
+                id: ids[index],
+                completed_at: chrono::Utc::now(),
+                total_positions: 1,
+                scored_moves: 1,
+                missed_moves: 0,
+                total_equity_loss: 0.0,
+                average_equity_loss: 0.0,
+                is_retry: false,
+            }],
+            next_cursor: (index < 2).then_some(ids[index]),
+        };
+        cx.update(|cx| {
+            for stale_first in [true, false] {
+                let mut history = PracticeHistoryState::new(cx);
+                history.apply_similar_page(page(0), false, cx);
+                history.apply_similar_page(page(1), true, cx);
+                let stale = history.generation;
+                history.loading_more_similar = true;
+                history.begin_refresh();
+                assert!(history.next_similar_page().is_none());
+                if stale_first {
+                    history.finish_more_similar(stale, Ok(page(2)), cx);
+                }
+                history.apply_similar_page(page(0), false, cx);
+                history.loading = false;
+                if !stale_first {
+                    history.finish_more_similar(stale, Ok(page(2)), cx);
+                }
+                assert_eq!(history.next_similar_page(), Some(ids[0]));
+                history.finish_more_similar(history.generation, Ok(page(1)), cx);
+                history.finish_more_similar(history.generation, Ok(page(2)), cx);
+                let rows = history.similar_chart.read(cx).items();
+                assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), ids);
+            }
+        });
+    }
 }

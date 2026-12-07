@@ -2200,6 +2200,7 @@ pub struct AnkiSyncOverviewModalState {
     pub error: Option<String>,
     pub status_notice: Option<String>,
     pub only_open_errors: bool,
+    pub history_generation: u64,
     pub expanded_history_deck: Option<Uuid>,
     pub history_rows: Vec<AnkiSyncHistoryEntry>,
     pub history_loading: bool,
@@ -2209,14 +2210,23 @@ pub struct AnkiSyncOverviewModalState {
 }
 
 impl AnkiSyncOverviewModalState {
+    pub(super) fn toggle_history(&mut self, deck: Uuid) -> Option<u64> {
+        self.history_generation = self.history_generation.wrapping_add(1);
+        self.expanded_history_deck = (self.expanded_history_deck != Some(deck)).then_some(deck);
+        self.history_loading = self.expanded_history_deck.is_some();
+        self.history_error = None;
+        self.history_rows.clear();
+        self.history_loading.then_some(self.history_generation)
+    }
+
     /// Applies a finished history load. A result for a deck that is no longer expanded is
     /// dropped; a failure ends the loading state and is shown instead of an empty history.
     pub fn finish_history_load(
         &mut self,
-        deck_id: Uuid,
+        generation: u64,
         result: Result<Vec<AnkiSyncHistoryEntry>, String>,
     ) {
-        if self.expanded_history_deck != Some(deck_id) {
+        if self.history_generation != generation || !self.history_loading {
             return;
         }
         self.history_loading = false;

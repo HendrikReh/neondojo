@@ -1204,6 +1204,41 @@ async fn an_analysis_with_unevaluated_decisions_shows_as_partial(pool: PgPool) {
     let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
     check(&library.facade).await;
     library.close().await;
+
+    // Leave only the incomplete native source so clearing the selection
+    // exercises the catalog fallback.
+    sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
+        .bind(unevaluated)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE jobs SET completed_games=total_games-1,
+        result=jsonb_set(result, '{completed_games}', to_jsonb(total_games-1))
+            || jsonb_build_object('total_games',total_games) WHERE id=$1",
+    )
+    .bind(job(1))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
+    let postgres = BackendFacade::new(AppState::new(
+        pool.clone(),
+        Engine::new(MISSING_GNUBG.into()),
+    ));
+    for facade in [&postgres, &library.facade] {
+        facade
+            .select_displayed_analysis(unevaluated, Some(format!("job:{}", job(1))))
+            .await
+            .unwrap();
+        facade
+            .select_displayed_analysis(unevaluated, None)
+            .await
+            .unwrap();
+        let shown = facade.get_match_metadata(unevaluated).await.unwrap();
+        assert_eq!(shown.analysis_status.as_deref(), Some("partial"));
+    }
+    library.close().await;
 }
 
 /// Replace the views of a library file with those of this build.

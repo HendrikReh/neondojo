@@ -49,9 +49,11 @@ LEFT JOIN LATERAL (
     " THEN 'partial'
              ELSE selected_job.status END,
         (SELECT CASE WHEN c.source='imported' THEN 'imported'
-                     WHEN c.scope<>'match' AND c.status='completed' THEN 'partial'
+                     WHEN c.status='completed' AND (c.scope<>'match' OR ",
+    crate::match_analysis::incomplete_match_result_sql!("fallback_job.result"),
+    ") THEN 'partial'
                      ELSE c.status END
-         FROM analysis_catalog_sources c WHERE c.match_id=m.id
+         FROM analysis_catalog_sources c LEFT JOIN jobs fallback_job ON fallback_job.id=c.job_id WHERE c.match_id=m.id
          ORDER BY (c.status='completed') DESC,c.created_at DESC,c.analysis_id DESC LIMIT 1)
     ) AS status
 ) analysis ON true"

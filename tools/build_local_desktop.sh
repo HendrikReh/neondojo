@@ -84,11 +84,11 @@ for arg in "$@"; do
             ;;
     esac
 done
-build=(cargo build)
+build=("$root/tools/with_standalone_sqlite.sh" cargo build)
 package_options=()
 if [ "$standalone_sqlite" = true ]; then
     app_name="NeonDojo Standalone"
-    build=("$root/tools/with_standalone_sqlite.sh" cargo build --features standalone-sqlite)
+    build+=(--features standalone-sqlite)
     package_options+=(--standalone-sqlite)
 fi
 if [ "$restart_app" = true ]; then
@@ -98,9 +98,7 @@ fi
 
 binary="$target/release/neondojo-desktop"
 app_out="$target/$app_name.app"
-if [[ $app_name == "NeonDojo Standalone" ]]; then
-    [[ $("$binary" --sqlite-version) == 3.51.3 ]] || { echo "Standalone SQLite linkage mismatch" >&2; exit 1; }
-fi
+[[ $("$binary" --sqlite-version) == 3.51.3 ]] || { echo "$app_name SQLite linkage mismatch" >&2; exit 1; }
 
 "$root/tools/package_macos_app.sh" --binary "$binary" --output "$app_out" ${package_options[@]+"${package_options[@]}"}
 

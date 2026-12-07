@@ -462,9 +462,7 @@ pub enum DiceTabState {
     Failed {
         position_id: Uuid,
         engine: MatchAnalysisEngine,
-        /// The engine's or backend's message; `None` when the job gave no usable reason,
-        /// so the view shows its own localized text.
-        error: Option<String>,
+        error: crate::i18n::UiText,
         manual_retry_only: bool,
     },
 }
@@ -488,9 +486,10 @@ pub struct DiceRollEntry {
 
 impl From<Distribution> for DiceDistributionSnapshot {
     fn from(dist: Distribution) -> Self {
+        let plies = dist.checker_plies();
         Self {
             engine: dist.engine,
-            plies: dist.plies,
+            plies,
             mean_equity: dist.mean_equity,
             rolls: dist
                 .rolls
@@ -645,7 +644,7 @@ impl DiceTabState {
                     *self = Self::Failed {
                         position_id,
                         engine,
-                        error: None,
+                        error: crate::i18n::UiText::localized("app", "analysis.diceInvalidResult"),
                         manual_retry_only: true,
                     };
                 }
@@ -654,7 +653,14 @@ impl DiceTabState {
                 *self = Self::Failed {
                     position_id,
                     engine,
-                    error: job.error.clone().filter(|e| !e.trim().is_empty()),
+                    error: job
+                        .error
+                        .clone()
+                        .filter(|e| !e.trim().is_empty())
+                        .map(Into::into)
+                        .unwrap_or_else(|| {
+                            crate::i18n::UiText::localized("app", "analysis.diceFailed")
+                        }),
                     manual_retry_only: true,
                 };
             }
@@ -680,7 +686,7 @@ impl DiceTabState {
         *self = Self::Failed {
             position_id,
             engine,
-            error: Some(error.into()),
+            error: error.into().into(),
             manual_retry_only: true,
         };
     }

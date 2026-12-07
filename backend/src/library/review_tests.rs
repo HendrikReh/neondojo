@@ -362,6 +362,87 @@ pub(super) async fn execute_both(facade: &BackendFacade, sql: &str) {
     execute(facade, sql, sql).await;
 }
 
+/// The XG match carries imported decisions and a separate native game analysis.
+async fn mixed_sources(facade: &BackendFacade, id: Uuid, native: &[String], pair: &[String]) {
+    let native_job = job(10);
+    let native_selection = format!("job:{native_job}");
+    let imported = format!("imported:{id}");
+    let mut expected = native.to_vec();
+    expected.sort();
+    let mut cursor = None::<String>;
+    let mut seen = Vec::new();
+    loop {
+        let page = facade
+            .list_review_decisions(
+                id,
+                query(json!({
+                    "analysis_id":native_selection, "after":cursor, "limit":20
+                })),
+            )
+            .await
+            .unwrap();
+        for row in page.items {
+            assert_eq!(row.job_id, Some(native_job));
+            seen.push(row.id);
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, expected);
+    for warm in [false, true] {
+        if warm {
+            build_hits(facade, id, &native_selection).await;
+            build_hits(facade, id, &imported).await;
+        } else {
+            execute_both(
+                facade,
+                &format!("DELETE FROM review_hit_sets WHERE analysis_id='{native_selection}'"),
+            )
+            .await;
+        }
+        let page = facade
+            .list_review_decisions(
+                id,
+                query(json!({
+                    "analysis_id":native_selection, "page":1, "limit":100
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, Some(native.len() as i64));
+        let mut ids = Vec::new();
+        for row in page.items {
+            assert_eq!(row.job_id, Some(native_job));
+            ids.push(row.id);
+        }
+        ids.sort();
+        assert_eq!(ids, expected);
+        for (index, expected) in pair.iter().enumerate() {
+            if !warm {
+                execute_both(
+                    facade,
+                    &format!("DELETE FROM review_hit_sets WHERE analysis_id='{imported}'"),
+                )
+                .await;
+            }
+            let page = facade
+                .list_review_decisions(
+                    id,
+                    query(json!({
+                        "analysis_id":imported, "game_no":1, "player":0, "page":index+1, "limit":1
+                    })),
+                )
+                .await
+                .unwrap();
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(&page.items[0].id, expected);
+        }
+    }
+}
+
 /// The numbered pages and filters a review reads from a hit set.
 fn numbered(analysis_id: &str) -> Vec<(&'static str, Value)> {
     vec![
@@ -806,12 +887,41 @@ async fn compare(pool: PgPool) -> (parity::OnLibrary, Transcript, Seeded) {
     seed(&pool).await;
     seed_catalog(&pool).await;
     seed_statistics(&pool).await;
+    super::statistics_tests::analysed_job(
+        &pool,
+        10,
+        ROLLOUTS,
+        Some(1),
+        1,
+        &[(1, true)],
+        "completed",
+    )
+    .await;
     let at = seeded(&pool).await;
     let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
     let postgres = BackendFacade::new(crate::api::AppState::new(
         pool.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
     ));
+    let native: Vec<String> =
+        sqlx::query_scalar("SELECT 'native:' || id::text FROM move_analyses WHERE job_id=$1")
+            .bind(job(10))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let pair: Vec<String> = sqlx::query_scalar(
+        "SELECT 'imported:' || id::text FROM primary_imported_analyses
+        WHERE match_uuid=$1 AND game_no=1 AND source_move_no=2 ORDER BY kind='checker'",
+    )
+    .bind(at.rollouts)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pair.len(), 2);
+    assert_eq!(native.len(), 51);
+    for facade in [&postgres, &library.facade] {
+        mixed_sources(facade, at.rollouts, &native, &pair).await;
+    }
     let mut expected = Transcript::default();
     Box::pin(scenario(&postgres, &mut expected, &at)).await;
     for (name, sql, _) in TABLES {

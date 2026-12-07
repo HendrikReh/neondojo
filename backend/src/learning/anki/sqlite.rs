@@ -28,13 +28,19 @@ fn anki_cards() -> ApiError {
     ApiError::invalid("Use the original Anki package to export imported Anki cards")
 }
 
+pub(super) struct ExportSnapshot {
+    pub name: String,
+    pub cards: Vec<(Uuid, CardContent, CardAnswer)>,
+    pub order: tokio::sync::OwnedMutexGuard<()>,
+}
+
 /// The name of the deck `id` and its cards with their answers, in signature
 /// order, for an export. Read in one snapshot: the library needs no lock to
 /// keep the deck's membership still while it reads.
-pub(super) async fn export_cards(
-    library: &Store,
-    id: Uuid,
-) -> ApiResult<(String, Vec<(Uuid, CardContent, CardAnswer)>)> {
+pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportSnapshot> {
+    // All decks share the same notes. Serialize only snapshot preparation and
+    // stamping, leaving the writer free during rendering and ZIP builds parallel.
+    let order = library.anki_export_order.clone().lock_owned().await;
     library
         .read(move |db| {
             let name: String = db
@@ -69,7 +75,7 @@ pub(super) async fn export_cards(
                 let answer = answer(db, &row)?;
                 cards.push((row.id, content, answer));
             }
-            Ok((name, cards))
+            Ok(ExportSnapshot { name, cards, order })
         })
         .await
 }
@@ -80,6 +86,7 @@ pub(super) async fn export_cards(
 /// card deleted since it was read keeps `modified` and records nothing.
 pub(super) async fn record_exports(
     library: &Store,
+    _order: tokio::sync::OwnedMutexGuard<()>,
     exports: Vec<(Uuid, String, i64)>,
 ) -> ApiResult<Vec<i64>> {
     library
@@ -284,4 +291,67 @@ pub(super) async fn save_rendered_package(
             Ok(imported)
         })
         .await
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn overlapping_exports_snapshot_and_stamp_in_edit_order() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::library::open(folder.path().join("library.sqlite3"))
+            .await
+            .unwrap();
+        let deck = Uuid::new_v4();
+        let card = Uuid::new_v4();
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "INSERT INTO decks(id,name,created_at) VALUES(?1,'before',0)",
+                    [Id(deck)],
+                )?;
+                tx.execute(
+                    "INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at)
+                VALUES(?1,'shared','{}',0,0,0)",
+                    [Id(card)],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let snapshot = export_cards(&store, deck)
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap();
+        assert_eq!(snapshot.name, "before");
+        let later = export_cards(&store, deck);
+        tokio::pin!(later);
+        tokio::select! {
+            biased;
+            _ = &mut later => panic!("second export read before the first was stamped"),
+            _ = std::future::ready(()) => {}
+        }
+        // Render work holds no writer lock: an edit can land while both exports are open.
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute("UPDATE decks SET name='after' WHERE id=?1", [Id(deck)])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(store.anki_export_order.try_lock().is_err());
+        let before = record_exports(&store, snapshot.order, vec![(card, "a".repeat(64), 100)])
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap();
+        let snapshot = later.await.map_err(|e| (e.0, e.1)).unwrap();
+        assert_eq!(snapshot.name, "after");
+        let after = record_exports(&store, snapshot.order, vec![(card, "b".repeat(64), 100)])
+            .await
+            .map_err(|e| (e.0, e.1))
+            .unwrap();
+        assert!(after[0] > before[0]);
+        store.close().await.unwrap();
+    }
 }

@@ -128,6 +128,8 @@ fn proven_checker_depth(solution: &SavedEvaluation<'_>) -> Option<i32> {
     }
 }
 
+pub(crate) const FORCED_PASS_ANSWER: &str = "Cannot move";
+
 impl PracticeEvaluation {
     /// Verdict name and loss, for practice history.
     pub(crate) fn outcome(&self) -> (&'static str, f64) {
@@ -208,8 +210,8 @@ impl PracticeEvaluation {
     fn forced_pass() -> Self {
         Self {
             verdict: PracticeVerdict::Forced,
-            chosen: "Cannot move".into(),
-            best: "Cannot move".into(),
+            chosen: FORCED_PASS_ANSWER.into(),
+            best: FORCED_PASS_ANSWER.into(),
             chosen_equity: None,
             best_equity: None,
             equity_loss: 0.0,
@@ -568,7 +570,7 @@ async fn fresh_checker(
             let chosen = &analysis.candidates[played];
             (
                 analysis.engine.clone(),
-                analysis.plies,
+                chosen.plies.unwrap_or(analysis.plies),
                 chosen.notation.clone(),
                 best.notation.clone(),
                 chosen.equity,
@@ -891,6 +893,43 @@ mod tests {
         // It reached its own worker, which this profile cannot start.
         assert_eq!(answer.err().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn puretd_four_ply_practice_records_checker_and_cube_depths() {
+        use crate::engines::{PureTdEngine, PureTdSnapshot};
+        if PureTdSnapshot::installed().await.is_none() {
+            return;
+        }
+        let engine =
+            AnalysisEngine::PureTd(PureTdEngine::new(PureTdSnapshot::probe(2).await.unwrap()));
+        let checker = position(0, [3, 1]);
+        let board = after_play(&checker, "8/5 6/5").unwrap();
+        let mut equities = Vec::new();
+        for plies in [3, 4] {
+            let result = fresh_checker(
+                engine.clone(),
+                plies,
+                &checker,
+                &board,
+                ErrorThresholds::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.provenance.plies, Some(3));
+            equities.push(result.chosen_equity.unwrap());
+        }
+        assert_eq!(equities[0], equities[1]);
+        let result = fresh_cube(
+            engine,
+            4,
+            practice::cube_context(&position(1, [0, 0]), true).unwrap(),
+            CubeAnswer::Response(CubeResponseAction::Drop),
+            ErrorThresholds::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.provenance.plies, Some(4));
     }
 
     async fn native_checker_and_cube(engine: AnalysisEngine) {

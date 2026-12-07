@@ -778,12 +778,14 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     }
     ensure!(rolls.len() == 21, "Dice equity needs all 21 rolls");
     let mean_equity = rolls.iter().map(|r| r.best.equity * r.probability).sum();
-    Ok(serde_json::to_value(Distribution {
+    let mut distribution = Distribution {
         engine,
         plies: job.plies,
         mean_equity,
         rolls,
-    })?)
+    };
+    distribution.plies = distribution.checker_plies();
+    Ok(serde_json::to_value(distribution)?)
 }
 
 pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {

@@ -763,9 +763,14 @@ fn remove_marker(markers: &Path, id: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn selected_library_path(root: &Path) -> Result<PathBuf> {
+    Ok(read_selection(root)?.current)
+}
+
 fn read_selection(root: &Path) -> Result<Selection> {
-    let file = match File::open(sibling(root, ".current")) {
-        Ok(file) => file,
+    let selector = sibling(root, ".current");
+    let file = match fs::symlink_metadata(&selector) {
+        Ok(_) => File::open(&selector)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Selection {
                 current: root.into(),

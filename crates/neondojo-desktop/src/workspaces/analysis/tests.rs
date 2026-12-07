@@ -136,6 +136,21 @@ fn sample_distribution(mean: f64) -> Distribution {
     }
 }
 
+#[test]
+fn saved_dice_distribution_uses_actual_checker_depth_when_known() {
+    let mut saved = sample_distribution(0.0);
+    saved.plies = 4;
+    for roll in &mut saved.rolls {
+        roll.best.plies = Some(3);
+    }
+    assert_eq!(saved.checker_plies(), 3);
+    saved.rolls[0].best.plies = None;
+    assert_eq!(saved.checker_plies(), 4);
+    saved.rolls[0].best.plies = Some(3);
+    let shown = DiceDistributionSnapshot::from(saved);
+    assert_eq!(shown.plies, 3);
+}
+
 pub(super) fn sample_job(
     position_id: Uuid,
     status: &str,
@@ -207,6 +222,21 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
             engine: gnubg,
         }
     );
+
+    for (status, result, key) in [
+        ("completed", None, "analysis.diceInvalidResult"),
+        (
+            "completed",
+            Some(serde_json::json!({})),
+            "analysis.diceInvalidResult",
+        ),
+        ("failed", None, "analysis.diceFailed"),
+    ] {
+        state.on_job_update(pos_a, gnubg, &sample_job(pos_a, status, result, None));
+        assert!(matches!(&state, DiceTabState::Failed {
+            error: crate::i18n::UiText::Localized { key: actual, .. }, ..
+        } if *actual == key));
+    }
 
     // Job completes -> Ready.
     let dist_json = serde_json::to_value(sample_distribution(0.08)).unwrap();
@@ -4489,6 +4519,134 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
     cx.update(|cx| assert!(cx.global::<LocalUiState>().workspace_selection.is_none()));
 }
 
+#[gpui_kit::test]
+async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback(
+    cx: &mut TestAppContext,
+) {
+    use crate::app_context::DesktopAppContext;
+    use gpui_kit::BorrowAppContext;
+    use neondojo::move_assessments::MoveAssessmentQuery;
+    use neondojo::runtime::{CoreConfig, CoreRuntime};
+    use std::{
+        path::Path,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let dir = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let (rt, summary, game, position) = handle.block_on(async {
+        let config = CoreConfig::on_library(dir.path().join("library.sqlite3")).allow_test_sqlite();
+        let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");
+        let imported = rt.facade().import_match_path(&path, None).await.unwrap();
+        let game = rt
+            .facade()
+            .get_move_catalog(imported.r#match.id, 1)
+            .await
+            .unwrap();
+        let marks = rt
+            .facade()
+            .get_move_assessments(
+                imported.r#match.id,
+                MoveAssessmentQuery {
+                    game_no: 1,
+                    analysis_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let position_id = marks
+            .items
+            .first()
+            .expect("evaluated checker move")
+            .position_id;
+        assert!(
+            game.items
+                .iter()
+                .any(|m| m.position_uuid == Some(position_id))
+        );
+        let position = rt.facade().get_position(position_id).await.unwrap();
+        (rt, imported.r#match, game, position)
+    });
+    let (window, workspace) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(rt.clone(), rt.facade())
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = summary.id;
+    let game_id = game.game_id;
+    let position_id = position.id;
+    let move_count = game.items.len();
+    let fallback = format!("imported:{match_id}");
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(match_id);
+            ws.welcome_mode = false;
+            ws.match_summary = Some(summary);
+            ws.current_game_no = Some(1);
+            ws.current_game_id = Some(game_id);
+            ws.positions = vec![position];
+            ws.source_moves = game.items;
+            ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
+            ws.cube_filter.errors_only = false;
+            ws.catalog_initialized = true;
+            let vanished = format!("job:{}", Uuid::new_v4());
+            ws.catalog_selected_id = Some(vanished.clone());
+            ws.select_displayed_analysis(Some(vanished), window, cx);
+        });
+    })
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        if workspace.read_with(cx, |ws, _| {
+            ws.catalog_selected_id.is_none()
+                && ws
+                    .catalog_selected
+                    .as_ref()
+                    .is_some_and(|row| row.id == fallback)
+                && !ws.assessments.is_empty()
+                && ws.assessments.values().all(|row| row.imported)
+                && !ws.cube_decisions.is_empty()
+                && ws
+                    .cube_decisions
+                    .iter()
+                    .all(|row| matches!(row.source, AssessmentSource::Imported))
+        }) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            workspace.read_with(cx, |ws, _| {
+                panic!(
+                    "wanted {fallback}, selected {:?}, assessments {}, cube rows {}",
+                    ws.catalog_selected.as_ref().map(|row| &row.id),
+                    ws.assessments.len(),
+                    ws.cube_decisions.len(),
+                )
+            });
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.current_game_id, Some(game_id));
+        assert_eq!(ws.source_moves.len(), move_count);
+        assert_eq!(ws.active_position().map(|p| p.id), Some(position_id));
+        assert!(ws.assessments.contains_key(&position_id));
+    });
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
+}
+
 /// A failed catalog write reports its error. A conflict or a missing entry also
 /// reloads the stale catalog; a result for a match no longer open is ignored.
 #[gpui_kit::test]
@@ -4527,6 +4685,21 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
             })
     };
     let open = Uuid::new_v4();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(open);
+            let epoch = ws.catalog_epoch;
+            ws.catalog_write_failed(
+                open,
+                "select-analysis-err",
+                Ok(DomainError::invalid("deleted selection")),
+                window,
+                cx,
+            );
+            assert_ne!(ws.catalog_epoch, epoch);
+        })
+    })
+    .unwrap();
     let cases = [
         (
             open,
