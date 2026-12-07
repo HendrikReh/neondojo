@@ -142,7 +142,8 @@ mod tests {
 
     #[tokio::test]
     async fn version_returns_package_release() {
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         let info = facade.version();
         assert_eq!(info.release, env!("CARGO_PKG_VERSION"));
@@ -151,7 +152,8 @@ mod tests {
 
     #[tokio::test]
     async fn db_access_guard_rejects_calls_while_restore_holds_write_lock() {
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         assert!(facade.db_access_guard().is_ok());
 
@@ -252,7 +254,8 @@ mod tests {
 
     #[tokio::test]
     async fn push_broadcast_channels_deliver_updates() {
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         let mut bench_rx = facade.subscribe_benchmark_updates();
         let mut duel_rx = facade.subscribe_engine_match_updates();
@@ -277,7 +280,8 @@ mod tests {
 
     #[tokio::test]
     async fn path_based_import_and_backup_validate_inputs_without_http() {
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         let missing = Path::new("/nonexistent/neondojo-missing-file.sgf");
         assert_eq!(
@@ -328,7 +332,8 @@ mod tests {
 
     #[tokio::test]
     async fn synchronous_domain_helpers_work_without_database() {
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         let board = crate::backgammon::initial_board();
         let plans = facade.classify_game_plans(&board).unwrap();
@@ -348,7 +353,8 @@ mod tests {
     async fn facade_and_core_runtime_futures_are_send() {
         fn assert_send<T: Send>(_: &T) {}
 
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         let id = Uuid::new_v4();
         let ids = [id];
@@ -410,7 +416,8 @@ mod tests {
     #[tokio::test]
     async fn import_match_path_rejects_unsupported_extension_and_oversized_sparse_file_before_read()
     {
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
         let facade = &library.facade;
         let dir = tempfile::tempdir().unwrap();
 

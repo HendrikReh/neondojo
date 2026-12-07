@@ -22,9 +22,7 @@ pub(crate) use neongammon::{
     NeonGammonRolloutRequest, neongammon_version_has_cubeful_depth, valid_neongammon_depth,
 };
 #[cfg(all(test, unix))]
-pub(crate) use process::tests::{
-    hold_general_worker, hold_workers, unstartable_engine,
-};
+pub(crate) use process::tests::{hold_general_worker, hold_workers, unstartable_engine};
 pub(crate) use process::{DuelWorkers, VerifiedBatch, shutdown_workers};
 pub(crate) use provider::{EngineId, display_name};
 

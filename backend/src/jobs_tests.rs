@@ -2,7 +2,8 @@ use super::*;
 
 #[tokio::test]
 async fn heartbeat_interval_defaults_and_must_fit_into_half_the_lease() {
-    let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+    let library =
+        crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
     let state = || library.facade.state().clone();
     assert_eq!(state().job_heartbeat, DEFAULT_HEARTBEAT);
     assert_eq!(
@@ -24,7 +25,9 @@ fn busy_and_locked_writes_are_retryable() {
         let err = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
         assert!(is_transient_error(&anyhow::Error::new(err)));
     }
-    assert!(!is_transient_error(&anyhow::Error::new(rusqlite::Error::QueryReturnedNoRows)));
+    assert!(!is_transient_error(&anyhow::Error::new(
+        rusqlite::Error::QueryReturnedNoRows
+    )));
     assert!(!is_transient_error(&anyhow::anyhow!("Job lease was lost")));
 }
 
@@ -52,8 +55,6 @@ fn a_job_registering_during_a_drain_is_stopped_until_the_drain_ends() {
     let after = jobs.register(Uuid::new_v4(), Uuid::new_v4());
     assert!(!after.stop.token.is_cancelled());
 }
-
-
 
 #[test]
 fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {

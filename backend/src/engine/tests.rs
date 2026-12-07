@@ -559,10 +559,14 @@ mod benchmark_gate_tests {
             release_rx.await.unwrap();
         }));
         entered_rx.await.unwrap();
-        let library = crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
-        let request = serde_json::from_value(serde_json::json!({"human_player":0, "match_length":5})).unwrap();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let request =
+            serde_json::from_value(serde_json::json!({"human_player":0, "match_length":5}))
+                .unwrap();
         let err = tokio::time::timeout(
-            Duration::from_secs(1), library.facade.create_play_session(request),
+            Duration::from_secs(1),
+            library.facade.create_play_session(request),
         )
         .await
         .expect("Play startup waited on the benchmark writer")

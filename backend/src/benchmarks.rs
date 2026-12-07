@@ -467,7 +467,6 @@ pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), D
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

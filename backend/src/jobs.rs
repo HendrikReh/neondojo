@@ -319,8 +319,6 @@ struct Claimed {
     token: Uuid,
 }
 
-
-
 /// [`release_leases`] on the store `state` runs on.
 pub(crate) async fn release_leases_in(
     state: &AppState,
@@ -351,7 +349,6 @@ async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Clai
     }
     Ok(job.map(|job| Claimed { job, token }))
 }
-
 
 async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     let Claimed { job, token } = claimed;
