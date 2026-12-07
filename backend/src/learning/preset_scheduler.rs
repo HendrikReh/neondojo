@@ -11,6 +11,7 @@ const DAY: i64 = 86_400;
 
 #[derive(Clone, Debug)]
 pub(super) struct Preset {
+    pub(super) short_term_with_steps: bool,
     learn: Vec<i64>,
     relearn: Vec<i64>,
     initial_ease: f32,
@@ -93,6 +94,7 @@ impl Preset {
         .find(|params| !params.is_empty())
         .unwrap_or_default();
         Ok(Self {
+            short_term_with_steps: false,
             learn: s.steps("/new/delays", "/learn_steps", &[1., 10.]),
             relearn: s.steps("/lapse/delays", "/relearn_steps", &[10.]),
             initial_ease,
@@ -289,6 +291,54 @@ fn review_success(
     }
 }
 
+/// Presets with trained short-term weights can use FSRS for intraday
+/// scheduling after the last explicit step, or with an empty step list.
+fn fsrs_step(p: &Preset, state: State, rating: Rating, fsrs: &NextStates) -> Option<(State, i64)> {
+    if !matches!(p.parameters.get(17..19), Some([a,b]) if *a > 0. && *b > 0.) {
+        return None;
+    }
+    let relearn = state.kind >= 2;
+    let steps = if relearn { &p.relearn } else { &p.learn };
+    if (!steps.is_empty() && !p.short_term_with_steps)
+        || (state.kind == 2 && rating != Rating::Again)
+    {
+        return None;
+    }
+    let interval = match rating {
+        Rating::Again => fsrs.again.interval,
+        Rating::Hard => fsrs.hard.interval,
+        Rating::Good => fsrs.good.interval,
+        Rating::Easy => return None,
+    };
+    if interval >= 0.5 {
+        return None;
+    }
+    let remaining = match rating {
+        Rating::Again => 0,
+        Rating::Good if relearn => 0,
+        _ if state.kind == 0 => p.learn.len() as u32,
+        _ => state.remaining,
+    };
+    let next = if relearn {
+        State {
+            interval: 1,
+            ease: if state.kind == 2 {
+                (state.ease - 0.2).max(1.3)
+            } else {
+                state.ease
+            },
+            ..state
+        }
+    } else {
+        state
+    };
+    Some(next.step(
+        if relearn { 3 } else { 1 },
+        remaining,
+        (interval * DAY as f32) as i64,
+    ))
+}
+
 fn schedule(
     p: &Preset,
     state: State,
@@ -297,7 +347,7 @@ fn schedule(
     fuzz: &Fuzz,
     days_late: i32,
 ) -> Result<(State, i64)> {
-    Ok(match state.kind {
+    let scheduled = match state.kind {
         0 | 1 => {
             let remaining = if state.kind == 0 {
                 p.learn.len() as u32
@@ -352,7 +402,13 @@ fn schedule(
             }
         },
         other => anyhow::bail!("Unknown Anki card type {other}"),
-    })
+    };
+    if scheduled.0.kind == 2
+        && let Some(step) = fsrs.and_then(|states| fsrs_step(p, state, rating, states))
+    {
+        return Ok(step);
+    }
+    Ok(scheduled)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -384,21 +440,7 @@ pub(super) fn transition(
         )?),
         _ => None,
     };
-    let mut states = model.next_states(memory, preset.retention, elapsed_days)?;
-    if fsrs_enabled
-        && elapsed_days == 0
-        && let Some(previous) = memory
-    {
-        // Anki 25.9 uses FSRS 5.1's same-day Hard update, which can lower
-        // stability. The shared FSRS 6.6 model applies a floor to this rating.
-        let w = fsrs::check_and_fill_parameters(&preset.parameters)?;
-        let stability = previous.stability.clamp(0.001, 36500.);
-        let change = (w[17].clamp(0., 2.) * (w[18].clamp(0., 2.) - 1.)).exp()
-            * stability.powf(-w[19].clamp(0., 0.8));
-        states.hard.memory.stability = (stability * change).clamp(0.001, 36500.);
-        states.hard.interval =
-            model.next_interval(Some(states.hard.memory.stability), preset.retention, 2);
-    }
+    let states = next_memory(&model, preset, memory, elapsed_days, fsrs_enabled)?;
     let memory = match rating {
         Rating::Again => states.again.memory,
         Rating::Hard => states.hard.memory,
@@ -422,6 +464,31 @@ pub(super) fn transition(
         seconds,
         memory,
     })
+}
+
+fn next_memory(
+    model: &FSRS,
+    preset: &Preset,
+    memory: Option<MemoryState>,
+    elapsed_days: u32,
+    fsrs_enabled: bool,
+) -> Result<NextStates> {
+    let mut states = model.next_states(memory, preset.retention, elapsed_days)?;
+    if fsrs_enabled
+        && elapsed_days == 0
+        && let Some(previous) = memory
+    {
+        // Anki 25.9 uses FSRS 5.1's same-day Hard update, which can lower
+        // stability. The shared FSRS 6.6 model applies a floor to this rating.
+        let w = fsrs::check_and_fill_parameters(&preset.parameters)?;
+        let stability = previous.stability.clamp(0.001, 36500.);
+        let change = (w[17].clamp(0., 2.) * (w[18].clamp(0., 2.) - 1.)).exp()
+            * stability.powf(-w[19].clamp(0., 0.8));
+        states.hard.memory.stability = (stability * change).clamp(0.001, 36500.);
+        states.hard.interval =
+            model.next_interval(Some(states.hard.memory.stability), preset.retention, 2);
+    }
+    Ok(states)
 }
 
 #[cfg(test)]
@@ -541,5 +608,63 @@ mod tests {
                 .1,
             47 * DAY
         );
+    }
+    #[test]
+    fn trained_fsrs_weights_can_schedule_intraday_after_the_last_explicit_step() {
+        let mut p =
+            Preset::from_settings(r#"{"learn_steps":[1],"relearn_steps":[1]}"#, true).unwrap();
+        p.parameters = fsrs::DEFAULT_PARAMETERS.to_vec();
+        p.parameters[..4].fill(0.2);
+        p.parameters[17..20].fill(0.1);
+        let model = FSRS::new(&p.parameters).unwrap();
+        let f = fuzz(&p, 42);
+        let states = next_memory(&model, &p, None, 0, true).unwrap();
+        assert_eq!(
+            schedule(&p, NEW, Good, Some(&states), &f, 0).unwrap().1,
+            DAY
+        );
+        p.short_term_with_steps = true;
+        let (step, seconds) = schedule(&p, NEW, Good, Some(&states), &f, 0).unwrap();
+        assert_eq!((step.kind, step.remaining, seconds), (1, 1, 17280));
+        assert_eq!(
+            schedule(&p, NEW, Again, Some(&states), &f, 0).unwrap().1,
+            60
+        );
+        let states = next_memory(
+            &model,
+            &p,
+            Some(MemoryState {
+                stability: 0.2,
+                difficulty: 5.,
+            }),
+            0,
+            true,
+        )
+        .unwrap();
+        let relearn = State {
+            kind: 3,
+            remaining: 1,
+            ..REVIEW
+        };
+        let (step, seconds) = schedule(&p, relearn, Good, Some(&states), &f, 0).unwrap();
+        assert_eq!(
+            (step.kind, step.remaining, step.interval, seconds),
+            (3, 0, 1, 20501)
+        );
+        p.relearn.clear();
+        let (step, seconds) = schedule(&p, relearn, Hard, Some(&states), &f, 0).unwrap();
+        assert_eq!(
+            (step.kind, step.remaining, step.interval, seconds),
+            (3, 1, 1, 18550)
+        );
+        assert!((states.hard.memory.stability - 18550. / DAY as f32).abs() < 1. / DAY as f32);
+        // A mature card's same-day Hard rating can lower its stability.
+        let previous = MemoryState {
+            stability: 10.,
+            difficulty: 5.,
+        };
+        let standard = Preset::from_settings("{}", false).unwrap();
+        let states = next_memory(&FSRS::default(), &standard, Some(previous), 0, true).unwrap();
+        assert!((states.hard.memory.stability - 5.249071).abs() < 0.00001);
     }
 }
