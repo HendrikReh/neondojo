@@ -388,13 +388,20 @@ pub(crate) async fn match_games_on(
 async fn enrich_game_results(
     executor: impl sqlx::PgExecutor<'_>,
     id: Uuid,
-    mut games: Vec<MatchGame>,
+    games: Vec<MatchGame>,
 ) -> Result<Vec<MatchGame>> {
     let source: Option<String> =
         sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1 AND NOT collection_only")
             .bind(id)
             .fetch_optional(executor)
             .await?;
+    apply_game_results(games, source).await
+}
+
+async fn apply_game_results(
+    mut games: Vec<MatchGame>,
+    source: Option<String>,
+) -> Result<Vec<MatchGame>> {
     if let Some(source) = source.filter(|source| !source.trim().is_empty()) {
         let parsed = tokio::task::spawn_blocking(move || {
             crate::import::sgf::parse_sgf_with_context(&source)
@@ -587,6 +594,10 @@ pub async fn positions_scoped_in_database(
 pub async fn dice_stats_scoped(pool: &PgPool, id: Uuid, game_no: Option<i32>) -> Result<DiceStats> {
     let counts: Vec<(i32,i32,i64)> = sqlx::query_as("SELECT LEAST(dice[1],dice[2]) AS a, GREATEST(dice[1],dice[2]) AS b, count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2) GROUP BY a,b")
         .bind(id).bind(game_no).fetch_all(pool).await?;
+    Ok(dice_distribution(&counts))
+}
+
+fn dice_distribution(counts: &[(i32, i32, i64)]) -> DiceStats {
     let total = counts.iter().map(|(_, _, n)| n).sum();
     let mut rolls = Vec::new();
     for a in 1..=6 {
@@ -602,5 +613,5 @@ pub async fn dice_stats_scoped(pool: &PgPool, id: Uuid, game_no: Option<i32>) ->
             });
         }
     }
-    Ok(DiceStats { total, rolls })
+    DiceStats { total, rolls }
 }

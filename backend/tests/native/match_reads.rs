@@ -1,0 +1,243 @@
+use super::open_library;
+use neondojo::{
+    api::PositionQuery,
+    domain_error::ErrorKind,
+    model::{ImportWarning, ImportWarningKind},
+    sqlite_store::codec::{Id, Json},
+};
+use serde_json::json;
+use std::path::Path;
+use uuid::Uuid;
+
+const SOURCE: &str = include_str!("../fixtures/game-results-match.sgf");
+
+#[tokio::test]
+async fn source_games_warnings_positions_and_rolls_share_the_imported_match() {
+    let (dir, library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game-results-match.sgf");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+
+    assert_eq!(
+        facade.match_source_bytes(id).await.unwrap(),
+        SOURCE.as_bytes()
+    );
+    assert!(facade.match_import_warnings(id).await.unwrap().is_empty());
+    let warning = ImportWarning::at(ImportWarningKind::ScoreMismatch, 2, None);
+    let stored = vec![warning.clone()];
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "UPDATE matches SET import_warnings = ?1 WHERE id = ?2",
+                rusqlite::params![Json(stored), Id(id)],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        facade.match_import_warnings(id).await.unwrap(),
+        vec![warning]
+    );
+
+    let games = facade.match_games(id).await.unwrap();
+    assert_eq!(games.len(), 6);
+    assert_eq!(
+        serde_json::to_value(&games[5].result).unwrap(),
+        json!({"winner":1,"points":4,"cube":2,"multiplier":2,"reason":"gammon","scores_after":[6,7]})
+    );
+    let game_slice = |cursor, limit| PositionQuery {
+        match_id: Some(id),
+        game_no: Some(1),
+        after: cursor,
+        limit: Some(limit),
+        ..Default::default()
+    };
+    let first = facade.list_positions(game_slice(None, 1)).await.unwrap();
+    let first_id = first.items[0].id;
+    let pos_id = first.items[0].position_id.clone();
+    assert_eq!(first.next_cursor, Some(first_id));
+    let rest = facade
+        .list_positions(game_slice(first.next_cursor, 100))
+        .await
+        .unwrap();
+    assert!(rest.next_cursor.is_none());
+    assert!(
+        rest.items
+            .iter()
+            .all(|p| p.game_no == 1 && p.ordinal > first.items[0].ordinal)
+    );
+    assert_eq!(rest.items.len() + 1, games[0].position_count as usize);
+    let dice = facade.match_dice(id, Some(1)).await.unwrap();
+    assert_eq!(dice.total as usize, rest.items.len() + 1);
+    assert_eq!(dice.rolls.len(), 21);
+    for roll in &dice.rolls {
+        let count = first
+            .items
+            .iter()
+            .chain(&rest.items)
+            .filter(|p| {
+                let dice = &p.dice;
+                [dice[0].min(dice[1]), dice[0].max(dice[1])] == roll.dice
+            })
+            .count();
+        assert_eq!(roll.count as usize, count);
+        let probability = if roll.dice[0] == roll.dice[1] {
+            1.0 / 36.0
+        } else {
+            2.0 / 36.0
+        };
+        assert_eq!(roll.expected_probability, probability);
+    }
+    assert!(facade.match_dice(id, None).await.unwrap().total > dice.total);
+
+    let second = dir.path().join("other.sgf");
+    std::fs::write(&second, SOURCE.replace("PW[Hendrik]", "PW[Other]")).unwrap();
+    let other = facade
+        .import_match_path(&second, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let by_position = |after| PositionQuery {
+        position_id: Some(pos_id.clone()),
+        after,
+        limit: Some(1),
+        ..Default::default()
+    };
+    let a = facade.list_positions(by_position(None)).await.unwrap();
+    let b = facade
+        .list_positions(by_position(a.next_cursor))
+        .await
+        .unwrap();
+    assert!(a.items[0].id < b.items[0].id);
+    assert_eq!(a.items[0].position_id, b.items[0].position_id);
+    for bad in [
+        PositionQuery {
+            match_id: Some(other),
+            after: Some(first_id),
+            ..Default::default()
+        },
+        PositionQuery {
+            match_id: Some(id),
+            game_no: Some(2),
+            after: Some(first_id),
+            ..Default::default()
+        },
+        PositionQuery {
+            match_id: Some(id),
+            after: Some(Uuid::new_v4()),
+            ..Default::default()
+        },
+        PositionQuery {
+            database_id: Some(Uuid::new_v4()),
+            ..game_slice(Some(first_id), 1)
+        },
+    ] {
+        assert_eq!(
+            facade.list_positions(bad).await.unwrap_err().kind,
+            ErrorKind::UnprocessableEntity
+        );
+    }
+    assert_eq!(
+        facade.match_games(Uuid::new_v4()).await.unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        facade
+            .match_import_warnings(Uuid::new_v4())
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        facade
+            .match_source_bytes(Uuid::new_v4())
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        facade.match_dice(id, Some(8)).await.unwrap_err().kind,
+        ErrorKind::UnprocessableEntity
+    );
+    // A damaged source still has a catalog, with unavailable results.
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute("UPDATE matches SET sgf = 'invalid' WHERE id = ?1", [Id(id)])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        facade
+            .match_games(id)
+            .await
+            .unwrap()
+            .iter()
+            .all(|g| g.result.is_none())
+    );
+    library.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn running_competition_hides_match_reads_and_cross_match_position_search() {
+    let (_dir, library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game-results-match.sgf");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let matched = facade
+        .list_positions(PositionQuery {
+            match_id: Some(id),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let position_id = matched.items[0].position_id.clone();
+    library.store().write(move |tx| -> anyhow::Result<()> {
+        tx.execute("INSERT INTO play_sessions(id,gnubg_path,native_id,created_at,updated_at,library_match_id,state,sgf)
+             VALUES(?1,'unused','unused',0,0,?2,?3,'')",
+             rusqlite::params![Id(Uuid::new_v4()), Id(id), Json(json!({"play_mode":"competition","phase":"awaiting_roll","match_length":7}))])?;
+        Ok(())
+    }).await.unwrap();
+    for error in [
+        facade.match_games(id).await.unwrap_err(),
+        facade.match_source_bytes(id).await.unwrap_err(),
+        facade.match_import_warnings(id).await.unwrap_err(),
+        facade.match_dice(id, None).await.unwrap_err(),
+        facade
+            .list_positions(PositionQuery {
+                match_id: Some(id),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.kind, ErrorKind::UnprocessableEntity);
+    }
+    assert!(
+        facade
+            .list_positions(PositionQuery {
+                position_id: Some(position_id),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    library.close().await.unwrap();
+}

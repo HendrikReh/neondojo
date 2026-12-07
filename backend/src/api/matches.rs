@@ -1,5 +1,8 @@
-use super::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::ErrorBody;
+use super::{ApiError, ApiResult, AppState, StorageRef};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Multipart, Path, Query};
 use crate::{
     engine::{Engine, valid_id},
@@ -7,8 +10,9 @@ use crate::{
     model::*,
     store,
 };
+use axum::body::Bytes;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
-    body::Bytes,
     extract::State,
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -16,7 +20,9 @@ use axum::{
 use serde::Deserialize;
 use std::path::Path as FsPath;
 use tokio::io::AsyncReadExt;
-use utoipa::{IntoParams, ToSchema};
+use utoipa::IntoParams;
+#[cfg(any(test, feature = "postgres-reference"))]
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// Maximum local match file size accepted by path-based imports (32 MiB),
@@ -29,6 +35,7 @@ pub struct ImportQuery {
     pub database_id: Option<Uuid>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(ToSchema)]
 #[allow(dead_code)]
 pub(super) struct UploadForm {
@@ -225,6 +232,7 @@ pub(super) async fn upload(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(Deserialize, IntoParams)]
 pub(super) struct MatchQuery {
     q: Option<String>,
@@ -278,10 +286,16 @@ pub(crate) async fn get_match_games(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<MatchGame>, DomainError> {
-    crate::play::require_review_available(state.reference_pool(), id).await?;
-    store::match_games(state.reference_pool(), id)
-        .await?
-        .ok_or_else(DomainError::missing)
+    match state.storage() {
+        StorageRef::Library(library) => store::matches_sqlite::match_games(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        StorageRef::Postgres(pool) => {
+            crate::play::require_review_available(pool, id).await?;
+            store::match_games(pool, id)
+                .await?
+                .ok_or_else(DomainError::missing)
+        }
+    }
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -297,10 +311,16 @@ pub(crate) async fn get_match_import_warnings(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportWarning>, DomainError> {
-    crate::play::require_review_available(state.reference_pool(), id).await?;
-    store::import_warnings(state.reference_pool(), id)
-        .await?
-        .ok_or_else(DomainError::missing)
+    match state.storage() {
+        StorageRef::Library(library) => store::matches_sqlite::import_warnings(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        StorageRef::Postgres(pool) => {
+            crate::play::require_review_available(pool, id).await?;
+            store::import_warnings(pool, id)
+                .await?
+                .ok_or_else(DomainError::missing)
+        }
+    }
 }
 
 /// Irregularities in the source file that the import resolved, in game order.
@@ -357,14 +377,19 @@ pub(crate) async fn get_match_source_sgf(
     state: &AppState,
     id: Uuid,
 ) -> Result<String, DomainError> {
-    crate::play::require_review_available(state.reference_pool(), id).await?;
-    let sgf: Option<String> =
-        sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1 AND NOT collection_only")
-            .bind(id)
-            .fetch_optional(state.reference_pool())
-            .await
-            .map_err(anyhow::Error::from)?;
-    sgf.ok_or_else(DomainError::missing)
+    match state.storage() {
+        StorageRef::Library(library) => store::matches_sqlite::match_sgf(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        StorageRef::Postgres(pool) => {
+            crate::play::require_review_available(pool, id).await?;
+            sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1 AND NOT collection_only")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(anyhow::Error::from)?
+                .ok_or_else(DomainError::missing)
+        }
+    }
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -397,12 +422,31 @@ pub struct PositionQuery {
     pub limit: Option<i64>,
 }
 
+impl PositionQuery {
+    pub(crate) fn page_limit(&self) -> Result<i64, DomainError> {
+        Ok(limit(self.limit)?)
+    }
+
+    pub(crate) fn check_cursor(&self, p: &Position) -> Result<(), DomainError> {
+        if self.match_id.is_some_and(|id| id != p.match_uuid)
+            || self.game_no.is_some_and(|n| n != p.game_no)
+            || self
+                .position_id
+                .as_ref()
+                .is_some_and(|id| *id != p.position_id)
+        {
+            return Err(DomainError::invalid("Cursor does not match the filters"));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) async fn list_positions(
     state: &AppState,
     query: PositionQuery,
 ) -> Result<PositionPage, DomainError> {
     if let Some(id) = query.match_id {
-        crate::play::require_review_available(state.reference_pool(), id).await?;
+        crate::play::require_review_available_in(state, id).await?;
     }
     if query.game_no.is_some() {
         let match_id = query
@@ -420,8 +464,20 @@ pub(crate) async fn list_positions(
     if query.position_id.is_none() && query.match_id.is_none() {
         return Err(DomainError::invalid("Supply match_id or position_id"));
     }
+    match state.storage() {
+        StorageRef::Library(library) => store::matches_sqlite::positions(library, query).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        StorageRef::Postgres(pool) => list_positions_reference(pool, query).await,
+    }
+}
+
+#[cfg(any(test, feature = "postgres-reference"))]
+async fn list_positions_reference(
+    pool: &sqlx::PgPool,
+    query: PositionQuery,
+) -> Result<PositionPage, DomainError> {
     if let Some(cursor) = query.after {
-        let p = store::get_position(state.reference_pool(), cursor)
+        let p = store::get_position(pool, cursor)
             .await?
             .ok_or_else(|| DomainError::invalid("Unknown cursor"))?;
         if let Some(database_id) = query.database_id {
@@ -430,7 +486,7 @@ pub(crate) async fn list_positions(
             )
             .bind(p.match_uuid)
             .bind(database_id)
-            .fetch_one(state.reference_pool())
+            .fetch_one(pool)
             .await
             .map_err(anyhow::Error::from)?;
             if !belongs {
@@ -439,22 +495,14 @@ pub(crate) async fn list_positions(
                 ));
             }
         }
-        if query.match_id.is_some_and(|id| id != p.match_uuid)
-            || query.game_no.is_some_and(|n| n != p.game_no)
-            || query
-                .position_id
-                .as_ref()
-                .is_some_and(|id| *id != p.position_id)
-        {
-            return Err(DomainError::invalid("Cursor does not match the filters"));
-        }
+        query.check_cursor(&p)?;
     }
     Ok(store::positions_scoped_in_database(
-        state.reference_pool(),
+        pool,
         query.match_id,
         query.position_id.as_deref(),
         query.after,
-        limit(query.limit)?,
+        query.page_limit()?,
         query.game_no,
         query.database_id,
     )
@@ -475,9 +523,15 @@ pub(crate) async fn get_match_dice(
     id: Uuid,
     game_no: Option<i32>,
 ) -> Result<DiceStats, DomainError> {
-    crate::play::require_review_available(state.reference_pool(), id).await?;
+    crate::play::require_review_available_in(state, id).await?;
     validate_game(state, id, game_no).await?;
-    Ok(store::dice_stats_scoped(state.reference_pool(), id, game_no).await?)
+    match state.storage() {
+        StorageRef::Library(library) => {
+            store::matches_sqlite::dice_stats(library, id, game_no).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        StorageRef::Postgres(pool) => Ok(store::dice_stats_scoped(pool, id, game_no).await?),
+    }
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]

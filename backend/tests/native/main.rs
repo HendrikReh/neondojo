@@ -1,6 +1,7 @@
 mod checker_turns;
 mod game_plan_rules;
 mod mat_corpus;
+mod match_reads;
 mod neongammon;
 mod ogxm_import;
 
