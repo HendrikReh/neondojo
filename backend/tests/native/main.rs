@@ -1,3 +1,4 @@
+mod anki_schedule;
 mod checker_turns;
 mod engine_installation;
 mod game_plan_rules;

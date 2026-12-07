@@ -6,13 +6,17 @@ WITH scope AS (
     SELECT DISTINCT card_id FROM deck_cards WHERE ?1 IS NULL
 ), cards AS MATERIALIZED (
     SELECT c.id,c.version,c.study_due_at AS due,c.study_is_new AS is_new,
-           h.package,h.source_id,
+           h.package,h.source_id,h.source_card_id,f.template_number,
+           coalesce(h.source_new_position,CASE WHEN i.type=0 THEN
+               CASE WHEN i.odid!=0 AND i.odue>0 THEN i.odue WHEN i.due>=0 THEN i.due END
+           END) AS source_position,
            CASE WHEN c.study_is_new THEN 0
                 WHEN s.kind IS NOT NULL THEN s.kind
-                WHEN c.review_count=0 THEN coalesce(i.type,2)
+                WHEN c.review_count=0 AND i.type BETWEEN 1 AND 3 THEN i.type
                 ELSE 2 END AS kind
     FROM scope JOIN study_card_availability c ON c.id=scope.card_id
     LEFT JOIN anki_card_homes h ON h.card_id=c.id
+    LEFT JOIN anki_card_faces f ON f.card_id=h.card_id AND c.study_is_new
     LEFT JOIN anki_local_card_schedules s ON s.card_id=c.id
     LEFT JOIN anki_imported_progress a ON a.card_id=c.id
     LEFT JOIN anki_card_schedules i ON (i.package,i.id)=(a.package,a.source_id)
@@ -23,6 +27,8 @@ WITH scope AS (
            p.new_override_date,p.new_override_limit,p.review_override_date,p.review_override_limit,
            p.new_minimum,p.ignore_review_limit,p.new_today_date,p.new_today_count,
            p.review_today_date,p.review_today_count,
+           coalesce(p.settings->>'$.new_card_gather_priority',p.settings->>'$.newGatherPriority',0) AS new_gather,
+           coalesce(p.settings->>'$.new_card_sort_order',p.settings->>'$.newSortOrder',0) AS new_sort,
            date(?2/1000000,'unixepoch','localtime',printf('-%d hours',p.rollover)) AS today
     FROM homes JOIN anki_home_presets p ON (p.home_package,p.home_id)=(homes.package,homes.source_id)
 ), overview_reviews AS (
@@ -31,7 +37,7 @@ WITH scope AS (
     WHERE ?1 IS NULL AND c.due<=?2 AND c.kind=2
     GROUP BY d.name
 ), budget AS MATERIALIZED (
-    SELECT p.home_name,p.home_package,p.home_id,p.new_minimum,p.ignore_review_limit,
+    SELECT p.home_name,p.home_package,p.home_id,p.new_minimum,p.ignore_review_limit,p.new_gather,p.new_sort,
            max(0,iif(p.new_override_date=p.today,p.new_override_limit,p.new_limit) - iif(p.new_today_date=p.today,p.new_today_count,0) -
              (SELECT count(*) FROM anki_deck_answers a
               WHERE a.home_name=p.home_name AND a.study_date=p.today AND a.kind=0)) AS new_left,
@@ -48,12 +54,20 @@ WITH scope AS (
             LEFT JOIN anki_imported_progress a ON a.card_id=c.id
             LEFT JOIN anki_card_schedules i ON (i.package,i.id)=(a.package,a.source_id)
             WHERE orig.name=p.home_name AND c.study_due_at<=?2 AND NOT c.study_is_new
-              AND coalesce(s.kind,CASE WHEN c.review_count=0 THEN i.type END,2)=2
+              AND coalesce(s.kind,CASE WHEN c.review_count=0 AND i.type IN (1,3) THEN i.type END,2)=2
               AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=c.id)) END AS reviews_waiting
     FROM policies p
 ), ordered AS (
-    SELECT c.*,b.home_name,b.new_left,b.review_left,b.new_minimum,b.ignore_review_limit,b.reviews_waiting,
-           row_number() OVER (PARTITION BY b.home_name,c.kind ORDER BY c.due,c.id) AS position
+    -- The daily limit applies to the gathered set, before display sorting.
+    -- Highest Position reverses the source order. The other gather modes use
+    -- ascending position here, with source card IDs for older imports.
+    SELECT c.*,b.home_name,b.new_left,b.review_left,b.new_minimum,b.ignore_review_limit,b.reviews_waiting,b.new_sort,
+           row_number() OVER (PARTITION BY b.home_name,c.kind ORDER BY
+               CASE WHEN b.home_name IS NOT NULL AND c.kind=0 THEN
+                   CASE WHEN b.new_gather=2 THEN -c.source_position ELSE c.source_position END
+               END NULLS LAST,
+               CASE WHEN b.home_name IS NOT NULL AND c.kind=0 THEN c.source_card_id END NULLS LAST,
+               c.due,c.id) AS position
     FROM cards c LEFT JOIN budget b ON (b.home_package,b.home_id)=(c.package,c.source_id)
     WHERE c.due<=?2
 ), eligible AS (
@@ -71,5 +85,8 @@ SELECT (SELECT count(*) FROM cards),count(*),
        (SELECT id FROM eligible e WHERE available OR (?1 IS NOT NULL AND EXISTS(
           SELECT 1 FROM review_sessions r WHERE r.card_id=e.id AND r.card_version=e.version
               AND r.attempt_request_id IS NOT NULL))
-        ORDER BY is_new,due,id LIMIT 1)
+        ORDER BY is_new,due,
+            CASE WHEN is_new AND new_sort=0 THEN template_number END,
+            CASE WHEN is_new AND home_name IS NOT NULL THEN position END,
+            id LIMIT 1)
 FROM eligible

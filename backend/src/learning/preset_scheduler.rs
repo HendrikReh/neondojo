@@ -14,7 +14,7 @@ pub(super) struct Preset {
     pub(super) short_term_with_steps: bool,
     learn: Vec<i64>,
     relearn: Vec<i64>,
-    initial_ease: f32,
+    pub(super) initial_ease: f32,
     easy_bonus: f32,
     hard_factor: f32,
     lapse_factor: f32,
@@ -62,13 +62,10 @@ impl Settings {
 }
 
 impl Preset {
-    pub(super) fn set_desired_retention(&mut self, retention: f32) -> Result<()> {
-        ensure!(
-            (0.7..=0.99).contains(&retention),
-            "Invalid Anki desired retention {retention}"
-        );
-        self.retention = retention;
-        Ok(())
+    pub(super) fn set_desired_retention(&mut self, retention: Option<f32>) {
+        if let Some(retention) = retention.filter(|value| (0.7..=0.99).contains(value)) {
+            self.retention = retention;
+        }
     }
 
     pub(super) fn from_settings(settings: &str, modern: bool) -> Result<Self> {
@@ -282,7 +279,14 @@ fn review_success(
         )
     };
     let hard = fuzz.days(hard, min_hard);
-    let good = fuzz.days(good, min_good.max(hard + 1));
+    // With SM-2 Hard at or below 1.0, Anki floors Good against the
+    // preceding review interval, even if fuzz sends Hard past that floor.
+    let good_minimum = if fsrs.is_some() || p.hard_factor > 1. {
+        min_good.max(hard + 1)
+    } else {
+        min_good
+    };
+    let good = fuzz.days(good, good_minimum);
     match rating {
         Rating::Hard => hard,
         Rating::Good => good,
@@ -561,6 +565,23 @@ mod tests {
         let (again, seconds) = schedule(&p, on_time[0], Again, None, &f, 0).unwrap();
         assert_eq!((again.interval, again.ease, seconds), (1, 2.3, 600));
         assert_eq!(schedule(&p, again, Easy, None, &f, 0).unwrap().1, 2 * DAY);
+    }
+
+    #[test]
+    fn sm2_good_floor_uses_the_previous_interval_at_a_hard_multiplier_of_one() {
+        let p = Preset::from_settings(r#"{"rev":{"hardFactor":1.0}}"#, false).unwrap();
+        let f = Fuzz {
+            quantile: 0.95,
+            max: p.max_interval,
+        };
+        let state = State {
+            interval: 3,
+            ease: 1.3,
+            ..REVIEW
+        };
+        let next = |rating| schedule(&p, state, rating, None, &f, 0).unwrap().0.interval;
+        assert_eq!(next(Hard), 4);
+        assert_eq!(next(Good), 5);
     }
 
     #[test]

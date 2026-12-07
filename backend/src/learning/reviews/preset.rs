@@ -37,10 +37,12 @@ impl Home {
         let options = db
             .query_row(
                 "SELECT p.home_name,p.settings,p.modern,p.rollover,p.fsrs,h.source_card_id,
-               coalesce(s.kind,CASE WHEN c.review_count>0 THEN 2 ELSE i.type END,0),
-               coalesce(s.remaining,CASE WHEN c.review_count=0 THEN i.left%1000 END,0),
+               coalesce(s.kind,CASE WHEN c.review_count>0 THEN 2
+                   WHEN i.type BETWEEN 0 AND 3 THEN i.type WHEN i.type IS NOT NULL THEN 2 ELSE 0 END),
+               coalesce(s.remaining,CASE WHEN c.review_count=0 THEN max(0,i.left%1000) END,0),
                coalesce(s.interval_days,CASE WHEN c.review_count=0 THEN i.ivl END),
-               coalesce(s.ease,nullif(i.factor,0)/1000.0,0.0),p.desired_retention,p.short_term_with_steps
+               CASE WHEN s.ease>0 THEN s.ease WHEN i.factor>0 THEN i.factor/1000.0 END,
+               p.desired_retention,p.short_term_with_steps
              FROM anki_card_homes h JOIN learning_cards c ON c.id=h.card_id
              JOIN anki_home_presets p ON (p.home_package,p.home_id)=(h.package,h.source_id)
              LEFT JOIN anki_local_card_schedules s ON s.card_id=h.card_id
@@ -59,9 +61,9 @@ impl Home {
                         r.get::<_, i32>(6)?,
                         r.get::<_, u32>(7)?,
                         r.get::<_, Option<i32>>(8)?,
-                        r.get::<_, f32>(9)?,
+                        r.get::<_, Option<f32>>(9)?,
                         r.get::<_, Option<f32>>(10)?,
-                        r.get::<_,bool>(11)?,
+                        r.get::<_, bool>(11)?,
                     ))
                 },
             )
@@ -92,9 +94,12 @@ impl Home {
         });
         let mut preset = Preset::from_settings(&settings, modern)?;
         preset.short_term_with_steps = short_term_with_steps;
-        if let Some(retention) = retention {
-            preset.set_desired_retention(retention)?;
-        }
+        preset.set_desired_retention(retention);
+        // A legacy local grade can predate the home assignment and have no
+        // SM-2 ease. Seed its first preset-driven review with the preset ease.
+        let ease = ease
+            .filter(|value| value.is_finite())
+            .unwrap_or(preset.initial_ease);
         Ok(Some(Self {
             name,
             preset,
