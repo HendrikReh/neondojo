@@ -4,13 +4,18 @@
 //! is re-indexed when its fingerprint changes: another analysis is displayed,
 //! its saved analysis revision changed, the source or a player name changed,
 //! or the index format moved on.
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::source;
 use super::{
     can_practice_correct_cube, kind, opportunity,
     search::{DecisionHit, context, owner_filter},
-    source::{self, SourceDecision},
+    source::SourceDecision,
 };
-use crate::api::{ApiError, ApiResult};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ApiError;
+use crate::api::ApiResult;
 use chrono::NaiveDate;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -25,7 +30,8 @@ pub(super) const MAX_PUBLISH_ATTEMPTS: usize = 3;
 pub(super) const CHANGED: &str =
     "Saved analyses changed repeatedly during decision index preparation";
 
-#[derive(Clone, FromRow)]
+#[derive(Clone)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct Candidate {
     pub(super) id: Uuid,
     pub(super) fingerprint: String,
@@ -107,6 +113,7 @@ pub(super) fn version() -> String {
     format!("{INDEX_VERSION}:{}", crate::game_plan::CLASSIFIER)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn require_current(
     state: &crate::api::AppState,
     connection: &mut PgConnection,
@@ -132,6 +139,7 @@ pub(super) async fn require_current(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Advance in UUID order so a damaged or changing source cannot prevent
 /// other matches from being indexed. Continue immediately at either batch
 /// limit. A later wakeup starts a new pass and retries failed matches.
@@ -168,6 +176,7 @@ pub async fn backfill_batch(pool: &PgPool, after: &mut Option<Uuid>) -> ApiResul
     Ok(full_scan)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Record the current fingerprint for every match that already has an index
 /// entry, without loading its decisions. Only the ignored performance test
 /// uses this, to mark synthetic decision rows as current.
@@ -190,6 +199,7 @@ pub(super) enum Published {
     Outdated,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn candidate_on(connection: &mut PgConnection, id: Uuid) -> ApiResult<Option<Candidate>> {
     Ok(sqlx::query_as(&format!("{CANDIDATES} AND m.id=$2"))
         .bind(version())
@@ -199,6 +209,7 @@ async fn candidate_on(connection: &mut PgConnection, id: Uuid) -> ApiResult<Opti
         .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn read_for_index(
     pool: &PgPool,
     id: Uuid,
@@ -217,11 +228,13 @@ async fn read_for_index(
     Ok(Some((candidate, saved)))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Re-index one match if its fingerprint is stale.
 pub async fn refresh_match(pool: &PgPool, id: Uuid) -> ApiResult<()> {
     publish(pool, id).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Re-index one match until the stored entry matches its saved decisions.
 async fn publish(pool: &PgPool, id: Uuid) -> ApiResult<()> {
     for _ in 0..MAX_PUBLISH_ATTEMPTS {
@@ -293,6 +306,7 @@ pub(super) fn index_rows(rows: Vec<SourceDecision>) -> ApiResult<Vec<IndexRow>> 
     Ok(indexed)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn store(
     pool: &PgPool,
     candidate: &Candidate,
@@ -435,7 +449,7 @@ async fn store(
 /// Decisions needed on each side of the comparison before a trend is shown.
 pub(super) const MIN_TREND_DECISIONS: i64 = 10;
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct GroupRow {
     pub(super) game_plan: String,
     pub(super) kind: String,
@@ -455,6 +469,7 @@ pub(super) struct GroupRow {
 pub(super) const INDEPENDENT_MATCH: &str =
     "(NOT m.play_assisted AND coalesce(m.play_mode,'competition')='competition')";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Aggregate one player's indexed decisions into mistake groups.
 /// Returns the groups, the evaluable decisions and the matches they cover.
 pub(super) async fn groups(
@@ -581,6 +596,7 @@ pub(super) fn assemble(rows: Vec<GroupRow>) -> ApiResult<Vec<super::MistakeGroup
     Ok(groups)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The player's matches in the scope and how many of them have no indexed
 /// decision. Read in the snapshot verified by `require_current`.
 pub(super) async fn coverage(
@@ -608,6 +624,7 @@ pub(super) async fn coverage(
     Ok((count(matches), count(unanalyzed)))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Player matches in scope that have no indexed decision yet.
 pub(super) async fn unanalyzed_matches(
     connection: &mut PgConnection,
@@ -636,6 +653,7 @@ pub(super) async fn unanalyzed_matches(
     Ok(rows)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Of the given matches, those played without learning aids.
 pub(super) async fn independent_matches(
     pool: &PgPool,

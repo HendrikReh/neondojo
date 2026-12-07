@@ -1,11 +1,15 @@
 //! BackgammonDB's immutable, score-aware SQLite opening book.
 //! The wire format is documented at https://github.com/chalkstreamdev/bgdb-opening-book/blob/main/book-format.md.
 
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::engine::Candidate;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
 use crate::model::Position;
 use anyhow::{Context, Result, ensure};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
@@ -13,6 +17,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path as FsPath};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -34,7 +39,9 @@ pub(crate) use routes::{
 };
 use sqlite_book::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookConfig {
     pub version: i64,
     pub provider: String,
@@ -42,7 +49,8 @@ pub struct BookConfig {
     pub xg_path: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookConfigWrite {
     pub version: i64,
     pub provider: String,
@@ -51,7 +59,8 @@ pub struct BookConfigWrite {
     pub xg_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookContext {
     pub name: String,
     pub entries: i64,
@@ -60,7 +69,8 @@ pub struct BookContext {
     pub complete: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookStatus {
     pub available: bool,
     pub path: String,
@@ -74,14 +84,16 @@ pub struct BookStatus {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookSettings {
     pub config: BookConfig,
     pub status: BookStatus,
     pub xg_status: xg_book::XgBookStatus,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookProvenance {
     pub provider: String,
     pub engine: String,
@@ -95,20 +107,23 @@ pub struct BookProvenance {
     pub attribution: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookChecker {
     pub candidates: Vec<Candidate>,
     pub plies: Option<i32>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookCubeEquities {
     pub no_double: f64,
     pub double_take: f64,
     pub double_pass: f64,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookCube {
     pub probabilities: Vec<f64>,
     pub equities: BookCubeEquities,
@@ -124,7 +139,8 @@ pub enum BookLookupStatus {
     Unavailable,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookLookup {
     pub provider: String,
     pub hit: bool,
@@ -137,11 +153,12 @@ pub struct BookLookup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xg_position: Option<xg_book::XgPositionResult>,
     #[serde(skip)]
-    #[schema(ignore)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(ignore))]
     unavailable: bool,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BookPathRequest {
     pub path: String,
 }

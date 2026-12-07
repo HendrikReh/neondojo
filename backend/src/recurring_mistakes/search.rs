@@ -6,15 +6,21 @@ use super::{
     MistakeKind, MistakePracticeQuestion, kind as mistake_kind, source::SourceDecision,
     validate_loss, validate_player,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     cube_context::cube_context,
     game_plan::GamePlan,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, PgPool, Postgres, postgres::PgArguments, query::QueryScalar};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -24,7 +30,8 @@ const MAX_LIMIT: usize = 100;
 /// library, so every page the result list offers stays reachable.
 const MAX_OFFSET: usize = 1_000_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionKind {
     Checker,
@@ -42,9 +49,10 @@ impl DecisionKind {
     }
 }
 
-#[derive(Deserialize, IntoParams)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DecisionSearchQuery {
     /// Exact player name, ignoring case and surrounding spaces.
     pub player: String,
@@ -71,7 +79,8 @@ pub struct DecisionSearchQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LossDirection {
     Asc,
@@ -129,7 +138,8 @@ impl DecisionSearchSort {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CubeOwnerFilter {
     #[serde(rename = "self")]
@@ -138,7 +148,8 @@ pub enum CubeOwnerFilter {
     Centered,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DecisionHit {
     #[serde(flatten)]
     pub question: MistakePracticeQuestion,
@@ -160,9 +171,10 @@ pub struct DecisionHit {
     pub practicable: bool,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DecisionSearchPage {
-    #[schema(value_type = Vec<DecisionHit>)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type = Vec<DecisionHit>))]
     pub items: Vec<serde_json::Value>,
     pub total: usize,
     pub page: usize,
@@ -243,6 +255,7 @@ pub(super) const FILTER: &str = "($3::text IS NULL OR d.question_kind=$3)
    AND ($10::int IS NULL OR d.cube_value=$10)
    AND ($11::text IS NULL OR d.cube_owner=$11)";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 type Scalar<'q, O> = QueryScalar<'q, Postgres, O, PgArguments>;
 
 /// One validated decision search: $1 the player's lowercase names, $2 the
@@ -266,6 +279,7 @@ pub(super) struct Search {
 }
 
 impl Search {
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// Validate a request and resolve its player to the profile's names.
     pub(super) async fn new(pool: &PgPool, q: DecisionSearchQuery) -> ApiResult<Self> {
         let mut search = Self::validated(q)?;
@@ -403,6 +417,7 @@ impl Search {
 
     /// Bind $1 to $11. Which filters are set changes the best plan, so each
     /// request is planned for its own values.
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) fn bind<'q, O>(&'q self, query: Scalar<'q, O>) -> Scalar<'q, O> {
         query
             .bind(&self.player)
@@ -420,6 +435,7 @@ impl Search {
     }
 
     /// Bind $1 to $13 of the page query.
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) fn bind_page<'q, O>(&'q self, query: Scalar<'q, O>) -> ApiResult<Scalar<'q, O>> {
         Ok(self
             .bind(query)
@@ -427,6 +443,7 @@ impl Search {
             .bind(i64::try_from(self.offset()).map_err(anyhow::Error::from)?))
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// The page and the total. Read both in one snapshot so they agree.
     pub(super) async fn read(
         &self,

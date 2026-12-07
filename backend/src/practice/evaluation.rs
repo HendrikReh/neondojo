@@ -17,13 +17,15 @@ use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PracticeAnswer {
     Checker {
-        #[schema(max_items = 4)]
+        #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_items = 4))]
         steps: Vec<PlayStep>,
     },
     CubeOffer {
@@ -34,21 +36,24 @@ pub enum PracticeAnswer {
     },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CubeOfferAction {
     NoDouble,
     Double,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CubeResponseAction {
     Take,
     Drop,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PracticeVerdict {
     Best,
@@ -57,7 +62,8 @@ pub enum PracticeVerdict {
     Forced,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PracticeProvenanceKind {
     Stored,
@@ -65,14 +71,16 @@ pub enum PracticeProvenanceKind {
     Forced,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PracticeProvenance {
     pub kind: PracticeProvenanceKind,
     pub engine: Option<String>,
     pub plies: Option<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PracticeEvaluation {
     pub verdict: PracticeVerdict,
     pub chosen: String,
@@ -757,12 +765,16 @@ pub(crate) async fn require_cube_game(state: &AppState, position: &Position) -> 
 }
 
 /// Cubeless chances of a saved cube decision, for the player who decides.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CubeChances {
     pub engine: String,
     pub plies: i32,
     /// Win, gammon and backgammon chances, then the three losing chances.
-    #[schema(min_items = 6, max_items = 6)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 6, max_items = 6)
+    )]
     pub probabilities: [f64; 6],
 }
 

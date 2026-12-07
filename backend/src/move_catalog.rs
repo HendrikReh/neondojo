@@ -1,24 +1,35 @@
 //! Stable played-event identities, independent of engine analysis runs.
-use crate::api::{ApiResult, AppState, ErrorBody};
+use crate::api::AppState;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
-use anyhow::{Context, Result};
+#[cfg(any(test, feature = "postgres-reference"))]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, QueryBuilder};
+#[cfg(any(test, feature = "postgres-reference"))]
 use std::collections::HashMap;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 pub(crate) mod sqlite;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct StoredMove {
     pub id: Uuid,
     pub match_uuid: Uuid,
     pub game_no: i32,
     /// One-based actual source event, including explicit cube actions.
     pub move_no: i32,
-    #[schema(value_type=String, examples("checker", "cube", "resign"))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=String, examples("checker", "cube", "resign")))]
     pub kind: String,
     pub player: i32,
     pub notation: String,
@@ -30,7 +41,8 @@ pub struct StoredMove {
     pub gnubg_match_id: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct GameDecisions {
     pub game_id: Uuid,
     pub game_no: i32,
@@ -47,7 +59,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/moves/{id}", get(get_move))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Persist played source moves in the caller's transaction.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn insert_moves(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     match_id: Uuid,
@@ -100,7 +114,9 @@ pub(crate) async fn insert_moves(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Remove tail moves after rewinding a live play session while preserving surviving move identities.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn trim_moves(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     match_id: Uuid,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::AppState;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
 
 pub(crate) const LIBRARY_COLUMNS: &[(&str, i32)] = &[
@@ -536,6 +537,7 @@ pub(crate) fn normalize(mut config: ProfileConfiguration) -> Result<ProfileConfi
 /// Which resources that a changed configuration newly relies on are unavailable.
 /// Changing other settings checks none, so they can be saved while an
 /// installation is missing.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn changed_resources(
     state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
@@ -568,6 +570,7 @@ fn changed(old: &ProfileConfiguration, new: &ProfileConfiguration) -> (bool, boo
     (engine, book)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn resources(
     state: &AppState,
     tx: &mut Transaction<'_, Postgres>,

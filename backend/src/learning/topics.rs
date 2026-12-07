@@ -2,14 +2,16 @@ use super::*;
 use crate::annotations::normalize_tag;
 use std::collections::BTreeSet;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TagCard {
     pub id: Uuid,
     pub tags_version: i64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EditCardTags {
     pub cards: Vec<TagCard>,
@@ -17,25 +19,30 @@ pub struct EditCardTags {
     pub remove: Vec<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema, FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardTags {
     pub id: Uuid,
     pub tags: Vec<String>,
     pub tags_version: i64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SaveCardTopic {
     pub name: String,
     pub filter: CardQuery,
 }
 
-#[derive(Debug, Serialize, ToSchema, FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardTopic {
     pub id: Uuid,
     pub name: String,
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub filter: CardQuery,
 }
 
@@ -190,6 +197,7 @@ pub(super) fn next_tags(
     Ok((next != card.tags).then_some(next))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn update_card(
     connection: &mut sqlx::PgConnection,
     card: &mut CardTags,

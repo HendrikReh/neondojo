@@ -1,23 +1,30 @@
-use super::{
-    AnalysisCatalogEntry, entry_on,
-    selection::{SelectedAnalysis, resolve_selection_on},
-};
+use super::AnalysisCatalogEntry;
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::selection::SelectedAnalysis;
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::{entry_on, selection::resolve_selection_on};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiResult, AppState, ErrorBody, MatchAnalysisEngine},
+    api::{AppState, MatchAnalysisEngine},
     engine::Analysis,
     imported_analysis::ImportedAnalysisRecord,
     match_analysis::Decision,
     model::{Job, Position},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Serialize, ToSchema)]
+#[derive(Clone, Copy, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NativeCheckerEquityKind {
     Cubeful,
@@ -44,13 +51,15 @@ impl NativeCheckerEquityKind {
     }
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in=Query)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]
 pub struct PositionResultQuery {
     /// Explicit identity; omission resolves the match's persisted or automatic selection.
     pub analysis_id: Option<String>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SelectedPositionAnalysis {
     pub analysis_id: String,
     pub position_id: Uuid,
@@ -241,8 +250,9 @@ pub(super) async fn position_result(
     ))
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in=Query)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]
 pub struct PositionJobsQuery {
     /// Calculation monitoring only; saved analysis selection never uses this filter.
     pub engine_id: Option<MatchAnalysisEngine>,

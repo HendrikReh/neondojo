@@ -5,6 +5,7 @@ use super::{
 use crate::api::{ApiError, ApiResult, AppState};
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Acquire, PgConnection};
 use tokio::{fs::File, io::AsyncReadExt};
 use uuid::Uuid;
@@ -32,6 +33,7 @@ const COPY_SUSPENDED_TRIGGERS: &[(&str, &str)] = &[
     ("move_analyses", "move_analyses_revision_insert"),
 ];
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn set_copy_triggers(connection: &mut PgConnection, table: &str, enable: bool) -> Result<()> {
     let action = if enable { "ENABLE" } else { "DISABLE" };
     for (_, trigger) in COPY_SUSPENDED_TRIGGERS
@@ -50,6 +52,7 @@ async fn set_copy_triggers(connection: &mut PgConnection, table: &str, enable: b
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Write the revision rows the suspended insert triggers would have written
 /// for the copied analyses: one per job with checkpoints or decisions and one
 /// per match with imported analyses, each carrying this transaction's token.
@@ -81,6 +84,7 @@ async fn rebuild_analysis_revisions(connection: &mut PgConnection) -> Result<()>
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn copy_tables(
     connection: &mut PgConnection,
     file: &mut File,
@@ -130,6 +134,7 @@ async fn copy_tables(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn preserve_host_settings(connection: &mut PgConnection, binary: &str) -> Result<()> {
     sqlx::query(
         "INSERT INTO public.app_settings(singleton,gnubg_path)
@@ -203,6 +208,7 @@ async fn preserve_host_settings(connection: &mut PgConnection, binary: &str) -> 
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn retire_source_work(connection: &mut PgConnection) -> Result<()> {
     use crate::jobs::RESTORE_INTERRUPTED_ERROR;
     // A restored deck requires a new opt-in for the active Anki collection.
@@ -252,6 +258,7 @@ async fn retire_source_work(connection: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<()> {
     let mut connection = state
         .reference_pool()

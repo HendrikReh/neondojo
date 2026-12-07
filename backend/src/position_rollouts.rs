@@ -3,21 +3,23 @@ mod source;
 pub(crate) mod sqlite;
 mod worker;
 
+use crate::{api::AppState, domain_error::DomainError, engines::EngineId, model::Job};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::{
-    api::{ApiResult, AppState, ErrorBody},
-    domain_error::DomainError,
-    engines::EngineId,
+    api::{ApiResult, ErrorBody},
     json_errors::{Json, Query},
-    model::Job,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, http::StatusCode, routing::get};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 pub(crate) use worker::execute;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RolloutSubject {
     Checker,
@@ -51,7 +53,11 @@ impl RolloutSubject {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, IntoParams, ToSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[cfg_attr(
+    any(test, feature = "postgres-reference"),
+    derive(IntoParams, ToSchema)
+)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutTargetQuery {
     pub position_id: Option<Uuid>,
@@ -60,7 +66,8 @@ pub struct RolloutTargetQuery {
     pub subject: Option<RolloutSubject>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreateRolloutRequest {
     pub position_id: Option<Uuid>,
@@ -68,13 +75,22 @@ pub struct CreateRolloutRequest {
     pub subject: RolloutSubject,
     pub boards: Vec<Vec<i32>>,
     /// Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.
-    #[schema(minimum = 1, maximum = 2)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 2)
+    )]
     pub decision_plies: Option<i32>,
     /// Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
-    #[schema(minimum = 36, maximum = 20736)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 36, maximum = 20736)
+    )]
     pub trials: i32,
     /// Null plays through the end of each trial game.
-    #[schema(minimum = 1, maximum = 24)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 24)
+    )]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
     /// The engine that rolls out: `neongammon` (NeonGammon, the default), `tachiai` or `puretd`.
@@ -99,20 +115,23 @@ impl CreateRolloutRequest {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RolloutChoice {
     pub notation: String,
     pub board: Vec<i32>,
     pub played: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RolloutTargetView {
     pub choices: Vec<RolloutChoice>,
     pub jobs: Vec<Job>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RolloutLine {
     pub label: String,
     pub board: Option<Vec<i32>>,
@@ -123,7 +142,8 @@ pub struct RolloutLine {
     pub probabilities: Option<Vec<f64>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LocalRolloutResult {
     pub subject: RolloutSubject,
     pub occurrence_id: Uuid,
@@ -316,6 +336,7 @@ async fn verify_neongammon_rollouts(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn enqueue_rollout(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     result: &LocalRolloutResult,

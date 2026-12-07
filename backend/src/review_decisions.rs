@@ -1,7 +1,10 @@
 //! Read-only, bounded review of pinned native checkpoints and validated source evaluations.
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     configuration::ErrorThresholds,
     import::MatchFormat,
     imported_analysis::ImportedAnalysisData,
@@ -10,9 +13,12 @@ use crate::{
     move_catalog::StoredMove,
     recurring_mistakes::{imported_projection, source},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgConnection, Postgres, postgres::PgArguments, query::QueryAs};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -23,6 +29,7 @@ pub(crate) mod sqlite;
 pub(crate) use hits::HitRefreshQueue;
 #[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use hits::drain_hit_queue;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use hits::refresh_hits;
 use hits::*;
 use projection::*;
@@ -84,8 +91,9 @@ const HITS_VERSION: i32 = 3;
 /// Numbered pages up to this size use the narrow hit set.
 const HIT_PAGE_LIMIT: i64 = 100;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, IntoParams)]
-#[into_params(parameter_in=Query)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]
 pub struct ReviewQuery {
     pub analysis_id: Option<String>,
     pub game_no: Option<i32>,
@@ -103,7 +111,8 @@ pub struct ReviewQuery {
     /// One-based result page. Mutually exclusive with `after`.
     pub page: Option<i64>,
 }
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ReviewDecision {
     /// Retained XG analysis identity when this cube decision has an attached rollout.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,7 +135,8 @@ pub struct ReviewDecision {
     pub depth_plies: Option<i32>,
     pub job_id: Option<Uuid>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ReviewDecisionPage {
     pub items: Vec<ReviewDecision>,
     /// A bounded scan can return an empty page with a continuation. Follow it until null.
@@ -143,7 +153,7 @@ struct Cursor {
     kind: String,
     id: String,
 }
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct Row {
     cube_enabled: Option<bool>,
     id: String,
@@ -161,6 +171,7 @@ struct Row {
     position: Option<serde_json::Value>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn review_rows_query<'q>() -> QueryAs<'q, Postgres, Row, PgArguments> {
     // The analysis source, cursor and page IDs can change the join plan.
     // Keep these plans specific to each request's values.
@@ -191,6 +202,7 @@ pub(crate) async fn load_review(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Batch consumers reuse the same projection inside the caller's read-only
 /// snapshot. Callers must ensure the match's catalogs are ready first.
 pub(crate) async fn load_all_review_on(
@@ -219,6 +231,7 @@ fn all_review_query(analysis_id: &str, game_no: Option<i32>, kind: Option<String
         ..Default::default()
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn read_all_review(
     connection: &mut PgConnection,
     id: Uuid,
@@ -234,6 +247,7 @@ async fn read_all_review(
     Ok(page.items)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Read-only check that the match exists and is reviewable.
 pub(crate) async fn require_cataloged_on(
     _state: &AppState,
@@ -343,6 +357,7 @@ fn scope_key(
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn resolve_review_scope(
     tx: &mut PgConnection,
     id: Uuid,
@@ -419,6 +434,7 @@ fn decode_review_cursor(after: Option<&str>, scope: &str) -> ApiResult<Option<Cu
     Ok(Some(cursor))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_single_position_review(
     tx: &mut PgConnection,
     id: Uuid,
@@ -506,6 +522,7 @@ enum HitPageLookup {
     Skip,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn try_load_hit_page(
     tx: &mut PgConnection,
     id: Uuid,
@@ -554,6 +571,7 @@ async fn try_load_hit_page(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn scan_review_pages(
     tx: &mut PgConnection,
     id: Uuid,
@@ -699,6 +717,7 @@ fn finish_scan(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn read_review(
     tx: &mut PgConnection,
     id: Uuid,

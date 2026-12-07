@@ -1,9 +1,11 @@
 use super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 
 pub(super) mod sqlite;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PracticeRound {
     pub id: Uuid,
     pub version: i64,
@@ -18,7 +20,8 @@ pub struct PracticeRound {
     pub transfer: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RoundResult {
     pub answer: CardAnswer,
     pub evaluation: Option<PracticeEvaluation>,
@@ -27,7 +30,9 @@ pub struct RoundResult {
     pub confidence: Option<bool>,
 }
 
-#[derive(Debug, FromRow, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RoundSummary {
     pub errors: i64,
     pub correct: i64,
@@ -36,13 +41,15 @@ pub struct RoundSummary {
     pub retry_count: i64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RoundVersion {
     pub version: i64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RoundAnswer {
     pub version: i64,
@@ -52,7 +59,8 @@ pub struct RoundAnswer {
     pub confidence: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RoundAdvance {
     pub version: i64,
@@ -118,7 +126,7 @@ pub(crate) async fn retry_round_service(
     Ok(round)
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct Round {
     id: Uuid,
     version: i64,
@@ -127,15 +135,15 @@ struct Round {
     completed_at: Option<DateTime<Utc>>,
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct Item {
     ordinal: i32,
     card_id: Uuid,
     answered_by: Option<Uuid>,
     submitted: Option<serde_json::Value>,
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     result: Option<RoundResult>,
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     question: Option<CardContent>,
     marked: bool,
 }
@@ -204,6 +212,7 @@ pub(super) async fn start(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn lock(connection: &mut PgConnection, id: Uuid) -> ApiResult<Round> {
     sqlx::query_as("SELECT * FROM card_practice_rounds WHERE id=$1 FOR UPDATE")
         .bind(id)
@@ -213,6 +222,7 @@ async fn lock(connection: &mut PgConnection, id: Uuid) -> ApiResult<Round> {
         .ok_or_else(ApiError::missing)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn current(connection: &mut PgConnection, round: &Round) -> ApiResult<Option<Item>> {
     Ok(sqlx::query_as(
         "SELECT ordinal,card_id,answered_by,submitted,result,question,marked FROM card_practice_items
@@ -225,6 +235,7 @@ async fn current(connection: &mut PgConnection, round: &Round) -> ApiResult<Opti
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_card(connection: &mut PgConnection, id: Uuid) -> ApiResult<Option<CardRow>> {
     Ok(sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
         .bind(id)
@@ -250,6 +261,7 @@ fn question_card(id: Uuid, question: &CardContent) -> CardRow {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn item_card(connection: &mut PgConnection, item: &Item) -> ApiResult<Option<CardRow>> {
     if let Some(question) = &item.question {
         return Ok(Some(question_card(item.card_id, question)));
@@ -257,6 +269,7 @@ async fn item_card(connection: &mut PgConnection, item: &Item) -> ApiResult<Opti
     load_card(connection, item.card_id).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn start_transfer(
     mut tx: sqlx::Transaction<'_, Postgres>,
     metadata: serde_json::Value,
@@ -291,6 +304,7 @@ pub(super) async fn start_transfer(
 
 const RETRY_PREDICATE: &str = "(marked OR result#>>'{evaluation,verdict}'='error')";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn snapshot(connection: &mut PgConnection, round: Round) -> ApiResult<PracticeRound> {
     let item = current(connection, &round).await?;
     let card = match &item {
@@ -363,6 +377,7 @@ fn advance_notes(
     Ok((diagnosis, lesson.filter(|value| !value.trim().is_empty())))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn finish(
     mut tx: sqlx::Transaction<'_, Postgres>,
     round: Round,
@@ -389,6 +404,7 @@ fn check_version(round: &Round, version: i64) -> ApiResult<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn bump(connection: &mut PgConnection, round: Round, pass: i16) -> ApiResult<Round> {
     Ok(sqlx::query_as(
         "UPDATE card_practice_rounds SET version=version+1,pass=$2 WHERE id=$1 RETURNING *",

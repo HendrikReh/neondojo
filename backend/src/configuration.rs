@@ -7,23 +7,28 @@ pub(crate) mod validation;
 
 use crate::api::{ApiError, AppState, ErrorBody};
 use crate::json_errors::Json;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
+    routing::{get, post},
+};
+use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 macro_rules! string_enum {
     ($name:ident { $($variant:ident => $value:tt),+ $(,)? }) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
         pub enum $name { $(#[serde(rename=$value)] $variant),+ }
     };
 }
@@ -56,7 +61,8 @@ pub(crate) use neondojo_rules::options::{
 };
 
 /// Inclusive lower bounds of the four grades, measured in normalized equity.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ErrorThresholds {
     pub questionable: f64,
@@ -94,6 +100,7 @@ impl ErrorThresholds {
         ]
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// Classify a stored move row with the same bounds as live feedback.
     /// The caller supplies the loss and availability expressions from its query.
     pub(crate) fn push_classification<'a>(
@@ -142,7 +149,8 @@ string_enum!(ConfigurationBoardView { Before=>"before", Arrows=>"arrows", After=
 string_enum!(ConfigurationBookProvider { Off=>"off", Automatic=>"automatic", Backgammondb=>"backgammondb", Xg=>"xg" });
 string_enum!(ConfigurationSortDirection { Asc=>"asc", Desc=>"desc" });
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProfileConfiguration {
     pub schema_version: i32,
@@ -157,14 +165,16 @@ pub struct ProfileConfiguration {
     pub annotations: ConfigurationAnnotations,
     pub review: ConfigurationReview,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationGeneral {
     pub player_name: String,
     pub locale: ConfigurationLocale,
     pub play_sounds: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAnalysis {
     pub engine: ConfigurationEngine,
@@ -173,7 +183,8 @@ pub struct ConfigurationAnalysis {
     pub search_filter: ConfigurationSearchFilter,
     pub error_thresholds: ErrorThresholds,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationPlay {
     pub engine: ConfigurationEngine,
@@ -193,7 +204,8 @@ fn default_move_preview_arrow_opacity() -> i32 {
     neondojo_rules::options::move_preview_arrow_opacity_bounds().2
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAppearance {
     pub ui_theme: ConfigurationUiTheme,
@@ -232,14 +244,16 @@ pub struct ConfigurationAppearance {
     #[serde(default)]
     pub analysis_notes_board_width: Option<i32>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationBook {
     pub provider: ConfigurationBookProvider,
     pub path: String,
     pub xg_path: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationLibraryFilters {
     pub q: String,
@@ -258,7 +272,8 @@ pub struct ConfigurationLibraryFilters {
     pub match_points_min: String,
     pub match_points_max: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationLibrary {
     pub database_id: String,
@@ -269,7 +284,8 @@ pub struct ConfigurationLibrary {
     pub column_order: Vec<String>,
     pub column_widths: Option<BTreeMap<String, i32>>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationPositions {
     #[serde(serialize_with = "serialize_position_definition")]
@@ -288,7 +304,8 @@ fn serialize_position_definition<S: serde::Serializer>(
     }
     value.serialize(serializer)
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationCardFilters {
     pub q: String,
@@ -303,13 +320,15 @@ pub struct ConfigurationCardFilters {
     pub kind: String,
     pub status: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationGeneration {
     pub min_loss: f64,
     pub player: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationLearning {
     pub deck_id: String,
@@ -321,7 +340,8 @@ impl ConfigurationLearning {
         matches!(self.deck_id.as_str(), "__all__" | "__without_deck__")
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAnnotationFilters {
     pub q: String,
@@ -330,12 +350,14 @@ pub struct ConfigurationAnnotationFilters {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAnnotations {
     pub filters: Option<ConfigurationAnnotationFilters>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationReview {
     pub player: String,
@@ -344,7 +366,8 @@ pub struct ConfigurationReview {
     pub errors_only: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ConfigurationProfile {
     pub id: Uuid,
     pub name: String,
@@ -353,13 +376,15 @@ pub struct ConfigurationProfile {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ConfigurationDifference {
     pub path: String,
     pub saved: Value,
     pub current: Value,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ConfigurationState {
     pub revision: i64,
     pub active_profile: ConfigurationProfile,
@@ -369,14 +394,15 @@ pub struct ConfigurationState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<ConfigurationProfile>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ConfigurationIssue {
     pub path: String,
     pub code: String,
     pub message: String,
     /// The engine an `engine_unavailable` issue is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(nullable = false))]
     pub engine: Option<ConfigurationEngine>,
 }
 /// A configuration error always has a `code` and `issues`.
@@ -428,7 +454,9 @@ impl ConfigurationError {
         )
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 impl From<sqlx::Error> for ConfigurationError {
+    #[cfg(any(test, feature = "postgres-reference"))]
     fn from(error: sqlx::Error) -> Self {
         if error
             .as_database_error()
@@ -474,6 +502,7 @@ impl From<rusqlite::Error> for ConfigurationError {
 }
 impl From<anyhow::Error> for ConfigurationError {
     fn from(error: anyhow::Error) -> Self {
+        #[cfg(any(test, feature = "postgres-reference"))]
         if crate::api::store_closed(&error) {
             return Self(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -504,19 +533,22 @@ pub(crate) fn payload<T>(value: std::result::Result<Json<T>, ApiError>) -> Resul
         .map_err(|e| ConfigurationError::invalid("configuration", e.1.error))
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UpdateConfiguration {
     pub expected_revision: i64,
     pub configuration: ProfileConfiguration,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RestoreConfiguration {
     pub expected_state_revision: i64,
     pub expected_profile_revision: i64,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ConfigurationAvailability {
     pub revision: i64,
     pub valid: bool,

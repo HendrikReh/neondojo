@@ -2,21 +2,31 @@
 //!
 //! Reviews that are due are always offered. A new card counts against the
 //! allowance on the local day of its first review.
-use crate::api::{ApiResult, AppState, ErrorBody};
+use crate::api::AppState;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Local, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgExecutor;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 
 pub(super) const MAX_NEW_CARDS_PER_DAY: i32 = 1000;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LearningPreferences {
     /// New flashcards introduced per local day; 0 pauses new cards.
-    #[schema(minimum = 0, maximum = 1000)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 0, maximum = 1000)
+    )]
     pub new_cards_per_day: i32,
 }
 
@@ -41,6 +51,7 @@ pub(super) fn local_day_start() -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn allowance(
     executor: impl PgExecutor<'_>,
 ) -> Result<NewCardAllowance, sqlx::Error> {

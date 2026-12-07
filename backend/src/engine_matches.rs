@@ -27,11 +27,14 @@ pub use stats::{GameOutcomes, MoneyStatistics, SeriesStatistics, SideCostSummary
 use crate::settings::EngineSnapshot;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::FromRow;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DiceMode {
     #[default]
@@ -50,7 +53,8 @@ impl DiceMode {
 
 /// What one duel unit plays: a point match with the cube, or a block of
 /// independent cubeless money games without the Jacoby rule.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DuelFormat {
     #[default]
@@ -60,13 +64,15 @@ pub enum DuelFormat {
 
 const MAX_BLOCK_GAMES: i32 = 1000;
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Competitor {
     pub engine_id: String,
     pub plies: i32,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CreateSeries {
     pub a: Competitor,
     pub b: Competitor,
@@ -74,20 +80,30 @@ pub struct CreateSeries {
     pub format: DuelFormat,
     /// Point match length; 1–25 for matches, 0 or omitted for money blocks.
     #[serde(default)]
-    #[schema(minimum = 0, maximum = 25)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 0, maximum = 25)
+    )]
     pub match_length: i32,
     /// Games per stored block; required for cubeless money blocks.
-    #[schema(minimum = 1, maximum = 1000)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 1000)
+    )]
     pub block_games: Option<i32>,
     /// Matches or money blocks; pairs in paired mode.
-    #[schema(minimum = 1, maximum = 1000)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 1000)
+    )]
     pub count: i32,
     #[serde(default)]
     pub mode: DiceMode,
     pub seed: Option<Uuid>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SeriesConfig {
     pub a: Competitor,
     pub b: Competitor,
@@ -121,32 +137,37 @@ impl SeriesConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SeriesEngines {
     pub rules_version: String,
     pub a: EngineSnapshot,
     pub b: EngineSnapshot,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Series {
     pub id: Uuid,
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub configuration: SeriesConfig,
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub engines: SeriesEngines,
     pub dice_version: String,
     pub status: String,
     pub total_matches: i32,
     pub completed_matches: i32,
     /// Saved games in the unfinished match or block of an aborted series.
-    #[sqlx(default)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(default))]
     pub saved_games_in_unit: Option<i32>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchResult {
     pub match_index: i32,
     pub seed: Uuid,
@@ -154,7 +175,7 @@ pub struct MatchResult {
     pub score_b: i32,
     pub games: i32,
     #[serde(skip)]
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     cost: MatchCost,
     /// Money blocks: games won by A as single, gammon, backgammon, then B.
     #[serde(skip)]
@@ -196,7 +217,8 @@ impl MatchResult {
 
 /// Stored engine work per side. Each side is all NULL for matches played
 /// before the measurement existed.
-#[derive(Debug, Clone, Default, FromRow)]
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct MatchCost {
     cpu_us_a: Option<i64>,
     wall_us_a: Option<i64>,
@@ -215,7 +237,8 @@ impl MatchCost {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SeriesDetails {
     pub series: Series,
     pub live_progress: Option<LiveProgress>,
@@ -225,7 +248,8 @@ pub struct SeriesDetails {
     pub previous_offset: Option<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SeriesPage {
     pub runs: Vec<Series>,
     pub next_cursor: Option<Uuid>,

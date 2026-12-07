@@ -1,16 +1,23 @@
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     databases::conflict,
     match_analysis::{match_performance_rating, performance_rating_value},
     search::literal_pattern,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
+#[cfg(any(test, feature = "postgres-reference"))]
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 use std::collections::BTreeMap;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -27,7 +34,9 @@ pub(crate) use virtual_profiles::{
     remove_virtual_member_service, rename_virtual_service, set_my_profile_service,
 };
 
-#[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerProfile {
     pub id: Uuid,
     pub display_name: String,
@@ -38,33 +47,38 @@ pub struct PlayerProfile {
     pub game_count: i64,
     /// The virtual profile this profile belongs to, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub virtual_profile: Option<VirtualPlayerRef>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerAlias {
     pub platform: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerSearchHit {
     #[serde(flatten)]
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     pub profile: PlayerProfile,
     /// Alias responsible for the hit when the visible name does not match.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub matching_alias: Option<PlayerAlias>,
     /// Platforms of the profile's aliases, sorted. Listed only when another
     /// listed profile has the same display name, so the rows can be told apart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub name_platforms: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerRating {
     pub profile: String,
     pub value: f64,
@@ -78,7 +92,8 @@ pub struct PlayerRating {
 }
 
 /// One fully analyzed match of the player, for a rating trend.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerRatingPoint {
     pub match_id: Uuid,
     /// Date played, or the import date when the match records none.
@@ -94,7 +109,8 @@ pub struct PlayerRatingPoint {
     pub cube_value: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerDetails {
     #[serde(flatten)]
     pub profile: PlayerProfile,
@@ -107,28 +123,32 @@ pub struct PlayerDetails {
     pub rating_history: Vec<PlayerRatingPoint>,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerNameWrite {
     pub first_name: String,
     pub last_name: String,
     pub version: i64,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerMerge {
     pub source_id: Uuid,
     pub source_version: i64,
     pub version: i64,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerAliasWrite {
     pub platform: String,
     pub name: String,
     pub version: i64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerSort {
     #[default]
@@ -137,15 +157,17 @@ pub enum PlayerSort {
     Games,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerSortDirection {
     Asc,
     Desc,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct PlayerQuery {
     pub q: Option<String>,
     /// Continues the default order (name ascending) after this profile.
@@ -161,7 +183,8 @@ pub struct PlayerQuery {
     pub page: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerPage {
     pub items: Vec<PlayerSearchHit>,
     pub next_cursor: Option<Uuid>,
@@ -383,6 +406,7 @@ async fn detail(
     Ok(Json(get_player_details_service(&state, id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn details(pool: &PgPool, id: Uuid) -> ApiResult<PlayerDetails> {
     let profile = sqlx::query_as(&format!(
         "SELECT p.id,{DISPLAY_NAME} AS display_name,p.first_name,p.last_name,p.version,
@@ -543,6 +567,7 @@ impl RatingHistory {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Ratings of a real profile, or of a virtual profile when `virtual_profile`.
 async fn ratings(
     pool: &PgPool,

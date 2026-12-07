@@ -4,7 +4,9 @@ use crate::engines::{
     PureTdRolloutLines, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
 };
 use anyhow::{Context as _, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
+use serde_json::json;
 
 impl LocalRolloutResult {
     pub(super) fn set_gap(&mut self) {

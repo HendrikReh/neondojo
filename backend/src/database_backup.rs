@@ -4,31 +4,42 @@ mod archive;
 #[cfg(any(test, feature = "postgres-reference"))]
 mod restore;
 
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Query};
-use anyhow::{Context, Result};
+#[cfg(any(test, feature = "postgres-reference"))]
+use anyhow::Context;
+use anyhow::Result;
+use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     body::Body,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, header},
     response::IntoResponse,
     routing::{get, post},
 };
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
+use sha2::Digest;
+#[cfg(any(test, feature = "postgres-reference"))]
+use sha2::Sha256;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, PgPool};
 use std::{
     path::{Path as FsPath, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::{
-    fs::File,
-    sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch},
-};
+use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore, watch};
+#[cfg(any(test, feature = "postgres-reference"))]
+use tokio::{fs::File, sync::OwnedSemaphorePermit};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{
     IntoParams, OpenApi, PartialSchema, ToSchema,
     openapi::{KnownFormat, Object, RefOr, Schema, SchemaFormat, Type},
@@ -323,13 +334,15 @@ struct Manifest {
     created_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct Sequence {
     name: String,
     table_name: String,
     column_name: String,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn schema(connection: &mut PgConnection) -> Result<String> {
     let migrations: Vec<(i64, Vec<u8>)> = sqlx::query_as(
         "SELECT version, checksum FROM public._sqlx_migrations WHERE success ORDER BY version",
@@ -352,6 +365,7 @@ fn relation(name: &str) -> String {
     format!("public.{}", identifier(name))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn columns(connection: &mut PgConnection, table: &str) -> Result<String> {
     let columns: Vec<String> = sqlx::query_scalar(
         "SELECT attname::text FROM pg_attribute
@@ -369,6 +383,7 @@ async fn columns(connection: &mut PgConnection, table: &str) -> Result<String> {
         .join(","))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn sequences(connection: &mut PgConnection) -> Result<Vec<Sequence>> {
     Ok(sqlx::query_as(
         "SELECT s.relname::text AS name, t.relname::text AS table_name, a.attname::text AS column_name
@@ -386,6 +401,7 @@ async fn sequences(connection: &mut PgConnection) -> Result<Vec<Sequence>> {
     .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn transfer_settings(connection: &mut PgConnection) -> Result<()> {
     for statement in [
         "SET LOCAL DateStyle TO 'ISO, YMD'",
@@ -416,7 +432,9 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 // The archive is the raw request/response body.
+#[cfg(any(test, feature = "postgres-reference"))]
 struct BackupFile;
+#[cfg(any(test, feature = "postgres-reference"))]
 impl PartialSchema for BackupFile {
     fn schema() -> RefOr<Schema> {
         Object::builder()
@@ -425,6 +443,7 @@ impl PartialSchema for BackupFile {
             .into()
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 impl ToSchema for BackupFile {}
 
 #[cfg(any(test, feature = "postgres-reference"))]
@@ -510,21 +529,24 @@ async fn receive_backup(
     Ok((file, Arc::new(permit)))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BackupCompatibility {
     Compatible,
     IncompatibleSchema,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BackupCheck {
     pub status: BackupCompatibility,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contents: Option<BackupContents>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BackupContents {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<DateTime<Utc>>,
@@ -533,7 +555,9 @@ pub struct BackupContents {
     pub learning_cards: u64,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BackupTargetCounts {
     pub matches: i64,
     pub saved_positions: i64,
@@ -552,6 +576,7 @@ pub(crate) async fn read_target_counts_in(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn read_target_counts(pool: &PgPool) -> Result<BackupTargetCounts, DomainError> {
     // One statement keeps all three counts on the same PostgreSQL snapshot.
     let counts: BackupTargetCounts = sqlx::query_as(
@@ -843,8 +868,9 @@ async fn check(
     Ok(Json(check_backup_file(&state, file, permit).await?))
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in=Query)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]
 struct RestoreQuery {
     /// Explicitly replace the target database's application data.
     replace: bool,

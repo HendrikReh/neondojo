@@ -1,7 +1,12 @@
-use super::validation::{changed_resources, enum_string, normalize, resources};
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::validation::resources;
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::validation::{changed_resources, enum_string, normalize};
 use super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Row, Transaction};
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn error_thresholds<'e>(
     executor: impl sqlx::PgExecutor<'e>,
 ) -> anyhow::Result<ErrorThresholds> {
@@ -20,6 +25,7 @@ pub(crate) async fn error_thresholds<'e>(
     Ok(ErrorThresholds::default())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn lock(
     tx: &mut Transaction<'_, Postgres>,
 ) -> std::result::Result<(), sqlx::Error> {
@@ -49,6 +55,7 @@ pub(crate) fn value(config: &ProfileConfiguration) -> Value {
 }
 const PROFILE_SELECT: &str =
     "SELECT id,name,revision,configuration,created_at,updated_at FROM configuration_profiles";
+#[cfg(any(test, feature = "postgres-reference"))]
 fn profile_row(row: sqlx::postgres::PgRow) -> Result<ConfigurationProfile> {
     Ok(ConfigurationProfile {
         id: row.get("id"),
@@ -59,6 +66,7 @@ fn profile_row(row: sqlx::postgres::PgRow) -> Result<ConfigurationProfile> {
         updated_at: row.get("updated_at"),
     })
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn profile(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -76,7 +84,9 @@ pub(crate) async fn profile(
         })?;
     profile_row(row)
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// All profiles in display order, read with one query.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn profiles(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<Vec<ConfigurationProfile>> {
@@ -87,6 +97,7 @@ pub(crate) async fn profiles(
         .map(profile_row)
         .collect()
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn state(tx: &mut Transaction<'_, Postgres>) -> Result<ConfigurationState> {
     let row = sqlx::query("SELECT revision,active_profile_id,current_configuration FROM configuration_state WHERE singleton=true FOR UPDATE")
         .fetch_one(&mut **tx)
@@ -123,6 +134,7 @@ pub(crate) fn revision(expected: i64, actual: i64) -> Result<()> {
         Err(ConfigurationError::conflict())
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn name(
     tx: &mut Transaction<'_, Postgres>,
     name: &str,
@@ -217,6 +229,7 @@ impl ProfileSettings {
         config.appearance.bearoff_direction = self.bearoff_direction;
     }
 
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// The only statement that changes profile settings in `app_settings`.
     async fn project(&self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
         sqlx::query("UPDATE app_settings SET version=version+1,player_name=$1,analysis_engine=$2,analysis_plies=$3,play_engine=$4,play_plies=$5,bearoff_direction=$6,default_play_mode=$7,tutor_threshold=$8,training_auto_analysis=$9,play_top_two=$10 WHERE singleton=true AND (player_name,analysis_engine,analysis_plies,play_engine,play_plies,bearoff_direction,default_play_mode,tutor_threshold,training_auto_analysis,play_top_two) IS DISTINCT FROM ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
@@ -250,6 +263,7 @@ impl From<&crate::opening_book::BookConfig> for ConfigurationBook {
     }
 }
 impl ConfigurationBook {
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// The only statement that changes a saved book choice. Only the defaults of
     /// a new or older installation are filled in elsewhere, by `opening_book::load`.
     async fn project(&self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
@@ -262,6 +276,7 @@ impl ConfigurationBook {
         Ok(())
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn project_settings(
     tx: &mut Transaction<'_, Postgres>,
     config: &ProfileConfiguration,
@@ -270,8 +285,10 @@ async fn project_settings(
     config.opening_book.project(tx).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The one way to change the current configuration. The profile settings that
 /// engine, job and book code read from their own tables follow it.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn write_state(
     tx: &mut Transaction<'_, Postgres>,
     config: &ProfileConfiguration,
@@ -281,6 +298,7 @@ pub(crate) async fn write_state(
     sqlx::query("UPDATE configuration_state SET revision=revision+1,current_configuration=$1,active_profile_id=$2,updated_at=now() WHERE singleton=true").bind(value(config)).bind(active).execute(&mut **tx).await?;
     Ok(())
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn bump(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
     sqlx::query(
         "UPDATE configuration_state SET revision=revision+1,updated_at=now() WHERE singleton=true",
@@ -352,6 +370,7 @@ pub(crate) async fn restore(
 
 /// Compare the effective configuration so an unchanged write keeps its
 /// revision. Refresh the derived settings tables in either case.
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn edit_current_settings(
     tx: &mut Transaction<'_, Postgres>,
     edit: impl FnOnce(&mut ProfileConfiguration),
@@ -367,6 +386,7 @@ async fn edit_current_settings(
 }
 
 /// Saves the profile settings of `PUT /api/settings`.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn save_app(
     tx: &mut Transaction<'_, Postgres>,
     app: &crate::settings::AppSettings,
@@ -375,6 +395,7 @@ pub(crate) async fn save_app(
     edit_current_settings(tx, |config| settings.apply(config)).await
 }
 /// Saves the book choice of `PUT /api/opening-book`, like [`save_app`].
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn save_book(
     tx: &mut Transaction<'_, Postgres>,
     book: &crate::opening_book::BookConfig,

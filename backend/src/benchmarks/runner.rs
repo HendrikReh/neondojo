@@ -1,6 +1,8 @@
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::sqlite::INTERRUPTED;
 use super::{
     BenchmarkRun, REFERENCE_CHECKER_COUNTS, REFERENCE_SGF,
-    sqlite::{self, INTERRUPTED, Progress},
+    sqlite::{self, Progress},
 };
 use crate::{
     api::AppState,
@@ -9,13 +11,17 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 use std::time::Duration;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::worker_lease::{self, LEASE, Owner};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::worker_lease::LEASE;
+use crate::worker_lease::{self, Owner};
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// A timing run is indivisible: a crashed process must never resume partial
 /// times. Several backends can share one database, so fail only runs whose
 /// lease has already expired; a live lease belongs to another process. A run
@@ -27,6 +33,7 @@ pub async fn recover_interrupted(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Fail the run a stopping worker claimed with `token`, so a restart need not
 /// wait out its lease. Runs that finished or moved to another worker stay.
 pub(crate) async fn release(pool: &PgPool, token: Uuid) -> Result<Option<Uuid>> {
@@ -55,6 +62,7 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
     let claimed_at = Instant::now();
     let run = match store {
         JobStore::Library(library) => sqlite::claim(library, token).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => match claim(pool, token).await? {
             Some(run) => run,
             None => return Ok(false),
@@ -72,6 +80,7 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
                 worker_lease::watch_library(Owner::Benchmark, library, run.id, token, claimed_at)
                     .await
             }
+            #[cfg(any(test, feature = "postgres-reference"))]
             JobStore::Postgres(pool) => {
                 worker_lease::watch(Owner::Benchmark, pool, run.id, token, claimed_at).await
             }
@@ -91,12 +100,14 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
         JobStore::Library(library) => {
             sqlite::finish(library, run.id, token, result.map_err(|e| format!("{e:#}"))).await?
         }
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => finish(pool, run.id, token, result).await?,
     }
     state.notify_benchmark_update(run.id);
     Ok(true)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The claim on PostgreSQL: `None` when another worker holds the claim
 /// lock, `Some(None)` when there is no run to start.
 async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<Option<BenchmarkRun>>> {
@@ -118,6 +129,7 @@ async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<Option<BenchmarkRun>
     Ok(Some(run))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn finish(pool: &PgPool, id: Uuid, token: Uuid, result: Result<f64>) -> Result<()> {
     // Serialize with cancellation and wait out any row lock before checking
     // the database clock. A delayed worker must never publish a stale result.
@@ -142,54 +154,57 @@ async fn finish(pool: &PgPool, id: Uuid, token: Uuid, result: Result<f64>) -> Re
 
 /// Record `progress` on the run the worker holds; whether it still held it.
 async fn record(store: JobStore<'_>, id: Uuid, token: Uuid, progress: Progress) -> Result<bool> {
-    let pool = match store {
+    match store {
         JobStore::Library(library) => return sqlite::record(library, id, token, progress).await,
-        JobStore::Postgres(pool) => pool,
-    };
-    const HELD: &str = "WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()";
-    let updated = match progress {
-        Progress::Startup(elapsed) => {
-            sqlx::query(&format!(
-                "UPDATE benchmark_runs SET startup_elapsed_ms=$3 {HELD}"
-            ))
-            .bind(id)
-            .bind(token)
-            .bind(elapsed)
-            .execute(pool)
-            .await?
+        #[cfg(any(test, feature = "postgres-reference"))]
+        JobStore::Postgres(pool) => {
+            const HELD: &str =
+                "WHERE id=$1 AND worker_token=$2 AND status='running' AND lease_until>now()";
+            let updated = match progress {
+                Progress::Startup(elapsed) => {
+                    sqlx::query(&format!(
+                        "UPDATE benchmark_runs SET startup_elapsed_ms=$3 {HELD}"
+                    ))
+                    .bind(id)
+                    .bind(token)
+                    .bind(elapsed)
+                    .execute(pool)
+                    .await?
+                }
+                Progress::Started => {
+                    sqlx::query(&format!(
+                        "UPDATE benchmark_runs SET started_at=now() {HELD}"
+                    ))
+                    .bind(id)
+                    .bind(token)
+                    .execute(pool)
+                    .await?
+                }
+                Progress::Games { games, moves } => {
+                    sqlx::query(&format!(
+                        "UPDATE benchmark_runs SET completed_games=$3,analyzed_moves=$4 {HELD}"
+                    ))
+                    .bind(id)
+                    .bind(token)
+                    .bind(games)
+                    .bind(moves)
+                    .execute(pool)
+                    .await?
+                }
+                Progress::Turns(turns) => {
+                    sqlx::query(&format!(
+                        "UPDATE benchmark_runs SET completed_turns=$3 {HELD}"
+                    ))
+                    .bind(id)
+                    .bind(token)
+                    .bind(turns)
+                    .execute(pool)
+                    .await?
+                }
+            };
+            Ok(updated.rows_affected() == 1)
         }
-        Progress::Started => {
-            sqlx::query(&format!(
-                "UPDATE benchmark_runs SET started_at=now() {HELD}"
-            ))
-            .bind(id)
-            .bind(token)
-            .execute(pool)
-            .await?
-        }
-        Progress::Games { games, moves } => {
-            sqlx::query(&format!(
-                "UPDATE benchmark_runs SET completed_games=$3,analyzed_moves=$4 {HELD}"
-            ))
-            .bind(id)
-            .bind(token)
-            .bind(games)
-            .bind(moves)
-            .execute(pool)
-            .await?
-        }
-        Progress::Turns(turns) => {
-            sqlx::query(&format!(
-                "UPDATE benchmark_runs SET completed_turns=$3 {HELD}"
-            ))
-            .bind(id)
-            .bind(token)
-            .bind(turns)
-            .execute(pool)
-            .await?
-        }
-    };
-    Ok(updated.rows_affected() == 1)
+    }
 }
 
 pub(super) async fn mark_started(store: JobStore<'_>, id: Uuid, token: Uuid) -> Result<()> {
@@ -227,6 +242,7 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
                 .read(move |db| sqlite::reference_sgf(db, id))
                 .await?
         }
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => {
             sqlx::query_scalar("SELECT reference_sgf FROM benchmark_runs WHERE id=$1")
                 .bind(run.id)
@@ -355,6 +371,7 @@ pub(super) async fn saved_snapshot(
 ) -> Result<Option<serde_json::Value>> {
     match store {
         JobStore::Library(library) => library.read(move |db| sqlite::saved_snapshot(db, id)).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => Ok(sqlx::query_scalar(
             "SELECT engine_snapshot FROM benchmark_runs WHERE id=$1",
         )

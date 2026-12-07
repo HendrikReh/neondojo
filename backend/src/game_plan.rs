@@ -4,17 +4,22 @@
 
 //! Deterministic, board-only Open Sage game-plan labels for absolute colors.
 
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, routing::post};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 
 /// The pinned Open Sage rules with NeonDojo's opening label on top.
 pub const CLASSIFIER: &str = "opensage_rules_v1_opening1";
 pub const SOURCE_REVISION: &str = "139427d826dd67798226e7d23c003c90315306ba";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GamePlan {
     /// NeonDojo label: both sides are still close to the starting position.
@@ -40,17 +45,22 @@ impl GamePlan {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GamePlanRequest {
     /// Absolute-color board: points 1–24 use positive White/negative Black;
     /// Black's bar at 0 is nonpositive, White's bar at 25 is nonnegative.
     /// Each side has at most 15 checkers; absent checkers are borne off.
-    #[schema(min_items = 26, max_items = 26)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 26, max_items = 26)
+    )]
     pub board: [i32; 26],
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct GamePlans {
     pub classifier: &'static str,
     /// Pinned upstream Git commit; changes when the reference rules change.

@@ -5,7 +5,10 @@ use crate::{
     store,
 };
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
+use serde_json::json;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 
 pub(crate) mod sqlite;
@@ -159,6 +162,7 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
     Ok(Some((true, job)))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn cancel_on_postgres(pool: &PgPool, id: Uuid) -> Result<Option<(bool, Job)>> {
     let mut tx = pool.begin().await?;
     let cancelled = sqlx::query_as::<_, Job>("UPDATE jobs SET status='failed',error=$2,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND status IN ('queued','running') RETURNING *")
@@ -358,6 +362,7 @@ const RECOVER_EXPIRED: &str = "UPDATE jobs SET status=CASE WHEN attempts>=3 THEN
 /// Claim the oldest queued job with lease token `$1` and lease seconds `$2`.
 const CLAIM_NEXT: &str = "UPDATE jobs SET status='running',lease_token=$1,lease_until=now()+make_interval(secs=>$2),attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Support for the ignored large-library performance test: the plans of lease
 /// recovery and of the claim, executed in a transaction that is rolled back.
 #[doc(hidden)]
@@ -376,6 +381,7 @@ pub async fn explain_claim(pool: &PgPool) -> Result<Vec<(&'static str, Value)>> 
     Ok(vec![("recover", recover), ("claim", claim)])
 }
 
+#[cfg(test)]
 /// Recovers only already-expired job leases (`lease_until < now()`), safe for
 /// concurrent multi-process PostgreSQL deployments on runtime startup.
 pub(crate) async fn recover_expired(pool: &PgPool) -> Result<usize> {
@@ -389,6 +395,7 @@ pub(crate) async fn recover_expired(pool: &PgPool) -> Result<usize> {
     Ok(expired.len())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn recover_expired_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<Vec<Uuid>> {
@@ -420,6 +427,7 @@ pub(crate) async fn release_leases_in(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Releases running leases owned by this worker back to `'queued'` during clean
 /// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
 /// leases and finished/cancelled jobs are untouched, and decrements `attempts`
@@ -506,6 +514,7 @@ async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Clai
     Ok(job.map(|job| Claimed { job, token }))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn claim_on_postgres(pool: &PgPool, token: Uuid) -> Result<(Vec<Uuid>, Option<Job>)> {
     let mut tx = pool.begin().await?;
     // Serialize claims so concurrent claimers observe each other's running rows.
@@ -570,6 +579,7 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     Ok(true)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn finish_on_postgres(
     pool: &PgPool,
     id: Uuid,
@@ -612,13 +622,9 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     }
 }
 
-/// The store a running job writes its leases, timing and checkpoints to.
-#[derive(Clone, Copy)]
-pub(crate) enum JobStore<'a> {
-    Postgres(&'a PgPool),
-    Library(&'a crate::sqlite_store::Store),
-}
+pub(crate) use crate::api::StorageRef as JobStore;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 impl<'a> From<&'a PgPool> for JobStore<'a> {
     fn from(pool: &'a PgPool) -> Self {
         Self::Postgres(pool)
@@ -634,17 +640,14 @@ impl<'a> From<&'a crate::sqlite_store::Store> for JobStore<'a> {
 impl<'a> JobStore<'a> {
     /// The store `state` runs on.
     pub(crate) fn of(state: &'a AppState) -> Self {
-        match state.storage() {
-            crate::api::StorageRef::Library(library) => Self::Library(library),
-            #[cfg(any(test, feature = "postgres-reference"))]
-            crate::api::StorageRef::Postgres(pool) => Self::Postgres(pool),
-        }
+        state.storage()
     }
 
     /// Extend a running job's lease; whether it was still held.
     async fn renew(self, id: Uuid, token: Uuid) -> Result<bool> {
         match self {
             Self::Library(library) => sqlite::renew(library, id, token).await,
+            #[cfg(any(test, feature = "postgres-reference"))]
             Self::Postgres(pool) => Ok(sqlx::query("UPDATE jobs SET lease_until=now()+make_interval(secs=>$3) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
                 .bind(id)
                 .bind(token)
@@ -701,6 +704,7 @@ pub(crate) async fn with_heartbeat<'a>(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Database errors after which the same query may succeed again.
 pub(crate) fn transient(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::PoolTimedOut | sqlx::Error::Io(_))
@@ -809,7 +813,18 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
 }
 
 pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<sqlx::Error>().is_some_and(transient)
+    #[cfg(any(test, feature = "postgres-reference"))]
+    if error.downcast_ref::<sqlx::Error>().is_some_and(transient) {
+        return true;
+    }
+    error
+        .downcast_ref::<rusqlite::Error>()
+        .is_some_and(|error| {
+            matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+            )
+        })
 }
 
 pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
@@ -838,6 +853,7 @@ pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: 
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn progress_once(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     let mut tx = pool.begin().await?;
     let result = sqlx::query("UPDATE jobs SET progress=$3,updated_at=now(),lease_until=now()+make_interval(secs=>$4) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")

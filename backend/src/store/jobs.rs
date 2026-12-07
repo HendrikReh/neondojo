@@ -1,8 +1,12 @@
 use crate::model::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use anyhow::{Context, Result, ensure};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
+#[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn get_job(pool: &PgPool, id: Uuid) -> Result<Option<Job>> {
     Ok(sqlx::query_as("SELECT * FROM jobs WHERE id=$1")
         .bind(id)
@@ -10,13 +14,14 @@ pub async fn get_job(pool: &PgPool, id: Uuid) -> Result<Option<Job>> {
         .await?)
 }
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 pub(crate) struct JobReviewStatus {
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     pub job: Job,
     pub restricted: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn jobs_with_review_status(
     pool: &PgPool,
     ids: &[Uuid],
@@ -33,6 +38,7 @@ pub(crate) async fn jobs_with_review_status(
     .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn create_job(
     pool: &PgPool,
     position_id: Uuid,
@@ -73,6 +79,7 @@ pub async fn create_job(
     Ok(job)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn events(pool: &PgPool, job_id: Uuid, after: i64) -> Result<Vec<JobEvent>> {
     Ok(
         sqlx::query_as("SELECT * FROM job_events WHERE job_id=$1 AND id>$2 ORDER BY id LIMIT 100")
@@ -83,6 +90,7 @@ pub async fn events(pool: &PgPool, job_id: Uuid, after: i64) -> Result<Vec<JobEv
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn create_match_job(
     pool: &PgPool,
     match_id: Uuid,
@@ -93,6 +101,7 @@ pub async fn create_match_job(
     create_match_job_scoped(pool, match_id, plies, total_games, None, snapshot).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn create_match_job_scoped(
     pool: &PgPool,
     match_id: Uuid,
@@ -153,6 +162,7 @@ pub async fn create_match_job_scoped(
     Ok(job)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// New and recovered jobs use exactly the installation saved at submission time.
 /// Read after the worker registers for cancellation so a revoked claim cannot
 /// start an engine even if its cancellation signal preceded registration.

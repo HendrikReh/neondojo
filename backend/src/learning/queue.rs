@@ -1,7 +1,9 @@
+#[cfg(any(test, feature = "postgres-reference"))]
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn summary(pool: &PgPool) -> ApiResult<LearningSummary> {
-    #[derive(FromRow)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
     struct SummaryRow {
         card_count: i64,
         due_count: i64,
@@ -61,6 +63,7 @@ pub(super) async fn summary(pool: &PgPool) -> ApiResult<LearningSummary> {
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn next(pool: &PgPool, id: Uuid) -> ApiResult<NextCard> {
     require_deck(pool, id).await?;
     let allowance = daily::allowance(pool).await.map_err(anyhow::Error::from)?;

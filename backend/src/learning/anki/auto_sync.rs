@@ -52,9 +52,14 @@ pub(crate) async fn probe_connect_status(state: &AppState) -> AnkiConnectStatus 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "postgres-reference"),
+    sqlx(type_name = "text", rename_all = "snake_case")
+)]
 pub enum SyncProblem {
     Unreachable,
     InvalidDeck,
@@ -77,7 +82,8 @@ impl From<StatusCode> for SyncProblem {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewStatus {
     #[default]
@@ -96,7 +102,9 @@ pub enum OverviewStatus {
     Failed,
 }
 
-#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LinkedAnkiDeck {
     pub deck_id: Uuid,
     pub deck_name: String,
@@ -112,7 +120,7 @@ pub struct LinkedAnkiDeck {
     last_outcome: Option<SyncOutcome>,
     #[serde(skip)]
     last_problem: Option<SyncProblem>,
-    #[sqlx(skip)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(skip))]
     pub status: OverviewStatus,
 }
 
@@ -255,7 +263,9 @@ pub(crate) async fn act_service(
     Ok(None)
 }
 
-#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnkiSyncHistoryEntry {
     pub id: Uuid,
     pub profile: String,
@@ -307,7 +317,9 @@ pub(in crate::learning) async fn history(
     }
 }
 
-#[derive(Debug, Serialize, ToSchema, Default, sqlx::FromRow)]
+#[derive(Debug, Serialize, Default)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AutoSyncSettings {
     pub profile: Option<String>,
     pub last_synced_at: Option<DateTime<Utc>>,
@@ -315,22 +327,29 @@ pub struct AutoSyncSettings {
     pub last_outcome: Option<SyncOutcome>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[cfg_attr(
+    any(test, feature = "postgres-reference"),
+    sqlx(type_name = "text", rename_all = "snake_case")
+)]
 pub enum SyncOutcome {
     Synced,
     NoMatches,
     Failed,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SetAutoSync {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SyncAction {
     SyncNow,
@@ -346,7 +365,8 @@ enum Retry {
     OpenErrors,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SyncActionRequest {
     pub action: SyncAction,
@@ -355,7 +375,8 @@ pub struct SyncActionRequest {
     pub include_result: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SyncAttemptResult {
     pub outcome: SyncOutcome,
     pub received_reviews: i64,
@@ -404,6 +425,7 @@ async fn pause(state: &AppState, id: Uuid, paused: bool) -> ApiResult<()> {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn set_paused(pool: &PgPool, id: Uuid, paused: bool) -> ApiResult<()> {
     let result = sqlx::query(
         "UPDATE anki_auto_sync SET paused=$2,
@@ -695,7 +717,8 @@ async fn run_claimed(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct ClaimedSync {
     deck_id: Uuid,
     link_id: Uuid,
@@ -764,6 +787,7 @@ async fn claim_in(
 
 // The claim excludes other tracked runs for this link. Subtracting its starting
 // totals includes every confirmed batch even when a later operation fails.
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn finish(
     pool: &PgPool,
     claimed: ClaimedSync,
@@ -845,6 +869,7 @@ async fn finish(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn claim(
     pool: &PgPool,
     key: &str,

@@ -3,38 +3,50 @@ use super::{
     BenchmarkRun, Machine, known_protocol_id, machine, reference, reference_for,
     running_engine_version_in,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiResult, AppState, ErrorBody},
+    api::AppState,
     engine::{Engine, GnubgMoveFilter, resolve_binary_async},
     engines::EngineId,
     store,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
+#[cfg(any(test, feature = "postgres-reference"))]
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct EstimateQuery {
-    #[param(minimum = 1, maximum = 5)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        param(minimum = 1, maximum = 5)
+    )]
     pub plies: Option<i32>,
     pub game_no: Option<i32>,
     /// Provider for this estimate; omitted uses the saved analysis engine.
     pub engine_id: Option<String>,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EstimateUnavailableReason {
     NoMatchingBenchmark,
     EngineUnavailable,
     NoCheckerMoves,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct EstimateBenchmark {
     pub id: Uuid,
     pub finished_at: DateTime<Utc>,
@@ -42,7 +54,8 @@ pub struct EstimateBenchmark {
     pub average_move_ms: f64,
     pub protocol_id: String,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisTimeEstimate {
     pub match_id: Uuid,
     pub game_no: Option<i32>,
@@ -366,7 +379,7 @@ pub(crate) async fn matching_benchmark<'a>(
         return Ok(None);
     };
     let expected = reference();
-    let pool = match store {
+    match store {
         crate::jobs::JobStore::Library(library) => {
             let (engine_id, path, version, machine_id, sha256) = (
                 engine_id.to_owned(),
@@ -386,16 +399,18 @@ pub(crate) async fn matching_benchmark<'a>(
                 .into_iter()
                 .find_map(|run| compatible_estimate(run, &machine, move_filter)));
         }
-        crate::jobs::JobStore::Postgres(pool) => pool,
-    };
-    let mut rows=sqlx::query_as::<_,BenchmarkRun>("SELECT * FROM benchmark_runs WHERE status='completed' AND play_reference IS NULL AND engine_id=$1 AND engine_path=$2 AND engine_version=$3 AND plies=$4 AND machine->>'id'=$5 AND reference->>'sha256'=$6 ORDER BY finished_at DESC,created_at DESC,queue_no DESC")
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::jobs::JobStore::Postgres(pool) => {
+            let mut rows=sqlx::query_as::<_,BenchmarkRun>("SELECT * FROM benchmark_runs WHERE status='completed' AND play_reference IS NULL AND engine_id=$1 AND engine_path=$2 AND engine_version=$3 AND plies=$4 AND machine->>'id'=$5 AND reference->>'sha256'=$6 ORDER BY finished_at DESC,created_at DESC,queue_no DESC")
         .bind(engine_id).bind(path).bind(version).bind(plies).bind(machine.id.to_string()).bind(expected.sha256).fetch(pool);
-    while let Some(run) = rows.try_next().await? {
-        if let Some(estimate) = compatible_estimate(run, &machine, move_filter) {
-            return Ok(Some(estimate));
+            while let Some(run) = rows.try_next().await? {
+                if let Some(estimate) = compatible_estimate(run, &machine, move_filter) {
+                    return Ok(Some(estimate));
+                }
+            }
+            Ok(None)
         }
     }
-    Ok(None)
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]

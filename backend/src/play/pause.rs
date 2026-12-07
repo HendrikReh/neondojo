@@ -1,6 +1,7 @@
 //! Moves the existing library entry together with the versioned play checkpoint.
 use super::{PlayPhase, PlaySession, Saved, library, present_with_results};
 use crate::{api::AppState, domain_error::DomainError};
+#[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 
 pub(super) fn require_active(session: &PlaySession) -> Result<(), DomainError> {

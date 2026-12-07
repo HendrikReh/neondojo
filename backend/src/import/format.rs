@@ -8,8 +8,12 @@ use std::future::Future;
 
 /// The stored format of a match. Its text value is the one in the database,
 /// the API and, except for `.txt` transcripts, the file extension.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
+#[cfg_attr(
+    any(test, feature = "postgres-reference"),
+    sqlx(type_name = "text", rename_all = "lowercase")
+)]
 pub(crate) enum MatchFormat {
     Mat,
     Sgf,

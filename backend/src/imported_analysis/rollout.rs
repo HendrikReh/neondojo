@@ -1,14 +1,20 @@
 //! Resolve an original XG attachment without changing the retained analysis.
 use super::{AppState, ImportedAnalysisData, MatchFormat};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::database_pool::begin_read_snapshot;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::{
     api::{ApiResult, ErrorBody},
-    database_pool::begin_read_snapshot,
-    domain_error::DomainError,
-    import::{XgRolloutDetail, decode_xg_rollout, xg_rollout_stream},
     json_errors::{Json, Path, Query},
 };
+use crate::{
+    domain_error::DomainError,
+    import::{XgRolloutDetail, decode_xg_rollout, xg_rollout_stream},
+};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::extract::State;
 use serde::Deserialize;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::IntoParams;
 use uuid::Uuid;
 
@@ -36,8 +42,9 @@ impl ImportedAnalysisData {
     }
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub(super) struct RolloutQuery {
     /// Zero-based candidate slot in the original file. Omit for cube decisions.
     candidate_slot: Option<u8>,

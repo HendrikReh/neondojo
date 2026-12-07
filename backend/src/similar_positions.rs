@@ -1,21 +1,29 @@
 //! Rank library checker positions by the number of checker-pips separating their boards.
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
+#[cfg(test)]
+use crate::store;
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     model::Position,
     play::PlayStep,
     practice::evaluation::{PracticeAnswer, evaluate_now},
-    store,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
     routing::{get, post},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::FromRow;
 use std::collections::BinaryHeap;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -31,9 +39,10 @@ pub(crate) use history::{
 const RESULT_LIMIT: usize = 50;
 const REVIEW_BLOCKED: &str = crate::play::review_blocked_sql!("m.id");
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct SimilarQuery {
     /// Include other occurrences from the source match and its copies. Defaults to false.
     #[serde(default)]
@@ -50,9 +59,11 @@ pub struct SimilarQuery {
     pub same_cube: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema, FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SimilarHit {
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     pub position: Position,
     pub match_name: String,
     pub white: String,
@@ -61,35 +72,39 @@ pub struct SimilarHit {
     pub distance: i32,
     /// Loss of the played move in the match's displayed native analysis;
     /// null without one.
-    #[schema(required = true)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub equity_loss: Option<f64>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SimilarPositions {
     /// Up to 50 checker occurrences, nearest first.
     pub items: Vec<SimilarHit>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CheckerPracticeAnswer {
     pub best: String,
     pub engine: String,
     pub depth: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CheckerPracticeMove {
     /// Complete ordered checker steps in board coordinates. An empty list is a forced pass.
-    #[schema(max_items = 4)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_items = 4))]
     pub steps: Vec<PlayStep>,
 }
 
 /// A checker move graded like a Study answer: by the configured analysis
 /// engine at no more than its practice depth. A forced pass is not evaluated
 /// and has no engine, depth or equities.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CheckerPracticeScore {
     pub best: String,
     pub engine: Option<String>,
@@ -101,7 +116,7 @@ pub struct CheckerPracticeScore {
     pub equity_loss: f64,
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct Target {
     board: Vec<i32>,
     player: i32,
@@ -320,6 +335,7 @@ struct Filter {
     same_cube: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The 50 nearest occurrences matching `filter`, as a max-heap of
 /// (distance, id), reading widening pip bands around the target.
 async fn nearest(
@@ -376,6 +392,7 @@ fn keep(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The 50 nearest occurrences matching `filter`, as a max-heap of
 /// (distance, id). With `band`, only positions whose own and opposing pip
 /// counts each lie within `band` of the given counts are read; positions

@@ -1,13 +1,19 @@
 //! Rendered Anki cards share the ordinary deck and review tables. Card faces and
 //! media are loaded separately from card lists and the learning queue.
 use super::super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Multipart;
 use anyhow::{Context, Result, ensure};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::extract::DefaultBodyLimit;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::response::Response;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::{ffi::OsString, path::Path as FilePath, process::Stdio, time::Duration};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+#[cfg(any(test, feature = "postgres-reference"))]
+use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
 const MAX_UPLOAD: usize = 128 * 1024 * 1024;
 
@@ -55,7 +61,8 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportedAnkiDeck {
     pub name: String,
     pub cards: usize,
@@ -139,7 +146,11 @@ async fn import_package_file_inner(
         ));
     }
     let decks = import_rendered(state, &output).await.map_err(|error| {
-        if error.is::<sqlx::Error>() || error.is::<rusqlite::Error>() {
+        #[cfg(any(test, feature = "postgres-reference"))]
+        if error.is::<sqlx::Error>() {
+            return crate::domain_error::DomainError::from(error);
+        }
+        if error.is::<rusqlite::Error>() {
             crate::domain_error::DomainError::from(error)
         } else {
             crate::domain_error::DomainError::invalid(format!(
@@ -286,7 +297,8 @@ fn inspect_archive_within(path: &FilePath, limit: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Front,
@@ -311,7 +323,8 @@ impl Side {
 }
 
 /// Imported template fields for one card side. The transport supplies the document shell.
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub struct AnkiCardFaceParts {
     pub package: String,
     pub css: String,
@@ -552,6 +565,7 @@ fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn save_card(
     tx: &mut PgConnection,
     package: &str,
@@ -600,6 +614,7 @@ async fn save_card(
     Ok(membership.rows_affected() == 1)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn source_deck(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<Uuid> {
     deck_name(name).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
     if let Some(id) =
@@ -762,6 +777,7 @@ fn count_card(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Import an Anki collection prepared by tools/import_anki_flashcards.py.
 pub async fn import_rendered_package(
     pool: &PgPool,

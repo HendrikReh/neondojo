@@ -4,6 +4,7 @@ mod async_temp_dir;
 pub use neondojo_rules::backgammon;
 pub mod cube_context;
 mod cursor;
+#[cfg(any(test, feature = "postgres-reference"))]
 mod database_pool;
 pub mod domain_error;
 pub mod engine;

@@ -8,10 +8,11 @@ use crate::{
     import::{BeaverRule, MatchFormat},
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
 use std::collections::BTreeMap;
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 pub(super) struct Source {
     pub occurrence_id: Uuid,
     pub match_uuid: Uuid,
@@ -36,6 +37,7 @@ pub(super) const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
 /// original file can tell.
 pub(super) type RecordedRules = (Option<bool>, Option<i32>);
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn resolve(
     tx: &mut Transaction<'_, Postgres>,
     query: RolloutTargetQuery,
@@ -65,6 +67,7 @@ pub(super) async fn resolve(
     Ok(source)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn occurrence_exists(
     tx: &mut Transaction<'_, Postgres>,
     query: RolloutTargetQuery,
@@ -91,6 +94,7 @@ pub(super) async fn occurrence_exists(
 }
 
 impl Source {
+    #[cfg(any(test, feature = "postgres-reference"))]
     pub(super) async fn rules(
         &self,
         tx: &mut Transaction<'_, Postgres>,

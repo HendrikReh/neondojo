@@ -17,7 +17,8 @@ pub(crate) mod testing;
 const PAGE_SIZE: usize = 100;
 const MAX_REVIEWS: usize = 100_000;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SyncResult {
     pub profile: String,
     pub matched_cards: usize,
@@ -167,7 +168,7 @@ impl OutgoingReview {
     }
 }
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct LocalReview {
     card_id: Uuid,
     request_id: Uuid,
@@ -286,10 +287,12 @@ impl Collection {
     }
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub(in crate::learning) struct SyncRequest {}
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn lock_deck(connection: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<()> {
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM decks WHERE id=$1 FOR SHARE")
         .bind(id)
@@ -417,6 +420,7 @@ async fn reconcile_in(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn reconcile(
     pool: &PgPool,
     deck_id: Uuid,
@@ -649,6 +653,7 @@ fn incoming_rating(review: &RemoteReview) -> Option<Rating> {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn save_incoming(
     connection: &mut sqlx::PgConnection,
     incoming: &[(Uuid, i64, Rating)],
@@ -716,6 +721,7 @@ fn parse_received(rating: &str) -> anyhow::Result<Rating> {
     Rating::parse(rating).ok_or_else(|| anyhow::anyhow!("Invalid received Anki review rating"))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Give each of the synchronized `cards` that NeonDojo has not rated yet the
 /// FSRS memory of its Anki reviews: cards whose reviews `arrived` in this
 /// sync, and cards with Anki reviews but no memory yet. Their due dates stay.

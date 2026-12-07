@@ -1,6 +1,7 @@
 //! Immutable report checkpoints outlive later games in the same native session.
 use super::{PlayPhase, PlaySession, feedback, library};
 use anyhow::{Context, Result};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -92,6 +93,7 @@ pub(super) fn snapshot(session: &PlaySession) -> (Uuid, i32, PlaySession) {
     (id, game, snapshot)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn archive(
     tx: &mut Transaction<'_, Postgres>,
     session: &PlaySession,
@@ -130,7 +132,9 @@ pub(super) fn pruned(session: &PlaySession) -> Pruned {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Remove archived study report snapshots invalidated when rewinding out of a completed game or match.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn prune_after_rewind(
     tx: &mut Transaction<'_, Postgres>,
     session: &PlaySession,

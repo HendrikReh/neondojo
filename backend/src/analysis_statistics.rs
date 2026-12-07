@@ -1,20 +1,29 @@
 pub mod catalog;
 mod sqlite;
 // Read-only statistics for exactly one native analysis job and its durable games.
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ErrorBody},
     configuration::ErrorThresholds,
+};
+use crate::{
+    api::{ApiResult, AppState},
     model::{Job, MatchAnalysisSummary},
 };
 use anyhow::Context;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct JobAnalysisStatistics {
     pub job_id: Uuid,
     /// The authoritative persisted job summary, including partial progress; null before any summary exists.
@@ -25,7 +34,8 @@ pub struct JobAnalysisStatistics {
     pub error_breakdown: Option<[PlayerErrorBreakdown; 2]>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct GameAnalysisStatistics {
     /// Historical checkpoint evaluated before NoCube rules were recorded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -42,7 +52,8 @@ pub struct GameAnalysisStatistics {
     pub error_breakdown: Option<[PlayerErrorBreakdown; 2]>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ErrorSeverityCounts {
     pub doubtful: i32,
     pub bad: i32,
@@ -51,14 +62,15 @@ pub struct ErrorSeverityCounts {
     pub blunder: i32,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerErrorBreakdown {
     pub player: i32,
     pub checker: ErrorSeverityCounts,
     pub cube: ErrorSeverityCounts,
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct GameRow {
     cube_enabled: Option<bool>,
     game_no: i32,
@@ -69,7 +81,7 @@ struct GameRow {
     summary: Option<serde_json::Value>,
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct DecisionTotals {
     game_no: i32,
     player: i32,
@@ -97,6 +109,7 @@ async fn statistics(
     Ok(Json(load_statistics(&state, id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_verified_match_job(tx: &mut PgConnection, id: Uuid) -> ApiResult<Job> {
     let job: Job = sqlx::query_as("SELECT * FROM jobs WHERE id=$1")
         .bind(id)
@@ -135,6 +148,7 @@ const SOURCE_ADVANCED: &str =
 const SOURCE_REMOVED: &str =
     "The source match was removed; retained decisions are position analysis only";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_game_rows(tx: &mut PgConnection, id: Uuid, job: &Job) -> ApiResult<Vec<GameRow>> {
     let rows: Vec<GameRow> = sqlx::query_as(
         "SELECT g.game_no,g.white_score,g.black_score,g.crawford,g.cube_enabled,c.job_id IS NOT NULL AS analyzed,c.summary FROM match_games g LEFT JOIN match_analysis_games c ON c.job_id=$1 AND c.game_no=g.game_no WHERE g.match_uuid=$2 AND ($3::integer IS NULL OR g.game_no=$3) ORDER BY g.game_no",
@@ -193,6 +207,7 @@ async fn source_game_rows(
         .collect())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_decision_totals(
     tx: &mut PgConnection,
     id: Uuid,

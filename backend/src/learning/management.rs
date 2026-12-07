@@ -1,5 +1,6 @@
 //! Deck membership changes and deliberate resolution of duplicate cards.
 use super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
 use std::collections::{BTreeSet, HashMap};
 
@@ -8,52 +9,71 @@ const MAX_SELECTION: usize = 200;
 /// The duplicates page size.
 pub(super) const DUPLICATES: usize = 50;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MoveCards {
     pub source_version: i64,
     pub target_id: Uuid,
     pub target_version: i64,
-    #[schema(min_items = 1, max_items = 200)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 1, max_items = 200)
+    )]
     pub card_ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MoveCardsResult {
     pub moved: usize,
     pub already_in_target: usize,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RemoveCards {
     pub expected_version: i64,
-    #[schema(min_items = 1, max_items = 200)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 1, max_items = 200)
+    )]
     pub card_ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AddDeckCards {
     pub expected_version: i64,
-    #[schema(min_items = 1, max_items = 200)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 1, max_items = 200)
+    )]
     pub card_ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AddDeckCardsResult {
     pub added: usize,
     pub already_in_target: usize,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeleteCards {
-    #[schema(min_items = 1, max_items = 200)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 1, max_items = 200)
+    )]
     pub cards: Vec<DeleteCard>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeleteCard {
     pub id: Uuid,
@@ -61,42 +81,49 @@ pub struct DeleteCard {
     pub deck_ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DuplicateQuery {
     pub after: Option<Uuid>,
     /// One-based result page. Mutually exclusive with `after`.
     pub page: Option<i64>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DuplicateCard {
     pub card: CardQuestion,
     pub decks: Vec<DuplicateDeck>,
-    #[schema(required = true)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub duplicate_key: Option<String>,
     pub copies: i64,
 }
 
-#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DuplicateDeck {
     pub id: Uuid,
     pub name: String,
     pub version: i64,
 }
 
-#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DuplicatePeer {
     pub id: Uuid,
     pub version: i64,
     pub review_count: i32,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DuplicatePage {
     pub items: Vec<DuplicateCard>,
-    #[schema(required = true)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub next_cursor: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
@@ -104,7 +131,8 @@ pub struct DuplicatePage {
     pub peers: HashMap<String, Vec<DuplicatePeer>>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ResolveDuplicate {
     pub keep_id: Uuid,
@@ -137,6 +165,7 @@ fn validate_selection(ids: &[Uuid]) -> ApiResult<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn bump_decks(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid]) -> ApiResult<()> {
     sqlx::query("UPDATE decks SET version=version+1 WHERE id=ANY($1)")
         .bind(ids)
@@ -146,6 +175,7 @@ async fn bump_decks(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid]) -> ApiResu
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn remove_memberships(
     tx: &mut Transaction<'_, Postgres>,
     deck_id: Uuid,
@@ -164,6 +194,7 @@ async fn remove_memberships(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn insert_memberships(
     tx: &mut Transaction<'_, Postgres>,
     deck_id: Uuid,
@@ -341,6 +372,7 @@ pub(super) async fn remove_cards(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn lock_decks(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid]) -> ApiResult<()> {
     sqlx::query("SELECT id FROM decks WHERE id=ANY($1) ORDER BY id FOR UPDATE")
         .bind(ids)
@@ -550,6 +582,7 @@ pub(super) async fn duplicates(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn memberships(tx: &mut Transaction<'_, Postgres>, card_id: Uuid) -> ApiResult<Vec<Uuid>> {
     Ok(
         sqlx::query_scalar("SELECT deck_id FROM deck_cards WHERE card_id=$1 ORDER BY deck_id")

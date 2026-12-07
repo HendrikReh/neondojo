@@ -3,33 +3,38 @@ use crate::{backgammon::ids, play::require_review_available_in, practice};
 
 mod sqlite;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PipAnswer {
     pub card_id: Uuid,
     pub counts: [i32; 2],
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PipResult {
     pub counts: [i32; 2],
     pub bar_pips: [i32; 2],
     pub correct: [bool; 2],
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ScoreQuestion {
     pub index: usize,
     pub card: CardQuestion,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ScorePractice {
     pub id: Uuid,
     pub questions: Vec<ScoreQuestion>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ScoreAnswer {
     pub index: usize,

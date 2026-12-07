@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) const SAVED_SELECT: &str = "SELECT f.*,coalesce((f.definition->>'database_id') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM databases d WHERE d.id=(f.definition->>'database_id')::uuid),false) AS database_missing FROM position_filters f";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn saved(row: sqlx::postgres::PgRow) -> ApiResult<SavedPositionFilter> {
     Ok(SavedPositionFilter {
         id: row.get("id"),
@@ -24,6 +25,7 @@ pub(super) fn validate_name(name: String) -> ApiResult<String> {
     Ok(name)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn write_error(e: sqlx::Error) -> ApiError {
     if e.as_database_error()
         .is_some_and(|e| e.is_unique_violation())

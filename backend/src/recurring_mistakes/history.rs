@@ -1,14 +1,18 @@
 //! Checked practice answers by day and mistake group.
 use super::{MistakeKind, kind, source::SourceDecision};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::game_plan::GamePlan;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
 use crate::{
     api::{ApiResult, AppState},
-    game_plan::GamePlan,
     practice::evaluation::PracticeEvaluation,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::extract::State;
 use chrono::NaiveDate;
 use serde::Serialize;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 
 pub(super) const MAX_ROWS: i64 = 500;
@@ -81,14 +85,15 @@ pub(super) async fn record(
     }
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakePracticeDay {
     /// Day in the database server's time zone; on a library, in UTC.
     pub day: NaiveDate,
     pub player: String,
-    #[schema(value_type = GamePlan)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type = GamePlan))]
     pub game_plan: String,
-    #[schema(value_type = MistakeKind)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type = MistakeKind))]
     pub mistake_kind: String,
     pub attempts: i64,
     /// Answers that matched the best decision.
@@ -97,7 +102,8 @@ pub struct MistakePracticeDay {
     pub average_equity_loss: f64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakePracticeHistory {
     /// Newest day first; at most 500 day-and-group rows.
     pub items: Vec<MistakePracticeDay>,

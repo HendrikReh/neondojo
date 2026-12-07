@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn require_deck(executor: impl sqlx::PgExecutor<'_>, id: Uuid) -> ApiResult<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM decks WHERE id=$1)")
         .bind(id)
@@ -31,6 +32,7 @@ pub(super) fn deck_name(name: &str) -> ApiResult<&str> {
     Ok(name)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn lock_deck_version(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
@@ -52,6 +54,7 @@ pub(super) async fn lock_deck_version(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn check_deck_capacity(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     deck_id: Uuid,
@@ -69,6 +72,7 @@ pub(super) async fn check_deck_capacity(
     Ok(total)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn update_deck(
     pool: &PgPool,
     id: Uuid,
@@ -94,6 +98,7 @@ pub(super) async fn update_deck(
     Ok(deck)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn remove_deck(pool: &PgPool, id: Uuid, expected_version: i64) -> ApiResult<()> {
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     lock_deck_version(&mut tx, id, expected_version).await?;
@@ -107,6 +112,7 @@ pub(super) async fn remove_deck(pool: &PgPool, id: Uuid, expected_version: i64) 
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn list_decks(pool: &PgPool) -> ApiResult<Vec<Deck>> {
     Ok(sqlx::query_as(
         "SELECT d.id,d.name,d.version,d.created_at,count(c.id) AS card_count,
@@ -120,6 +126,7 @@ pub(super) async fn list_decks(pool: &PgPool) -> ApiResult<Vec<Deck>> {
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn insert_deck(pool: &PgPool, name: &str) -> ApiResult<Deck> {
     Ok(sqlx::query_as(
         "INSERT INTO decks(id,name) VALUES($1,$2)

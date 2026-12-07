@@ -1,7 +1,8 @@
 use super::*;
 use crate::domain_error::DomainError;
 
-#[derive(FromRow)]
+#[cfg(any(test, feature = "postgres-reference"))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct SavedRow {
     state: sqlx::types::Json<StoredPlaySession>,
     gnubg_path: String,
@@ -320,6 +321,7 @@ pub(super) async fn insert_saved_session(
     pinned_path: &str,
 ) -> Result<(), DomainError> {
     let sgf = "";
+    #[cfg(any(test, feature = "postgres-reference"))]
     let native_id = "";
     let prepared = library::PreparedSync::prepare(session, sgf).await?;
     match state.storage() {

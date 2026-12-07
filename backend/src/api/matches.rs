@@ -20,6 +20,7 @@ use axum::{
 use serde::Deserialize;
 use std::path::Path as FsPath;
 use tokio::io::AsyncReadExt;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::IntoParams;
 #[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
@@ -29,18 +30,19 @@ use uuid::Uuid;
 /// matching the binary XG/MAT parser limits.
 const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Deserialize, IntoParams)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct ImportQuery {
     /// Target logical database. Omitted: default database.
     pub database_id: Option<Uuid>,
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]
-#[derive(ToSchema)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[allow(dead_code)]
 pub(super) struct UploadForm {
     /// One MAT (also as a .txt match transcript), SGF, binary XG, BGBlitz BGF, or HedgeHog OGXM file, at most 16 MiB including multipart envelope.
-    #[schema(value_type=String, format=Binary)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=String, format=Binary))]
     file: String,
 }
 
@@ -233,7 +235,8 @@ pub(super) async fn upload(
 }
 
 #[cfg(any(test, feature = "postgres-reference"))]
-#[derive(Deserialize, IntoParams)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub(super) struct MatchQuery {
     q: Option<String>,
     after: Option<Uuid>,
@@ -352,7 +355,8 @@ pub(super) async fn get_position(
     Ok(Json(get_position_by_id(&state, id).await?))
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct GameScope {
     /// One-based source game number; omitted means the whole match.
     pub game_no: Option<i32>,
@@ -412,7 +416,8 @@ pub(super) async fn source(
         .into_response())
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct PositionQuery {
     pub database_id: Option<Uuid>,
     pub match_id: Option<Uuid>,

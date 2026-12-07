@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -11,7 +12,8 @@ use uuid::Uuid;
 // checker decision. Each stores the native GNUbg ID and the actual roll.
 const TURNS: &str = include_str!("play_turns_v1.json");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayBenchmarkReference {
     pub id: String,
     pub sha256: String,

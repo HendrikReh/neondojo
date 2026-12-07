@@ -156,6 +156,7 @@ pub(super) fn valid_score_key(key: &str) -> bool {
             .all(|v| v.parse::<i32>().is_ok_and(|n| n >= 0))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn like(q: &mut QueryBuilder<'_, Postgres>, expr: &str, value: &Option<String>) {
     if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
         q.push(" AND ")
@@ -165,6 +166,7 @@ pub(super) fn like(q: &mut QueryBuilder<'_, Postgres>, expr: &str, value: &Optio
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn library_filters(
     q: &mut QueryBuilder<'_, Postgres>,
     p: &LibraryQuery,
@@ -283,6 +285,7 @@ pub(super) fn library_filters(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn occurrence_after(
     q: &mut QueryBuilder<'_, Postgres>,
     id: Uuid,
@@ -301,6 +304,7 @@ pub(super) fn occurrence_after(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn library_row_projection(
     q: &mut QueryBuilder<'_, Postgres>,
     player: Option<(Uuid, bool)>,
@@ -530,6 +534,7 @@ fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> ApiResult<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn resolve_browse_cursor(
     pool: &PgPool,
     after: Option<String>,
@@ -575,6 +580,7 @@ async fn resolve_browse_cursor(
     Ok(Some(c))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn push_browse_query<'a>(
     q: &mut QueryBuilder<'a, Postgres>,
     plan: &'a BrowsePlan,
@@ -727,6 +733,7 @@ fn assemble_page(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 fn map_browse_rows(
     mut rows: Vec<sqlx::postgres::PgRow>,
     plan: &BrowsePlan,
@@ -786,6 +793,7 @@ fn map_browse_rows(
     assemble_page(page, plan, total)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn browse(pool: &PgPool, mut p: LibraryQuery) -> ApiResult<LibraryPage> {
     let (plan, after) = prepare_browse_plan(&mut p)?;
     let cursor = resolve_browse_cursor(pool, after, &plan, &p).await?;
@@ -799,6 +807,7 @@ pub async fn browse(pool: &PgPool, mut p: LibraryQuery) -> ApiResult<LibraryPage
     map_browse_rows(rows, &plan, &p)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The matches "Analyze unrated matches" queues for one player scope, newest
 /// played first like the Library's date sort. A match qualifies when the
 /// player's sides count for a performance rating (`rated` in

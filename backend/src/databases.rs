@@ -1,25 +1,32 @@
 //! Independent match databases, indexed library browsing and bounded bulk management.
 use crate::annotations::normalize_tag;
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::engine_matches::ENGINE_DUELS_DATABASE_ID;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
 use crate::search::literal_pattern;
+use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
-    http::{StatusCode, header},
+    http::header,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use std::{
     collections::{HashMap, HashSet},
     io::{Cursor, Write},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -29,15 +36,17 @@ mod repo;
 mod routes;
 mod source_metadata;
 pub(crate) mod sqlite;
-#[doc(hidden)]
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use actions::explain_any_active;
 use actions::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use browse::browse;
 use browse::*;
 pub(crate) use browse::{
     DATE_FIELDS, MATCH_TYPES, RESULT_STATES, library_matches, sort_spec, valid_match_points_range,
 };
 use repo::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use repo::{
     database_matches, library_analysis_statuses, library_bulk_job_statuses,
     require_library_database, require_library_database_invalid, require_library_destination,
@@ -181,6 +190,7 @@ pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn default_database_id(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar("SELECT id FROM databases WHERE is_default")
         .fetch_one(pool)
@@ -193,7 +203,9 @@ pub(crate) fn conflict(message: &str) -> ApiError {
     ApiError(StatusCode::CONFLICT, message.into())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Database {
     pub id: Uuid,
     pub name: String,
@@ -205,28 +217,32 @@ pub struct Database {
     pub updated_at: DateTime<Utc>,
     pub match_count: i64,
 }
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DatabaseWrite {
     pub name: String,
     #[serde(default)]
     pub description: String,
     pub version: Option<i64>,
 }
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DatabaseDelete {
     pub version: i64,
     #[serde(default)]
     pub delete_matches: bool,
 }
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DatabaseVersion {
     pub version: i64,
 }
 /// Lightweight progress for a tracked whole-match job. A deleted or
 /// review-restricted job has status `missing` and no disclosed progress.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 pub struct LibraryBulkJobStatus {
     pub id: Uuid,
     pub match_id: Option<Uuid>,
@@ -250,28 +266,31 @@ impl From<&crate::model::Job> for LibraryBulkJobStatus {
 }
 
 /// One stored occurrence of the searched checker position.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LibraryOccurrence {
     pub id: Uuid,
     pub game_no: i32,
     pub move_no: i32,
     pub database_name: String,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DatabaseMatch {
     /// Present in position-filtered results, where every stored occurrence is a row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(skip))]
     pub occurrence: Option<LibraryOccurrence>,
     /// Sides belonging to the requested player profile, when filtered by player_id.
     /// 0 is White and 1 is Black. Both may belong to the same profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(skip))]
     pub player_sides: Option<Vec<i16>>,
     /// Profile of the other side, when filtered by player_id and that side
     /// belongs to a different catalogued player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(skip))]
     pub opponent_player_id: Option<Uuid>,
     pub id: Uuid,
     /// False for independent saved-position context whose source match was deleted.
@@ -314,7 +333,8 @@ pub struct DatabaseMatch {
     pub comment: String,
     pub version: i64,
 }
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LibraryPage {
     pub items: Vec<DatabaseMatch>,
     pub next_cursor: Option<String>,
@@ -322,7 +342,8 @@ pub struct LibraryPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
 }
-#[derive(Default, Clone, Serialize, Deserialize, IntoParams)]
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct LibraryQuery {
     pub database_id: Option<Uuid>,
     pub q: Option<String>,
@@ -383,7 +404,8 @@ struct LibraryCursor {
 /// Match lifecycle states accepted by the metadata editor.
 pub const METADATA_RESULT_STATES: [&str; 3] = ["unknown", "ongoing", "completed"];
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MetadataWrite {
     pub version: i64,
     #[serde(default)]
@@ -396,7 +418,8 @@ pub struct MetadataWrite {
     pub white_score: Option<i32>,
     pub black_score: Option<i32>,
 }
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LibraryAction {
     pub action: String,
     pub match_ids: Vec<Uuid>,
@@ -415,7 +438,8 @@ impl LibraryAction {
 }
 
 /// Application-level reasons a Library batch action could not update a match.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryActionErrorCode {
     TooManyTags,
@@ -425,7 +449,8 @@ pub enum LibraryActionErrorCode {
     ActionFailed,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ActionItem {
     pub match_id: Uuid,
     pub status: String,
@@ -435,11 +460,13 @@ pub struct ActionItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<LibraryActionErrorCode>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ActionResponse {
     pub results: Vec<ActionItem>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {
     Original,
@@ -476,7 +503,8 @@ impl ExportFormat {
     }
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ExportRequest {
     pub match_ids: Vec<Uuid>,
     pub format: ExportFormat,

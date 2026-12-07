@@ -1,6 +1,9 @@
-use crate::{api::AppState, import::ImportedMatch, model::*, search::literal_pattern};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::search::literal_pattern;
+use crate::{api::AppState, import::ImportedMatch, model::*};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
@@ -9,6 +12,7 @@ pub(crate) mod sqlite;
 // Keep large source artifacts out of every summary/list response at the SQL boundary.
 const MATCH_SUMMARY: &str = "SELECT id,NOT collection_only AS source_available,filename,format,white,black,match_length,position_count,created_at FROM matches";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn import_match(
     pool: &PgPool,
     filename: &str,
@@ -29,6 +33,7 @@ pub async fn import_match(
     .await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn import_match_in_database(
     pool: &PgPool,
     filename: &str,
@@ -51,6 +56,7 @@ pub async fn import_match_in_database(
     .await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Import a source file together with the irregularities its conversion
 /// resolved. They are saved with the match and returned in the response.
 #[allow(clippy::too_many_arguments)]
@@ -117,6 +123,7 @@ pub(crate) async fn get_match_on(state: &AppState, id: Uuid) -> Result<Option<Ma
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Library entry archived from exactly these source bytes, preferring `preferred` when it was copied.
 pub(crate) async fn library_match_by_source(
     pool: &PgPool,
@@ -218,6 +225,7 @@ impl<'a> MatchImport<'a> {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn insert_match_import(
     tx: &mut Transaction<'_, Postgres>,
     database_id: Uuid,
@@ -298,6 +306,7 @@ pub(crate) async fn insert_match_import(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn insert_games(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     match_id: Uuid,
@@ -324,6 +333,7 @@ async fn insert_games(
 /// The game catalog of a match. Results are not derived; scope checks need
 /// only the games.
 const GAME_CATALOG: &str = "SELECT game_no,position_count,white_score,black_score,crawford,cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no";
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn game_catalog(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<MatchGame>>> {
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
@@ -353,6 +363,7 @@ pub(crate) async fn game_catalog_on(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn import_warnings(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<ImportWarning>>> {
     let warnings: Option<sqlx::types::Json<Vec<ImportWarning>>> =
         sqlx::query_scalar("SELECT import_warnings FROM matches WHERE id=$1")
@@ -362,6 +373,7 @@ pub async fn import_warnings(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec
     Ok(warnings.map(|sqlx::types::Json(warnings)| warnings))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn match_games(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<MatchGame>>> {
     match game_catalog(pool, match_id).await? {
         Some(games) => Ok(Some(enrich_game_results(pool, match_id, games).await?)),
@@ -369,6 +381,7 @@ pub async fn match_games(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<Mat
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The game catalog with results inside the caller's snapshot. Unlike
 /// [`match_games`] it never builds a missing catalog; call [`game_catalog`]
 /// before opening a read-only snapshot.
@@ -385,6 +398,7 @@ pub(crate) async fn match_games_on(
 
 // Computed metadata deliberately stays out of match_games and retained source-less
 // collection context. A damaged/unavailable source must not hide the catalog.
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn enrich_game_results(
     executor: impl sqlx::PgExecutor<'_>,
     id: Uuid,
@@ -422,6 +436,7 @@ async fn apply_game_results(
     Ok(games)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn get_match(pool: &PgPool, id: Uuid) -> Result<Option<MatchSummary>> {
     Ok(sqlx::query_as(&format!("{MATCH_SUMMARY} WHERE id=$1"))
         .bind(id)
@@ -429,6 +444,7 @@ pub async fn get_match(pool: &PgPool, id: Uuid) -> Result<Option<MatchSummary>> 
         .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn matches(pool: &PgPool, q: &str, after: Option<Uuid>, limit: i64) -> Result<MatchPage> {
     let mut query =
         QueryBuilder::<Postgres>::new(format!("{MATCH_SUMMARY} WHERE NOT collection_only"));
@@ -464,6 +480,7 @@ pub async fn matches(pool: &PgPool, q: &str, after: Option<Uuid>, limit: i64) ->
     Ok(MatchPage { items, next_cursor })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Positions embedded in independent cards can have no local match. For a
 /// local match, use the game's source rule.
 pub(crate) async fn evaluation_cube_rule(
@@ -512,6 +529,7 @@ pub(crate) fn cube_rule(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn get_position(pool: &PgPool, id: Uuid) -> Result<Option<Position>> {
     Ok(sqlx::query_as("SELECT * FROM positions WHERE id=$1")
         .bind(id)
@@ -519,6 +537,7 @@ pub async fn get_position(pool: &PgPool, id: Uuid) -> Result<Option<Position>> {
         .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn positions(
     pool: &PgPool,
     match_id: Option<Uuid>,
@@ -529,6 +548,7 @@ pub async fn positions(
     positions_scoped_in_database(pool, match_id, position_id, after, limit, None, None).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn positions_scoped_in_database(
     pool: &PgPool,
     match_id: Option<Uuid>,
@@ -591,6 +611,7 @@ pub async fn positions_scoped_in_database(
     Ok(PositionPage { items, next_cursor })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn dice_stats_scoped(pool: &PgPool, id: Uuid, game_no: Option<i32>) -> Result<DiceStats> {
     let counts: Vec<(i32,i32,i64)> = sqlx::query_as("SELECT LEAST(dice[1],dice[2]) AS a, GREATEST(dice[1],dice[2]) AS b, count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2) GROUP BY a,b")
         .bind(id).bind(game_no).fetch_all(pool).await?;

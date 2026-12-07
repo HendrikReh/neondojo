@@ -2,9 +2,11 @@ use super::{Series, sqlite};
 use crate::jobs::JobStore;
 use crate::play::engine_match::{DuelUnit, GameProgress};
 use serde::Serialize;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgPool};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -12,7 +14,9 @@ const UPDATE_INTERVAL: Duration = Duration::from_secs(2);
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The current unit's provisional score, in series A/B order.
-#[derive(Debug, Clone, Copy, FromRow, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LiveProgress {
     /// One-based index of the match or money block, counting both legs.
     pub unit_number: i32,
@@ -25,6 +29,7 @@ pub struct LiveProgress {
     pub estimated_remaining_seconds: Option<i64>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load(pool: &PgPool, series: &Series) -> sqlx::Result<Option<LiveProgress>> {
     if series.status != "running" {
         return Ok(None);
@@ -160,6 +165,7 @@ async fn store(
 ) {
     let write = async {
         match store {
+            #[cfg(any(test, feature = "postgres-reference"))]
             JobStore::Postgres(pool) => write_on_postgres(pool, id, token, progress)
                 .await
                 .map_err(anyhow::Error::from),
@@ -182,6 +188,7 @@ async fn store(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Write `progress` for the unit the lease `token` holds; whether it was
 /// written.
 pub(super) async fn write_on_postgres(

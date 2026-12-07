@@ -32,8 +32,9 @@ use crate::json_errors::Json;
 use crate::{
     configuration::ConfigurationIssue, engine::Engine, match_assessment::AssessmentProvider,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
+use axum::extract::State;
 use axum::{
-    extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -43,6 +44,7 @@ use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Notify, Semaphore, broadcast};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -53,6 +55,7 @@ pub(crate) enum OwnedStorage {
     Postgres(PgPool),
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum StorageRef<'a> {
     Library(&'a crate::sqlite_store::Store),
     #[cfg(any(test, feature = "postgres-reference"))]
@@ -358,16 +361,17 @@ impl AppState {
 }
 
 /// The body of every API error.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ErrorBody {
     pub error: String,
     /// A stable identifier of the problem, where the endpoint defines one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(nullable = false))]
     pub code: Option<String>,
     /// The configuration values that caused the error.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(nullable = false))]
     pub issues: Option<Vec<ConfigurationIssue>>,
 }
 impl<T: Into<String>> From<T> for ErrorBody {
@@ -400,6 +404,7 @@ impl ApiError {
 pub(crate) const STORE_CLOSED: &str = "The PostgreSQL store is closed: the app is shutting down, \
      or this operation has not moved to the SQLite library yet.";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn store_closed(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         matches!(
@@ -411,6 +416,7 @@ pub(crate) fn store_closed(error: &anyhow::Error) -> bool {
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
+        #[cfg(any(test, feature = "postgres-reference"))]
         if store_closed(&error) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, STORE_CLOSED.into());
         }
@@ -433,7 +439,8 @@ impl IntoResponse for ApiError {
 }
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VersionInfo {
     /// NeonDojo release version, for example `1.1.0`.
     pub release: &'static str,
@@ -454,7 +461,8 @@ async fn version() -> Json<VersionInfo> {
     Json(version_info())
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Health {
     pub status: String,
     pub database: bool,
@@ -511,6 +519,7 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
 mod tests {
     use super::ApiDoc;
     use std::collections::HashMap;
+    #[cfg(any(test, feature = "postgres-reference"))]
     use utoipa::OpenApi;
 
     #[test]

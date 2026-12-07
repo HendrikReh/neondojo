@@ -13,9 +13,13 @@
 
 pub(crate) mod sqlite;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::ApiResult;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::player_directory::DISPLAY_NAME;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
+#[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 
 /// Match sides `(match_id, side)` of one player scope. Bind the profile or
@@ -49,6 +53,7 @@ pub(crate) fn match_sides_from(virtual_profile: bool) -> &'static str {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The lowercase match names that belong to the chosen player. A virtual
 /// profile's name selects every alias of its members. Otherwise the name as
 /// given plus every alias of its profile; a name that matches several profiles
@@ -95,6 +100,7 @@ pub(crate) async fn names(pool: &PgPool, player: &str) -> ApiResult<Vec<String>>
     Ok(names)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// A virtual profile's name takes precedence over a real profile's.
 async fn virtual_by_name(pool: &PgPool, lowercase: &str) -> ApiResult<Option<Uuid>> {
     Ok(
@@ -106,6 +112,7 @@ async fn virtual_by_name(pool: &PgPool, lowercase: &str) -> ApiResult<Option<Uui
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Replace each match name by its profile's display name, so the aliases of
 /// one profile are offered as a single choice.
 pub(crate) async fn display_names(pool: &PgPool, names: Vec<String>) -> ApiResult<Vec<String>> {
@@ -127,6 +134,7 @@ pub(crate) async fn display_names(pool: &PgPool, names: Vec<String>) -> ApiResul
     Ok(shown)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The player choices for match names that occur in the chosen matches: the
 /// display names, plus every virtual profile whose members played under one
 /// of the names. Members stay choices of their own.
@@ -150,6 +158,7 @@ pub(crate) async fn choices(pool: &PgPool, names: Vec<String>) -> ApiResult<Vec<
     Ok(shown)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The choice that stands for "me": the virtual profile chosen in Settings,
 /// or else the configured player name's profile.
 pub(crate) async fn my_choice(
@@ -168,6 +177,7 @@ pub(crate) async fn my_choice(
         .next())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The virtual profile chosen as "My player profile", if any.
 pub(crate) async fn my_virtual_profile(pool: &PgPool) -> ApiResult<Option<(Uuid, String)>> {
     Ok(

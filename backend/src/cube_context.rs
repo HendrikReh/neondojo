@@ -1,13 +1,17 @@
 //! Match context for a cube decision: away scores, cube state and the
 //! dead-cube take point from a match equity table.
 
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
 use crate::backgammon::ids::{Field, MatchId};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
 pub use crate::practice::evaluation::CubeChances;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::post};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 
 const MET_JSON: &str = include_str!("met_kazaross_xg2.json");
@@ -83,7 +87,8 @@ fn match_take_point(away: [i32; 2], cube: i32, post_crawford: bool) -> Option<f6
     (range > 0.0).then(|| ((pass - lose) / range).clamp(0.0, 1.0))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TakePointBasis {
     /// 25 % in money play with a dead cube and no gammons.
@@ -92,7 +97,8 @@ pub enum TakePointBasis {
     MatchEquityTable,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct TakePoint {
     /// Game winning chance the taker needs, from 0 to 1.
     pub value: f64,
@@ -101,7 +107,8 @@ pub struct TakePoint {
     pub table: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CubeContext {
     /// 0 is money play.
     pub match_length: i32,
@@ -199,18 +206,26 @@ pub fn cube_context(match_id: &str, doubler: i32) -> Result<CubeContext, String>
     })
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CubeContextRequest {
     /// GNUbg match ID of the decision; a pending offer keeps the previous cube value.
-    #[schema(min_length = 12, max_length = 12)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_length = 12, max_length = 12)
+    )]
     pub match_id: String,
     /// Absolute color of the player who doubles: 0 White, 1 Black.
-    #[schema(minimum = 0, maximum = 1)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 0, maximum = 1)
+    )]
     pub doubler: i32,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CubeChancesRequest {
     /// The position of the cube decision, with its match context and the

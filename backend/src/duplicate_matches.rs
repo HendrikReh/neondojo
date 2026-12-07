@@ -11,13 +11,21 @@
 //!
 //! The record itself is defined once, by the database function
 //! `played_record_fingerprint`, and stored in `matches.played_record_fingerprint`.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
-use crate::databases::{DatabaseMatch, database_matches};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
+use crate::databases::DatabaseMatch;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::databases::database_matches;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Query};
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -28,7 +36,8 @@ const MAX_GROUPS: i64 = 100;
 /// Listed members per group; `match_count` reports the full size.
 pub const MAX_GROUP_ITEMS: i32 = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DuplicateMatchKind {
     /// Every member was imported from a byte-identical original file.
@@ -38,7 +47,8 @@ pub enum DuplicateMatchKind {
     SameMoves,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DuplicateMatchGroup {
     pub kind: DuplicateMatchKind,
     /// Number of matches in the group, including any beyond `items`.
@@ -47,7 +57,8 @@ pub struct DuplicateMatchGroup {
     pub items: Vec<DatabaseMatch>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DuplicateMatchPage {
     pub groups: Vec<DuplicateMatchGroup>,
     pub next_cursor: Option<String>,
@@ -57,8 +68,9 @@ pub struct DuplicateMatchPage {
     pub total_matches: i64,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DuplicateMatchQuery {
     /// Compare only matches in this database; omitted compares all library
     /// databases. Paused Matches and saved-position context are never included.
@@ -109,7 +121,7 @@ const GROUPS: &str = "WITH grouped AS (
     ORDER BY first_match_no
     LIMIT $5";
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct GroupRow {
     first_match_no: i64,
     ids: Vec<Uuid>,
@@ -119,6 +131,7 @@ struct GroupRow {
     total_matches: i64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn find(pool: &PgPool, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
     let (limit, after) = page_request(&q)?;
     if let Some(id) = q.database_id {
@@ -205,6 +218,7 @@ fn page(rows: Vec<GroupRow>, limit: i64, members: Vec<DatabaseMatch>) -> Duplica
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Support for the ignored large-library performance test: the plan of the
 /// first page's group query with the parameters [`find`] binds.
 #[doc(hidden)]

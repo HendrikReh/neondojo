@@ -4,12 +4,16 @@
 //! a play does (blots left, shots allowed, points made, checkers hit); the
 //! engine's equities remain the measure of which play is better.
 
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
 use crate::backgammon::board::{has_contact, local_board, pip_counts, validate};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
 use crate::move_assessments::after_checker_play;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, routing::post};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 
 /// One side's checkers seen from the player who just moved: that player
@@ -117,7 +121,8 @@ fn hitting_rolls(view: &View) -> (i32, i32) {
     (rolls, pips)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayFacts {
     /// The mover's single checkers on points 1 to 24, as point numbers.
     pub blots: Vec<i32>,
@@ -181,25 +186,36 @@ fn facts(board: &[i32; 26], player: i32) -> PlayFacts {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MoveExplanationRequest {
     /// Absolute-color board before the play, as in the game-plan request.
-    #[schema(min_items = 26, max_items = 26)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 26, max_items = 26)
+    )]
     pub board: [i32; 26],
     /// Mover: 0 White, 1 Black.
-    #[schema(minimum = 0, maximum = 1)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 0, maximum = 1)
+    )]
     pub player: i32,
-    #[schema(min_items = 2, max_items = 2)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 2, max_items = 2)
+    )]
     pub dice: [i32; 2],
     /// Checker notation of the two plays to compare.
-    #[schema(max_length = 160)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_length = 160))]
     pub best: String,
-    #[schema(max_length = 160)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_length = 160))]
     pub played: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MoveExplanation {
     pub best: PlayFacts,
     pub played: PlayFacts,

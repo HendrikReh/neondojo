@@ -1,10 +1,17 @@
 //! Explicit named snapshots of the shared current configuration.
-use crate::configuration::validation::{changed_resources, normalize, resources};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::configuration::validation::resources;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::configuration::validation::{changed_resources, normalize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
+use crate::{api::AppState, configuration::*};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::{
-    api::{ApiError, AppState, ErrorBody},
-    configuration::{store, *},
+    api::{ApiError, ErrorBody},
+    configuration::store,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
@@ -12,53 +19,62 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreateConfigurationProfile {
     pub name: String,
     pub expected_state_revision: i64,
     pub configuration: ProfileConfiguration,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RenameConfigurationProfile {
     pub name: String,
     pub expected_state_revision: i64,
     pub expected_profile_revision: i64,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SaveConfigurationProfile {
     pub expected_state_revision: i64,
     pub expected_profile_revision: i64,
     pub configuration: ProfileConfiguration,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeleteConfigurationProfile {
     pub expected_state_revision: i64,
     pub expected_profile_revision: i64,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ValidateConfigurationProfile {
     pub expected_profile_revision: i64,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ConfigurationValidation {
     pub valid: bool,
     pub issues: Vec<ConfigurationIssue>,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileSourceAction {
     Keep,
     SaveCurrent,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivateConfigurationProfile {
     pub expected_state_revision: i64,

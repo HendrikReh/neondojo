@@ -6,12 +6,14 @@ use crate::{
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 
 /// Measured engine work for one or more decisions, excluding process startup,
 /// state replay and integrity checks. CPU time covers every thread of the
 /// engine process (`getrusage(RUSAGE_SELF)`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EngineCost {
     pub cpu_us: u64,

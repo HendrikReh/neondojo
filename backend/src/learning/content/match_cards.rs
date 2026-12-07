@@ -3,7 +3,7 @@ use crate::import::sgf::GameContext;
 use std::sync::Arc;
 
 /// One saved decision of a match analysis, as either store reads it.
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct DecisionRow {
     pub(super) position_uuid: Option<Uuid>,
     pub(super) game_no: i32,
@@ -11,7 +11,7 @@ pub(super) struct DecisionRow {
 }
 
 /// The analysed match of a [`MatchCardSource`], as either store reads it.
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct MatchSource {
     pub(super) sgf: String,
     pub(super) white: String,

@@ -7,6 +7,7 @@ pub(crate) mod sqlite;
 /// cost does not depend on the number of matches or finished jobs.
 const ANY_ACTIVE: &str = "SELECT EXISTS(SELECT 1 FROM jobs j LEFT JOIN positions p ON p.id=j.position_uuid WHERE coalesce(j.match_uuid,p.match_uuid)=ANY($1) AND j.status IN ('queued','running'))";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn any_active(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     ids: &[Uuid],
@@ -18,6 +19,7 @@ pub(super) async fn any_active(
         .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Support for the ignored large-library performance test: the plan of the
 /// active-job check that guards deleting the given matches.
 #[doc(hidden)]
@@ -46,6 +48,7 @@ pub(super) fn action_item(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn action_one(
     pool: &PgPool,
     a: &LibraryAction,
@@ -190,6 +193,7 @@ pub(super) async fn action_one(
     Ok(item)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn copy_children(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     source: Uuid,
@@ -223,7 +227,7 @@ pub(super) async fn copy_children(
         .bind(&old_positions).bind(&new_positions).bind(&old_games).bind(&new_games).bind(&old_moves).bind(&new_moves)
         .execute(&mut **tx).await.map_err(anyhow::Error::from)?;
     // Completed snapshots only: queued/running/failed work and learning state stay with the source.
-    #[derive(sqlx::FromRow)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
     struct CopyJob {
         id: Uuid,
         match_uuid: Option<Uuid>,
@@ -289,7 +293,9 @@ pub(super) async fn copy_children(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// A fresh ID for each row the query returns, keyed by the source row's ID.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn new_ids(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     query: &'static str,

@@ -13,6 +13,7 @@ pub(in crate::learning::anki) async fn deck_cards(
     identities(rows)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// At most one more than [`MAX_CARDS`] cards of the deck `id`.
 async fn deck_card_rows(pool: &PgPool, id: Uuid) -> ApiResult<Vec<CardRow>> {
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;

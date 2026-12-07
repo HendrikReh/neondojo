@@ -1,10 +1,13 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::FromRow;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
     Analysis,
@@ -23,7 +26,8 @@ impl JobKind {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
     Queued,
@@ -32,7 +36,8 @@ pub enum JobStatus {
     Failed,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(untagged)]
 pub enum JobResult {
     Analysis(crate::engine::Analysis),
@@ -41,7 +46,9 @@ pub enum JobResult {
     Rollout(Box<crate::position_rollouts::LocalRolloutResult>),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchSummary {
     pub id: Uuid,
     /// False for retained saved-position context after the source match was deleted.
@@ -55,7 +62,8 @@ pub struct MatchSummary {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GameResultReason {
     Single,
@@ -66,7 +74,8 @@ pub enum GameResultReason {
     Recorded,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct GameResult {
     /// 0 is White; 1 is Black.
     pub winner: i32,
@@ -79,13 +88,15 @@ pub struct GameResult {
     pub scores_after: [i32; 2],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchGame {
     /// Whether the game rules allow a doubling cube, independently of ownership and score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cube_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(skip))]
     /// Terminal source evidence, an explicit award, or an unambiguous delta established by both explicit next-game scores.
     pub result: Option<GameResult>,
     pub game_no: i32,
@@ -99,11 +110,13 @@ pub(crate) fn default_cube_enabled() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Position {
     /// Source rule retained with portable practice positions when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(default)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(default))]
     pub cube_enabled: Option<bool>,
     pub id: Uuid,
     pub match_uuid: Uuid,
@@ -118,10 +131,12 @@ pub struct Position {
     pub notation: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Job {
     /// Immutable provider, installation and model identity captured at submission.
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub engine_snapshot: crate::settings::EngineSnapshot,
     pub id: Uuid,
     pub position_uuid: Option<Uuid>,
@@ -130,16 +145,22 @@ pub struct Job {
     pub game_no: Option<i32>,
     pub total_games: i32,
     pub completed_games: i32,
-    #[schema(value_type=JobKind)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=JobKind))]
     pub kind: String,
     /// Depth in NeonDojo's ply convention; 1-ply is the raw evaluation.
-    #[schema(minimum = 1, maximum = 5)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 5)
+    )]
     pub plies: i32,
-    #[schema(value_type=JobStatus)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=JobStatus))]
     pub status: String,
-    #[schema(minimum = 0, maximum = 100)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 0, maximum = 100)
+    )]
     pub progress: i32,
-    #[schema(value_type=Option<JobResult>)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=Option<JobResult>))]
     pub result: Option<serde_json::Value>,
     pub error: Option<String>,
     pub attempts: i32,
@@ -147,17 +168,21 @@ pub struct Job {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisComparisonRun {
     #[serde(flatten)]
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     pub job: Job,
     /// Selected game's checkpoint from a whole-match analysis.
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub game_summary: Option<MatchAnalysisSummary>,
 }
 
-#[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct JobEvent {
     pub id: i64,
     pub job_id: Uuid,
@@ -167,10 +192,14 @@ pub struct JobEvent {
 }
 
 /// JSON encoded in the `data:` line of each job SSE message.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct JobProgress {
     pub status: JobStatus,
-    #[schema(minimum = 0, maximum = 100)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 0, maximum = 100)
+    )]
     pub progress: i32,
     pub error: Option<String>,
     pub attempt: Option<i32>,
@@ -178,7 +207,8 @@ pub struct JobProgress {
     pub completed_games: Option<i32>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportResponse {
     pub r#match: MatchSummary,
     pub duplicate: bool,
@@ -188,7 +218,8 @@ pub struct ImportResponse {
 
 /// An irregularity in the source file that the import kept visible instead
 /// of rejecting the whole match.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ImportWarningKind {
     /// The source marks a played checker move as illegal. The import keeps the
@@ -209,17 +240,18 @@ pub enum ImportWarningKind {
     ScoreMismatch,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportWarning {
     pub kind: ImportWarningKind,
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub game_no: i32,
     /// Checker move number as counted in the source file.
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub source_ply: Option<i32>,
     /// One-based line of a text source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub source_line: Option<i32>,
     /// The rejected source text, trimmed and shortened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,33 +279,38 @@ impl ImportWarning {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchPage {
     pub items: Vec<MatchSummary>,
     pub next_cursor: Option<Uuid>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionPage {
     pub items: Vec<Position>,
     /// Opaque cursor; continue with the same filters.
     pub next_cursor: Option<Uuid>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DiceCount {
     pub dice: [i32; 2],
     pub count: i64,
     pub expected_probability: f64,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DiceStats {
     pub total: i64,
     pub rolls: Vec<DiceCount>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerAnalysisSummary {
     pub player: i32,
     pub checker_decisions: i32,
@@ -294,7 +331,8 @@ fn is_zero(value: &i32) -> bool {
     *value == 0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchAnalysisSummary {
     pub engine: String,
     pub plies: i32,
@@ -309,7 +347,8 @@ pub struct MatchAnalysisSummary {
     pub performance_rating: Option<PerformanceRatingSummary>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PerformanceRatingSummary {
     /// gnubg_emg_500_v1: 500 × native normalized loss / (unforced checker + close/actual cube).
     /// GNUbg counting is not interchangeable with XG or BMAB counting.
@@ -320,7 +359,8 @@ pub struct PerformanceRatingSummary {
     pub players: [PlayerPerformanceRating; 2],
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayerPerformanceRating {
     pub player: i32,
     /// Null if the native denominator is zero; lower values indicate less equity lost.
@@ -330,7 +370,8 @@ pub struct PlayerPerformanceRating {
     pub close_cube_decisions: i32,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MoveAnalysis {
     pub id: i64,
     /// Imported board before this checker move; cube-only decisions have no checker board.
@@ -340,14 +381,16 @@ pub struct MoveAnalysis {
     pub decision: crate::match_analysis::Decision,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MoveAnalysisPage {
     pub items: Vec<MoveAnalysis>,
     pub next_cursor: Option<i64>,
 }
 
 /// Decision severity for normalized equity loss. Existing category identifiers are retained.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MoveSeverity {
     None,

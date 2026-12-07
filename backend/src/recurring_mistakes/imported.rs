@@ -1,14 +1,18 @@
 //! Bounded foreign catalogs; native checkpoint ownership is decided before projection.
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::source::{ELIGIBLE, MAX_DECISIONS, MAX_GAMES, TOO_BROAD};
 use super::{
     MistakePracticeQuestion, MistakeReference, MistakeSource, imported_projection,
-    source::{ELIGIBLE, MAX_DECISIONS, MAX_GAMES, SourceDecision, TOO_BROAD},
+    source::SourceDecision,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiError, ApiResult};
 use crate::{
-    api::{ApiError, ApiResult},
     game_plan,
     import::{MatchFormat, supplies_decisions_sql},
     imported_analysis::ImportedAnalysisData,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, Postgres, Transaction};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -19,7 +23,7 @@ const FOREIGN: &str = concat!(
     supplies_decisions_sql!("m"),
     " AND EXISTS(SELECT 1 FROM effective_analysis_selections selected WHERE selected.match_id=m.id AND selected.source='imported')"
 );
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct ImportedGame {
     pub(super) cube_enabled: Option<bool>,
     pub(super) match_id: Uuid,
@@ -28,7 +32,7 @@ pub(super) struct ImportedGame {
     pub(super) white: String,
     pub(super) black: String,
 }
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct ImportedRow {
     pub(super) id: Uuid,
     pub(super) match_id: Uuid,
@@ -38,9 +42,9 @@ pub(super) struct ImportedRow {
     pub(super) kind: String,
     pub(super) data: serde_json::Value,
 }
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct ImportedEvent {
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     pub(super) event: crate::move_catalog::StoredMove,
     pub(super) checker_ply: Option<i32>,
 }
@@ -49,6 +53,7 @@ pub(super) struct Imported {
     pub(super) rows: Vec<ImportedRow>,
     pub(super) events: Vec<ImportedEvent>,
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load(
     tx: &mut Transaction<'_, Postgres>,
     database: Option<Uuid>,

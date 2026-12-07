@@ -1,14 +1,20 @@
 //! Support for the ignored large-library performance test. It explains the
 //! statements of a decision search with the parameters the handler binds, so
 //! the measured plans are the production ones.
+#[cfg(any(test, feature = "postgres-reference"))]
 use super::{index, search};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::api::{ApiError, ApiResult};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::http::Uri;
+#[cfg(any(test, feature = "postgres-reference"))]
 use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 
 const EXPLAIN: &str = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Store the current fingerprint for every match that already has a
 /// decision-index entry, without loading its decisions. This marks synthetic
 /// decision rows as current, so a search finds nothing to rebuild.
@@ -18,6 +24,7 @@ pub async fn adopt_current_fingerprints(pool: &PgPool) -> ApiResult<u64> {
         .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The plans for a warm decision search, in request order.
 pub async fn decision_search(pool: &PgPool, query: &str) -> ApiResult<Vec<(&'static str, Value)>> {
     let uri: Uri = format!("/api/study/decisions?{query}")

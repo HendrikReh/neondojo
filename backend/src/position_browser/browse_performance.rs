@@ -2,6 +2,7 @@
 //! on a synthetic library of 10,000 matches and 450,000 positions.
 use super::*;
 use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgConnection;
 
 /// 10 user databases; database 1 holds 1% of the matches. 2% of the matches
@@ -90,6 +91,7 @@ fn summary(plan: &Value) -> String {
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The warm plan (third run) of a 25-row page.
 async fn explain(
     connection: &mut PgConnection,
@@ -126,6 +128,7 @@ fn report(name: &str, plan: &Value) -> String {
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires a large synthetic dataset"]
 async fn saved_position_browse_plans_on_a_large_library(pool: sqlx::PgPool) {

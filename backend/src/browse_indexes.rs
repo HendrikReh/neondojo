@@ -1,16 +1,13 @@
 //! Maintain derived Saved Positions and Study indexes outside browse requests.
-use crate::{
-    api::{ApiError, ApiResult, AppState},
-    imported_analysis::projections,
-    position_game_plans,
-};
+use crate::api::{ApiError, AppState};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::{api::ApiResult, imported_analysis::projections, position_game_plans};
 use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
-use std::{
-    collections::BTreeSet,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+#[cfg(any(test, feature = "postgres-reference"))]
+use std::time::Instant;
+use std::{collections::BTreeSet, sync::Mutex, time::Duration};
 use uuid::Uuid;
 
 const MAX_DIRTY_MATCHES: usize = 512;
@@ -124,6 +121,7 @@ impl BackfillCursor {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn refresh_saved_positions(pool: &PgPool) -> ApiResult<bool> {
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     let plans = position_game_plans::refresh(&mut tx, None)
@@ -164,6 +162,7 @@ async fn drain_dirty_matches(state: &AppState) -> ApiResult<bool> {
     Ok(more_matches || more_saved)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Run one bounded page, including after an upgrade or a database restore.
 /// A full page asks the worker to continue from the cursor immediately.
 pub async fn backfill_batch(pool: &PgPool, cursor: &mut BackfillCursor) -> ApiResult<bool> {

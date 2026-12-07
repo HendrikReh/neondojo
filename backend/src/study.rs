@@ -1,14 +1,20 @@
 //! Read-only archive of learning reports already durably stored with completed sessions.
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     play::PlaySession,
 };
 use anyhow::Context;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::FromRow;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -22,7 +28,9 @@ const REPORT_SOURCES:&str="WITH report_sources AS (
       FROM play_sessions s WHERE s.state->>'phase'='match_over' AND jsonb_typeof(s.state->'review')='object'
       AND NOT EXISTS(SELECT 1 FROM study_report_snapshots r WHERE r.session_id=s.id)
 )";
-#[derive(Serialize, ToSchema, FromRow)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct StudyReportSummary {
     pub id: Uuid,
     pub session_id: Uuid,
@@ -32,12 +40,12 @@ pub struct StudyReportSummary {
     pub library_match_id: Option<Uuid>,
     pub game_no: Option<i32>,
     /// Library match name, or "<human> · <bot>" when the match has no name.
-    #[sqlx(default)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(default))]
     pub name: String,
     /// Engine ID the session was played against (`gnubg` or `neongammon`).
     pub engine_id: String,
     /// User-facing name of that engine, for example "NeonGammon".
-    #[sqlx(default)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(default))]
     pub bot_name: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -50,12 +58,14 @@ pub struct StudyReportSummary {
     pub assisted: bool,
     pub analysis_plies: i32,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct StudyReportPage {
     pub items: Vec<StudyReportSummary>,
     pub next_cursor: Option<String>,
 }
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct ReportQuery {
     pub limit: Option<i64>,
     pub after: Option<String>,
@@ -69,9 +79,9 @@ struct Cursor {
     #[serde(default)]
     grouped: bool,
 }
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct ReportRow {
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     report: StudyReportSummary,
     library_name: Option<String>,
     opponent_name: Option<String>,
@@ -166,6 +176,7 @@ pub(crate) async fn list_reports_service(
     Ok(StudyReportPage { items, next_cursor })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The rows of one report page on PostgreSQL: every report of up to
 /// `limit + 1` groups after `cursor`. The extra group tells whether another
 /// page follows.
@@ -264,6 +275,7 @@ pub(crate) async fn report_checkpoint(
     }
     .ok_or_else(ApiError::missing)
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The saved report and its SGF, or `None` when the report no longer exists.
 /// Keeps the database error intact for callers that retry transient ones.
 pub(crate) async fn load_report_checkpoint(

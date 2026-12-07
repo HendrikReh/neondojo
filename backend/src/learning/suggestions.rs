@@ -14,18 +14,18 @@ mod sqlite;
 const MAX_SUGGESTIONS: usize = 10;
 const MAX_RECURRING_PICKS: usize = 3;
 
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct SuggestionQuery {
     pub match_id: Uuid,
     pub player: Option<i32>,
     pub min_loss: f64,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, ToSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SuggestionReference {
     pub job_id: Uuid,
@@ -33,7 +33,8 @@ pub struct SuggestionReference {
     pub decision_no: i32,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardSuggestion {
     pub reference: SuggestionReference,
     pub position: Position,
@@ -43,12 +44,13 @@ pub struct CardSuggestion {
     pub equity_loss: f64,
     /// Includes the current match when the group occurs in multiple matches.
     pub recurring_matches: usize,
-    #[schema(required = true)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub card_id: Option<Uuid>,
     pub in_deck: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardSuggestions {
     pub items: Vec<CardSuggestion>,
     /// False when no completed native analysis is available for any game.
@@ -57,11 +59,15 @@ pub struct CardSuggestions {
     pub history_available: bool,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SaveSuggestions {
     pub match_id: Uuid,
-    #[schema(min_items = 1, max_items = 10)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 1, max_items = 10)
+    )]
     pub decisions: Vec<SuggestionReference>,
 }
 
@@ -83,7 +89,7 @@ pub(crate) async fn save_suggestions_service(
     Ok(result)
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct MatchScope {
     database_id: Uuid,
     white: String,

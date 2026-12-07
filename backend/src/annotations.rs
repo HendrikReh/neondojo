@@ -1,22 +1,34 @@
 //! Personal plaintext Markdown notes and tags, addressed by imported target UUIDs.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Path, Query};
+use crate::json_errors::Json;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::json_errors::{Path, Query};
 use crate::search::literal_pattern;
 use anyhow::{Result, bail};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Row};
 use std::collections::BTreeSet;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "lowercase")]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[cfg_attr(
+    any(test, feature = "postgres-reference"),
+    sqlx(type_name = "text", rename_all = "lowercase")
+)]
 pub enum AnnotationKind {
     Match,
     Position,
@@ -45,7 +57,9 @@ impl AnnotationKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Annotation {
     /// Null for an existing target without a saved annotation.
     pub id: Option<Uuid>,
@@ -59,14 +73,17 @@ pub struct Annotation {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnnotationUpdate {
     pub tags: Vec<String>,
     pub comment: String,
     pub expected_version: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnnotationHit {
     pub id: Uuid,
     pub target_kind: AnnotationKind,
@@ -82,7 +99,8 @@ pub struct AnnotationHit {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnnotationPage {
     pub items: Vec<AnnotationHit>,
     pub next_cursor: Option<Uuid>,
@@ -91,7 +109,8 @@ pub struct AnnotationPage {
     pub total: Option<i64>,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct SearchQuery {
     /// Literal substring, 3–200 characters. Omit only when supplying an exact tag.
     pub q: Option<String>,
@@ -106,7 +125,8 @@ pub struct SearchQuery {
     pub database_id: Option<Uuid>,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct TagQuery {
     /// Optional literal tag substring, at most 64 characters.
     pub q: Option<String>,
@@ -148,8 +168,10 @@ pub(crate) const ANNOTATION_MATCH_UUID_EXPR: &str =
 /// Subquery `FROM … WHERE` joining `annotations` (`n`) to an outer `matches m`.
 pub(crate) const MATCH_ANNOTATION_EXISTS_FROM: &str = "FROM annotations n LEFT JOIN positions np ON np.id=n.position_uuid LEFT JOIN match_games ng ON ng.id=n.game_uuid LEFT JOIN match_moves nm ON nm.id=n.move_uuid WHERE coalesce(n.match_uuid,np.match_uuid,ng.match_uuid,nm.match_uuid)=m.id";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Applies normalized add/remove tag edits to a match-level annotation within
 /// an open transaction, enforcing [`MAX_TAGS`].
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn update_match_tags(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     match_id: Uuid,
@@ -195,6 +217,7 @@ pub(crate) async fn update_match_tags(
     Ok(Ok(()))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn target_exists(pool: &PgPool, kind: AnnotationKind, id: Uuid) -> Result<bool> {
     let sql = match kind {
         AnnotationKind::Match => "SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)",
@@ -205,6 +228,7 @@ async fn target_exists(pool: &PgPool, kind: AnnotationKind, id: Uuid) -> Result<
     Ok(sqlx::query_scalar(sql).bind(id).fetch_one(pool).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Checker source events share the original position occurrence's annotation.
 /// Every other played event has its own independent note.
 async fn canonical_target(
@@ -227,6 +251,7 @@ async fn canonical_target(
     Ok((kind, id))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Fetch notes for the learning/export pipeline.
 /// Existing unannotated targets return empty notes and version zero.
 pub async fn get_annotation(pool: &PgPool, kind: &str, id: Uuid) -> Result<Annotation> {
@@ -237,6 +262,7 @@ pub async fn get_annotation(pool: &PgPool, kind: &str, id: Uuid) -> Result<Annot
     load_annotation(pool, kind, id).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_annotation(pool: &PgPool, kind: AnnotationKind, id: Uuid) -> Result<Annotation> {
     let row = sqlx::query_as::<_, Annotation>(&format!(
         "SELECT {ANNOTATION_COLUMNS} FROM annotations WHERE target_kind=$1 AND target_id=$2"

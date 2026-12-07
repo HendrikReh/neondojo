@@ -2,6 +2,7 @@
 use crate::{api::AppState, jobs::JobStore, match_analysis::AnalyzedGame, model::*};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 use std::time::Instant;
 use uuid::Uuid;
@@ -127,6 +128,7 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(summary)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The source of a match job, the checker moves in its scope and the games
 /// it has checkpointed.
 async fn source_on_postgres(pool: &PgPool, job: &Job) -> Result<(String, i32, Vec<i32>)> {
@@ -148,6 +150,7 @@ async fn source_on_postgres(pool: &PgPool, job: &Job) -> Result<(String, i32, Ve
     Ok((source, total_moves, completed))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn assert_lease(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -185,6 +188,7 @@ pub(crate) async fn checkpoint<'a>(
                 .read(move |db| sqlite::game_positions(db, match_id, game_no))
                 .await?
         }
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => {
             sqlx::query_as(
                 "SELECT * FROM positions WHERE match_uuid=$1 AND game_no=$2 ORDER BY ordinal",
@@ -308,12 +312,14 @@ pub(crate) async fn checkpoint<'a>(
     };
     match store {
         JobStore::Library(library) => sqlite::write_checkpoint(library, checkpoint).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => write_checkpoint_on_postgres(pool, job, checkpoint).await?,
     }
     *summary = next;
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn write_checkpoint_on_postgres(
     pool: &PgPool,
     job: &Job,

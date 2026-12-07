@@ -1,11 +1,17 @@
 //! Durable aggregates from completed similar-position practice rounds.
-use crate::api::{ApiResult, AppState, ErrorBody};
+use crate::api::AppState;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Query};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::FromRow;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -13,22 +19,31 @@ const PAGE_SIZE: usize = 25;
 const COLUMNS: &str =
     "id, completed_at, total_positions, scored_moves, missed_moves, total_equity_loss, is_retry";
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SaveSimilarPracticeSummary {
     /// Stable round ID for safe retries after a lost response.
     pub id: Uuid,
     /// Time the user finished the round, preserved across save retries.
     pub completed_at: DateTime<Utc>,
-    #[schema(minimum = 1, maximum = 50)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 50)
+    )]
     pub total_positions: i32,
     /// One loss for every scored move, including correct plays with zero loss.
-    #[schema(min_items = 1, max_items = 50)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 1, max_items = 50)
+    )]
     pub losses: Vec<f64>,
     pub is_retry: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema, FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SimilarPracticeSummary {
     pub id: Uuid,
     pub completed_at: DateTime<Utc>,
@@ -36,7 +51,7 @@ pub struct SimilarPracticeSummary {
     pub scored_moves: i32,
     pub missed_moves: i32,
     pub total_equity_loss: f64,
-    #[sqlx(skip)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(skip))]
     pub average_equity_loss: f64,
     pub is_retry: bool,
 }
@@ -58,15 +73,17 @@ impl SimilarPracticeSummary {
     }
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct HistoryQuery {
     /// Pass next_cursor to continue from the previous page.
     pub before: Option<Uuid>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SimilarPracticeHistory {
     pub items: Vec<SimilarPracticeSummary>,
     pub next_cursor: Option<Uuid>,

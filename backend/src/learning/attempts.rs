@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn active_attempt(
     executor: impl sqlx::PgExecutor<'_>,
     card: &CardRow,
@@ -16,6 +17,7 @@ pub(super) async fn active_attempt(
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn revealed_card(
     connection: &mut sqlx::PgConnection,
     card: &CardRow,
@@ -42,6 +44,7 @@ pub(super) fn revealed(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn attempted_card(
     connection: &mut sqlx::PgConnection,
     card: &CardRow,
@@ -84,6 +87,7 @@ pub(super) async fn evaluate_card(
     .await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load_attempt_card(
     executor: impl sqlx::PgExecutor<'_>,
     id: Uuid,

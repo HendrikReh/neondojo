@@ -3,13 +3,21 @@
 //! deleting the virtual profile leaves every real profile as it was.
 mod sqlite;
 
-use super::{DISPLAY_NAME, PlayerAlias, PlayerRating, PlayerRatingPoint, clean_name, ratings};
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::DISPLAY_NAME;
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::ratings;
+use super::{PlayerAlias, PlayerRating, PlayerRatingPoint, clean_name};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     databases::conflict,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
@@ -17,7 +25,9 @@ use axum::{
     routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, Transaction};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -25,13 +35,17 @@ use uuid::Uuid;
 const MAX_VIRTUAL_PROFILES: i64 = 500;
 
 /// The virtual profile a real profile belongs to.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VirtualPlayerRef {
     pub id: Uuid,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VirtualPlayerProfile {
     pub id: Uuid,
     pub name: String,
@@ -47,16 +61,19 @@ pub struct VirtualPlayerProfile {
     pub game_count: i64,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VirtualPlayerMember {
     pub id: Uuid,
     pub display_name: String,
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub aliases: Vec<PlayerAlias>,
     pub match_count: i64,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VirtualPlayerDetails {
     #[serde(flatten)]
     pub profile: VirtualPlayerProfile,
@@ -68,45 +85,52 @@ pub struct VirtualPlayerDetails {
     pub rating_history: Vec<PlayerRatingPoint>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VirtualPlayerList {
     pub items: Vec<VirtualPlayerProfile>,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VirtualPlayerCreate {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VirtualPlayerRename {
     pub name: String,
     pub version: i64,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VirtualPlayerMemberWrite {
     pub profile_id: Uuid,
     pub version: i64,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 struct VirtualPlayerVersion {
     /// Expected revision of the virtual profile.
     version: i64,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MyPlayerProfile {
     /// The virtual profile that counts as "me", if any.
     pub profile: Option<VirtualPlayerRef>,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MyPlayerProfileWrite {
     /// Null makes no virtual profile "me".
@@ -449,6 +473,7 @@ async fn detail(
     Ok(Json(get_virtual_service(&state, id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn details(pool: &PgPool, id: Uuid) -> ApiResult<VirtualPlayerDetails> {
     let profile = sqlx::query_as(&format!(
         "SELECT vp.id,vp.name,vp.is_me,vp.version,{MEMBER_COUNT} AS member_count,
@@ -546,7 +571,9 @@ async fn set_me(
     Ok(Json(set_my_profile_service(&state, body.id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Locks the virtual profile at the expected revision.
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn lock(tx: &mut Transaction<'_, Postgres>, id: Uuid, version: i64) -> ApiResult<()> {
     let current: Option<i64> =
         sqlx::query_scalar("SELECT version FROM virtual_player_profiles WHERE id=$1 FOR UPDATE")
@@ -561,6 +588,7 @@ async fn lock(tx: &mut Transaction<'_, Postgres>, id: Uuid, version: i64) -> Api
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn bump(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> ApiResult<()> {
     sqlx::query("UPDATE virtual_player_profiles SET version=version+1 WHERE id=$1")
         .bind(id)

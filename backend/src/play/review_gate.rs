@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_review_available(pool: &sqlx::PgPool, match_id: Uuid) -> ApiResult<()> {
     require_review_available_on(pool, match_id).await
 }
@@ -130,6 +131,7 @@ macro_rules! review_blocked_sql {
 }
 pub(crate) use review_blocked_sql;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_review_available_on(
     executor: impl sqlx::PgExecutor<'_>,
     match_id: Uuid,
@@ -147,6 +149,7 @@ pub(crate) async fn require_review_available_on(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_position_review_available(
     pool: &sqlx::PgPool,
     position_id: Uuid,
@@ -162,6 +165,7 @@ pub(crate) async fn require_position_review_available(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_job_review_available(
     pool: &sqlx::PgPool,
     job: &crate::model::Job,

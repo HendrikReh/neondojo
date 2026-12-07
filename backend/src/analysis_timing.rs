@@ -1,21 +1,28 @@
 //! Durable confirmed work and read-only adaptive job estimates.
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
+use crate::{api::AppState, jobs::JobStore, model::Job, store};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::{
-    api::{ApiResult, AppState, ErrorBody},
-    jobs::JobStore,
-    model::{Job, JobStatus},
-    store,
+    api::{ApiResult, ErrorBody},
+    model::JobStatus,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
+#[cfg(any(test, feature = "postgres-reference"))]
+use anyhow::ensure;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RemainingTimeState {
     Queued,
@@ -27,16 +34,18 @@ pub enum RemainingTimeState {
     Completed,
     Failed,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RemainingTimeBasis {
     Benchmark,
     Observed,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisRemainingTime {
     pub job_id: Uuid,
-    #[schema(value_type=JobStatus)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=JobStatus))]
     pub status: String,
     pub state: RemainingTimeState,
     pub basis: Option<RemainingTimeBasis>,
@@ -50,7 +59,7 @@ pub struct AnalysisRemainingTime {
     pub attempt: i32,
 }
 /// What a remaining-time estimate reads of a job.
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 pub(crate) struct Sample {
     pub(crate) job_id: Uuid,
     pub(crate) status: String,
@@ -229,7 +238,7 @@ pub(crate) async fn initialize<'a>(
         }
         _ => None,
     };
-    let pool = match store {
+    match store {
         JobStore::Library(library) => {
             return crate::match_jobs::sqlite::initialize_timing(
                 library,
@@ -241,38 +250,42 @@ pub(crate) async fn initialize<'a>(
             )
             .await;
         }
-        JobStore::Postgres(pool) => pool,
-    };
-    let mut tx = pool.begin().await?;
-    crate::match_jobs::assert_lease(&mut tx, job.id, token).await?;
-    sqlx::query("INSERT INTO match_analysis_timing(job_id,total_moves,completed_moves,benchmark_id,benchmark_average_move_ms,lease_token,attempt) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(job_id) DO UPDATE SET lease_token=EXCLUDED.lease_token,attempt=EXCLUDED.attempt,active_started_at=NULL,active_elapsed_ms=0")
+        #[cfg(any(test, feature = "postgres-reference"))]
+        JobStore::Postgres(pool) => {
+            let mut tx = pool.begin().await?;
+            crate::match_jobs::assert_lease(&mut tx, job.id, token).await?;
+            sqlx::query("INSERT INTO match_analysis_timing(job_id,total_moves,completed_moves,benchmark_id,benchmark_average_move_ms,lease_token,attempt) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(job_id) DO UPDATE SET lease_token=EXCLUDED.lease_token,attempt=EXCLUDED.attempt,active_started_at=NULL,active_elapsed_ms=0")
         .bind(job.id).bind(i64::from(total_moves)).bind(i64::from(completed_moves)).bind(benchmark.as_ref().map(|b| b.id)).bind(benchmark.as_ref().map(|b| b.average_move_ms)).bind(token).bind(job.attempts).execute(&mut *tx).await?;
-    touch(&mut tx, job.id, token).await?;
-    tx.commit().await?;
-    Ok(())
+            touch(&mut tx, job.id, token).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    }
 }
 pub(crate) async fn start_game<'a>(
     store: impl Into<JobStore<'a>>,
     job: &Job,
     token: Uuid,
 ) -> Result<()> {
-    let pool = match store.into() {
+    match store.into() {
         JobStore::Library(library) => {
             return crate::match_jobs::sqlite::start_game(library, job, token).await;
         }
-        JobStore::Postgres(pool) => pool,
-    };
-    let mut tx = pool.begin().await?;
-    crate::match_jobs::assert_lease(&mut tx, job.id, token).await?;
-    let changed = sqlx::query("UPDATE match_analysis_timing SET active_started_at=clock_timestamp(),active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2 AND attempt=$3")
+        #[cfg(any(test, feature = "postgres-reference"))]
+        JobStore::Postgres(pool) => {
+            let mut tx = pool.begin().await?;
+            crate::match_jobs::assert_lease(&mut tx, job.id, token).await?;
+            let changed = sqlx::query("UPDATE match_analysis_timing SET active_started_at=clock_timestamp(),active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2 AND attempt=$3")
         .bind(job.id).bind(token).bind(job.attempts).execute(&mut *tx).await?;
-    ensure!(
-        changed.rows_affected() == 1,
-        "Job timing ownership was lost"
-    );
-    touch(&mut tx, job.id, token).await?;
-    tx.commit().await?;
-    Ok(())
+            ensure!(
+                changed.rows_affected() == 1,
+                "Job timing ownership was lost"
+            );
+            touch(&mut tx, job.id, token).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    }
 }
 /// Persist only a monotonic duration; wall-clock timestamps are ownership/start
 /// metadata and never become elapsed analysis time. Run concurrently with work
@@ -309,36 +322,39 @@ pub(crate) async fn sample_game<'a>(
     token: Uuid,
     elapsed_ms: f64,
 ) -> Result<bool> {
-    let pool = match store.into() {
+    match store.into() {
         JobStore::Library(library) => {
             return crate::match_jobs::sqlite::sample_game(library, job, token, elapsed_ms).await;
         }
-        JobStore::Postgres(pool) => pool,
-    };
-    let changed = sqlx::query(
-        r#"
+        #[cfg(any(test, feature = "postgres-reference"))]
+        JobStore::Postgres(pool) => {
+            let changed = sqlx::query(
+                r#"
         UPDATE match_analysis_timing t SET active_elapsed_ms=GREATEST(active_elapsed_ms,$4)
         WHERE t.job_id=$1 AND t.lease_token=$2 AND t.attempt=$3 AND t.active_started_at IS NOT NULL
         AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=t.job_id AND j.lease_token=$2
             AND j.attempts=$3 AND j.status='running' AND j.lease_until>statement_timestamp())
         "#,
-    )
-    .bind(job.id)
-    .bind(token)
-    .bind(job.attempts)
-    .bind(elapsed_ms)
-    .execute(pool)
-    .await?;
-    if changed.rows_affected() == 0 {
-        // The game checkpoint may have cleared active state (and reset attempts
-        // to 1) while this update waited for its row lock. That is benign only
-        // for the live lease owner.
-        let owns: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>statement_timestamp())")
+            )
+            .bind(job.id)
+            .bind(token)
+            .bind(job.attempts)
+            .bind(elapsed_ms)
+            .execute(pool)
+            .await?;
+            if changed.rows_affected() == 0 {
+                // The game checkpoint may have cleared active state (and reset attempts
+                // to 1) while this update waited for its row lock. That is benign only
+                // for the live lease owner.
+                let owns: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>statement_timestamp())")
             .bind(job.id).bind(token).fetch_one(pool).await?;
-        return Ok(owns);
+                return Ok(owns);
+            }
+            Ok(true)
+        }
     }
-    Ok(true)
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn touch(tx: &mut Transaction<'_, Postgres>, id: Uuid, token: Uuid) -> Result<()> {
     sqlx::query("UPDATE jobs SET updated_at=now() WHERE id=$1 AND lease_token=$2")
         .bind(id)
@@ -348,7 +364,9 @@ async fn touch(tx: &mut Transaction<'_, Postgres>, id: Uuid, token: Uuid) -> Res
     sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,'progress',jsonb_build_object('status',status,'progress',progress,'attempt',attempts,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1").bind(id).execute(&mut **tx).await?;
     Ok(())
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The checkpoint caller holds the live job row lock from assert_lease.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn confirm_game(
     tx: &mut Transaction<'_, Postgres>,
     job: &Job,

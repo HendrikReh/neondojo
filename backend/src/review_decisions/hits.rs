@@ -39,6 +39,7 @@ impl HitRefreshQueue {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Saved data a hit set was built from: projection version, analysis, source
 /// revision, 0089 analysis revision tokens, and per-game cube rules.
 pub(super) async fn hits_fingerprint(
@@ -68,6 +69,7 @@ pub(super) async fn hits_fingerprint(
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Refresh one `(match_id, analysis_id)` review hit set outside a GET request.
 /// Returns `Ok(false)` when the match or analysis no longer exists.
 pub async fn refresh_hits(
@@ -202,6 +204,7 @@ pub(super) fn hit_page_ids(
     Ok((page, total))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Project every decision of the analysis once and store the valid ones with
 /// what numbered pages need to count and select them.
 pub(super) async fn build_hits(
@@ -330,13 +333,14 @@ pub(super) struct HitPage<'a> {
 }
 
 impl HitPage<'_> {
+    #[cfg(any(test, feature = "postgres-reference"))]
     /// None when the page's decisions no longer project as the set recorded;
     /// the caller then scans the analysis instead.
     pub(super) async fn load(
         self,
         connection: &mut sqlx::PgConnection,
     ) -> ApiResult<Option<ReviewDecisionPage>> {
-        #[derive(FromRow)]
+        #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
         struct Selected {
             id: String,
             evaluated: bool,

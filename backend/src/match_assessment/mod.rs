@@ -6,16 +6,22 @@ pub use openai::{
     AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL, ReasoningEffort,
 };
 
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiResult, AppState, ErrorBody},
+    api::{ApiResult, AppState},
     configuration::ConfigurationLocale,
     play::PlaySession,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::types::Json as DbJson;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -25,7 +31,8 @@ const PROMPT_VERSION: i32 = 1;
 const LEASE_SECONDS: i32 = 660;
 const _: () = assert!(LEASE_SECONDS as u64 > openai::REQUEST_DEADLINE_SECONDS + 30);
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Assessment {
     pub summary: String,
@@ -36,7 +43,8 @@ pub struct Assessment {
     pub limitations: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Topic {
     pub topic: TopicName,
@@ -44,7 +52,8 @@ pub struct Topic {
     pub evidence_refs: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TopicName {
     Cube,
@@ -58,8 +67,23 @@ pub enum TopicName {
     Contact,
     Anchor,
 }
+impl TopicName {
+    const ALL: [Self; 10] = [
+        Self::Cube,
+        Self::Checker,
+        Self::Opening,
+        Self::BearOff,
+        Self::Hit,
+        Self::Backgame,
+        Self::Race,
+        Self::Prime,
+        Self::Contact,
+        Self::Anchor,
+    ];
+}
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KeyDecision {
     pub evidence_ref: String,
@@ -67,7 +91,8 @@ pub struct KeyDecision {
     pub next_question: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Training {
     pub focus: String,
@@ -76,7 +101,8 @@ pub struct Training {
     pub evidence_refs: Vec<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
     Ready,
@@ -85,7 +111,8 @@ pub enum Availability {
     NotConfigured,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentStatus {
     Queued,
@@ -94,7 +121,8 @@ pub enum AssessmentStatus {
     Failed,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {
     Provider,
@@ -104,14 +132,16 @@ pub enum Failure {
     NotConfigured,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AssessmentState {
     pub availability: Availability,
     pub abbreviated_match: bool,
     pub job: Option<AssessmentJob>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AssessmentJob {
     pub status: AssessmentStatus,
     pub model: String,
@@ -121,13 +151,14 @@ pub struct AssessmentJob {
     pub result: Option<Assessment>,
 }
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct JobRow {
     status: String,
     model: String,
     reasoning_effort: Option<ReasoningEffort>,
     error_code: Option<String>,
-    result: Option<DbJson<Assessment>>,
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
+    result: Option<Assessment>,
 }
 
 impl From<JobRow> for AssessmentJob {
@@ -148,17 +179,19 @@ impl From<JobRow> for AssessmentJob {
                 "not_configured" => Failure::NotConfigured,
                 _ => Failure::Provider,
             }),
-            result: row.result.map(|value| value.0),
+            result: row.result,
         }
     }
 }
 
-#[derive(Deserialize, IntoParams)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 struct AssessmentQuery {
     language: ConfigurationLocale,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 struct StartAssessment {
     report_version: i64,
@@ -349,7 +382,7 @@ async fn load(
     })
 }
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct Claimed {
     id: Uuid,
     report_id: Uuid,
@@ -490,12 +523,14 @@ async fn run_one_on_library(
     Ok(true)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 enum Source {
     Ready(Box<PlaySession>, String),
     Failed(&'static str),
     Retry(sqlx::Error),
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Loads the report a claimed job assesses. A busy pool or a dropped
 /// connection is [`Source::Retry`]; other database errors and a missing or
 /// changed report fail the job.
@@ -514,6 +549,7 @@ async fn load_source(pool: &sqlx::PgPool, job: &Claimed) -> Source {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Returns a claimed job to the queue. The token fences out a stale worker.
 async fn requeue(pool: &sqlx::PgPool, id: Uuid, token: Uuid) -> sqlx::Result<bool> {
     let updated = sqlx::query(
@@ -530,6 +566,7 @@ async fn requeue(pool: &sqlx::PgPool, id: Uuid, token: Uuid) -> sqlx::Result<boo
 /// How long the final write keeps retrying a busy pool or dropped connection.
 const SAVE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Records the outcome of a claimed job, retrying transient database errors
 /// for up to [`SAVE_RETRY_LIMIT`]. Returns `false` if the claim was lost.
 ///

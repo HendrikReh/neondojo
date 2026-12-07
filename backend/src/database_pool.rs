@@ -1,5 +1,4 @@
-use sqlx::{Executor, PgPool, Postgres, Transaction, postgres::PgPoolOptions};
-use std::time::Duration;
+use sqlx::{PgPool, Postgres, Transaction};
 
 /// Opens a `REPEATABLE READ READ ONLY` snapshot transaction in a single round
 /// trip so multi-query browse/review reads observe a consistent database state.
@@ -11,62 +10,36 @@ pub(crate) async fn begin_read_snapshot(
         .await?)
 }
 
-/// Connections when `NEONDOJO_DB_MAX_CONNECTIONS` is unset. Up to eight
-/// parallel analysis jobs each sample progress, renew a lease and write
-/// checkpoints while the API, background workers and backups also query.
-pub(crate) const DEFAULT_MAX_CONNECTIONS: u32 = 32;
-/// How long a query waits for a free connection before it fails.
-pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Pool size from the optional `NEONDOJO_DB_MAX_CONNECTIONS` value.
-pub(crate) fn max_connections(configured: Option<&str>) -> anyhow::Result<u32> {
-    let Some(configured) = configured else {
-        return Ok(DEFAULT_MAX_CONNECTIONS);
-    };
-    match configured.trim().parse::<u32>() {
-        Ok(connections @ 1..=1000) => Ok(connections),
-        _ => anyhow::bail!("NEONDOJO_DB_MAX_CONNECTIONS must be a whole number from 1 to 1000"),
-    }
-}
-
-pub(crate) fn options() -> PgPoolOptions {
-    PgPoolOptions::new()
-        // List queries join many small per-row lookups. Their estimated cost
-        // crosses PostgreSQL's JIT threshold although they touch few rows, and
-        // compiling their expressions then takes longer than running them.
-        .after_connect(|connection, _| {
-            Box::pin(async move {
-                connection.execute("SET jit = off").await?;
-                Ok(())
-            })
-        })
-        // SQLx 0.8 can return a live connection after BEGIN reached PostgreSQL
-        // but the caller stopped waiting before SQLx recorded the transaction.
-        // Use a PostgreSQL check in place of the normal checkout ping. A DO
-        // block can end its own transaction only when run outside an explicit
-        // transaction. An open or failed transaction makes the check error;
-        // SQLx then discards the connection before handing it to a borrower.
-        .test_before_acquire(false)
-        .before_acquire(|connection, _| {
-            Box::pin(async move {
-                connection.execute("DO $$ BEGIN ROLLBACK; END $$").await?;
-                Ok(true)
-            })
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::PgPool;
+    use sqlx::{Executor, postgres::PgPoolOptions};
+    use std::time::Duration;
 
-    #[test]
-    fn pool_size_defaults_and_rejects_invalid_overrides() {
-        assert_eq!(max_connections(None).unwrap(), DEFAULT_MAX_CONNECTIONS);
-        assert_eq!(max_connections(Some(" 48 ")).unwrap(), 48);
-        for invalid in ["", "0", "-1", "ten", "1001"] {
-            assert!(max_connections(Some(invalid)).is_err(), "{invalid:?}");
-        }
+    fn options() -> PgPoolOptions {
+        PgPoolOptions::new()
+            // List queries join many small per-row lookups. Their estimated cost
+            // crosses PostgreSQL's JIT threshold although they touch few rows, and
+            // compiling their expressions then takes longer than running them.
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    connection.execute("SET jit = off").await?;
+                    Ok(())
+                })
+            })
+            // SQLx 0.8 can return a live connection after BEGIN reached PostgreSQL
+            // but the caller stopped waiting before SQLx recorded the transaction.
+            // Use a PostgreSQL check in place of the normal checkout ping. A DO
+            // block can end its own transaction only when run outside an explicit
+            // transaction. An open or failed transaction makes the check error;
+            // SQLx then discards the connection before handing it to a borrower.
+            .test_before_acquire(false)
+            .before_acquire(|connection, _| {
+                Box::pin(async move {
+                    connection.execute("DO $$ BEGIN ROLLBACK; END $$").await?;
+                    Ok(true)
+                })
+            })
     }
 
     #[sqlx::test(migrations = false)]

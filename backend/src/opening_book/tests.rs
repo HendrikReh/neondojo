@@ -688,3 +688,52 @@ async fn source_money_rules_are_explicit_and_unknown_mat_rules_miss(pool: sqlx::
         );
     }
 }
+
+#[tokio::test]
+async fn sqlite_money_book_lookup_uses_the_stored_rule_and_source_format() {
+    use crate::{
+        library::parity::{MISSING_GNUBG, OnLibrary},
+        sqlite_store::codec::Id,
+    };
+    let fixture = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let state = fixture.facade.state();
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analysis-game1.sgf");
+    let id = fixture
+        .facade
+        .import_match_path(&source, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let mut money = position("(;GM[6]RU[Jacoby];W[31hefe])");
+    money.match_uuid = id;
+    for (format, rule, expected) in [
+        ("mat", None, None),
+        ("sgf", None, Some(false)),
+        ("mat", Some(true), Some(true)),
+        ("mat", Some(false), Some(false)),
+    ] {
+        state
+            .library()
+            .unwrap()
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE matches SET format=?1, beaver_enabled=?2 WHERE id=?3",
+                    (format, rule, Id(id)),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .opening_books
+                .source_beaver_rule(state, &money)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    fixture.close().await;
+}

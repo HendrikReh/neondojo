@@ -1,4 +1,5 @@
 use super::Machine;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -56,6 +57,7 @@ fn collect(id: Uuid) -> Machine {
         memory_bytes,
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn snapshot(pool: &PgPool) -> anyhow::Result<Machine> {
     sqlx::query(
         "INSERT INTO benchmark_machine(singleton,id) VALUES(true,$1) ON CONFLICT DO NOTHING",
@@ -81,6 +83,7 @@ pub(super) async fn current_in(
     store: crate::jobs::JobStore<'_>,
 ) -> anyhow::Result<Option<Machine>> {
     let id = match store {
+        #[cfg(any(test, feature = "postgres-reference"))]
         crate::jobs::JobStore::Postgres(pool) => return current(pool).await,
         crate::jobs::JobStore::Library(library) => library.read(super::sqlite::machine_id).await?,
     };
@@ -92,6 +95,7 @@ pub(super) async fn current_in(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Read an existing installation identity without creating metadata on a GET.
 pub(super) async fn current(pool: &PgPool) -> anyhow::Result<Option<Machine>> {
     let id: Option<Uuid> =

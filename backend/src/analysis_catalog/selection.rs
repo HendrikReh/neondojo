@@ -1,7 +1,7 @@
-use crate::{
-    api::{ApiError, ApiResult},
-    model::Job,
-};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiError, ApiResult};
+use crate::model::Job;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -19,6 +19,7 @@ impl SelectedAnalysis {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn resolve_selection(
     pool: &PgPool,
     match_id: Uuid,
@@ -30,6 +31,7 @@ pub(crate) async fn resolve_selection(
     Ok(result)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Resolve in the caller's snapshot without acquiring a second pool connection.
 pub(crate) async fn resolve_selection_on(
     connection: &mut PgConnection,

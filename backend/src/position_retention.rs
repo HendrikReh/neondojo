@@ -1,12 +1,16 @@
 //! Bounded provenance hosts for saved occurrences whose source match is deleted.
+#[cfg(any(test, feature = "postgres-reference"))]
 use anyhow::Result;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 pub(crate) const COLLECTION_DATABASE_ID: Uuid = Uuid::from_u128(2);
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Lock a position's current owner, retrying when deletion moved the saved
 /// occurrence while the original owner's lock was being acquired.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn lock_owner(
     tx: &mut Transaction<'_, Postgres>,
     position: Uuid,
@@ -27,9 +31,11 @@ pub(crate) async fn lock_owner(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The matches among `sources` that hold saved positions, in id order:
 /// deleting many matches runs [`preserve`] for these only. The caller holds
 /// `sources` FOR UPDATE, so no position of theirs can be saved meanwhile.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn saved_sources(
     tx: &mut Transaction<'_, Postgres>,
     sources: &[Uuid],
@@ -44,8 +50,10 @@ pub(crate) async fn saved_sources(
     .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The caller holds the source match FOR UPDATE and has checked active jobs.
 /// Move only saved positions and their relevant children before its cascade.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -> Result<()> {
     let positions: Vec<Uuid> = sqlx::query_scalar("SELECT p.id FROM positions p JOIN saved_positions s ON s.position_uuid=p.id WHERE p.match_uuid=$1 ORDER BY p.id FOR UPDATE OF p")
         .bind(source).fetch_all(&mut **tx).await?;

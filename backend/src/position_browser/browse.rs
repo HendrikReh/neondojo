@@ -4,6 +4,7 @@ mod sqlite;
 #[cfg(test)]
 pub(crate) use sqlite::explain;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn text_filter(q: &mut QueryBuilder<'_, Postgres>, column: &str, text: &Option<String>) {
     if let Some(text) = text {
         q.push(" AND lower(")
@@ -52,6 +53,7 @@ pub(super) fn table_sort_expression(sort: PositionBrowserSort) -> String {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn table_order(sql: &mut QueryBuilder<'_, Postgres>, alias: &str, direction: &str) {
     sql.push(" ORDER BY ")
         .push(alias)
@@ -74,6 +76,7 @@ pub(super) const READY: &str = "CASE WHEN selected_job.kind='analysis' AND selec
 
 pub(super) const NATIVE_SOLUTION: &str = "btrim(coalesce(chosen.data->>'best',''))<>'' AND ((chosen.data->>'evaluation_status'='forced' AND chosen.equity_loss=0 AND chosen.data->'equity_loss'='0'::jsonb) OR (chosen.data->>'evaluation_status'='evaluated' AND jsonb_typeof(chosen.data->'played_equity')='number' AND jsonb_typeof(chosen.data->'best_equity')='number'))";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn push_native_analysis(sql: &mut QueryBuilder<'_, Postgres>) {
     // OFFSET 0 keeps the selection per match. Joined directly, PostgreSQL
     // may build the analysis catalog of the whole library first.
@@ -86,6 +89,7 @@ pub(super) fn push_native_analysis(sql: &mut QueryBuilder<'_, Postgres>) {
         .push(" ORDER BY ia.source_ordinal LIMIT 1) imported ON true");
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn database_exists<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Option<Uuid>,
@@ -397,6 +401,7 @@ pub(super) fn browse_direction(filters: &PositionFilterDefinition) -> &'static s
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The page query of the saved-position browser: rows of one filtered
 /// snapshot in `direction`, at most `limit + 1`, after `anchor` or from `offset`
 /// (with the total), or the first rows when neither is given.
@@ -549,6 +554,7 @@ pub(super) fn push_browse_query(
     table_order(sql, "page", direction);
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// The hit columns of the `ranked` rows. Explicit summary fields keep source
 /// SGF and original bytes out of list reads.
 fn push_page(sql: &mut QueryBuilder<'_, Postgres>) {
@@ -559,6 +565,7 @@ fn push_page(sql: &mut QueryBuilder<'_, Postgres>) {
     sql.push(")");
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Match, game, position and move notes of every position on the page in one
 /// query, in the same order per position as before.
 pub(super) async fn load_notes(
@@ -594,6 +601,7 @@ pub(super) async fn load_notes(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load_deck_memberships(
     conn: &mut PgConnection,
     items: &mut [PositionBrowserHit],

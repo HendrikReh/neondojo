@@ -11,9 +11,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::json;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportedCandidate {
     pub rank: i32,
     pub notation: String,
@@ -27,7 +29,8 @@ pub struct ImportedCandidate {
     pub method: Option<String>,
     pub raw: Value,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportedAnalysisData {
     pub game_no: i32,
     pub source_move_no: i32,
@@ -476,7 +479,8 @@ pub(crate) fn extract_with_moves(
     }
     Ok((moves, result))
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportedAnalysisRecord {
     /// Original zero-based checker candidate slots with a saved XG rollout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -485,7 +489,7 @@ pub struct ImportedAnalysisRecord {
     pub cube_rollout: bool,
     /// Source contains recorded evaluation values; this does not imply comparable units.
     #[serde(default)]
-    #[schema(required = false)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = false))]
     pub evaluated: bool,
     pub id: uuid::Uuid,
     pub match_uuid: uuid::Uuid,
@@ -494,7 +498,8 @@ pub struct ImportedAnalysisRecord {
     #[serde(flatten)]
     pub data: ImportedAnalysisData,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportedAnalysisSummary {
     pub status: String,
     pub source_format: String,
@@ -504,13 +509,21 @@ pub struct ImportedAnalysisSummary {
     pub engines: Vec<String>,
     pub depths: Vec<String>,
 }
-use crate::api::{ApiResult, AppState, ErrorBody};
+use crate::api::AppState;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, Transaction};
+#[cfg(any(test, feature = "postgres-reference"))]
 use std::collections::HashMap;
 use uuid::Uuid;
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Persist in the same transaction as source bytes, games and checker positions.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn insert_records(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -543,7 +556,9 @@ pub(crate) async fn insert_records(
     }
     Ok(())
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Copy immutable source records with new row and position identities.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn copy_records(
     tx: &mut Transaction<'_, Postgres>,
     source: Uuid,
@@ -557,6 +572,7 @@ pub(crate) async fn copy_records(
         .execute(&mut **tx).await?;
     Ok(())
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn match_summary(pool: &PgPool, id: Uuid) -> Result<Option<ImportedAnalysisSummary>> {
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     let format: Option<String> = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
@@ -571,6 +587,7 @@ pub async fn match_summary(pool: &PgPool, id: Uuid) -> Result<Option<ImportedAna
     Ok(Some(summary))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn match_summary_on(
     connection: &mut sqlx::PgConnection,
     id: Uuid,
@@ -610,6 +627,7 @@ impl ImportedAnalysisSummary {
         }
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn selected_position_records(
     executor: impl sqlx::PgExecutor<'_>,
     match_id: Uuid,
@@ -618,6 +636,7 @@ pub(crate) async fn selected_position_records(
     read_records(executor, match_id, Some(position), None, true).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn records_where(
     executor: impl sqlx::PgExecutor<'_>,
     match_id: Uuid,
@@ -627,6 +646,7 @@ async fn records_where(
     read_records(executor, match_id, position, mov, false).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn read_records(
     executor: impl sqlx::PgExecutor<'_>,
     match_id: Uuid,
@@ -639,7 +659,7 @@ async fn read_records(
     } else {
         "imported_analyses"
     };
-    #[derive(sqlx::FromRow)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
     struct RecordRow {
         id: Uuid,
         match_uuid: Uuid,
@@ -707,6 +727,7 @@ impl ImportedAnalysisRecord {
         })
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn position_records(
     pool: &PgPool,
     id: Uuid,

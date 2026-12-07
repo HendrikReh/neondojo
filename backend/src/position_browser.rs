@@ -1,16 +1,23 @@
 //! Saved checker occurrences with context-preserving search and durable filter definitions.
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     model::{MatchSummary, MoveSeverity, Position},
     search::literal_pattern,
 };
-use axum::{Router, extract::State, http::StatusCode, routing::get};
+use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
+use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use std::collections::{BTreeSet, HashMap};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -23,7 +30,9 @@ mod sqlite;
 #[cfg(test)]
 pub(crate) use browse::explain as browse_explain;
 pub(crate) use browse::search_saved_positions;
+#[cfg(any(test, feature = "postgres-reference"))]
 use browse::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use filters::*;
 pub(crate) use filters::{
     create_saved_filter, delete_saved_filter, list_saved_filters, update_saved_filter,
@@ -33,7 +42,8 @@ use routes::*;
 #[cfg(any(test, feature = "postgres-reference"))]
 pub use routes::{PositionBrowserDoc, routes};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PositionBrowserSort {
     #[default]
@@ -54,28 +64,34 @@ pub enum PositionBrowserSort {
     Comment,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PositionBrowserDirection {
     Asc,
     Desc,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PositionAnalysisState {
     Ready,
     Missing,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PositionFilterDefinition {
     /// NeonGammon plan for the player on roll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_plan: Option<crate::game_plan::GamePlan>,
     /// Supported definition version: exactly 1.
-    #[schema(minimum = 1, maximum = 1)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 1)
+    )]
     pub schema_version: i32,
     pub database_id: Option<Uuid>,
     pub q: Option<String>,
@@ -211,15 +227,17 @@ impl PositionFilterDefinition {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionBrowserNote {
-    #[schema(value_type=crate::annotations::AnnotationKind)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=crate::annotations::AnnotationKind))]
     pub scope: String,
     pub tags: Vec<String>,
     pub comment_excerpt: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionNativeError {
     pub job_id: Option<Uuid>,
     pub analysis_id: String,
@@ -231,13 +249,15 @@ pub struct PositionNativeError {
     pub severity: MoveSeverity,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionDeckMembership {
     pub id: Uuid,
     pub name: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionBrowserHit {
     pub position: Position,
     pub match_info: MatchSummary,
@@ -264,7 +284,8 @@ pub struct PositionBrowserHit {
     pub native_error: Option<PositionNativeError>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionBrowserPage {
     pub items: Vec<PositionBrowserHit>,
     pub next_cursor: Option<String>,
@@ -273,13 +294,17 @@ pub struct PositionBrowserPage {
     pub total: Option<i64>,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct PositionBrowserQuery {
     /// URL-encoded JSON PositionFilterDefinition, applied only to explicitly saved positions.
     /// Omitted: the saved collection in match order.
-    #[param(example = r#"{"schema_version":1,"player":"Alice","sort":"match"}"#)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        param(example = r#"{"schema_version":1,"player":"Alice","sort":"match"}"#)
+    )]
     pub filters: Option<String>,
     pub after: Option<String>,
     /// One-based result page. Mutually exclusive with `after`.
@@ -297,7 +322,8 @@ struct TableCursor {
     anchor: Uuid,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct SavedPositionFilter {
     pub id: Uuid,
     pub name: String,
@@ -308,29 +334,33 @@ pub struct SavedPositionFilter {
     pub database_missing: bool,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreatePositionFilter {
     pub name: String,
     pub definition: PositionFilterDefinition,
 }
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePositionFilter {
     pub name: String,
     pub definition: PositionFilterDefinition,
     pub expected_version: i64,
 }
-#[derive(Deserialize, IntoParams)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DeletePositionFilter {
     pub expected_version: i64,
 }
 
 pub(crate) const SAVED_VISIBLE: &str = concat!("NOT ", crate::play::review_blocked_sql!("m.id"));
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionAnalysisReadiness {
     pub analysis_required: i64,
     pub unavailable: i64,

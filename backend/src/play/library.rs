@@ -2,6 +2,7 @@
 use super::{PlaySession, named_export};
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
@@ -10,6 +11,7 @@ pub const PAUSED_MATCHES_DATABASE_ID: Uuid = Uuid::from_u128(4);
 pub(super) const MATCH_ADVANCED_JOB_ERROR: &str =
     "Match advanced during analysis; analyze the current match again";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn lock_database(tx: &mut Transaction<'_, Postgres>, database_id: Uuid) -> Result<()> {
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM databases WHERE id=$1 FOR UPDATE")
         .bind(database_id)
@@ -18,6 +20,7 @@ pub async fn lock_database(tx: &mut Transaction<'_, Postgres>, database_id: Uuid
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn archive_database_id(pool: &PgPool, session: &PlaySession) -> Result<Uuid> {
     if session.is_human_vs_human() {
         Ok(crate::databases::default_database_id(pool).await?)
@@ -26,8 +29,10 @@ pub async fn archive_database_id(pool: &PgPool, session: &PlaySession) -> Result
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Lock ownership in the same order as database/match management, before the
 /// session CAS (whose FK may otherwise deadlock with deleting its match).
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn lock_match(
     tx: &mut Transaction<'_, Postgres>,
     session_id: Uuid,
@@ -212,6 +217,7 @@ pub(super) struct SyncOutcome {
     pub(super) invalidated_jobs: Vec<Uuid>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn sync(
     tx: &mut Transaction<'_, Postgres>,
     session: &PlaySession,
@@ -434,7 +440,9 @@ pub(super) fn assisted(session: &PlaySession) -> bool {
             .chain(session.decisions.iter())
             .any(|d| d.assisted || d.revealed || d.warning)
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// This context belongs to the match, including library copies and detachments.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn update_mode_metadata(
     tx: &mut Transaction<'_, Postgres>,
     session: &PlaySession,

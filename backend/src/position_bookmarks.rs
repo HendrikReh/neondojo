@@ -1,16 +1,24 @@
 //! Explicit collection membership for an exact imported position occurrence.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
-use crate::json_errors::{Json, Path};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::json_errors::Json;
+use crate::json_errors::Path;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, http::StatusCode, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, Transaction};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionBookmark {
     /// UUID of the exact imported occurrence, retaining its player and source context.
     pub position_id: Uuid,
@@ -30,6 +38,7 @@ fn position_id(path: Result<Path<Uuid>, ApiError>) -> ApiResult<Uuid> {
     path.map(|Path(id)| id).map_err(ApiError::into_invalid)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn lock_position(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> ApiResult<()> {
     // Library deletion locks the owning match before cascading to positions.
     // Take the same order, including reads, to give a coherent existence check.
@@ -45,6 +54,7 @@ async fn lock_position(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> ApiResul
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_bookmark(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,

@@ -1,11 +1,15 @@
 //! Versioned, derived checker projections for indexed saved-position filters.
 //! Original imported records stay immutable; Rust projection owns every rule.
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::{
     imported_analysis::ImportedAnalysisData, move_catalog::StoredMove,
     recurring_mistakes::imported_projection,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgConnection};
+#[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 
 pub(crate) mod sqlite;
@@ -28,6 +32,7 @@ pub(crate) fn pending_sql() -> String {
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn pending(conn: &mut PgConnection, database: Option<Uuid>) -> sqlx::Result<bool> {
     sqlx::query_scalar(&pending_sql())
         .bind(REVISION)
@@ -36,11 +41,13 @@ pub(crate) async fn pending(conn: &mut PgConnection, database: Option<Uuid>) -> 
         .await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn refresh(
     conn: &mut PgConnection,
     position: Option<Uuid>,
 ) -> anyhow::Result<bool> {
-    #[derive(FromRow)]
+    #[cfg(any(test, feature = "postgres-reference"))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
     struct Row {
         cube_enabled: Option<bool>,
         id: Uuid,

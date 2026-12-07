@@ -1,8 +1,11 @@
 //! Lease checks for exclusive benchmark and Engine Duel workers.
 use anyhow::Result;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 use std::time::Duration;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
+#[cfg(any(test, feature = "postgres-reference"))]
+use tokio::time::timeout_at;
 use uuid::Uuid;
 
 pub(crate) const LEASE: Duration = Duration::from_secs(30);
@@ -14,6 +17,7 @@ pub(crate) enum Owner {
     EngineDuel,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Return when the worker no longer owns a confirmed live lease. Keep polling
 /// the measurement while the database is busy, up to the last known deadline.
 pub(crate) async fn watch(

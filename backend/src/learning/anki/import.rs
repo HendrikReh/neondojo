@@ -1,14 +1,15 @@
 //! Import the structured decision model emitted by NeonDojo APKG exports.
 use super::super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Multipart;
 use std::io::{Cursor, Read, Write};
 
 const MAX_DB_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(ToSchema)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[allow(dead_code)]
 pub(in crate::learning) struct AnkiUpload {
-    #[schema(value_type=String, format=Binary)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type=String, format=Binary))]
     file: String,
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn library_database_exists<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
@@ -13,6 +14,7 @@ pub(crate) async fn library_database_exists<'e>(
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_library_database<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
@@ -23,6 +25,7 @@ pub(crate) async fn require_library_database<'e>(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_library_database_invalid<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
@@ -34,6 +37,7 @@ pub(crate) async fn require_library_database_invalid<'e>(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn require_library_destination(pool: &PgPool, id: Uuid) -> ApiResult<()> {
     if id == PAUSED_MATCHES_DATABASE_ID {
         return Err(conflict(
@@ -52,6 +56,7 @@ pub(super) enum DatabaseRemoval {
     Delete { delete_matches: bool },
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn remove_database_content(
     pool: &PgPool,
     id: Uuid,
@@ -129,6 +134,7 @@ pub(super) async fn remove_database_content(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Library rows for `ids`, in the order of `ids`; missing matches are omitted.
 pub(crate) async fn database_matches(
     pool: &PgPool,
@@ -144,6 +150,7 @@ pub(crate) async fn database_matches(
     Ok(ids.iter().filter_map(|id| rows.remove(id)).collect())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Read the same analysis status as the Library page, limited to visible matches
 /// affected by a notification. A reconnect reconciles all supplied rows.
 pub(crate) async fn library_analysis_statuses<'e>(
@@ -171,6 +178,7 @@ pub(crate) async fn library_analysis_statuses<'e>(
     Ok(query.build_query_as().fetch_all(db).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn library_bulk_job_statuses<'e>(
     db: impl sqlx::PgExecutor<'e>,
     ids: &[Uuid],
@@ -188,6 +196,7 @@ pub(crate) async fn library_bulk_job_statuses<'e>(
     .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn database_match(pool: &PgPool, id: Uuid) -> ApiResult<DatabaseMatch> {
     sqlx::query_as(&format!(
         "SELECT {MATCH_COLUMNS} FROM matches m{MATCH_PLAY_JOIN}{MATCH_NOTE_JOIN}{MATCH_ANALYSIS_JOINS} WHERE m.id=$1"
@@ -199,6 +208,7 @@ pub(super) async fn database_match(pool: &PgPool, id: Uuid) -> ApiResult<Databas
     .ok_or_else(ApiError::missing)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn list_library_databases(pool: &PgPool) -> ApiResult<Vec<Database>> {
     Ok(sqlx::query_as(&format!(
         "{DB_SELECT} WHERE NOT d.collection_only ORDER BY is_default DESC,lower(name),id"
@@ -208,6 +218,7 @@ pub(super) async fn list_library_databases(pool: &PgPool) -> ApiResult<Vec<Datab
     .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn database_by_id(pool: &PgPool, id: Uuid) -> ApiResult<Database> {
     Ok(sqlx::query_as(&format!("{DB_SELECT} WHERE d.id=$1"))
         .bind(id)
@@ -216,6 +227,7 @@ async fn database_by_id(pool: &PgPool, id: Uuid) -> ApiResult<Database> {
         .map_err(anyhow::Error::from)?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn insert_database(
     pool: &PgPool,
     name: &str,
@@ -232,6 +244,7 @@ pub(super) async fn insert_database(
     database_by_id(pool, id).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn write_database(
     pool: &PgPool,
     id: Uuid,
@@ -269,6 +282,7 @@ pub(super) async fn write_database(
     database_by_id(pool, id).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn write_match_metadata(
     pool: &PgPool,
     id: Uuid,
@@ -312,7 +326,7 @@ pub(super) async fn write_match_metadata(
 
 pub(super) type ExportFile = (Uuid, String, Vec<u8>);
 
-#[derive(sqlx::FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 pub(super) struct XgSource {
     pub(super) id: Uuid,
     pub(super) filename: String,
@@ -328,6 +342,7 @@ pub(super) enum ExportSources {
     Xg(Vec<XgSource>),
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load_export_sources(
     pool: &PgPool,
     ids: &[Uuid],

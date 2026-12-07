@@ -1,8 +1,13 @@
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::model::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use anyhow::Result;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgPool, Postgres, QueryBuilder};
+#[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn latest_match_job_scoped(
     pool: &PgPool,
     match_id: Uuid,
@@ -27,6 +32,7 @@ pub async fn latest_match_job_scoped(
     Ok(query.build_query_as().fetch_optional(pool).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn match_analysis_jobs_for_scope(
     pool: &PgPool,
     match_id: Uuid,
@@ -54,6 +60,7 @@ pub async fn match_analysis_jobs_for_scope(
     .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn move_analyses(
     pool: &PgPool,
     job_id: Uuid,
@@ -79,6 +86,7 @@ pub async fn move_analyses(
     .await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn move_analyses_with_thresholds(
     pool: &PgPool,

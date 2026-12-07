@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use tokio::io::AsyncReadExt;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 
 mod export_parse;
@@ -129,7 +130,8 @@ pub fn match_performance_rating(
     Some(rating)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalyzedGame {
     #[serde(default = "crate::model::default_cube_enabled")]
     pub cube_enabled: bool,
@@ -141,7 +143,8 @@ pub struct AnalyzedGame {
     pub statistics: Option<[NativePlayerStatistics; 2]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct NativePlayerStatistics {
     pub total_checker_moves: i32,
     pub total_cube_decisions: i32,
@@ -151,7 +154,8 @@ pub struct NativePlayerStatistics {
     pub normalized_equity_loss: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CubeEquityUnit {
     Cubeful,
@@ -159,7 +163,8 @@ pub enum CubeEquityUnit {
 }
 
 /// Recorded cube outcomes, from the player making the decision.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CubeEvaluation {
     pub unit: CubeEquityUnit,
     pub no_double: f64,
@@ -169,11 +174,15 @@ pub struct CubeEvaluation {
     /// losing chances, for the same player. Absent in older checkpoints and
     /// for sources that do not record them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(min_items = 6, max_items = 6)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(min_items = 6, max_items = 6)
+    )]
     pub probabilities: Option<[f64; 6]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Decision {
     /// One-based sequence of all checker and cube decisions within this game.
     pub decision_no: i32,

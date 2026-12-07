@@ -1,7 +1,9 @@
+#[cfg(any(test, feature = "postgres-reference"))]
 use super::*;
 
 pub(super) mod sqlite;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn reveal_card(
     pool: &PgPool,
     id: Uuid,
@@ -37,6 +39,7 @@ pub(super) async fn reveal_card(
     Ok(revealed)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn rate_card(
     pool: &PgPool,
     id: Uuid,

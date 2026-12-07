@@ -1,14 +1,19 @@
 //! Bounded source selection and exact SGF decision reconstruction.
 use super::{MistakePracticeQuestion, MistakeReference, MistakeSource};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ApiError;
 use crate::{
-    api::{ApiError, ApiResult},
+    api::ApiResult,
     backgammon::ids,
     game_plan::{self, GamePlan},
     match_analysis::Decision,
     model::Position,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
-use std::collections::{BTreeMap, HashMap};
+#[cfg(any(test, feature = "postgres-reference"))]
+use std::collections::BTreeMap;
+use std::collections::HashMap;
 use uuid::Uuid;
 pub(super) const MAX_GAMES: usize = 5_000;
 pub(super) const MAX_DECISIONS: usize = 200_000;
@@ -39,7 +44,7 @@ impl SourceDecision {
         self.decision.equity_loss >= loss && self.decision.equity_loss > 0.0
     }
 }
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct Game {
     pub(super) job_id: Uuid,
     pub(super) match_id: Uuid,
@@ -50,7 +55,7 @@ pub(super) struct Game {
     pub(super) white: String,
     pub(super) black: String,
 }
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct Row {
     pub(super) job_id: Uuid,
     pub(super) game_no: i32,
@@ -113,6 +118,7 @@ pub(super) const CHOSEN: &str = concat!(
 "#
 );
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn load(
     pool: &PgPool,
     database: Option<Uuid>,
@@ -131,6 +137,7 @@ pub(super) struct SavedDecisions {
     pub(super) imported: super::imported::Imported,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn read_saved_decisions(
     tx: &mut Transaction<'_, Postgres>,
     database: Option<Uuid>,
@@ -161,6 +168,7 @@ impl SavedDecisions {
         .map_err(anyhow::Error::from)?
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Read the same completed native checkpoints without cataloging imported
 /// analysis. The checkpoint count also distinguishes an empty analysis from a
 /// match that has never been analyzed.
@@ -178,10 +186,12 @@ pub(crate) async fn load_native_match(
     Ok((has_analysis, decisions))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn require_database<'e>(db: impl sqlx::PgExecutor<'e>, id: Uuid) -> ApiResult<()> {
     crate::databases::require_library_database_invalid(db, id, "Choose an existing database").await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn native_rows(
     tx: &mut Transaction<'_, Postgres>,
     database: Option<Uuid>,
@@ -203,6 +213,7 @@ async fn native_rows(
     Ok((games, rows))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn players(pool: &PgPool, database: Option<Uuid>) -> ApiResult<Vec<String>> {
     if let Some(id) = database {
         require_database(pool, id).await?;

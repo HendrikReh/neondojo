@@ -4,6 +4,7 @@ mod mat_corpus;
 mod match_reads;
 mod neongammon;
 mod ogxm_import;
+mod similar_practice;
 
 use neondojo::{
     api::AppState, engine::Engine, facade::BackendFacade, library::Library,

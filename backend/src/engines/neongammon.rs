@@ -7,6 +7,7 @@ use crate::engine::{Analysis, Candidate};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 
 /// The repository and revision of the NeonGammon release the engine
@@ -14,7 +15,8 @@ use utoipa::ToSchema;
 const REPOSITORY: &str = "HendrikReh/neongammon";
 const REVISION: &str = "4433ebe4e28c3b972882f737f8470a2ea329e20e";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct NeonGammonSnapshot {
     pub package_version: String,
     pub artifact_fingerprint: String,
@@ -48,7 +50,8 @@ pub(crate) struct NeonGammonRolloutRequest {
     pub seed: u32,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct EngineFork {
     pub repository: &'static str,
     pub revision: &'static str,
@@ -110,7 +113,8 @@ impl NeonGammonSnapshot {
 }
 
 /// Named opponent presets backed by the calibrated NeonGammon policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NeonGammonDifficulty {
     Beginner,

@@ -47,6 +47,7 @@ pub(crate) const RECURRING_MISTAKE_MATCH_SEED: i64 = 72;
 /// the review hit set build of one analysis (`review_decisions::hits`).
 pub(crate) const REVIEW_HIT_SET_SEED: i64 = 73;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// Takes a transaction-scoped advisory lock; PostgreSQL releases it at commit
 /// or rollback.
 pub(crate) async fn xact_lock(

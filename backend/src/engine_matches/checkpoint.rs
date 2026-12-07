@@ -2,7 +2,9 @@ use super::sqlite;
 use crate::jobs::JobStore;
 use crate::play::engine_match::{GameCheckpoint, SavedGame};
 use anyhow::{Context, Result, ensure};
+#[cfg(any(test, feature = "postgres-reference"))]
 use futures_util::TryStreamExt;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -54,6 +56,7 @@ impl Restore {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn load<'e>(
     db: impl PgExecutor<'e>,
     id: Uuid,
@@ -80,6 +83,7 @@ pub(super) async fn load_in(
     index: i32,
 ) -> Result<Option<SavedGame>> {
     match store {
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => load(pool, id, index).await,
         JobStore::Library(library) => {
             library
@@ -118,6 +122,7 @@ pub(super) fn save<'a>(
             payload: payload?,
         };
         let saved = match store {
+            #[cfg(any(test, feature = "postgres-reference"))]
             JobStore::Postgres(pool) => sqlx::query(
                 "WITH owned AS MATERIALIZED (
                     SELECT id,lease_until FROM engine_match_runs

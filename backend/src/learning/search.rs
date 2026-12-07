@@ -1,14 +1,17 @@
 //! Read-only browsing of shared cards. Filtering happens before cursor pagination.
 use super::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::search::literal_pattern;
 
 use anyhow::Context;
 
 pub(super) mod sqlite;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Postgres, QueryBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
     Anki,
@@ -36,7 +39,8 @@ impl CardKind {
         }
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CardReviewState {
     New,
@@ -53,14 +57,21 @@ impl CardReviewState {
         }
     }
 }
-#[derive(Debug, Default, Serialize, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(
+    any(test, feature = "postgres-reference"),
+    derive(IntoParams, ToSchema)
+)]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct CardQuery {
     pub after: Option<Uuid>,
     /// One-based result page. Mutually exclusive with `after`.
     pub page: Option<i64>,
-    #[param(minimum = 1, maximum = 100)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        param(minimum = 1, maximum = 100)
+    )]
     pub limit: Option<i64>,
     pub deck_id: Option<Uuid>,
     /// Include only cards without a deck membership.
@@ -87,12 +98,14 @@ pub enum CardTableSort {
     Tags,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardDeck {
     pub id: Uuid,
     pub name: String,
 }
-#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardBrowseContext {
     pub decks: Vec<CardDeck>,
     pub tags: Vec<String>,
@@ -100,7 +113,8 @@ pub struct CardBrowseContext {
     pub tags_version: i64,
     pub comment_excerpt: String,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardBrowseItem {
     #[serde(flatten)]
     pub card: CardQuestion,
@@ -191,6 +205,7 @@ pub(super) const NOTE_SCOPE: &str = r#"(
         )
     ))
 )"#;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn filters(sql: &mut QueryBuilder<'_, Postgres>, q: &CardQuery, deck: Option<Uuid>) {
     sql.push(" WHERE true");
     if let Some(id) = deck {
@@ -266,6 +281,7 @@ pub(super) fn filters(sql: &mut QueryBuilder<'_, Postgres>, q: &CardQuery, deck:
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn prepare_game_plans(pool: &PgPool, query: &CardQuery) -> ApiResult<()> {
     if query.game_plan.is_none() {
         return Ok(());
@@ -374,6 +390,7 @@ fn extend_excerpt(excerpt: &mut String, comment: &str) {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn card(pool: &PgPool, id: Uuid) -> ApiResult<Option<CardRows>> {
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     let Some(row): Option<CardRow> = sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
@@ -527,6 +544,7 @@ impl PageRows {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn page(
     pool: &PgPool,
     q: &CardQuery,

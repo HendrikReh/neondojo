@@ -2,6 +2,7 @@ use super::{ErrorBody, Health, VersionInfo, analysis, jobs, matches};
 use crate::engine::{Analysis, Candidate, DiceEvaluation, Distribution};
 use crate::json_errors::Json;
 use crate::model::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::OpenApi;
 
 #[cfg(any(test, feature = "postgres-reference"))]

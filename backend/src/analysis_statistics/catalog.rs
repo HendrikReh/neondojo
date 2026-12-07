@@ -1,25 +1,32 @@
 //! Statistics of the chosen catalog result. Imported summaries use the same
 //! validated decisions as review; unknown depth and missing coverage stay absent.
 use super::{GameAnalysisStatistics, PlayerErrorBreakdown};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::analysis_catalog::resolve_selection_on;
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::{analysis_catalog::SelectedAnalysis, api::ErrorBody};
 use crate::{
-    analysis_catalog::{SelectedAnalysis, resolve_selection_on},
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     model::{
         MatchAnalysisSummary, MatchGame, PerformanceRatingSummary, PlayerAnalysisSummary, Position,
     },
     review_decisions::ReviewDecision,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CatalogAnalysisSummary {
     pub engine: String,
     pub plies: Option<i32>,
@@ -46,7 +53,8 @@ impl From<MatchAnalysisSummary> for CatalogAnalysisSummary {
         }
     }
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CatalogGameStatistics {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_cube_rule_reanalysis: bool,
@@ -72,7 +80,8 @@ impl From<GameAnalysisStatistics> for CatalogGameStatistics {
         }
     }
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchAnalysisStatistics {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_cube_rule_reanalysis: bool,
@@ -81,8 +90,9 @@ pub struct MatchAnalysisStatistics {
     pub games: Vec<CatalogGameStatistics>,
     pub error_breakdown: Option<[PlayerErrorBreakdown; 2]>,
 }
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in=Query)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]
 pub struct CatalogStatisticsQuery {
     pub analysis_id: Option<String>,
     pub game_no: Option<i32>,
@@ -133,6 +143,7 @@ struct ImportedStatsInputs {
     explicit_cubes: Vec<(i32, i64)>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load_imported_inputs_on(
     tx: &mut sqlx::PgConnection,
     id: Uuid,

@@ -1,14 +1,22 @@
-use super::matches::{GameScope, limit, validate_game};
-use super::{ApiError, ApiResult, AppState, ErrorBody};
+use super::AppState;
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::matches::GameScope;
+use super::matches::{limit, validate_game};
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::{ApiError, ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{model::*, store};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{extract::State, http::StatusCode};
 use serde::Deserialize;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum MatchAnalysisEngine {
     Gnubg,
@@ -36,7 +44,8 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MatchAnalysisRequest {
     /// Analyze one source game in its original match context; omitted means the whole match.
     pub game_no: Option<i32>,
@@ -44,7 +53,10 @@ pub struct MatchAnalysisRequest {
     pub engine_id: Option<MatchAnalysisEngine>,
     /// Verified checker and cube depth of the selected engine. Omitted uses saved analysis depth.
     #[serde(default)]
-    #[schema(minimum = 1, maximum = 5)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 5)
+    )]
     pub plies: Option<i32>,
 }
 
@@ -141,8 +153,9 @@ pub(super) async fn create_match_analysis(
     ))
 }
 
-#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct MatchAnalysisQuery {
     /// One-based source game number; omitted means the whole match.
     pub game_no: Option<i32>,
@@ -260,8 +273,9 @@ pub(super) async fn match_analysis_jobs(
     ))
 }
 
-#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct MoveAnalysisQuery {
     /// Restrict decisions to one source game.
     pub game_no: Option<i32>,

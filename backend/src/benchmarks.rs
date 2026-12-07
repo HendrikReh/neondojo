@@ -1,21 +1,27 @@
 //! Reproducible engine timing; independent of the match library. Saved runs
 //! are immutable snapshots that the user may delete once they are finished.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
 use crate::engine::{GnubgMoveFilter, resolve_binary_async};
 use crate::engines::EngineId;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
 use crate::sqlite_store::codec::Micros;
 use anyhow::Context;
+use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
-    http::StatusCode,
     routing::{delete, get, post},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, types::Json as SqlJson};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -25,14 +31,17 @@ mod play_latency;
 mod runner;
 pub(crate) mod sqlite;
 use play_latency::PlayBenchmarkReference;
-pub use runner::{recover_interrupted, run_one};
+#[cfg(any(test, feature = "postgres-reference"))]
+pub use runner::recover_interrupted;
+pub use runner::run_one;
 pub(crate) use runner::{release_in, run_with_token};
 pub const REFERENCE_SGF: &str = include_str!("benchmarks/reference.sgf");
 // Workload for the immutable wc2014-v1 protocol, verified against the bundled SGF.
 const REFERENCE_CHECKER_COUNTS: [i32; 10] = [8, 11, 30, 9, 46, 76, 57, 83, 75, 65];
 const REFERENCE_SHA256: &str = "d9d0336c686b0be4d69b4ac548c756bf6e2d41541739c258ba6a6cfdd5641b77";
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Machine {
     pub id: Uuid,
     pub name: String,
@@ -42,7 +51,8 @@ pub struct Machine {
     pub logical_cpus: Option<i32>,
     pub memory_bytes: Option<i64>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkProtocol {
     pub id: String,
     pub game_timeout_seconds: Option<i32>,
@@ -123,12 +133,14 @@ fn known_protocol_id(
 ) -> bool {
     id == reference_for(engine, plies, move_filter).protocol.id
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayBenchmarkRequest {
     pub engine_id: String,
     pub plies: i32,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkReference {
     pub id: String,
     pub version: i32,
@@ -151,32 +163,35 @@ pub fn reference() -> BenchmarkReference {
         protocol: protocol(),
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkEngines {
     pub engine: crate::settings::EngineSnapshot,
     pub rules_version: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkRun {
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub engine_snapshot: Option<BenchmarkEngines>,
     pub id: Uuid,
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub machine: Machine,
     pub engine_id: String,
     pub engine_name: String,
     pub engine_version: String,
     pub engine_path: String,
     pub plies: i32,
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub reference: Option<BenchmarkReference>,
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub protocol: Option<BenchmarkProtocol>,
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub play_reference: Option<PlayBenchmarkReference>,
     /// Cold NeonGammon worker initialization, outside the warm pipeline timer.
     pub startup_elapsed_ms: Option<f64>,
@@ -188,16 +203,19 @@ pub struct BenchmarkRun {
     pub completed_turns: i32,
     pub error: Option<String>,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkRequest {
     pub engine_id: String,
     pub plies: Vec<i32>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkStatus {
     pub active: bool,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct BenchmarkHistory {
     pub runs: Vec<BenchmarkRun>,
     pub active: bool,
@@ -285,6 +303,7 @@ pub(crate) async fn running_engine_version_in(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn running_engine_version(
     pool: &sqlx::PgPool,
     path: &str,
@@ -435,6 +454,7 @@ async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn has_active_run<'e, E: sqlx::PgExecutor<'e>>(executor: E) -> anyhow::Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND lease_until>now()))",

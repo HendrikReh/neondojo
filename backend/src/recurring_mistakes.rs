@@ -1,13 +1,18 @@
 //! Read-only questions and aggregates from native and immutable imported analyses.
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Query};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::player_scope;
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     game_plan::GamePlan,
     match_analysis::Decision,
     model::Position,
     practice::evaluation::{self, PracticeAnswer, PracticeEvaluation, SavedEvaluation},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
@@ -16,6 +21,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashSet;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -25,6 +31,7 @@ pub use history::{MistakePracticeDay, MistakePracticeHistory};
 mod imported;
 pub(crate) mod imported_projection;
 mod index;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use index::{backfill_batch, refresh_match};
 #[doc(hidden)]
 pub mod query_plans;
@@ -36,12 +43,15 @@ pub use search::{
 };
 pub(crate) mod source;
 pub(crate) mod sqlite;
-use source::{SourceDecision, load, players};
+use source::SourceDecision;
+#[cfg(any(test, feature = "postgres-reference"))]
+use source::{load, players};
 
 const MIN_RANKED_DECISIONS: usize = 30;
 const MAX_PRACTICE_QUESTIONS: usize = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MistakeKind {
     Checker,
@@ -51,9 +61,10 @@ pub enum MistakeKind {
     WrongPass,
     UnclassifiedCube,
 }
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in=Query)]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in=Query))]
 pub struct MistakesQuery {
     pub player: Option<String>,
     pub database_id: Option<Uuid>,
@@ -66,7 +77,8 @@ pub struct MistakesQuery {
     /// the player choice that covers it.
     pub resolve: Option<String>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakeGroup {
     pub game_plan: GamePlan,
     pub mistake_kind: MistakeKind,
@@ -74,10 +86,11 @@ pub struct MistakeGroup {
     pub match_count: usize,
     pub total_loss: f64,
     /// Null when the decision type has no defined set of opportunities.
-    #[schema(required = true)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub rates: Option<MistakeRates>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakeRates {
     /// Evaluable decisions in the same game plan and decision category,
     /// independent of the error threshold. Cube categories use the best action.
@@ -90,17 +103,19 @@ pub struct MistakeRates {
     pub small_sample: bool,
     /// Error rate in the earlier and the recent half of the player's matches.
     /// Null unless both halves hold at least 10 evaluable decisions.
-    #[schema(required = true)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub trend: Option<MistakeTrend>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakeTrend {
     pub earlier_error_rate: f64,
     pub recent_error_rate: f64,
     pub earlier_decisions: usize,
     pub recent_decisions: usize,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Mistakes {
     pub players: Vec<String>,
     pub groups: Vec<MistakeGroup>,
@@ -116,7 +131,8 @@ pub struct Mistakes {
     /// Those of them without any analyzed decision, whatever the game plan.
     pub unanalyzed_matches: usize,
 }
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MistakePracticeRequest {
     pub player: String,
@@ -128,7 +144,8 @@ pub struct MistakePracticeRequest {
     #[serde(default)]
     pub independent_only: bool,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MistakeReference {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,7 +155,8 @@ pub struct MistakeReference {
     pub game_no: i32,
     pub decision_no: i32,
 }
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MistakeSource {
     Native,
@@ -147,7 +165,8 @@ pub enum MistakeSource {
     Sgf,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakePracticeQuestion {
     pub reference: MistakeReference,
     /// checker, cube_offer or cube_response.
@@ -163,11 +182,13 @@ pub struct MistakePracticeQuestion {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<MistakeSource>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakePractice {
     pub items: Vec<MistakePracticeQuestion>,
 }
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakeAnswer {
     pub best: String,
     pub played: String,
@@ -182,14 +203,16 @@ pub struct MistakeAnswer {
     pub source: Option<MistakeSource>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MistakeAttemptRequest {
     pub reference: MistakeReference,
     pub answer: PracticeAnswer,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MistakeAttempt {
     pub evaluation: PracticeEvaluation,
     pub original: MistakeAnswer,

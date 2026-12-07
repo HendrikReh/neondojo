@@ -1,3 +1,4 @@
+#[cfg(any(test, feature = "postgres-reference"))]
 use super::*;
 
 #[cfg(any(test, feature = "postgres-reference"))]

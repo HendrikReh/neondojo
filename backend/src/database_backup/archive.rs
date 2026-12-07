@@ -10,6 +10,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{Acquire, PgPool};
 use std::{
     io::{self, Read, Seek, Write},
@@ -78,6 +79,7 @@ fn zip_archive(mut incoming: mpsc::Receiver<ExportEntry>) -> Result<std::fs::Fil
     anyhow::bail!("Backup export was interrupted")
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn stream_snapshot(
     pool: &PgPool,
     created_at: DateTime<Utc>,
@@ -132,6 +134,7 @@ async fn stream_snapshot(
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn export(pool: &PgPool, created_at: DateTime<Utc>) -> Result<(File, u64)> {
     let (sender, receiver) = mpsc::channel(16);
     let writer = tokio::task::spawn_blocking(move || zip_archive(receiver));

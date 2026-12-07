@@ -7,14 +7,17 @@ pub use results::{
     NativeCheckerEquityKind, PositionJobsQuery, PositionResultQuery, SelectedPositionAnalysis,
 };
 pub(crate) use results::{list_position_jobs, load_position_result, remove_position_job};
-pub(crate) use selection::{SelectedAnalysis, resolve_selection, resolve_selection_on};
+pub(crate) use selection::SelectedAnalysis;
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use selection::{resolve_selection, resolve_selection_on};
 
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
-use crate::{
-    api::{ApiResult, AppState, ErrorBody},
-    model::Job,
-};
+use crate::{api::AppState, model::Job};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
@@ -23,17 +26,21 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{FromRow, PgConnection};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AnalysisSource {
     Native,
     Imported,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AnalysisScope {
     Match,
@@ -41,16 +48,24 @@ pub enum AnalysisScope {
     Position,
 }
 
-#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisCatalogEntry {
-    #[sqlx(rename = "analysis_id")]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        sqlx(rename = "analysis_id")
+    )]
     pub id: String,
-    #[schema(value_type = AnalysisSource)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type = AnalysisSource))]
     pub source: String,
-    #[schema(value_type = AnalysisScope)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(value_type = AnalysisScope))]
     pub scope: String,
     pub engine: String,
-    #[sqlx(rename = "catalog_depth")]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        sqlx(rename = "catalog_depth")
+    )]
     pub depth: Option<String>,
     pub game_no: Option<i32>,
     pub position_id: Option<Uuid>,
@@ -60,10 +75,11 @@ pub struct AnalysisCatalogEntry {
     pub complete: bool,
     pub checker_count: i64,
     pub cube_count: i64,
-    #[sqlx(json(nullable))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     pub job: Option<Job>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisCatalogPage {
     pub match_id: Uuid,
     pub source_revision: i64,
@@ -74,8 +90,9 @@ pub struct AnalysisCatalogPage {
     pub selected_id: Option<String>,
     pub next_cursor: Option<String>,
 }
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct AnalysisCatalogQuery {
     /// 1–100; default 50.
     pub limit: Option<i64>,
@@ -147,23 +164,26 @@ impl Cursor {
             .transpose()?)
     }
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AnalysisSelectionUpdate {
     /// Null returns the match to the shared automatic policy.
     pub analysis_id: Option<String>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisSelection {
     pub match_id: Uuid,
     pub analysis_id: Option<String>,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
+#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 struct DeleteAnalysisQuery {
     /// The match source revision shown when the deletion was confirmed.
-    #[param(minimum = 0)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), param(minimum = 0))]
     source_revision: i64,
 }
 
@@ -196,6 +216,7 @@ const CATALOG_ENTRY: &str = "SELECT a.*,to_jsonb(j) AS job,
     CASE WHEN j.id IS NOT NULL THEN j.plies || '-ply' ELSE a.depth END AS catalog_depth
     FROM analysis_catalog_sources a LEFT JOIN jobs j ON j.id=a.job_id";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn entry_on(
     connection: &mut PgConnection,
     match_id: Uuid,

@@ -6,13 +6,14 @@ use match_cards::MatchCardSource;
 
 use super::*;
 use crate::recurring_mistakes::MistakeReference;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::{analysis_catalog, store};
 use crate::{
-    analysis_catalog::{self, SelectedAnalysis},
+    analysis_catalog::SelectedAnalysis,
     backgammon::ids::{self, decode_board},
     engine::Analysis,
     import::MatchFormat,
     move_assessments::after_play,
-    store,
 };
 use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
@@ -134,6 +135,7 @@ async fn from_position(
     Ok(vec![card])
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn saved_position_cards(
     pool: &PgPool,
     ids: &[Uuid],
@@ -182,13 +184,15 @@ async fn position_cards(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn pooled_position_cards(
     pool: &PgPool,
     ids: &[Uuid],
     requested: Option<&str>,
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    #[derive(FromRow)]
+    #[cfg(any(test, feature = "postgres-reference"))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
     struct PgRow {
         position: sqlx::types::Json<Position>,
         white: String,
@@ -462,6 +466,7 @@ pub(super) struct ImportedDecisionRow {
     pub(super) format: MatchFormat,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn imported_decision_rows(
     pool: &PgPool,
     match_id: Uuid,
@@ -469,7 +474,8 @@ async fn imported_decision_rows(
     player: Option<i32>,
     ids: Option<&[Uuid]>,
 ) -> ApiResult<Vec<ImportedDecisionRow>> {
-    #[derive(FromRow)]
+    #[cfg(any(test, feature = "postgres-reference"))]
+    #[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
     struct Row {
         cube_enabled: Option<bool>,
         id: Uuid,
@@ -647,6 +653,7 @@ fn prompt(kind: &str) -> &'static str {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) async fn answer_on_connection(
     connection: &mut sqlx::PgConnection,
     id: Uuid,

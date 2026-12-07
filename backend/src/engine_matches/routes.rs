@@ -1,19 +1,26 @@
 use super::{
-    Competitor, CreateSeries, DiceMode, DuelFormat, ENGINE_DUELS_DATABASE_ID, GameOutcomes,
-    LiveProgress, MAX_BLOCK_GAMES, MatchResult, MoneyStatistics, Series, SeriesConfig,
-    SeriesDetails, SeriesEngines, SeriesPage, SeriesStatistics, SideCostSummary, checkpoint, dice,
-    progress, runner, sqlite, summarize,
+    Competitor, CreateSeries, DuelFormat, ENGINE_DUELS_DATABASE_ID, MAX_BLOCK_GAMES, Series,
+    SeriesConfig, SeriesDetails, SeriesEngines, SeriesPage, dice, runner, sqlite, summarize,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::{
+    DiceMode, GameOutcomes, LiveProgress, MatchResult, MoneyStatistics, SeriesStatistics,
+    SideCostSummary, checkpoint, progress,
+};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     engine::{Engine, resolve_binary_async},
     engines::EngineId,
     model::MatchSummary,
     settings::{self, EngineSnapshot},
     store,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
@@ -23,7 +30,9 @@ use axum::{
 };
 use serde::Deserialize;
 use sha2::Digest;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::OpenApi;
 use uuid::Uuid;
 
@@ -505,6 +514,7 @@ async fn details(
     Ok(Json(series_details(&state, id, page.offset).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn load(pool: &PgPool, id: Uuid) -> ApiResult<Series> {
     sqlx::query_as(&format!("{SERIES_QUERY} WHERE r.id=$1"))
         .bind(id)

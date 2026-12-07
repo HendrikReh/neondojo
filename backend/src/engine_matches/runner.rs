@@ -2,16 +2,19 @@ use super::{
     Competitor, DiceMode, Series, SeriesConfig, checkpoint, dice, progress::ProgressReporter,
     sqlite,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::store::insert_match_import;
 use crate::{
     api::AppState,
     engine::Engine,
     import::{ImportedMatch, parse_sgf, sgf::escape_value},
     jobs::JobStore,
     play::engine_match::{self, DuelPlayback, DuelUnit, GameDice, SideCost},
-    store::{MatchImport, insert_match_import},
+    store::MatchImport,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -76,6 +79,7 @@ pub(crate) async fn run_one_with_updates(
     let owner = crate::worker_lease::Owner::EngineDuel;
     let watch = async {
         match store {
+            #[cfg(any(test, feature = "postgres-reference"))]
             JobStore::Postgres(pool) => {
                 crate::worker_lease::watch(owner, pool, series.id, token, claimed_at).await
             }
@@ -119,6 +123,7 @@ pub(super) async fn claim_in(
     token: Uuid,
 ) -> Result<Option<(Series, tokio::time::Instant)>> {
     match store {
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => claim(pool, token).await,
         JobStore::Library(library) => sqlite::claim(library, token).await,
     }
@@ -132,6 +137,7 @@ pub(super) async fn fail_in(
     message: &str,
 ) -> Result<bool> {
     Ok(match store {
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => sqlx::query("UPDATE engine_match_runs SET status='failed',error=$3,lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
             .bind(id).bind(token).bind(message).execute(pool).await?
             .rows_affected() == 1,
@@ -139,6 +145,7 @@ pub(super) async fn fail_in(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<(Series, tokio::time::Instant)>> {
     let mut tx = pool.begin().await?;
     let owns: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
@@ -163,6 +170,7 @@ async fn verify_host_paths(
     default_gnubg: &str,
 ) -> Result<()> {
     let saved_gnubg: Option<String> = match store {
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => {
             sqlx::query_scalar("SELECT gnubg_path FROM app_settings WHERE singleton=true")
                 .fetch_optional(pool)
@@ -352,6 +360,7 @@ pub(super) async fn commit_in(
     result: UnitResult,
 ) -> Result<()> {
     match store {
+        #[cfg(any(test, feature = "postgres-reference"))]
         JobStore::Postgres(pool) => {
             commit_on_postgres(pool, id, token, index, prepared, sgf, result).await
         }
@@ -372,6 +381,7 @@ pub(super) async fn commit_in(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn commit_on_postgres(
     pool: &PgPool,
     id: Uuid,

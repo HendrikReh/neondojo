@@ -1,26 +1,37 @@
-use super::{ApiError, ApiResult, AppState, ErrorBody, MatchAnalysisEngine};
+#[cfg(any(test, feature = "postgres-reference"))]
+use super::{ApiError, ApiResult, ErrorBody};
+use super::{AppState, MatchAnalysisEngine};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path};
 use crate::{model::*, store};
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
     response::sse::{Event, KeepAlive, Sse},
 };
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
+#[cfg(any(test, feature = "postgres-reference"))]
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, convert::Infallible, time::Duration};
+use std::collections::BTreeSet;
+#[cfg(any(test, feature = "postgres-reference"))]
+use std::{convert::Infallible, time::Duration};
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PositionJobKind {
     Analysis,
     Dice,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct JobRequest {
     /// Database UUID of the imported position, not its GNUbg ID.
     pub position_id: Uuid,
@@ -30,7 +41,10 @@ pub struct JobRequest {
     pub engine_id: Option<MatchAnalysisEngine>,
     /// Verified search depth of the selected engine. Omitted uses saved analysis depth.
     #[serde(default)]
-    #[schema(minimum = 1, maximum = 5)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 5)
+    )]
     pub plies: Option<i32>,
 }
 
@@ -161,13 +175,15 @@ pub(super) async fn cancel_job(
     Ok(Json(cancel_job_by_id(&state, id).await?))
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub(super) struct JobStatusRequest {
-    #[schema(max_items = 100)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_items = 100))]
     ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct JobStatusBatch {
     pub jobs: Vec<Job>,
     pub missing: Vec<Uuid>,

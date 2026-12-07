@@ -1,33 +1,42 @@
 //! Checker marks use the same selected, validated decisions as review and statistics.
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::{ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::{Json, Path, Query};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::review_decisions::{load_all_review_on, require_cataloged_on};
 use crate::{
-    api::{ApiResult, AppState, ErrorBody},
+    api::AppState,
     engine::Analysis,
     match_analysis::Decision,
     model::{MoveSeverity, Position},
-    review_decisions::{load_all_review_on, require_cataloged_on},
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct MoveAssessmentQuery {
     pub game_no: i32,
     pub analysis_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentSource {
     Native,
     Imported,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MoveAssessment {
     pub position_id: Uuid,
     pub severity: MoveSeverity,
@@ -39,7 +48,8 @@ pub struct MoveAssessment {
     pub depth_plies: Option<i32>,
     pub job_id: Option<Uuid>,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct GameMoveAssessments {
     pub match_id: Uuid,
     pub game_no: i32,

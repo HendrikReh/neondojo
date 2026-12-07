@@ -1,25 +1,33 @@
 //! Persisted preferences and immutable engine configuration for new work.
 pub(crate) mod neongammon;
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::api::ErrorBody;
 use crate::configuration::sqlite;
 use crate::domain_error::DomainError;
 use crate::engines::{AnalysisEngine, EngineFork, EngineId, NeonGammonEngine, NeonGammonSnapshot};
+#[cfg(any(test, feature = "postgres-reference"))]
 use crate::json_errors::Json;
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     engine::Engine,
 };
+use axum::http::StatusCode;
+#[cfg(any(test, feature = "postgres-reference"))]
 use axum::{
     Router,
     extract::State,
-    http::StatusCode,
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::FromRow;
+#[cfg(any(test, feature = "postgres-reference"))]
 use utoipa::{OpenApi, ToSchema};
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AppSettings {
     #[serde(default = "crate::play::default_play_mode")]
     pub default_play_mode: crate::play::PlayMode,
@@ -32,29 +40,38 @@ pub struct AppSettings {
     pub player_name: String,
     pub analysis_engine: String,
     /// Depth in NeonDojo's ply convention; 1-ply is the raw evaluation.
-    #[schema(minimum = 1, maximum = 5, default = 3)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 5, default = 3)
+    )]
     pub analysis_plies: i32,
     pub play_engine: String,
     /// Depth in NeonDojo's ply convention; 1-ply is the raw evaluation.
-    #[schema(minimum = 1, maximum = 3, default = 1)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 3, default = 1)
+    )]
     pub play_plies: i32,
     /// Rescore the two closest NeonGammon 2-ply checker plays at 3-ply.
     pub play_top_two: bool,
     pub gnubg_path: String,
     /// Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread.
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub gnubg_threads: Option<i32>,
     /// Host-local override for playing. Null uses one GNUbg calculation thread.
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub gnubg_play_threads: Option<i32>,
     /// Host-local override for analyses and engine duels. Null uses four threads.
-    #[schema(minimum = 2)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 2))]
     pub neongammon_threads: Option<i32>,
     /// Host-local override for playing. Null uses two threads.
-    #[schema(minimum = 2)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 2))]
     pub neongammon_play_threads: Option<i32>,
     /// Host-local limit for simultaneously running analysis jobs. Null runs one job at a time.
-    #[schema(minimum = 1, maximum = 8)]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        schema(minimum = 1, maximum = 8)
+    )]
     pub parallel_analysis_jobs: Option<i32>,
     #[serde(default = "default_bearoff_direction")]
     pub bearoff_direction: String,
@@ -128,6 +145,7 @@ pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Resu
     Ok(analysis_job_slots(configured.flatten()))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn load_analysis_job_slots(pool: &sqlx::PgPool) -> anyhow::Result<usize> {
     let configured: Option<Option<i32>> =
         sqlx::query_scalar("SELECT parallel_analysis_jobs FROM app_settings WHERE singleton=true")
@@ -140,15 +158,19 @@ fn default_bearoff_direction() -> String {
     "right".into()
 }
 
-#[derive(FromRow)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct SavedSettings {
-    #[sqlx(flatten)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
     settings: AppSettings,
-    #[sqlx(rename = "gnubg_version")]
+    #[cfg_attr(
+        any(test, feature = "postgres-reference"),
+        sqlx(rename = "gnubg_version")
+    )]
     _gnubg_version: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct EngineInfo {
     pub id: String,
     pub name: String,
@@ -159,7 +181,7 @@ pub struct EngineInfo {
     pub plies: Vec<i32>,
     /// Upper bound on simultaneous CPU execution for this engine on the backend host.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub max_parallel_threads: Option<i32>,
 }
 
@@ -173,25 +195,28 @@ impl EngineInfo {
     }
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 struct EngineCheckRequest {
     path: String,
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     threads: Option<i32>,
 }
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct EngineCheckResponse {
     pub version: String,
 }
 
 /// Internal job payload, never derived again from mutable application settings.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct EngineSnapshot {
     pub engine_id: String,
     pub gnubg_path: String,
     pub engine_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(minimum = 1)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub gnubg_threads: Option<i32>,
     /// Saved checker move filter. Older snapshots use GNUbg startup defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]

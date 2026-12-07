@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 mod sqlite;
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TransferRequest {
     pub player: String,
@@ -15,10 +16,12 @@ pub struct TransferRequest {
     pub follow_up: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema, FromRow)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
+#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct TransferSummary {
     pub id: Uuid,
-    #[sqlx(json)]
+    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     pub scope: TransferRequest,
     pub completed_at: DateTime<Utc>,
     pub scored: i64,

@@ -1,6 +1,10 @@
 //! Versioned, engine-free classification of saved immutable position contexts.
-use crate::game_plan::{self, GamePlan};
+#[cfg(any(test, feature = "postgres-reference"))]
+use crate::game_plan;
+use crate::game_plan::GamePlan;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::{PgConnection, Postgres, QueryBuilder};
+#[cfg(any(test, feature = "postgres-reference"))]
 use uuid::Uuid;
 pub(crate) mod sqlite;
 
@@ -19,6 +23,7 @@ pub(crate) fn label(plan: GamePlan) -> &'static str {
         GamePlan::Anchoring => "anchoring",
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn pending(conn: &mut PgConnection, database: Option<Uuid>) -> sqlx::Result<bool> {
     sqlx::query_scalar(&format!(
         "SELECT EXISTS(SELECT 1 {MISSING}
@@ -30,6 +35,7 @@ pub(crate) async fn pending(conn: &mut PgConnection, database: Option<Uuid>) -> 
     .await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 /// A bookmark refreshes its own position; the worker drains older bookmarks in pages.
 pub(crate) async fn refresh(conn: &mut PgConnection, position: Option<Uuid>) -> sqlx::Result<bool> {
     let rows: Vec<(Uuid, Vec<i32>, i32)> = sqlx::query_as(&format!(
