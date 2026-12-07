@@ -264,6 +264,73 @@ mod tests {
     }
 
     #[test]
+    fn cube_response_keeps_the_doubler_on_roll_and_the_responder_on_turn() {
+        let model = serde_json::from_value(serde_json::json!({
+            "name": "Backgammon Position [Test]", "type": 0, "css": "",
+            "flds": (["XGID", "XG2Anki Info", "Best Action", "Action Done",
+                      "Player's Name", "Opponent's Name"]).into_iter().enumerate()
+                .map(|(ord, name)| serde_json::json!({"ord": ord, "name": name}))
+                .collect::<Vec<_>>(),
+            "tmpls": [],
+        }))
+        .unwrap();
+        let board = [
+            0, -1, 0, 2, 0, 0, 5, 0, 2, 0, -1, 0, -4, 4, 2, 0, 0, -2, 0, -2, -3, -2, 0, 0, 0, 0,
+        ];
+        for (doubler, turn, roll, tag, action, best, position_id, match_id) in [
+            (
+                0,
+                "1",
+                "D",
+                "",
+                "Double / Take",
+                "take",
+                "2M3gCSCMz+ANAA",
+                "ARngACAAIAAE",
+            ),
+            (
+                1,
+                "-1",
+                "00",
+                "X2A::ActionType::Cube::TP",
+                "Redouble / Pass",
+                "drop",
+                "jM/gDQDYzeAJIA",
+                "URHgACAAIAAE",
+            ),
+        ] {
+            let raw = [
+                &format!("XGID=-a-B--E-B-a-dDB--b-bcb----:1:{turn}:{turn}:{roll}:2:4:0:7:8"),
+                "Generated context",
+                action,
+                best,
+                "Bottom",
+                "Top",
+            ]
+            .join("\x1f");
+            let card = recognize(&model, &raw, tag).unwrap();
+            let position = card.position;
+            let responder = 1 - doubler;
+            assert_eq!(card.kind, "cube_response");
+            assert_eq!(card.players, ["Bottom", "Top"]);
+            assert_eq!(position.player, responder);
+            assert_eq!(position.dice, [0, 0]);
+            assert_eq!(position.board, board);
+            assert_eq!(position.position_id, position_id);
+            assert_eq!(position.gnubg_match_id, match_id);
+            assert_eq!(ids::decode_board(position_id, match_id).unwrap(), board);
+            let m = MatchId::decode(match_id).unwrap();
+            assert_eq!(m.get(Field::ON_ROLL), doubler);
+            assert_eq!(m.get(Field::TURN), responder);
+            assert_eq!(m.get(Field::DOUBLED), 1);
+            assert_eq!(m.get(Field::CUBE_OWNER), doubler);
+            let decision = card.solution.decision.unwrap();
+            assert_eq!(decision.best, best);
+            assert_eq!(decision.player, responder);
+        }
+    }
+
+    #[test]
     fn original_card_remains_available_for_unrecognized_context() {
         let board = "XGID=-b----E-C---eE---c-e----B-";
         for suffix in [

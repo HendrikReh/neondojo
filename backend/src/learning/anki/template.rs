@@ -7,7 +7,9 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::LazyLock};
+use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
+
+mod cloze;
 
 pub(super) const MAX_FACE: usize = 2 * 1024 * 1024;
 
@@ -57,6 +59,7 @@ impl Model {
         deck: &str,
         number: i32,
         flags: i64,
+        source_id: i64,
     ) -> Result<RenderedFaces> {
         let ord = if self.kind == 1 {
             0
@@ -78,6 +81,7 @@ impl Model {
             .to_string();
         let tags = tags.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
         let flag = format!("flag{}", flags & 7);
+        let card_id = source_id.to_string();
         let card_condition = format!("c{number}");
         fields.entry(&card_condition).or_insert("1");
         fields.entry("FrontSide").or_insert("");
@@ -87,6 +91,7 @@ impl Model {
             ("Deck", deck),
             ("Subdeck", deck.rsplit("::").next().unwrap_or(deck)),
             ("Card", &template.name),
+            ("CardID", &card_id),
             ("CardFlag", &flag),
         ] {
             fields.entry(key).or_insert(value);
@@ -172,30 +177,92 @@ fn expand(
                     == token.starts_with('^');
             }
         } else if visible && !token.starts_with('!') {
-            let mut filters = token.rsplit(':');
-            let name = filters.next().unwrap();
+            let (filters, name) = token.rsplit_once(':').unwrap_or(("", token));
             let value = fields
                 .get(name)
                 .copied()
                 .with_context(|| format!("Unknown Anki field {name}"))?;
-            let mut value = std::borrow::Cow::Borrowed(value);
-            for filter in filters {
-                ensure!(value.len() <= MAX_FACE, "Anki filter input is too large");
-                value = match filter {
-                    "type" => format!("[[{}]]", token).into(),
-                    "text" => plain_text(&value).into(),
-                    "cloze" if token.starts_with("type:") => value,
-                    "cloze" => cloze(&value, number, side)?.into(),
-                    "nc" if token.starts_with("type:") => value,
-                    _ => bail!("Unsupported Anki template filter {filter}"),
-                };
-            }
+            let value = apply_filters(value, filters, name, number, side)?;
             append(&mut out, &value)?;
         }
     }
     ensure!(sections.is_empty(), "Unclosed Anki template section");
     append(&mut out, input)?;
     Ok(out)
+}
+
+fn apply_filters<'a>(
+    text: &'a str,
+    filters: &str,
+    name: &str,
+    number: i32,
+    side: Side,
+) -> Result<Cow<'a, str>> {
+    ensure!(text.len() <= MAX_FACE, "Anki filter input is too large");
+    let typed = match filters {
+        "type:cloze" | "type-cloze" => Some("cloze:"),
+        "type:nc" | "type-nc" => Some("nc:"),
+        _ if filters.split(':').any(|filter| filter == "type") => Some(""),
+        _ => None,
+    };
+    if let Some(prefix) = typed {
+        return Ok(format!("[[type:{prefix}{name}]]").into());
+    }
+    let mut value = Cow::Borrowed(text);
+    for filter in filters.rsplit(':') {
+        ensure!(value.len() <= MAX_FACE, "Anki filter input is too large");
+        value = match filter {
+            "" => value,
+            "text" => plain_text(&value).into(),
+            "cloze" => cloze::render(&value, number, side)?.into(),
+            "hint" if value.trim().is_empty() => value,
+            "hint" => hint(&value, name).into(),
+            "furigana" | "kana" | "kanji" => japanese_reading(&value, filter).into(),
+            _ if filter.starts_with("tts ") => bail!("Anki text-to-speech is unsupported"),
+            // From the first add-on filter onward Anki defers to Python hooks,
+            // which preserve the intermediate HTML when no add-on handles them.
+            _ => break,
+        };
+    }
+    Ok(value)
+}
+
+static READING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" ?([^> ]+?)\[(.+?)\]").unwrap());
+
+fn japanese_reading(text: &str, filter: &str) -> String {
+    let text = text.replace("&nbsp;", " ");
+    READING
+        .replace_all(&text, |caps: &regex::Captures<'_>| {
+            let word = &caps[1];
+            let reading = &caps[2];
+            if reading.starts_with("sound:") {
+                return caps[0].to_owned();
+            }
+            match filter {
+                "kana" => reading.to_owned(),
+                "kanji" => word.to_owned(),
+                _ => format!("<ruby><rb>{word}</rb><rt>{reading}</rt></ruby>"),
+            }
+        })
+        .into_owned()
+}
+
+fn hint(text: &str, name: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(text.as_bytes());
+    hasher.update(name.as_bytes());
+    let hex = hasher.finalize().to_hex();
+    let id = &hex.as_str()[..16];
+    format!(
+        r##"
+<a class=hint href="#"
+onclick="this.style.display='none';
+document.getElementById('hint{id}').style.display='block';
+return false;" draggable=false>
+{name}</a>
+<div id="hint{id}" class=hint style="display: none">{text}</div>
+"##
+    )
 }
 
 static HTML: LazyLock<Regex> = LazyLock::new(|| {
@@ -240,85 +307,6 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#x27;")
 }
 
-static CLOZE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)\{\{c(\d+)::(.*?)\}\}").unwrap());
-fn cloze_attribute(text: &str) -> String {
-    text.chars()
-        .map(|ch| match ch {
-            '&' => "&amp;".into(),
-            '<' => "&lt;".into(),
-            '>' => "&gt;".into(),
-            '"' => "&quot;".into(),
-            c if !c.is_ascii_alphanumeric() && (c as u32) <= 255 => format!("&#x{:X};", c as u32),
-            c => c.to_string(),
-        })
-        .collect()
-}
-
-fn occlusion(shape: &str, ordinal: &str, active: bool, side: Side) -> Result<String> {
-    let class = match (ordinal, active, side) {
-        ("0", _, _) | (_, true, Side::Front) => "cloze",
-        (_, true, Side::Back) => "cloze-highlight",
-        _ => "cloze-inactive",
-    };
-    let mut html = format!(r#"<div class="{class}" data-ordinal="{ordinal}" "#);
-    let mut parts = shape.split(':');
-    if let Some(kind @ ("rect" | "ellipse" | "polygon" | "text")) = parts.next() {
-        append(&mut html, &format!(r#"data-shape="{kind}" "#))?;
-    }
-    for pair in parts {
-        let Some((key, value)) = pair.split_once('=') else {
-            continue;
-        };
-        let key = match key {
-            "oi" => "occludeInactive",
-            "fs" => "font-size",
-            "left" | "top" | "width" | "height" | "rx" | "ry" | "angle" | "points" | "text"
-            | "scale" | "fill" => key,
-            _ => continue,
-        };
-        let value = if key == "text" {
-            cloze_attribute(value)
-        } else {
-            escape(value)
-        };
-        append(&mut html, &format!(r#"data-{key}="{value}" "#))?;
-    }
-    append(&mut html, "></div>")?;
-    Ok(html)
-}
-
-fn cloze(text: &str, number: i32, side: Side) -> Result<String> {
-    let mut out = String::new();
-    let mut end = 0;
-    for c in CLOZE.captures_iter(text) {
-        let m = c.get(0).unwrap();
-        append(&mut out, &text[end..m.start()])?;
-        ensure!(!c[2].contains("{{c"), "Nested Anki clozes are unsupported");
-        let (answer, hint) = c[2].split_once("::").unwrap_or((&c[2], "..."));
-        let active = c[1].parse::<i32>()? == number;
-        let html = if let Some(shape) = answer.strip_prefix("image-occlusion:") {
-            occlusion(shape, &c[1], active, side)?
-        } else if active && side == Side::Front {
-            let encoded = cloze_attribute(answer);
-            format!(
-                r#"<span class="cloze" data-cloze="{encoded}" data-ordinal="{}">[{hint}]</span>"#,
-                &c[1]
-            )
-        } else {
-            let class = if active { "cloze" } else { "cloze-inactive" };
-            format!(
-                r#"<span class="{class}" data-ordinal="{}">{answer}</span>"#,
-                &c[1]
-            )
-        };
-        append(&mut out, &html)?;
-        end = m.end();
-    }
-    append(&mut out, &text[end..])?;
-    Ok(out)
-}
-
 static TYPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[type:([^\]\n]+)\]\]").unwrap());
 pub(super) fn reviewer(
     html: &str,
@@ -339,18 +327,7 @@ pub(super) fn reviewer(
         let value = fields.get(name).copied().unwrap_or("");
         ensure!(value.len() <= MAX_FACE, "Anki typed answer is too large");
         let value = if filter.starts_with("cloze:") {
-            let mut answers = Vec::new();
-            for c in CLOZE
-                .captures_iter(value)
-                .filter(|c| c[1].parse::<i32>() == Ok(number))
-            {
-                let v = c.get(2).unwrap().as_str().split("::").next().unwrap();
-                answers.push(v);
-            }
-            if answers.windows(2).all(|pair| pair[0] == pair[1]) {
-                answers.truncate(1);
-            }
-            answers.join(", ")
+            cloze::typed_answer(value, number)?
         } else {
             value.to_string()
         };
@@ -394,7 +371,143 @@ mod tests {
             "{{B}} {{B}}"
         );
         assert!(expand("{{#A}}{{/B}}", &fields, 1, Side::Front).is_err());
-        assert!(expand("{{missing-filter:A}}", &fields, 1, Side::Front).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn japanese_reading_filters_preserve_sound_markers() -> Result<()> {
+        let term = "prefix&nbsp;日本[にほん] 語[ご] [sound:a.mp3] <i>試[し]</i>";
+        let fields = HashMap::from([("Term", term)]);
+        for (template, expected) in [
+            (
+                "{{furigana:Term}}",
+                "prefix<ruby><rb>日本</rb><rt>にほん</rt></ruby><ruby><rb>語</rb><rt>ご</rt></ruby> [sound:a.mp3] <i><ruby><rb>試</rb><rt>し</rt></ruby></i>",
+            ),
+            ("{{kana:Term}}", "prefixにほんご [sound:a.mp3] <i>し</i>"),
+            ("{{kanji:Term}}", "prefix日本語 [sound:a.mp3] <i>試</i>"),
+        ] {
+            assert_eq!(expand(template, &fields, 1, Side::Front)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_filters_preserve_the_last_builtin_output() -> Result<()> {
+        let fields = HashMap::from([("Back", "<b>foo</b>")]);
+        assert_eq!(
+            expand(
+                "{{addon:Back}}|{{text:addon:Back}}|{{addon:text:Back}}",
+                &fields,
+                1,
+                Side::Front,
+            )?,
+            "<b>foo</b>|<b>foo</b>|foo"
+        );
+        assert!(expand("{{addon:Unknown}}", &fields, 1, Side::Front).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn hint_filters_use_anki_html_and_leave_blank_fields_empty() -> Result<()> {
+        let fields = HashMap::from([("Back", "<b>foo</b>"), ("Empty", " ")]);
+        let expected = r##"
+<a class=hint href="#"
+onclick="this.style.display='none';
+document.getElementById('hint2e771c84e8b44ad0').style.display='block';
+return false;" draggable=false>
+Back</a>
+<div id="hint2e771c84e8b44ad0" class=hint style="display: none"><b>foo</b></div>
+"##;
+        for side in [Side::Front, Side::Back] {
+            assert_eq!(expand("{{hint:Back}}", &fields, 1, side)?, expected);
+            assert_eq!(expand("{{hint:Empty}}", &fields, 1, side)?, " ");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stored_anki_card_id_is_visible_on_both_faces() -> Result<()> {
+        let model: Model = serde_json::from_value(serde_json::json!({
+            "name": "Basic", "type": 0, "css": "",
+            "flds": [{"name": "Front", "ord": 0}],
+            "tmpls": [{
+                "name": "Card", "ord": 0,
+                "qfmt": "{{Front}} {{#CardID}}{{CardID}}{{/CardID}}",
+                "afmt": "{{CardID}} {{FrontSide}}",
+            }],
+        }))?;
+        let faces = model.render("Front", "", "Deck", 1, 0, 1700000000007)?;
+        assert_eq!(faces.front, "Front 1700000000007");
+        assert_eq!(faces.back, "1700000000007 Front 1700000000007");
+        Ok(())
+    }
+
+    #[test]
+    fn nested_clozes_match_anki_on_each_side() -> Result<()> {
+        let text = "Say {{c1::outer {{c2::inner & <i>x</i>::inner hint}} tail::outer hint}}!";
+        let fields = HashMap::from([("Text", text)]);
+        for (number, side, expected) in [
+            (
+                1,
+                Side::Front,
+                concat!(
+                    r#"Say <span class="cloze" data-cloze="outer&#x20;&lt;span&#x20;class&#x3D;&quot;cloze&#x2D;inactive&quot;&#x20;data&#x2D;ordinal&#x3D;&quot;2&quot;&gt;"#,
+                    r#"inner&#x20;&amp;&#x20;&lt;i&gt;x&lt;&#x2F;i&gt;&lt;&#x2F;span&gt;&#x20;tail" data-ordinal="1">[outer hint]</span>!"#,
+                ),
+            ),
+            (
+                1,
+                Side::Back,
+                r#"Say <span class="cloze" data-ordinal="1">outer <span class="cloze-inactive" data-ordinal="2">inner & <i>x</i></span> tail</span>!"#,
+            ),
+            (
+                2,
+                Side::Front,
+                r#"Say <span class="cloze-inactive" data-ordinal="1">outer <span class="cloze" data-cloze="inner&#x20;&amp;&#x20;&lt;i&gt;x&lt;&#x2F;i&gt;" data-ordinal="2">[inner hint]</span> tail</span>!"#,
+            ),
+            (
+                2,
+                Side::Back,
+                r#"Say <span class="cloze-inactive" data-ordinal="1">outer <span class="cloze" data-ordinal="2">inner & <i>x</i></span> tail</span>!"#,
+            ),
+            (3, Side::Front, ""),
+        ] {
+            assert_eq!(expand("{{cloze:Text}}", &fields, number, side)?, expected);
+        }
+        assert_eq!(
+            reviewer("[[type:cloze:Text]]", &fields, 1, Side::Back)?,
+            r#"<div class="typeGood">outer inner &amp; x tail</div>"#
+        );
+        assert_eq!(
+            reviewer("[[type:cloze:Text]]", &fields, 2, Side::Back)?,
+            r#"<div class="typeGood">inner &amp; x</div>"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn image_occlusion_classes_match_anki_on_each_side() -> Result<()> {
+        let fields = HashMap::from([(
+            "Occlusion",
+            concat!(
+                "{{c1::image-occlusion:rect:left=.1:top=.1:width=.4:height=.4}} ",
+                "{{c0::image-occlusion:ellipse:left=.1:top=.2:rx=.1:ry=.1:oi=1}} ",
+                "{{c2::image-occlusion:text:text=À & <hello>:fs=12}}",
+            ),
+        )]);
+        for (side, class) in [(Side::Front, "cloze"), (Side::Back, "cloze-highlight")] {
+            assert_eq!(
+                expand("{{cloze:Occlusion}}", &fields, 1, side)?,
+                format!(
+                    concat!(
+                        r#"<div class="{}" data-ordinal="1" data-shape="rect" data-left=".1" data-top=".1" data-width=".4" data-height=".4" ></div> "#,
+                        r#"<div class="cloze" data-ordinal="0" data-shape="ellipse" data-left=".1" data-top=".2" data-rx=".1" data-ry=".1" data-occludeInactive="1" ></div> "#,
+                        r#"<div class="cloze-inactive" data-ordinal="2" data-shape="text" data-text="&#xC0;&#x20;&amp;&#x20;&lt;hello&gt;" data-font-size="12" ></div>"#,
+                    ),
+                    class,
+                )
+            );
+        }
         Ok(())
     }
 

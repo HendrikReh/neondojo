@@ -41,6 +41,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 serde-smile = "=0.3.1"
 prost = "0.14"
 zstd = "0.13"
+blake3 = "1.8"
 
 # Use the ARM SHA instructions when fingerprinting GNUbg before and after a run.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]

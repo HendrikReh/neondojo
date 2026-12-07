@@ -456,7 +456,12 @@ class ReferenceTests(unittest.TestCase):
             packages = [(root / "typed-modern.apkg", False), (root / "typed-v2.apkg", True)]
             with closing(Collection(str(root / "collection.anki2"))) as col:
                 model = col.models.by_name("Basic (and reversed card)")
-                model["tmpls"][0]["qfmt"] = "{{#Back}}{{Front}} {{type:Back}}{{/Back}}"
+                col.models.add_field(model, col.models.new_field("Reading"))
+                model["tmpls"][0]["qfmt"] = (
+                    "{{#Back}}{{Front}} {{type:Back}} / {{CardID}} / {{hint:Back}} / "
+                    "{{furigana:Reading}} / {{kana:Reading}} / {{kanji:Reading}} / "
+                    "{{addon:text:Back}} / {{text:addon:Back}}{{/Back}}"
+                )
                 model["tmpls"][0]["afmt"] = "{{FrontSide}} / {{text:Back}}"
                 col.models.save(model)
                 note = col.new_note(model)
@@ -465,6 +470,7 @@ class ReferenceTests(unittest.TestCase):
                                   "0000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"))
                 note["Front"] = '<b>Point 6</b> <img src="point.png">'
                 note["Back"] = "<b>Cube &amp; score</b>"
+                note["Reading"] = "prefix&nbsp;日本[にほん] 語[ご] <i>試[し]</i>"
                 note.tags = ["MixedCase::A,B"]
                 col.add_note(note, col.decks.id("Model"))
                 cloze = col.models.by_name("Cloze")
@@ -472,7 +478,10 @@ class ReferenceTests(unittest.TestCase):
                 cloze["tmpls"][0]["afmt"] = "{{FrontSide}} / {{cloze:Text}}"
                 col.models.save(cloze)
                 note = col.new_note(cloze)
-                note["Text"] = "One {{c1::a &amp; b::hint}}, {{c1::c}}, {{c1::a &amp; b}} and {{c2::two}}."
+                note["Text"] = (
+                    "One {{c1::a &amp; b::hint}}, {{c1::c}}, {{c1::a &amp; b}} "
+                    "and {{c2::outer {{c1::inner::inner hint}} tail::outer hint}}."
+                )
                 col.add_note(note, col.decks.id("Model::Cloze"))
                 for package, legacy in packages:
                     col.export_anki_package(out_path=str(package), limit=None,
