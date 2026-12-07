@@ -1680,9 +1680,12 @@ mod tests {
             is_retry: false,
         };
         let mut initial_state = LocalUiState::default();
-        let store = crate::local_state::PracticeStore::configured(
-            &crate::app_context::resolve_bootstrap_config(),
+        let bootstrap = crate::app_context::resolve_bootstrap_from_path(
+            &dir.path().join("bootstrap.json"),
+            &[],
         );
+        let store = crate::local_state::PracticeStore::configured(&bootstrap);
+        assert!(store.is_some());
         let mut q = PendingSimilarPracticeQueue::load_from_local_state(&initial_state, store);
         q.enqueue(pending_payload, &mut initial_state, Some(&persist_path))
             .expect("seed pending retry queue");
@@ -1691,6 +1694,8 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             configure_app(initial_state, false, cx);
+            cx.global_mut::<crate::app_context::DesktopAppContext>()
+                .bootstrap = bootstrap;
         });
 
         let (window, ws) = cx
