@@ -14,6 +14,11 @@ use tokio::{
 };
 
 const ADDRESS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 8765);
+#[cfg(test)]
+tokio::task_local! { static TEST_ADDRESS: SocketAddr; }
+#[cfg(test)]
+mod review_sync_tests;
+
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 pub(super) fn reserve(state: &AppState) -> ApiResult<tokio::sync::OwnedSemaphorePermit> {
@@ -84,7 +89,10 @@ impl Client {
     }
 
     async fn request(&self, path: &str, body: &Value, bearer: Option<&str>) -> ApiResult<Value> {
-        let stream = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(ADDRESS))
+        let address = ADDRESS;
+        #[cfg(test)]
+        let address = TEST_ADDRESS.try_with(|address| *address).unwrap_or(address);
+        let stream = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(address))
             .await
             .ok()
             .and_then(Result::ok)
