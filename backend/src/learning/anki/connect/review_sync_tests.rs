@@ -223,7 +223,7 @@ async fn upgraded_library_syncs_reviews_with_ankiconnect_and_retries_idempotentl
                 &json!({"id":(LOCAL_MS+i as i64).to_string(),"cardId":"30","rating":GRADES[i],
                 "interval":intervals[i],"previousInterval":if i==0 {json!({"unit":"days","value":0})} else {intervals[i-1].clone()},
                 "factor":{"encoding":"fsrsNormalizedDifficulty","value":600},"elapsedMs":0,
-                "kind":["learning","review","relearning","review"][i]})
+                "kind":(["learning","review","relearning","review"][i])})
             );
         }
     }
