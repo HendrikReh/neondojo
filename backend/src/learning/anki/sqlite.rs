@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 fn anki_cards() -> ApiError {
-    ApiError::invalid("Use the original Anki package to export imported Anki cards")
+    ApiError::invalid("Use a .ndeck package to export the original imported cards and media")
 }
 
 pub(super) struct ExportSnapshot {
@@ -41,7 +41,11 @@ pub(super) struct ExportSnapshot {
 /// The name of the deck `id` and its cards with their answers, in signature
 /// order, for an export. Read in one snapshot: the library needs no lock to
 /// keep the deck's membership still while it reads.
-pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportSnapshot> {
+pub(super) async fn export_cards(
+    library: &Store,
+    id: Uuid,
+    compatible_copy: bool,
+) -> ApiResult<ExportSnapshot> {
     // All decks share the same notes. Serialize only snapshot preparation and
     // stamping, leaving the writer free during rendering and ZIP builds parallel.
     let order = library.anki_export_order.clone().lock_owned().await;
@@ -56,8 +60,8 @@ pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportS
             let anki: bool = db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM learning_cards c
                      JOIN deck_cards dc ON dc.card_id = c.id
-                     WHERE dc.deck_id = ?1 AND (c.payload ->> 'kind' = 'anki' OR EXISTS (SELECT 1 FROM anki_card_faces f WHERE f.card_id=c.id)))",
-                [Id(id)],
+                     WHERE dc.deck_id = ?1 AND (c.payload ->> 'kind' = 'anki' OR (?2=0 AND EXISTS (SELECT 1 FROM anki_card_faces f WHERE f.card_id=c.id))))",
+                params![Id(id),compatible_copy],
                 |row| row.get(0),
             )?;
             if anki {
@@ -225,6 +229,45 @@ fn source_deck(tx: &WriteTx<'_>, name: &str, now: Micros) -> rusqlite::Result<Uu
     Ok(id)
 }
 
+/// Carry local tag additions and removals from the previous source revision forward.
+fn merge_source_tags(
+    tx: &WriteTx<'_>,
+    id: Uuid,
+    package: &str,
+    incoming: &[String],
+) -> anyhow::Result<()> {
+    use std::collections::BTreeSet;
+    let previous = tx
+        .query_row(
+            "SELECT n.tags,c.tags FROM learning_cards c JOIN anki_card_notes l ON c.id=l.card_id
+         JOIN anki_notes n USING(package,guid) WHERE c.id=?1 AND l.package!=?2",
+            params![Id(id), package],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Json<BTreeSet<String>>>(1)?.0,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((source, local)) = previous else {
+        return Ok(());
+    };
+    let old = super::flashcards::study_tags(
+        source.split_ascii_whitespace().map(str::to_owned).collect(),
+    )?;
+    let mut next: BTreeSet<_> = incoming.iter().cloned().collect();
+    next.retain(|tag| !old.contains(tag) || local.contains(tag));
+    next.extend(local.difference(&old).cloned());
+    if next != local {
+        tx.execute(
+            "UPDATE learning_cards SET tags=?2,tags_version=tags_version+1 WHERE id=?1",
+            params![Id(id), Json(next)],
+        )?;
+    }
+    Ok(())
+}
+
 /// Save `card` of `package` into `deck`; whether it joined the deck.
 fn save_card(
     tx: &WriteTx<'_>,
@@ -234,7 +277,7 @@ fn save_card(
     has_source: bool,
     deck: Uuid,
     now: Micros,
-) -> rusqlite::Result<bool> {
+) -> anyhow::Result<bool> {
     let candidate = Uuid::new_v4();
     let Id(id) = tx.query_row(
         "INSERT INTO learning_cards (id, signature, payload, tags, due_at, created_at, updated_at)
@@ -250,6 +293,9 @@ fn save_card(
         ],
         |row| row.get(0),
     )?;
+    if has_source && id != candidate {
+        merge_source_tags(tx, id, package, &card.tags)?;
+    }
     let updated = tx.execute(
         "INSERT INTO anki_card_faces (card_id, package, css, front, back, template_number)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -478,12 +524,12 @@ mod export_tests {
             })
             .await
             .unwrap();
-        let snapshot = export_cards(&store, deck)
+        let snapshot = export_cards(&store, deck, false)
             .await
             .map_err(|e| (e.0, e.1))
             .unwrap();
         assert_eq!(snapshot.name, "before");
-        let later = export_cards(&store, deck);
+        let later = export_cards(&store, deck, false);
         tokio::pin!(later);
         tokio::select! {
             biased;

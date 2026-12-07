@@ -560,8 +560,33 @@ impl BackendFacade {
     ) -> FacadeFuture<'a, PathBuf> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::export_deck_apkg_to_path_service(&self.state, deck_id, locale, destination)
-                .await
+            learning::export_deck_apkg_to_path_service(
+                &self.state,
+                deck_id,
+                locale,
+                destination,
+                false,
+            )
+            .await
+        })
+    }
+
+    pub fn export_anki_compatible_copy_to_path<'a>(
+        &'a self,
+        deck_id: Uuid,
+        locale: Option<ConfigurationLocale>,
+        destination: &'a Path,
+    ) -> FacadeFuture<'a, PathBuf> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::export_deck_apkg_to_path_service(
+                &self.state,
+                deck_id,
+                locale,
+                destination,
+                true,
+            )
+            .await
         })
     }
 

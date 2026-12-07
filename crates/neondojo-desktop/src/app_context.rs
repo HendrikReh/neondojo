@@ -768,7 +768,6 @@ pub(crate) fn closed_test_facade(cx: &gpui_kit::App) -> BackendFacade {
             neondojo::engine::Engine::new("unused".into()),
             neondojo::match_assessment::AssessmentProvider::unavailable(),
             None,
-            None,
         )
         .await
         .unwrap();

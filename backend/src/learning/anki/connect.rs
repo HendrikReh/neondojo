@@ -126,7 +126,7 @@ pub(crate) async fn send_deck_service(
     query: ExportQuery,
 ) -> Result<(), crate::domain_error::DomainError> {
     let _transfer = reserve(state)?;
-    let bytes = build_deck_package(state, id, query).await?;
+    let bytes = build_deck_package(state, id, query, false).await?;
     let directory = crate::async_temp_dir::AsyncTempDir::new().await?;
     let package = directory.path().join("neondojo.apkg");
     tokio::fs::write(&package, bytes)

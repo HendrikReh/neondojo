@@ -582,9 +582,11 @@ impl Render for StudyTabView {
                                 ws.update(cx, |w, cx| w.open_anki_sync_overview(window, cx))
                             }
                         }),
-                        on_export_apkg: Rc::new({
+                        on_export: Rc::new({
                             let ws = ws_entity.clone();
-                            move |id, _, cx| ws.update(cx, |w, cx| w.prompt_and_export_apkg(id, cx))
+                            move |id, format, _, cx| {
+                                ws.update(cx, |w, cx| w.prompt_and_export_deck(id, format, cx))
+                            }
                         }),
                         on_import_deck_apkg: Rc::new({
                             let ws = ws_entity.clone();

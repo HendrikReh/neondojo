@@ -71,9 +71,9 @@ use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
+    App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     base::StyledExt, component::WindowExt, component::input::InputState, div, px,
 };
 use neondojo::configuration::ConfigurationLocale;
@@ -107,6 +107,7 @@ fn locale_to_config_locale(locale: Locale) -> ConfigurationLocale {
 
 /// Top-level native GPUI Study workspace.
 pub struct StudyWorkspace {
+    importing_packages: bool,
     tab_views: [Option<Entity<StudyTabView>>; 5],
     visible: bool,
     active_tab: StudyTab,
@@ -389,6 +390,7 @@ impl StudyWorkspace {
 
         let mut ws = Self {
             visible: true,
+            importing_packages: false,
             tab_views: Default::default(),
             active_tab: StudyTab::Overview,
             focus_handle: cx.focus_handle(),
@@ -1572,7 +1574,12 @@ impl StudyWorkspace {
 
     // ── Native macOS .apkg File Pickers & AnkiConnect Actions ───────────────
 
-    fn prompt_and_export_apkg(&mut self, deck_id: Uuid, cx: &mut Context<Self>) {
+    fn prompt_and_export_deck(
+        &mut self,
+        deck_id: Uuid,
+        format: flashcards::DeckExport,
+        cx: &mut Context<Self>,
+    ) {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
@@ -1584,7 +1591,11 @@ impl StudyWorkspace {
             .find(|d| d.id == deck_id)
             .map(|d| d.name.replace("::", "-"))
             .unwrap_or_else(|| "neondojo-deck".into());
-        let suggested = format!("{deck_name}.apkg");
+        let extension = match format {
+            flashcards::DeckExport::AnkiCopy => "apkg",
+            flashcards::DeckExport::Portable { .. } => "ndeck",
+        };
+        let suggested = format!("{deck_name}.{extension}");
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
@@ -1606,9 +1617,31 @@ impl StudyWorkspace {
 
             let write_task = cx.update(|cx| {
                 TokioBridge::write(cx, move || async move {
-                    facade
-                        .export_deck_apkg_to_path(deck_id, cfg_locale, &path)
-                        .await
+                    match format {
+                        flashcards::DeckExport::AnkiCopy => {
+                            facade
+                                .export_anki_compatible_copy_to_path(deck_id, cfg_locale, &path)
+                                .await
+                        }
+                        flashcards::DeckExport::Portable {
+                            progress,
+                            all_source_media: true,
+                        } => {
+                            facade
+                                .export_deck_ndeck_with_source_media_to_path(
+                                    deck_id, progress, &path,
+                                )
+                                .await
+                        }
+                        flashcards::DeckExport::Portable {
+                            progress,
+                            all_source_media: false,
+                        } => {
+                            facade
+                                .export_deck_ndeck_to_path(deck_id, progress, &path)
+                                .await
+                        }
+                    }
                 })
             });
             let Ok(res) = write_task.await else {
@@ -1642,9 +1675,6 @@ impl StudyWorkspace {
         with_progress: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(facade) = Self::facade(cx) else {
-            return;
-        };
         let locale = current_locale(cx);
         let prompt_label = if deck_id.is_some() {
             I18n::t(locale, "card-practice", "ankiImport")
@@ -1664,9 +1694,40 @@ impl StudyWorkspace {
             let Ok(Ok(Some(paths))) = rx.await else {
                 return;
             };
-            if paths.is_empty() {
-                return;
-            }
+            let _ = this.update(cx, |ws, cx| {
+                ws.import_deck_files(paths, deck_id, with_progress, cx)
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn import_pending_documents(&mut self, cx: &mut Context<Self>) {
+        if self.importing_packages || !cx.has_global::<crate::deck_documents::DeckDocuments>() {
+            return;
+        }
+        let paths = cx.update_global::<crate::deck_documents::DeckDocuments, _>(|d, _| {
+            std::mem::take(&mut d.paths)
+        });
+        self.import_deck_files(paths, None, false, cx);
+    }
+
+    pub(crate) fn import_deck_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        deck_id: Option<Uuid>,
+        with_progress: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        self.importing_packages = true;
+        self.flashcards.as_mut(cx).transfer_busy = true;
+        let locale = current_locale(cx);
+        cx.spawn(async move |this, cx| {
             let total = paths.len();
             let mut succeeded = 0usize;
             let mut errors = Vec::new();
@@ -1700,6 +1761,14 @@ impl StudyWorkspace {
                     TokioBridge::write(cx, move || async move {
                         if let Some(did) = deck_id {
                             f.import_deck_apkg_from_path(did, &p).await.map(|_| None)
+                        } else if p
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|s| s.eq_ignore_ascii_case("ndeck"))
+                        {
+                            f.import_ndeck_from_path(&p, with_progress)
+                                .await
+                                .map(|_| None)
                         } else {
                             f.import_anki_package_report(&p, with_progress)
                                 .await
@@ -1767,6 +1836,8 @@ impl StudyWorkspace {
                 }
                 ws.flashcards.as_mut(cx).transfer_error =
                     (!errors.is_empty()).then(|| errors.join("\n"));
+                ws.importing_packages = false;
+                ws.import_pending_documents(cx);
                 ws.load_decks_and_cards(cx);
                 ws.load_overview(cx);
                 cx.notify();

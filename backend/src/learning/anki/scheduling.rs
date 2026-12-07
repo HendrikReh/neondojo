@@ -107,10 +107,8 @@ impl PackageScheduling {
     }
 
     pub fn save(&self, tx: &WriteTx<'_>, package: &str) -> Result<()> {
-        if tx.execute("INSERT INTO anki_collection_timing VALUES (?1,?2,?3,?4) ON CONFLICT(package) DO NOTHING",
-            params![package,self.created,self.offset,self.rollover])? == 0 {
-            return Ok(());
-        }
+        tx.execute("INSERT INTO anki_collection_timing VALUES (?1,?2,?3,?4) ON CONFLICT(package) DO NOTHING",
+            params![package,self.created,self.offset,self.rollover])?;
         let package_value = Value::Text(package.to_owned());
         for (table, columns, rows) in [
             ("anki_card_schedules", CARD_COLUMNS, &self.cards),
@@ -118,7 +116,7 @@ impl PackageScheduling {
         ] {
             let placeholders = vec!["?"; columns.split(',').count() + 1].join(",");
             let mut insert = tx.prepare(&format!(
-                "INSERT INTO {table}(package,{columns}) VALUES ({placeholders})"
+                "INSERT INTO {table}(package,{columns}) VALUES ({placeholders}) ON CONFLICT(package,id) DO NOTHING"
             ))?;
             for row in rows {
                 let values = std::iter::once(&package_value).chain(row);

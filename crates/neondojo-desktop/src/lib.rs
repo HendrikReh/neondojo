@@ -5,6 +5,7 @@ pub mod app_context;
 pub mod assets;
 pub mod command_palette;
 pub mod decision_review;
+mod deck_documents;
 pub mod diagnostics;
 pub mod events;
 mod exit_guard;
@@ -241,6 +242,11 @@ fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
         })
     })
     .expect("open NeonDojo desktop window");
+    if cx.has_global::<deck_documents::DeckDocuments>() {
+        cx.update_global::<deck_documents::DeckDocuments, _>(|d, _| {
+            d.window = Some((window, shell.downgrade()))
+        });
+    }
     if should_boot {
         window
             .update(cx, |_, window, cx| {
@@ -257,6 +263,13 @@ pub fn run() {
 
     let reopen_path = state_path.clone();
     let app = gpui_kit::application().with_assets(NeonAssets);
+    let (documents, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+    app.on_open_urls(move |urls| {
+        let paths = deck_documents::paths(urls);
+        if !paths.is_empty() {
+            let _ = documents.send(paths);
+        }
+    });
     app.on_reopen(move |cx| {
         if cx.windows().is_empty() {
             open_main_window(reopen_path.clone(), cx);
@@ -278,7 +291,30 @@ pub fn run() {
             }
         });
 
+        cx.set_global(deck_documents::DeckDocuments::default());
         open_main_window(state_path.clone(), cx);
+        cx.spawn(async move |cx| {
+            while let Some(paths) = incoming.recv().await {
+                cx.update(|cx| {
+                    if cx.windows().is_empty() {
+                        open_main_window(state_path.clone(), cx);
+                    }
+                    let target =
+                        cx.update_global::<deck_documents::DeckDocuments, _>(|inbox, _| {
+                            inbox.paths.extend(paths);
+                            inbox.window.clone()
+                        });
+                    if let Some((window, shell)) = target {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let _ = shell
+                                .update(cx, |s, cx| deck_documents::open_pending(s, window, cx));
+                        });
+                    }
+                    cx.activate(true);
+                });
+            }
+        })
+        .detach();
     });
 }
 

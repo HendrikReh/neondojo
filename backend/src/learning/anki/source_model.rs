@@ -127,9 +127,9 @@ impl SourceModel {
     }
 
     pub(super) fn save(&self, tx: &crate::sqlite_store::WriteTx<'_>, package: &str) -> Result<()> {
-        // A content hash names an immutable snapshot. The first import writes
-        // every row in this same transaction, including unused note types.
-        let inserted = tx.execute(
+        // A .ndeck may already hold a subset of this immutable source. Fill in
+        // each missing row when the full Anki package arrives.
+        tx.execute(
             "INSERT INTO anki_source_packages(package) VALUES(?1) ON CONFLICT DO NOTHING",
             [package],
         )?;
@@ -140,18 +140,15 @@ impl SourceModel {
         for (name, tag) in &self.tags {
             tag_row.execute(params![package, name, tag.usn, tag.collapsed, tag.config])?;
         }
-        if inserted == 0 {
-            return Ok(());
-        }
         let mut model_row = tx.prepare(
-            "INSERT INTO anki_note_types(package,source_id,definition) VALUES(?1,?2,?3)",
+            "INSERT INTO anki_note_types(package,source_id,definition) VALUES(?1,?2,?3) ON CONFLICT(package,source_id) DO NOTHING",
         )?;
         for (id, definition) in &self.models {
             model_row.execute(params![package, id, definition])?;
         }
         let mut config_row = tx.prepare(
             "INSERT INTO anki_note_type_configs(package,model_id,part,ordinal,name,modified_secs,usn,config)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)"
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(package,model_id,part,ordinal) DO NOTHING"
         )?;
         for config in &self.configs {
             config_row.execute(params![
@@ -166,7 +163,7 @@ impl SourceModel {
             ])?;
         }
         let mut note_row = tx.prepare("INSERT INTO anki_notes(package,guid,source_id,model_id,modified_secs,usn,checksum,flags,sort_value,data,tags,fields)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(package,guid) DO NOTHING")?;
         for n in &self.notes {
             note_row.execute(params![
                 package,
@@ -495,6 +492,56 @@ mod tests {
             "Question <div class=\"typeGood\">42 &amp; 1</div>"
         );
         assert_eq!(back.css, ".card {color:red}");
+        store.close().await
+    }
+
+    #[tokio::test]
+    async fn whole_collection_fills_a_partial_source_and_merges_local_tag_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = crate::library::open(dir.path().join("library.sqlite")).await?;
+        store
+            .write(|tx| -> Result<()> {
+                tx.execute("INSERT INTO anki_source_packages VALUES('first')", [])?;
+                Ok(())
+            })
+            .await?;
+        for (hash, names) in [
+            ("first", "keep removed obsolete"),
+            ("updated", "keep removed incoming"),
+            ("updated", "keep removed incoming"),
+        ] {
+            let mut model = source(hash)?;
+            model.notes[0].tags = names.to_owned();
+            let mut pack = rendered(hash, 1);
+            let super::super::flashcards::PackageCard::Prepared(ref mut card) = pack.cards[0]
+            else {
+                unreachable!()
+            };
+            card.tags = names.split_whitespace().map(str::to_owned).collect();
+            save_rendered_package(&store, pack, Some(model)).await?;
+            if hash == "first" {
+                store.write(|tx| -> Result<()> {
+                    tx.execute("UPDATE learning_cards SET tags='[\"keep\",\"mine\",\"obsolete\"]',tags_version=1,review_count=3",[])?;
+                    Ok(())
+                }).await?;
+            }
+        }
+        store
+            .read(|db| -> Result<()> {
+                let (tags, version, reviews, fields): (String, i64, i64, String) = db.query_row(
+                    "SELECT c.tags,c.tags_version,c.review_count,n.fields FROM learning_cards c
+                 JOIN anki_card_notes l ON c.id=l.card_id JOIN anki_notes n USING(package,guid)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?;
+                assert_eq!(
+                    serde_json::from_str::<Vec<String>>(&tags)?,
+                    ["incoming", "keep", "mine"]
+                );
+                assert_eq!((version, reviews, fields.as_str()), (2, 3, "updated"));
+                Ok(())
+            })
+            .await?;
         store.close().await
     }
 

@@ -127,7 +127,16 @@ fn review_status_label(locale: Locale, status: CardReviewState) -> &'static str 
     I18n::t(locale, "card-search", key)
 }
 
-/// All 9 search filters of `LearningCardBrowser`.
+#[derive(Clone, Copy)]
+pub enum DeckExport {
+    Portable {
+        progress: bool,
+        all_source_media: bool,
+    },
+    AnkiCopy,
+}
+
+/// Search filters of the learning card browser.
 #[derive(Debug, Default, Clone)]
 pub struct CardFilterState {
     pub q: String,
@@ -480,7 +489,7 @@ pub struct FlashcardsCallbacks {
     pub on_open_manage_decks: UiAction,
     pub on_open_duplicates: UiAction,
     pub on_open_anki_sync_overview: UiAction,
-    pub on_export_apkg: UiCallback<Uuid>,
+    pub on_export: UiCallback2<Uuid, DeckExport>,
     pub on_import_deck_apkg: UiCallback<Uuid>,
     pub on_import_external_apkg: UiCallback<bool>,
     pub on_send_to_anki: UiCallback<Uuid>,
@@ -621,11 +630,45 @@ pub fn render_flashcards_browser(
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
             if let Some(id) = deck_uuid {
-                for (label, action) in [
+                for (key, format) in [
                     (
-                        I18n::t(locale, "learning", "export"),
-                        cb.on_export_apkg.clone(),
+                        "exportNdeck",
+                        DeckExport::Portable {
+                            progress: false,
+                            all_source_media: false,
+                        },
                     ),
+                    (
+                        "exportNdeckProgress",
+                        DeckExport::Portable {
+                            progress: true,
+                            all_source_media: false,
+                        },
+                    ),
+                    (
+                        "exportNdeckMedia",
+                        DeckExport::Portable {
+                            progress: false,
+                            all_source_media: true,
+                        },
+                    ),
+                    (
+                        "exportNdeckProgressMedia",
+                        DeckExport::Portable {
+                            progress: true,
+                            all_source_media: true,
+                        },
+                    ),
+                    ("exportAnkiCopy", DeckExport::AnkiCopy),
+                ] {
+                    let export = cb.on_export.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(I18n::t(locale, "card-practice", key))
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| export(id, format, window, cx)),
+                    );
+                }
+                for (label, action) in [
                     (
                         I18n::t(locale, "card-practice", "ankiImport"),
                         cb.on_import_deck_apkg.clone(),

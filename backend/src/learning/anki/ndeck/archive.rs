@@ -1,5 +1,5 @@
 use super::super::super::search;
-use super::super::{audio, flashcards, template, valid_media_name};
+use super::super::{flashcards, template, valid_media_name};
 use super::tables::{self, TABLES};
 use crate::sqlite_store::codec::Id;
 use anyhow::{Context, Result, ensure};
@@ -35,13 +35,6 @@ pub(super) struct Opened {
     _file: NamedTempFile,
     pub manifest: Manifest,
     pub media: Vec<(String, String, String, Vec<u8>)>,
-}
-
-fn mime(name: &str, bytes: &[u8]) -> Result<&'static str> {
-    if let Some(mime) = audio::mime(bytes) {
-        return Ok(mime);
-    }
-    flashcards::media_type(name, bytes)
 }
 
 fn filename(name: &str, digest: &str) -> Result<()> {
@@ -136,7 +129,8 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
             "Too much deck media"
         );
         ensure!(
-            format!("{:x}", Sha256::digest(&bytes)) == digest && mime(&name, &bytes)? == ct,
+            format!("{:x}", Sha256::digest(&bytes)) == digest
+                && flashcards::attachment_type(&name, &bytes) == ct,
             "Deck media checksum or type mismatch"
         );
         ensure!(
@@ -299,7 +293,10 @@ pub(super) fn build(db: &Connection, deck: Uuid, progress: bool, all_media: bool
             let bytes = r.get_ref(2)?.as_blob()?;
             let digest = format!("{:x}", Sha256::digest(bytes));
             filename(&name, &digest)?;
-            ensure!(mime(&name, bytes)? == ct, "Unexpected media type");
+            ensure!(
+                flashcards::attachment_type(&name, bytes) == ct,
+                "Unexpected media type"
+            );
             total += bytes.len() as u64;
             ensure!(
                 total <= MAX_ARCHIVE && bytes.len() as u64 <= flashcards::MAX_MEDIA_FILE_BYTES,

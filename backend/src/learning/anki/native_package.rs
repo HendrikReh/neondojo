@@ -178,11 +178,7 @@ fn package_media(path: &Path) -> Result<Media> {
             ensure!(size as usize == bytes.len(), "Anki media size mismatch");
         }
         remaining -= bytes.len() as u64;
-        let content_type = match super::audio::mime(&bytes) {
-            Some(mime) => mime,
-            // Keep opaque attachments as bytes even when WebKit has no viewer for them.
-            None => media_type(&name, &bytes).unwrap_or("application/octet-stream"),
-        };
+        let content_type = attachment_type(&name, &bytes);
         media.push((name, content_type, bytes));
     }
     Ok(media)

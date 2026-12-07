@@ -191,6 +191,24 @@ def original_rows(path):
         return {"notes": notes, "legacy": legacy, "configs": configs}
 
 
+def tag_directory(path, package=None):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.create_collation("unicase", lambda a, b: (a.casefold() > b.casefold()) - (a.casefold() < b.casefold()))
+        if package is not None:
+            rows = db.execute("SELECT name,usn,collapsed,config FROM anki_package_tags WHERE package=?", (package,))
+        elif db.execute("SELECT ver FROM col").fetchone()[0] == 11:
+            rows = db.execute("SELECT key,value,NULL,NULL FROM col,json_each(col.tags)")
+        else:
+            rows = db.execute("SELECT tag,usn,collapsed,config FROM tags")
+        tags = {name: [usn, collapsed, None if config is None else sha256(config).hexdigest()]
+                for name, usn, collapsed, config in rows}
+        if package is None:
+            for (note_tags,) in db.execute("SELECT tags FROM notes"):
+                for tag in note_tags.split():
+                    tags.setdefault(tag, [None, None, None])
+        return tags
+
+
 def original_presets(path):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         if db.execute("SELECT ver FROM col").fetchone()[0] == 11:
@@ -355,6 +373,7 @@ def snapshot(package, review_scenarios=()):
                 shutil.copyfileobj(member, target)
             original = legacy
         source = original_rows(original)
+        directory = tag_directory(original)
         settings = original_presets(original)
         with closing(Collection(str(path))) as col:
             records = collect_reference(col)
@@ -378,7 +397,7 @@ def snapshot(package, review_scenarios=()):
         source["links"] = {sig: sig[5:].rsplit(":", 1)[0] for sig in records["faces"]}
     return {
         "format": 3, "source": source, "anki": version("anki"), "package": file_hash(package),
-        "generation": generation, **records,
+        "generation": generation, "tag_directory": directory, **records,
         "counts": {
             "notes": len(records["notes"]), "cards": len(records["cards"]),
             "decks": len(records["decks"]), "media": len(records["media"]),
@@ -397,7 +416,7 @@ def summary(reference):
         "creation_time": reference["creation_time"],
         **{key: len(reference[key]) for key in ("notes", "cards", "media", "xg2anki")},
         "sections": {key: json_hash(value) for key, value in reference.items()
-                     if isinstance(value, (dict, list)) and key not in ("progress", "counts")},
+                     if isinstance(value, (dict, list)) and key not in ("progress", "counts", "tag_directory")},
     }
 
 
@@ -526,6 +545,9 @@ def main():
         expected = expected["xg2anki"]
     elif args.command == "compare-source":
         actual = stored_model(args.actual, expected["package"])
+        if "tag_directory" in expected:
+            actual["tag_directory"] = tag_directory(args.actual, expected["package"])
+            expected["source"]["tag_directory"] = expected["tag_directory"]
         expected = expected["source"]
     elif args.command == "compare-presets":
         if "deck_options" not in expected:

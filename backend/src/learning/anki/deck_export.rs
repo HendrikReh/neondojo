@@ -4,6 +4,7 @@ pub(in crate::learning) async fn build_deck_package(
     state: &AppState,
     id: Uuid,
     query: ExportQuery,
+    compatible_copy: bool,
 ) -> ApiResult<Vec<u8>> {
     let locale = query.locale.unwrap_or(ConfigurationLocale::De);
     let permit = state
@@ -19,7 +20,7 @@ pub(in crate::learning) async fn build_deck_package(
         })?;
     {
         let super::sqlite::ExportSnapshot { name, cards, order } =
-            super::sqlite::export_cards(state.library(), id).await?;
+            super::sqlite::export_cards(state.library(), id, compatible_copy).await?;
         let (mut prepared, permit) = tokio::task::spawn_blocking(move || {
             apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
         })

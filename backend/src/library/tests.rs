@@ -100,12 +100,23 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         ],
         ..V1
     };
+    static V5: Schema = Schema {
+        steps: &[
+            super::version_1,
+            super::version_2,
+            super::version_3,
+            super::version_4,
+            super::version_5,
+        ],
+        ..V1
+    };
     for (schema, has_source) in [
         (&V1, false),
         (&V1, true),
         (&V2, true),
         (&V3, true),
         (&V4, true),
+        (&V5, true),
     ] {
         let fixture = fixture();
         let store = Store::open(fixture.path.clone(), schema).await?;
@@ -143,6 +154,33 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
                     Ok(())
                 })
                 .await?;
+        }
+        if schema.steps.len() == 1 && !has_source {
+            let backup = fixture.path.with_extension("neondojo-sqlite");
+            let destination = backup.clone();
+            store
+                .read(move |db| -> Result<()> {
+                    db.backup(rusqlite::MAIN_DB, &destination, None)?;
+                    Ok(())
+                })
+                .await?;
+            // Portable backups use DELETE mode, including when their live library uses WAL.
+            rusqlite::Connection::open(&backup)?.pragma_update(None, "journal_mode", "delete")?;
+            let active = Library::open(fixture.path.with_file_name("destination.sqlite3")).await?;
+            let mut staged = active
+                .stage_restore(backup, "/missing/gnubg".into())
+                .await?;
+            active
+                .activate_restore(&mut staged, "/missing/gnubg")
+                .await?;
+            active.store().read(|db| -> Result<()> {
+                let (reviews, front):(i64,String) = db.query_row(
+                    "SELECT review_count,front FROM learning_cards JOIN anki_card_faces ON id=card_id",
+                    [],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                assert_eq!((reviews, front),(7,"Q".into()));
+                Ok(())
+            }).await?;
+            active.close().await?;
         }
         store.close().await?;
         open(fixture.path.clone()).await?.close().await?;

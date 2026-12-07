@@ -13,6 +13,11 @@ use uuid::Uuid;
 pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
     let facade = runtime.facade();
     let decks = facade.list_decks().await?;
+    let directory = tempfile::tempdir()?;
+    let restored = CoreRuntime::start(neondojo::runtime::CoreConfig::on_library(
+        directory.path().join("restored.sqlite"),
+    ))
+    .await?;
     let checker = |steps: &[(i32, i32)]| PracticeAnswer::Checker {
         steps: steps
             .iter()
@@ -105,6 +110,55 @@ pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
             result.review_count == 1,
             "{name}: first review count differs"
         );
+        let package = directory.path().join("transfer.ndeck");
+        let copy = directory.path().join("copy.apkg");
+        ensure!(
+            facade
+                .export_deck_ndeck_to_path(home.id, true, &copy)
+                .await
+                .is_err(),
+            "native package accepted an Anki filename"
+        );
+        ensure!(
+            facade
+                .export_deck_apkg_to_path(home.id, None, &copy)
+                .await
+                .is_err(),
+            "strict Anki export accepted an extended deck"
+        );
+        facade
+            .export_anki_compatible_copy_to_path(home.id, None, &copy)
+            .await?;
+        neondojo::learning::visit_package_notes(&copy, |_| Ok(()))?;
+        facade
+            .export_deck_ndeck_to_path(home.id, true, &package)
+            .await?;
+        let target = restored.facade();
+        target.import_ndeck_from_path(&package, true).await?;
+        target.import_ndeck_from_path(&package, true).await?;
+        let actual = target.get_card(card.id).await?;
+        let expected = facade.get_card(card.id).await?;
+        ensure!(
+            serde_json::to_value(actual.card)? == serde_json::to_value(expected.card)?,
+            "portable decision, schedule or provenance differs for {name}"
+        );
+        ensure!(
+            serde_json::to_value(target.preview_card(card.id).await?)?
+                == serde_json::to_value(facade.preview_card(card.id).await?)?,
+            "portable answer differs for {name}"
+        );
+        for side in [
+            neondojo::learning::Side::Front,
+            neondojo::learning::Side::Back,
+        ] {
+            let from = facade.get_anki_card_face_parts(card.id, side).await?;
+            let to = target.get_anki_card_face_parts(card.id, side).await?;
+            ensure!(
+                from.content == to.content && from.css == to.css && from.package == to.package,
+                "original face differs after .ndeck transfer"
+            );
+        }
     }
+    restored.shutdown().await?;
     Ok(())
 }

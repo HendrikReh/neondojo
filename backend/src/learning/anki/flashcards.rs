@@ -230,7 +230,7 @@ impl AnkiCardFaceParts {
         escape_css_for_style_tag(&self.css)
     }
 
-    /// Shared by the HTTP and native WebKit document shells.
+    /// Reviewer content with its side-specific replay and autoplay controls.
     pub fn reviewer_body(&self) -> std::borrow::Cow<'_, str> {
         let Some(audio) = &self.audio else {
             return (&self.content).into();
@@ -312,6 +312,13 @@ pub(crate) async fn load_media_blob(
         .ok_or_else(crate::domain_error::DomainError::missing)
 }
 
+/// Preserve opaque files as attachments when the reviewer has no decoder.
+pub(super) fn attachment_type(name: &str, bytes: &[u8]) -> &'static str {
+    super::audio::mime(bytes)
+        .or_else(|| media_type(name, bytes).ok())
+        .unwrap_or("application/octet-stream")
+}
+
 pub(super) fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
     let media_type = match bytes {
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",
@@ -358,6 +365,16 @@ pub(super) struct PreparedCard {
     pub(super) template_number: i32,
 }
 
+pub(super) fn study_tags(values: Vec<String>) -> Result<BTreeSet<String>> {
+    let mut tags = BTreeSet::new();
+    for tag in values {
+        // A comma separates terms in the NeonDojo topic filter.
+        let tag = tag.replace(',', " ");
+        tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
+    }
+    Ok(tags)
+}
+
 pub(super) fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     ensure!(
         !input.guid.is_empty() && input.guid.len() <= 64,
@@ -375,12 +392,7 @@ pub(super) fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
         "Anki card is too large"
     );
     ensure!(input.tags.len() <= 100, "Too many Anki tags");
-    let mut tags = BTreeSet::new();
-    for tag in input.tags {
-        // A comma separates terms in the NeonDojo topic filter.
-        let tag = tag.replace(',', " ");
-        tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
-    }
+    let tags = study_tags(input.tags)?;
     Ok(PreparedCard {
         audio: None,
         deck: input.deck,
