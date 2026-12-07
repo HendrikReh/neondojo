@@ -10,11 +10,8 @@ use std::{
     sync::{Arc, Mutex},
     time::SystemTime,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgBookStatus {
     pub available: bool,
     pub path: String,
@@ -26,7 +23,6 @@ pub struct XgBookStatus {
     pub error: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgRollout {
     pub games: u32,
     pub standard_deviation: f64,
@@ -38,7 +34,6 @@ pub struct XgRollout {
     pub duration_seconds: f64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgEvaluation {
     pub record_index: i32,
     pub source_author: String,
@@ -56,7 +51,6 @@ pub struct XgEvaluation {
     pub rollout: Option<XgRollout>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgPositionResult {
     pub position_key: String,
     pub perspective: String,

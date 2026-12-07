@@ -164,6 +164,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// the user's language. The English text is the error's display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
+    /// A new library must never replace an existing file.
+    AlreadyExists { path: PathBuf },
     /// Another window or process holds the library's lock.
     AlreadyOpen { path: PathBuf },
     /// The library's folder is on a network volume.
@@ -194,6 +196,7 @@ impl std::fmt::Display for OpenError {
                 "{} is on a network volume. Keep the library on a local disk.",
                 folder.display()
             ),
+            Self::AlreadyExists { path } => write!(f, "{} already exists", path.display()),
             Self::NotALibrary => f.write_str("This file is not a NeonDojo library"),
             Self::Newer { found, supported } => write!(
                 f,
@@ -204,8 +207,7 @@ impl std::fmt::Display for OpenError {
             Self::OtherDraft { differences } => write!(
                 f,
                 "This library was created by another development build of NeonDojo, and its \
-                 schema differs from this build's ({differences}). Transfer the PostgreSQL \
-                 library again or create a new library file."
+                 schema differs from this build's ({differences}). Open a compatible backup or create a new library file."
             ),
             Self::NoWal => f.write_str("The library volume does not support SQLite WAL"),
         }

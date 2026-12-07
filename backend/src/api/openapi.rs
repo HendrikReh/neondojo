@@ -2,73 +2,7 @@ use super::{ErrorBody, Health, VersionInfo, analysis, jobs, matches};
 use crate::engine::{Analysis, Candidate, DiceEvaluation, Distribution};
 use crate::json_errors::Json;
 use crate::model::*;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::OpenApi;
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(OpenApi)]
-#[openapi(
-    info(
-        title = "NeonDojo API",
-        description = "Local headless backgammon library with GNUbg and NeonGammon analysis. No authentication; bind to loopback. Requests whose Host is not a loopback name, and unsafe requests from a foreign Origin, receive HTTP 403."
-    ),
-    paths(
-        super::health,
-        super::version,
-        matches::upload,
-        matches::matches,
-        matches::get_match,
-        matches::match_games,
-        matches::match_import_warnings,
-        matches::source,
-        matches::positions,
-        matches::get_position,
-        matches::dice,
-        jobs::create_job,
-        jobs::job,
-        jobs::cancel_job,
-        jobs::job_status_batch,
-        jobs::events,
-        analysis::create_match_analysis,
-        analysis::latest_match_analysis,
-        analysis::match_analysis_jobs,
-        analysis::move_analyses
-    ),
-    components(schemas(
-        Health,
-        VersionInfo,
-        ErrorBody,
-        matches::UploadForm,
-        ImportResponse,
-        ImportWarning,
-        ImportWarningKind,
-        MatchSummary,
-        MatchGame,
-        MatchPage,
-        Position,
-        PositionPage,
-        jobs::JobRequest,
-        Job,
-        jobs::JobStatusRequest,
-        jobs::JobStatusBatch,
-        JobEvent,
-        JobProgress,
-        DiceStats,
-        DiceCount,
-        Analysis,
-        Candidate,
-        Distribution,
-        DiceEvaluation,
-        analysis::MatchAnalysisRequest,
-        MatchAnalysisSummary,
-        PlayerAnalysisSummary,
-        MoveAnalysis,
-        MoveAnalysisPage,
-        MoveSeverity,
-        crate::match_analysis::Decision
-    ))
-)]
-pub struct BaseApiDoc;
 
 pub struct ApiDoc;
 impl OpenApi for ApiDoc {

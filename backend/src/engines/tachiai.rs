@@ -24,8 +24,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 /// Overrides where the BGBlitz install is found.
 pub(crate) const HOME_ENV: &str = "NEONDOJO_BGBLITZ_HOME";
@@ -42,7 +40,6 @@ pub(crate) fn bgblitz_home() -> PathBuf {
 
 /// A verified TachiAI installation, saved with every job that uses it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TachiSnapshot {
     /// The BGBlitz install the weights are read from.
@@ -56,7 +53,6 @@ pub struct TachiSnapshot {
     pub weights_fingerprint: String,
     /// Version of NeonDojo's port.
     pub port_version: String,
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub threads: u32,
     /// Checker plays valued without the cube (games without a cube).
     #[serde(default)]

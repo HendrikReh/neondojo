@@ -1,6 +1,4 @@
 use super::Machine;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::PgPool;
 use uuid::Uuid;
 
 fn command(program: &str, args: &[&str]) -> Option<String> {
@@ -57,19 +55,6 @@ fn collect(id: Uuid) -> Machine {
         memory_bytes,
     }
 }
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn snapshot(pool: &PgPool) -> anyhow::Result<Machine> {
-    sqlx::query(
-        "INSERT INTO benchmark_machine(singleton,id) VALUES(true,$1) ON CONFLICT DO NOTHING",
-    )
-    .bind(Uuid::new_v4())
-    .execute(pool)
-    .await?;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM benchmark_machine WHERE singleton=true")
-        .fetch_one(pool)
-        .await?;
-    Ok(tokio::task::spawn_blocking(move || collect(id)).await?)
-}
 
 /// [`snapshot`] on a library: the installation's identity, recorded on
 /// first use, and this machine's description.
@@ -82,11 +67,7 @@ pub(super) async fn snapshot_in(library: &crate::sqlite_store::Store) -> anyhow:
 pub(super) async fn current_in(
     store: crate::jobs::JobStore<'_>,
 ) -> anyhow::Result<Option<Machine>> {
-    let id = match store {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::jobs::JobStore::Postgres(pool) => return current(pool).await,
-        crate::jobs::JobStore::Library(library) => library.read(super::sqlite::machine_id).await?,
-    };
+    let id = store.read(super::sqlite::machine_id).await?;
     match id {
         Some(id) => Ok(Some(
             tokio::task::spawn_blocking(move || collect(id)).await?,
@@ -95,17 +76,3 @@ pub(super) async fn current_in(
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Read an existing installation identity without creating metadata on a GET.
-pub(super) async fn current(pool: &PgPool) -> anyhow::Result<Option<Machine>> {
-    let id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM benchmark_machine WHERE singleton=true")
-            .fetch_optional(pool)
-            .await?;
-    match id {
-        Some(id) => Ok(Some(
-            tokio::task::spawn_blocking(move || collect(id)).await?,
-        )),
-        None => Ok(None),
-    }
-}

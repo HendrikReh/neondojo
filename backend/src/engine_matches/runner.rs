@@ -2,8 +2,6 @@ use super::{
     Competitor, DiceMode, Series, SeriesConfig, checkpoint, dice, progress::ProgressReporter,
     sqlite,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::store::insert_match_import;
 use crate::{
     api::AppState,
     engine::Engine,
@@ -14,8 +12,6 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::PgPool;
 use std::time::Duration;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -78,16 +74,10 @@ pub(crate) async fn run_one_with_updates(
     }
     let owner = crate::worker_lease::Owner::EngineDuel;
     let watch = async {
-        match store {
-            #[cfg(any(test, feature = "postgres-reference"))]
-            JobStore::Postgres(pool) => {
-                crate::worker_lease::watch(owner, pool, series.id, token, claimed_at).await
-            }
-            JobStore::Library(library) => {
-                crate::worker_lease::watch_library(owner, library, series.id, token, claimed_at)
+        {
+                crate::worker_lease::watch_library(owner, store, series.id, token, claimed_at)
                     .await
             }
-        }
     };
     let result = tokio::select! {
         result = execute(store, &series, default_gnubg, token, updates) => result,
@@ -122,11 +112,7 @@ pub(super) async fn claim_in(
     store: JobStore<'_>,
     token: Uuid,
 ) -> Result<Option<(Series, tokio::time::Instant)>> {
-    match store {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        JobStore::Postgres(pool) => claim(pool, token).await,
-        JobStore::Library(library) => sqlite::claim(library, token).await,
-    }
+    sqlite::claim(store, token).await
 }
 
 /// Fail the series the lease `token` holds with `message`; whether it held it.
@@ -136,48 +122,16 @@ pub(super) async fn fail_in(
     token: Uuid,
     message: &str,
 ) -> Result<bool> {
-    Ok(match store {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        JobStore::Postgres(pool) => sqlx::query("UPDATE engine_match_runs SET status='failed',error=$3,lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-            .bind(id).bind(token).bind(message).execute(pool).await?
-            .rows_affected() == 1,
-        JobStore::Library(library) => sqlite::fail(library, id, token, message.to_owned()).await?,
-    })
+    Ok(sqlite::fail(store, id, token, message.to_owned()).await?)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<(Series, tokio::time::Instant)>> {
-    let mut tx = pool.begin().await?;
-    let owns: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(crate::advisory_locks::ENGINE_MATCH_CLAIM)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !owns {
-        return Ok(None);
-    }
-    sqlx::query("UPDATE engine_match_runs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,error=CASE WHEN attempts>=3 THEN 'Worker lease expired after three attempts' ELSE NULL END,lease_token=NULL,lease_until=NULL WHERE status='running' AND lease_until<=now()")
-        .execute(&mut *tx).await?;
-    let claimed_at = tokio::time::Instant::now();
-    let series = sqlx::query_as("UPDATE engine_match_runs SET status='running',lease_token=$1,lease_until=statement_timestamp()+make_interval(secs=>$2),attempts=attempts+1 WHERE id=(SELECT id FROM engine_match_runs WHERE status='queued' AND NOT EXISTS(SELECT 1 FROM engine_match_runs WHERE status='running') ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")
-        .bind(token).bind(crate::worker_lease::LEASE.as_secs_f64()).fetch_optional(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(series.map(|series| (series, claimed_at)))
-}
 
 async fn verify_host_paths(
     store: JobStore<'_>,
     series: &Series,
     default_gnubg: &str,
 ) -> Result<()> {
-    let saved_gnubg: Option<String> = match store {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        JobStore::Postgres(pool) => {
-            sqlx::query_scalar("SELECT gnubg_path FROM app_settings WHERE singleton=true")
-                .fetch_optional(pool)
-                .await?
-        }
-        JobStore::Library(library) => library.read(sqlite::saved_gnubg_path).await?,
-    };
+    let saved_gnubg: Option<String> = store.read(sqlite::saved_gnubg_path).await?;
     let configured_gnubg = saved_gnubg
         .filter(|path: &String| !path.is_empty())
         .unwrap_or_else(|| default_gnubg.to_owned());
@@ -359,12 +313,7 @@ pub(super) async fn commit_in(
     sgf: &str,
     result: UnitResult,
 ) -> Result<()> {
-    match store {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        JobStore::Postgres(pool) => {
-            commit_on_postgres(pool, id, token, index, prepared, sgf, result).await
-        }
-        JobStore::Library(library) => {
+    {let library = store; 
             let committed = sqlite::commit_unit(
                 library,
                 id,
@@ -378,47 +327,8 @@ pub(super) async fn commit_in(
             ensure!(committed, "Engine match checkpoint lost its lease");
             Ok(())
         }
-    }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn commit_on_postgres(
-    pool: &PgPool,
-    id: Uuid,
-    token: Uuid,
-    index: i32,
-    prepared: MatchImport<'_>,
-    sgf: &str,
-    result: UnitResult,
-) -> Result<()> {
-    let [cost_a, cost_b] = result.costs;
-    let mut tx = pool.begin().await?;
-    let updated = sqlx::query("UPDATE engine_match_runs SET completed_matches=$3+1, attempts=1, status=CASE WHEN $3+1=total_matches THEN 'completed' ELSE 'running' END,lease_token=CASE WHEN $3+1=total_matches THEN NULL ELSE lease_token END,lease_until=CASE WHEN $3+1=total_matches THEN NULL ELSE lease_until END WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>clock_timestamp() AND completed_matches=$3")
-        .bind(id).bind(token).bind(index).execute(&mut *tx).await?;
-    ensure!(
-        updated.rows_affected() == 1,
-        "Engine match checkpoint lost its lease"
-    );
-    insert_match_import(&mut tx, ENGINE_DUELS_DATABASE_ID, prepared).await?;
-    sqlx::query("INSERT INTO engine_match_results(run_id,match_index,seed,score_a,score_b,games,sgf,cpu_us_a,wall_us_a,moves_a,cpu_us_b,wall_us_b,moves_b,outcomes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)")
-        .bind(id).bind(index).bind(result.seed).bind(result.scores[0]).bind(result.scores[1])
-        .bind(result.games).bind(sgf)
-        .bind(cost_a.map(|cost| cost.0)).bind(cost_a.map(|cost| cost.1)).bind(cost_a.map(|cost| cost.2))
-        .bind(cost_b.map(|cost| cost.0)).bind(cost_b.map(|cost| cost.1)).bind(cost_b.map(|cost| cost.2))
-        .bind(result.outcomes)
-        .execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM engine_match_progress WHERE run_id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM engine_match_game_checkpoints WHERE run_id=$1 AND unit_index=$2")
-        .bind(id)
-        .bind(index)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(())
-}
 
 pub(super) struct DuelArchive {
     filename: String,

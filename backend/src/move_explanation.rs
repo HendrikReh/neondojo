@@ -4,17 +4,9 @@
 //! a play does (blots left, shots allowed, points made, checkers hit); the
 //! engine's equities remain the measure of which play is better.
 
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
 use crate::backgammon::board::{has_contact, local_board, pip_counts, validate};
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::json_errors::Json;
 use crate::move_assessments::after_checker_play;
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::{Router, routing::post};
 use serde::{Deserialize, Serialize};
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::{OpenApi, ToSchema};
 
 /// One side's checkers seen from the player who just moved: that player
 /// moves from point 24 toward point 1, the opponent in the other direction.
@@ -122,7 +114,6 @@ fn hitting_rolls(view: &View) -> (i32, i32) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayFacts {
     /// The mover's single checkers on points 1 to 24, as point numbers.
     pub blots: Vec<i32>,
@@ -187,35 +178,19 @@ fn facts(board: &[i32; 26], player: i32) -> PlayFacts {
 }
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MoveExplanationRequest {
     /// Absolute-color board before the play, as in the game-plan request.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(min_items = 26, max_items = 26)
-    )]
     pub board: [i32; 26],
     /// Mover: 0 White, 1 Black.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(minimum = 0, maximum = 1)
-    )]
     pub player: i32,
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(min_items = 2, max_items = 2)
-    )]
     pub dice: [i32; 2],
     /// Checker notation of the two plays to compare.
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_length = 160))]
     pub best: String,
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_length = 160))]
     pub played: String,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct MoveExplanation {
     pub best: PlayFacts,
     pub played: PlayFacts,
@@ -239,29 +214,8 @@ pub fn explain(request: &MoveExplanationRequest) -> Result<MoveExplanation, &'st
     })
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/move-explanations", post(move_explanations))
-}
 
-/// Count what each of two checker plays leaves on the board.
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(post, path = "/api/move-explanations", request_body = MoveExplanationRequest,
-    responses((status = 200, body = MoveExplanation), (status = 422, body = ErrorBody)),
-    tag = "Positions")]
-async fn move_explanations(
-    Json(request): Json<MoveExplanationRequest>,
-) -> ApiResult<Json<MoveExplanation>> {
-    explain(&request).map(Json).map_err(ApiError::invalid)
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(OpenApi)]
-#[openapi(
-    paths(move_explanations),
-    components(schemas(MoveExplanationRequest, MoveExplanation, PlayFacts))
-)]
-pub struct MoveExplanationDoc;
 
 #[cfg(test)]
 mod tests {

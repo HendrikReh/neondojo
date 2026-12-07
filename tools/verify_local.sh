@@ -109,13 +109,13 @@ step() {
 }
 
 standalone_restore() {
-  ./tools/with_standalone_sqlite.sh cargo test --locked --release \
+  cargo test --locked --release \
     --target-dir target/local-desktop -p neondojo --lib decision_library::sqlite \
     -- --test-threads=1
 }
 
 standalone_gpui() {
-  ./tools/with_standalone_sqlite.sh cargo test --locked --release \
+  cargo test --locked --release \
     --features standalone-sqlite --target-dir target/local-desktop -p neondojo-desktop --lib \
     decision_review::tests:: -- --test-threads=1
 }
@@ -166,13 +166,13 @@ check_neongammon() {
     fi
   fi
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --test library_facade -- \
+    cargo test --locked --release -p neondojo --test library_facade -- \
     neongammon::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --lib -- \
+    cargo test --locked --release -p neondojo --lib -- \
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" RUST_MIN_STACK=16777216 \
-    ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --lib \
+    cargo test --locked --release -p neondojo --lib \
     runtime::tests::a_library_worker_runs_ -- --ignored --test-threads=1
 }
 
@@ -243,11 +243,11 @@ format_workspace() {
   test "${#packages[@]}" -gt 0 && cargo fmt --check "${packages[@]}"
 }
 step "cargo fmt" format_workspace
-step "Clippy" ./tools/with_standalone_sqlite.sh cargo clippy --locked --release --workspace --all-targets -- -D warnings
+step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
 step "Rust unit and integration tests" env RUST_MIN_STACK=16777216 \
-  ./tools/with_standalone_sqlite.sh cargo test --locked --release --workspace --tests -- --test-threads=1
+  cargo test --locked --release --workspace --tests -- --test-threads=1
 step "Rust documentation tests" env RUST_MIN_STACK=16777216 \
-  ./tools/with_standalone_sqlite.sh cargo test --locked --release --workspace --doc
+  cargo test --locked --release --workspace --doc
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then
   step "Standalone bundle" ./tools/build_local_desktop.sh --standalone-sqlite --locked

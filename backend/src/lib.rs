@@ -1,27 +1,17 @@
-#[cfg(any(test, feature = "postgres-reference"))]
-mod advisory_locks;
 pub mod api;
 mod async_temp_dir;
 pub use neondojo_rules::backgammon;
 pub mod cube_context;
 mod cursor;
-#[cfg(any(test, feature = "postgres-reference"))]
-mod database_pool;
 pub mod domain_error;
 pub mod engine;
 pub mod engines;
 mod export_file;
 pub mod facade;
 pub mod game_plan;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/historical_schema.rs"]
-mod historical_schema;
 pub mod import;
 pub mod jobs;
 mod json_errors;
-#[cfg(any(test, feature = "postgres-reference"))]
-mod local_origin;
 pub mod match_analysis;
 pub mod model;
 pub mod store;
@@ -85,9 +75,6 @@ mod engine_process;
 pub mod review_decisions;
 
 pub mod runtime;
-#[cfg(any(test, feature = "postgres-reference"))]
-#[path = "../tests/fixtures/postgres/reference_migrations.rs"]
-pub mod schema_migrations;
 
 pub mod analysis_catalog;
 

@@ -38,8 +38,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 /// Overrides where PureTD's BGNV weights and bearoff tables are found.
 pub(crate) const HOME_ENV: &str = "NEONDOJO_PURETD_HOME";
@@ -121,7 +119,6 @@ pub(crate) fn puretd_plies(neondojo_plies: i32) -> Result<u8> {
 
 /// A verified PureTD installation, saved immutably with every job that uses it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PureTdSnapshot {
     /// Directory holding the BGNV weight files and `bg_bearoff_c.bin`.
@@ -130,7 +127,6 @@ pub struct PureTdSnapshot {
     pub weights_fingerprint: String,
     /// Version of NeonDojo's PureTD integration.
     pub engine_version: String,
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 1))]
     pub threads: u32,
     /// Checker plays valued without the doubling cube (games without a cube).
     #[serde(default)]

@@ -17,15 +17,11 @@ use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PracticeAnswer {
     Checker {
-        #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_items = 4))]
         steps: Vec<PlayStep>,
     },
     CubeOffer {
@@ -37,7 +33,6 @@ pub enum PracticeAnswer {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CubeOfferAction {
     NoDouble,
@@ -45,7 +40,6 @@ pub enum CubeOfferAction {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CubeResponseAction {
     Take,
@@ -53,7 +47,6 @@ pub enum CubeResponseAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PracticeVerdict {
     Best,
@@ -63,7 +56,6 @@ pub enum PracticeVerdict {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PracticeProvenanceKind {
     Stored,
@@ -72,7 +64,6 @@ pub enum PracticeProvenanceKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PracticeProvenance {
     pub kind: PracticeProvenanceKind,
     pub engine: Option<String>,
@@ -80,7 +71,6 @@ pub struct PracticeProvenance {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PracticeEvaluation {
     pub verdict: PracticeVerdict,
     pub chosen: String,
@@ -699,29 +689,17 @@ pub(crate) async fn evaluate_with_snapshot(
 /// The error thresholds of **Settings → Analysis**, which also decide when a
 /// practice answer counts as an error.
 pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresholds> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            library
+    {
+            state.library()
                 .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
                 .await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            crate::configuration::store::error_thresholds(pool).await
-        }
-    }
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
-    let rule = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            crate::store::matches_sqlite::evaluation_cube_rule(library, position).await?
-        }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            crate::store::evaluation_cube_rule(pool, position).await?
-        }
-    };
+    let rule = {
+            crate::store::matches_sqlite::evaluation_cube_rule(state.library(), position).await?
+        };
     rule.native_cube_enabled()
         .map_err(|error| ApiError::invalid(error.to_string()))
 }
@@ -766,15 +744,10 @@ pub(crate) async fn require_cube_game(state: &AppState, position: &Position) -> 
 
 /// Cubeless chances of a saved cube decision, for the player who decides.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CubeChances {
     pub engine: String,
     pub plies: i32,
     /// Win, gammon and backgammon chances, then the three losing chances.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(min_items = 6, max_items = 6)
-    )]
     pub probabilities: [f64; 6],
 }
 

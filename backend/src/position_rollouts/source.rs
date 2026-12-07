@@ -8,11 +8,8 @@ use crate::{
     import::{BeaverRule, MatchFormat},
 };
 use anyhow::{Context, Result, ensure};
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{Postgres, Transaction};
 use std::collections::BTreeMap;
 
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 pub(super) struct Source {
     pub occurrence_id: Uuid,
     pub match_uuid: Uuid,
@@ -37,82 +34,9 @@ pub(super) const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
 /// original file can tell.
 pub(super) type RecordedRules = (Option<bool>, Option<i32>);
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn resolve(
-    tx: &mut Transaction<'_, Postgres>,
-    query: RolloutTargetQuery,
-) -> Result<Source, DomainError> {
-    let (id, sql) = match (query.position_id, query.move_id) {
-        (Some(id), None) => (
-            id,
-            "SELECT p.id AS occurrence_id,p.match_uuid,m.source_revision,m.format,p.game_no,'checker' AS kind,p.notation,p.player,p.board,p.dice,p.gnubg_match_id,g.cube_enabled,m.beaver_enabled,m.max_cube_value FROM positions p JOIN matches m ON m.id=p.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=p.game_no WHERE p.id=$1 FOR SHARE OF m",
-        ),
-        (None, Some(id)) => (
-            id,
-            "SELECT coalesce(e.position_uuid,e.id) AS occurrence_id,e.match_uuid,m.source_revision,m.format,e.game_no,e.kind,e.notation,e.player,e.board,e.dice,e.gnubg_match_id,g.cube_enabled,m.beaver_enabled,m.max_cube_value FROM match_moves e JOIN matches m ON m.id=e.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=e.game_no WHERE e.id=$1 FOR SHARE OF m",
-        ),
-        _ => {
-            return Err(DomainError::invalid(
-                "Identify exactly one source position or move",
-            ));
-        }
-    };
-    let source: Source = sqlx::query_as(sql)
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(DomainError::missing)?;
-    crate::play::require_review_available_on(&mut **tx, source.match_uuid).await?;
-    Ok(source)
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn occurrence_exists(
-    tx: &mut Transaction<'_, Postgres>,
-    query: RolloutTargetQuery,
-    match_uuid: Uuid,
-) -> Result<bool, DomainError> {
-    let (id, sql) = match (query.position_id, query.move_id) {
-        (Some(id), None) => (
-            id,
-            "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1 AND match_uuid=$2)",
-        ),
-        (None, Some(id)) => (
-            id,
-            "SELECT EXISTS(SELECT 1 FROM match_moves WHERE id=$1 AND match_uuid=$2)",
-        ),
-        _ => return Ok(false),
-    };
-    let exists: bool = sqlx::query_scalar(sql)
-        .bind(id)
-        .bind(match_uuid)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    Ok(exists)
-}
 
 impl Source {
-    #[cfg(any(test, feature = "postgres-reference"))]
-    pub(super) async fn rules(
-        &self,
-        tx: &mut Transaction<'_, Postgres>,
-    ) -> Result<(bool, i32), DomainError> {
-        let recorded = self.recorded_rules()?;
-        if let (Some(beaver), Some(max_cube)) = recorded {
-            return Ok((beaver, max_cube));
-        }
-        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=$2",
-        )
-        .bind(self.match_uuid)
-        .bind(MAX_RULES_SOURCE)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-        self.rules_from_original(recorded, bytes).await
-    }
 
     /// The rules the match records, without its original file.
     pub(super) fn recorded_rules(&self) -> Result<RecordedRules, DomainError> {
@@ -750,132 +674,4 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
-    #[cfg_attr(
-        not(feature = "postgres-reference"),
-        ignore = "requires the legacy PostgreSQL test server"
-    )]
-    async fn retained_xg_point_and_money_saved_positions_preserve_rollout_rules(
-        pool: sqlx::PgPool,
-    ) {
-        // 1. Real XG point match: import, save position, delete source match, resolve rules.
-        let point_bytes = include_bytes!("../../tests/fixtures/WC2014.xg");
-        let point_sgf = crate::import::xg_to_sgf(point_bytes).unwrap();
-        let point_parsed = crate::import::parse_sgf(&point_sgf).unwrap();
-        let point_expected = crate::import::xg_rollout_rules(point_bytes).unwrap();
-        let point_match = crate::store::import_match(
-            &pool,
-            "WC2014.xg",
-            "xg",
-            point_bytes,
-            &point_sgf,
-            &point_parsed,
-        )
-        .await
-        .unwrap()
-        .r#match
-        .id;
-        let point_pos: Uuid = sqlx::query_scalar(
-            "SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1",
-        )
-        .bind(point_match)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
-            .bind(point_pos)
-            .execute(&pool)
-            .await
-            .unwrap();
-        {
-            let mut tx = pool.begin().await.unwrap();
-            crate::position_retention::preserve(&mut tx, point_match)
-                .await
-                .unwrap();
-            sqlx::query("DELETE FROM matches WHERE id=$1")
-                .bind(point_match)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-        }
-        {
-            let mut tx = pool.begin().await.unwrap();
-            let src = resolve(
-                &mut tx,
-                RolloutTargetQuery {
-                    position_id: Some(point_pos),
-                    move_id: None,
-                    subject: None,
-                },
-            )
-            .await
-            .unwrap();
-            let rules = src.rules(&mut tx).await.unwrap();
-            assert_eq!(rules, (false, point_expected.1));
-        }
-
-        // 2. Real XG money match (also simulate pre-0104 NULL columns before preserve).
-        let money_bytes = include_bytes!("../../tests/fixtures/xg-rollout.xg");
-        let money_sgf = crate::import::xg_to_sgf(money_bytes).unwrap();
-        let money_parsed = crate::import::parse_sgf(&money_sgf).unwrap();
-        let money_expected = crate::import::xg_rollout_rules(money_bytes).unwrap();
-        let money_match = crate::store::import_match(
-            &pool,
-            "xg-rollout.xg",
-            "xg",
-            money_bytes,
-            &money_sgf,
-            &money_parsed,
-        )
-        .await
-        .unwrap()
-        .r#match
-        .id;
-        // Clear persisted columns to verify preserve() derives them from original before dropping it.
-        sqlx::query("UPDATE matches SET beaver_enabled=NULL, max_cube_value=NULL WHERE id=$1")
-            .bind(money_match)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let money_pos: Uuid = sqlx::query_scalar(
-            "SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1",
-        )
-        .bind(money_match)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
-            .bind(money_pos)
-            .execute(&pool)
-            .await
-            .unwrap();
-        {
-            let mut tx = pool.begin().await.unwrap();
-            crate::position_retention::preserve(&mut tx, money_match)
-                .await
-                .unwrap();
-            sqlx::query("DELETE FROM matches WHERE id=$1")
-                .bind(money_match)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-        }
-        {
-            let mut tx = pool.begin().await.unwrap();
-            let src = resolve(
-                &mut tx,
-                RolloutTargetQuery {
-                    position_id: Some(money_pos),
-                    move_id: None,
-                    subject: None,
-                },
-            )
-            .await
-            .unwrap();
-            let rules = src.rules(&mut tx).await.unwrap();
-            assert_eq!(rules, money_expected);
-        }
-    }
 }

@@ -28,19 +28,11 @@ use native::*;
 pub(crate) use native::{benchmark_checker_turn, benchmark_external_checker_turn, probe_native};
 use repo::*;
 pub(crate) use review_gate::ACTIVE_COMPETITION_SQLITE;
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use review_gate::{active_competition_sql, finished_session_sql, review_blocked_sql};
 pub(crate) use review_gate::{
     active_competition_sqlite, finished_session_sqlite, require_job_review_available_in,
     require_position_review_available_in, require_review_available_in,
     require_review_available_sqlite, review_blocked,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use review_gate::{
-    require_job_review_available, require_review_available, require_review_available_on,
-};
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use routes::{PlayDoc, routes};
 use service::*;
 pub(crate) use service::{
     act_in_session_service, build_history_snapshots, change_mode_service, create_session_service,
@@ -49,10 +41,6 @@ pub(crate) use service::{
 };
 pub use service::{compute_checker_turns, live_checker_turns};
 
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::api::ErrorBody;
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::json_errors::{Json, Path, Query};
 use crate::{
     api::{ApiError, ApiResult, AppState},
     engine::{Engine, resolve_binary_async},
@@ -60,19 +48,8 @@ use crate::{
     model::Position,
 };
 use anyhow::{Context, ensure};
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::{
-    Router,
-    extract::State,
-    http::{StatusCode, header},
-    routing::{get, post},
-};
 use serde::{Deserialize, Serialize};
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::FromRow;
 use std::collections::HashMap;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -131,7 +108,6 @@ pub(crate) fn test_session_json(id: Uuid, overrides: serde_json::Value) -> serde
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayEngine {
     pub id: String,
     pub version: String,
@@ -145,20 +121,17 @@ pub struct PlayEngine {
     pub difficulty: Option<crate::engines::NeonGammonDifficulty>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayStep {
     pub from: i32,
     pub to: i32,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayMove {
     pub notation: String,
     pub steps: Vec<PlayStep>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CheckerTurn {
     pub steps: Vec<PlayStep>,
     /// The die used by each step, in the same order.
@@ -181,7 +154,6 @@ impl CheckerTurn {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LiveCheckerTurn {
     #[serde(flatten)]
     pub turn: CheckerTurn,
@@ -189,16 +161,7 @@ pub struct LiveCheckerTurn {
     pub move_index: usize,
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
-struct CheckerTurnsRequest {
-    board: [i32; 26],
-    player: i32,
-    dice: [i32; 2],
-}
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayHistory {
     pub player: i32,
     pub dice: Vec<i32>,
@@ -206,33 +169,21 @@ pub struct PlayHistory {
 }
 /// Read-only snapshots aligned one-for-one with the saved session history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayHistorySnapshots {
     pub session_id: Uuid,
     pub version: i64,
     pub items: Vec<PlayHistorySnapshot>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayHistorySnapshot {
     pub index: usize,
     pub game_no: i32,
     pub move_no: i32,
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(examples("checker", "cube", "resign"))
-    )]
     pub kind: String,
     pub before: Position,
     pub after: Position,
 }
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(Debug, Deserialize)]
-struct HistoryQuery {
-    version: i64,
-}
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayPhase {
     OpeningRoll,
@@ -244,7 +195,6 @@ pub enum PlayPhase {
     MatchOver,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct OpeningRoll {
     pub white_die: i32,
     pub black_die: i32,
@@ -253,14 +203,12 @@ pub struct OpeningRoll {
 }
 /// Completed source games, attached after their final played history event.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayGameResult {
     pub game_no: i32,
     pub history_index: usize,
     pub result: crate::model::GameResult,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayOpponent {
     #[default]
@@ -341,7 +289,6 @@ pub(super) fn push_take_back_checkpoint(
     undo_stack.push(checkpoint);
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlaySession {
     /// Whether the opponent is an engine bot or a second human player.
     #[serde(default)]
@@ -406,7 +353,6 @@ pub struct PlaySession {
     pub opening: Option<OpeningRoll>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayEngineSnapshots {
     pub rules: crate::settings::EngineSnapshot,
     pub bot: crate::settings::EngineSnapshot,
@@ -513,7 +459,6 @@ impl PlaySession {
     }
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreatePlaySession {
     /// Play against a bot engine (`bot`, default) or a second human (`human`).
@@ -525,22 +470,12 @@ pub struct CreatePlaySession {
     pub play_mode: Option<PlayMode>,
     pub tutor_threshold: Option<f64>,
     pub training_auto_analysis: Option<bool>,
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(minimum = 0, maximum = 1)
-    )]
     pub human_player: i32,
     /// Zero starts a continuous money-game session; 1..25 starts a point match.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(minimum = 0, maximum = 25)
-    )]
     pub match_length: i32,
     /// Name of the human side for this match only; blank uses the saved player name.
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_length = 120))]
     pub human_name: Option<String>,
     /// Name of the second human side in Human vs Human matches; invalid for bot matches.
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(max_length = 120))]
     pub opponent_name: Option<String>,
     /// Bot engine for this match only (`gnubg` or `neongammon`); defaults to the saved play engine.
     pub play_engine: Option<String>,
@@ -640,7 +575,6 @@ impl CreatePlaySession {
     }
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PlayModeRequest {
     pub version: i64,
@@ -648,7 +582,6 @@ pub struct PlayModeRequest {
     pub tutor_threshold: Option<f64>,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayAction {
     OpeningRoll,
@@ -668,7 +601,6 @@ pub enum PlayAction {
     TakeBack,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PlayActionRequest {
     pub decision_id: Option<Uuid>,
@@ -678,10 +610,6 @@ pub struct PlayActionRequest {
     pub move_index: Option<usize>,
     /// Resign the current game for a single (1), gammon (2), or backgammon (3).
     /// Required for resign; invalid for every other action.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(minimum = 1, maximum = 3)
-    )]
     pub resign_level: Option<i32>,
     /// Manual dice `[die_1, die_2]` (each 1..=6) when `manual_dice` is enabled.
     /// For `opening_roll`, `[white_die, black_die]` must differ.

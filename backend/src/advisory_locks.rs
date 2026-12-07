@@ -47,19 +47,6 @@ pub(crate) const RECURRING_MISTAKE_MATCH_SEED: i64 = 72;
 /// the review hit set build of one analysis (`review_decisions::hits`).
 pub(crate) const REVIEW_HIT_SET_SEED: i64 = 73;
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Takes a transaction-scoped advisory lock; PostgreSQL releases it at commit
-/// or rollback.
-pub(crate) async fn xact_lock(
-    connection: &mut sqlx::PgConnection,
-    key: i64,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(key)
-        .execute(connection)
-        .await?;
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
@@ -93,36 +80,5 @@ mod tests {
         assert_distinct(&[RECURRING_MISTAKE_MATCH_SEED, REVIEW_HIT_SET_SEED]);
     }
 
-    #[sqlx::test(migrations = false)]
-    #[cfg_attr(
-        not(feature = "postgres-reference"),
-        ignore = "requires the legacy PostgreSQL test server"
-    )]
-    async fn anki_package_import_keeps_its_hashed_key(pool: sqlx::PgPool) {
-        let key: i64 = sqlx::query_scalar("SELECT hashtextextended('neondojo-anki-import', 0)")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(key, ANKI_PACKAGE_IMPORT);
-    }
 
-    #[sqlx::test(migrations = false)]
-    #[cfg_attr(
-        not(feature = "postgres-reference"),
-        ignore = "requires the legacy PostgreSQL test server"
-    )]
-    async fn xact_lock_holds_the_key_until_the_transaction_ends(pool: sqlx::PgPool) {
-        let mut holder = pool.begin().await.unwrap();
-        xact_lock(&mut holder, POSITION_FILTER_LIMIT).await.unwrap();
-        let free = || async {
-            sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)")
-                .bind(POSITION_FILTER_LIMIT)
-                .fetch_one(&pool)
-                .await
-                .unwrap()
-        };
-        assert!(!free().await);
-        holder.commit().await.unwrap();
-        assert!(free().await);
-    }
 }

@@ -10,7 +10,7 @@ pub(crate) mod backup;
 pub(crate) mod derived;
 pub mod functions;
 pub mod standalone_import;
-pub mod transfer;
+
 
 #[cfg(test)]
 mod actions_tests;
@@ -185,13 +185,13 @@ impl Library {
             let selection = backup::read_selection(&root)?;
             if mode == OpenMode::CreateNew {
                 if selection.current != root {
-                    return Err(transfer::TransferError::DestinationExists { path }.into());
+                    return Err(OpenError::AlreadyExists { path }.into());
                 }
                 // Reserve the name while holding the library's lock.
                 match fs::File::create_new(&root) {
                     Ok(_) => {}
                     Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                        return Err(transfer::TransferError::DestinationExists { path }.into());
+                        return Err(OpenError::AlreadyExists { path }.into());
                     }
                     Err(err) => return Err(err.into()),
                 }

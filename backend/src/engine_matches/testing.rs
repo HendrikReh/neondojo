@@ -69,19 +69,11 @@ pub(crate) async fn store_progress(
     token: Uuid,
     shown: LiveProgress,
 ) -> bool {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::store_progress(library, id, token, shown)
+    {
+            sqlite::store_progress(state.library(), id, token, shown)
                 .await
                 .unwrap()
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            progress::write_on_postgres(pool, id, token, shown)
-                .await
-                .unwrap()
-        }
-    }
 }
 
 /// Commit unit `index` of the series `id`, played from `source`, for `token`.
@@ -135,13 +127,7 @@ pub(crate) async fn run_one(state: &AppState, gnubg: &str) -> Result<bool> {
 pub(crate) async fn watch(state: &AppState, id: Uuid, token: Uuid) -> Result<()> {
     let owner = crate::worker_lease::Owner::EngineDuel;
     let renewed = tokio::time::Instant::now();
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            crate::worker_lease::watch_library(owner, library, id, token, renewed).await
+    {
+            crate::worker_lease::watch_library(owner, state.library(), id, token, renewed).await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            crate::worker_lease::watch(owner, pool, id, token, renewed).await
-        }
-    }
 }

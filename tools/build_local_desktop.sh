@@ -79,7 +79,7 @@ for arg in "$@"; do
             ;;
     esac
 done
-build=("$root/tools/with_standalone_sqlite.sh" cargo build)
+build=(cargo build)
 package_options=()
 if [ "$standalone_sqlite" = true ]; then
     app_name="NeonDojo Standalone"

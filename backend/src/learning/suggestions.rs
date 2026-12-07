@@ -15,9 +15,7 @@ const MAX_SUGGESTIONS: usize = 10;
 const MAX_RECURRING_PICKS: usize = 3;
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct SuggestionQuery {
     pub match_id: Uuid,
     pub player: Option<i32>,
@@ -25,7 +23,6 @@ pub struct SuggestionQuery {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SuggestionReference {
     pub job_id: Uuid,
@@ -34,7 +31,6 @@ pub struct SuggestionReference {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardSuggestion {
     pub reference: SuggestionReference,
     pub position: Position,
@@ -44,13 +40,11 @@ pub struct CardSuggestion {
     pub equity_loss: f64,
     /// Includes the current match when the group occurs in multiple matches.
     pub recurring_matches: usize,
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(required = true))]
     pub card_id: Option<Uuid>,
     pub in_deck: bool,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardSuggestions {
     pub items: Vec<CardSuggestion>,
     /// False when no completed native analysis is available for any game.
@@ -60,14 +54,9 @@ pub struct CardSuggestions {
 }
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SaveSuggestions {
     pub match_id: Uuid,
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(min_items = 1, max_items = 10)
-    )]
     pub decisions: Vec<SuggestionReference>,
 }
 
@@ -89,7 +78,6 @@ pub(crate) async fn save_suggestions_service(
     Ok(result)
 }
 
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub(super) struct MatchScope {
     database_id: Uuid,
     white: String,
@@ -97,30 +85,15 @@ pub(super) struct MatchScope {
 }
 
 async fn match_scope(state: &AppState, id: Uuid) -> ApiResult<MatchScope> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => sqlite::match_scope(library, id).await,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => sqlx::query_as(
-            "SELECT database_id,white,black FROM matches WHERE id=$1 AND NOT collection_only",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(ApiError::missing),
-    }
+    sqlite::match_scope(state.library(), id).await
 }
 
 /// The completed native analysis of the match `id`: whether it has one,
 /// and its decisions.
 async fn native_match(state: &AppState, id: Uuid) -> ApiResult<(bool, Vec<SourceDecision>)> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            recurring_mistakes::sqlite::load_native_match(library, id).await
+    {
+            recurring_mistakes::sqlite::load_native_match(state.library(), id).await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => source::load_native_match(pool, id).await,
-    }
 }
 
 /// The decisions of the player `name`'s matches in the database `database`.
@@ -129,21 +102,9 @@ async fn player_history(
     database: Uuid,
     name: String,
 ) -> ApiResult<Vec<SourceDecision>> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
+    {let library = state.library(); 
             recurring_mistakes::sqlite::load(library, Some(database), None, Some(vec![name])).await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            source::load(
-                pool,
-                Some(database),
-                None,
-                Some(std::slice::from_ref(&name)),
-            )
-            .await
-        }
-    }
 }
 
 /// The card of each signature in `signatures`, and whether the deck
@@ -153,25 +114,9 @@ async fn existing(
     deck_id: Uuid,
     signatures: Vec<String>,
 ) -> ApiResult<HashMap<String, (Uuid, bool)>> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::existing(library, deck_id, signatures).await
+    {
+            sqlite::existing(state.library(), deck_id, signatures).await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => Ok(sqlx::query_as::<_, (String, Uuid, bool)>(
-            "SELECT c.signature,c.id,dc.card_id IS NOT NULL FROM learning_cards c
-         LEFT JOIN deck_cards dc ON dc.card_id=c.id AND dc.deck_id=$1
-         WHERE c.signature=ANY($2)",
-        )
-        .bind(deck_id)
-        .bind(&signatures)
-        .fetch_all(pool)
-        .await
-        .map_err(anyhow::Error::from)?
-        .into_iter()
-        .map(|(signature, card, in_deck)| (signature, (card, in_deck)))
-        .collect()),
-    }
 }
 
 struct Eligible {
@@ -233,7 +178,6 @@ fn group(plan: GamePlan, decision: &Decision) -> Group {
     )
 }
 
-#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(get,path="/api/decks/{id}/card-suggestions",operation_id="preview_card_suggestions",params(("id"=Uuid,Path), SuggestionQuery),responses((status=200,body=CardSuggestions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning"))]
 pub(super) async fn preview(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -369,7 +313,6 @@ pub(super) async fn preview(
     }))
 }
 
-#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(post,path="/api/decks/{id}/card-suggestions",params(("id"=Uuid,Path)),request_body=SaveSuggestions,responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning"))]
 pub(super) async fn save(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

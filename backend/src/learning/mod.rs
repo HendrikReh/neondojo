@@ -77,8 +77,6 @@ use crate::practice::evaluation::{self, PracticeAnswer, PracticeEvaluation, Save
 #[cfg(test)]
 pub(crate) use content::position_cards_sql;
 pub(crate) use content::saved_checker_move;
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use content::saved_position_cards;
 pub(crate) use content::sqlite::saved_position_cards as saved_position_cards_on_library;
 pub use search::{
     CardBrowseContext, CardBrowseItem, CardDeck, CardKind, CardQuery, CardReviewState,
@@ -96,29 +94,16 @@ use crate::{
     match_analysis::Decision,
     model::Position,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::{
-    Router,
-    http::header,
-    response::IntoResponse,
-    routing::{get, post, put},
-};
 use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{FromRow, PgPool};
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use attempts::*;
 pub(crate) use card_writes::card_signature_sql;
 use card_writes::*;
 use decks::*;
-#[cfg(any(test, feature = "postgres-reference"))]
-pub use routes::{LearningDoc, daily_doc, routes};
 pub(crate) use routes::{
     add_cards_to_deck_service, add_decisions_to_deck_service, add_positions_to_deck_service,
     create_deck_service, delete_deck_service, export_deck_apkg_to_path_service,
@@ -129,13 +114,10 @@ pub(crate) use routes::{
 const MAX_CARDS: i64 = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Deck {
     pub id: Uuid,
     pub name: String,
     /// Changes when the deck is renamed or gains memberships.
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 0))]
     pub version: i64,
     pub card_count: i64,
     pub due_count: i64,
@@ -143,14 +125,12 @@ pub struct Deck {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct StudyDeck {
     pub id: Uuid,
     pub name: String,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LearningSummary {
     pub card_count: i64,
     /// Every card whose due time has passed, including never-reviewed cards.
@@ -169,29 +149,22 @@ pub struct LearningSummary {
     pub next_deck: Option<StudyDeck>,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreateDeck {
     pub name: String,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RenameDeck {
     pub name: String,
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(minimum = 0))]
     pub expected_version: i64,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(any(test, feature = "postgres-reference"), into_params(parameter_in = Query))]
 pub struct DeleteDeckQuery {
-    #[cfg_attr(any(test, feature = "postgres-reference"), param(minimum = 0))]
     pub expected_version: i64,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AddCards {
     pub analysis_id: Option<String>,
     pub match_id: Option<Uuid>,
@@ -204,21 +177,15 @@ pub struct AddCards {
     pub tags: Vec<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AddCardsResult {
     pub added: i64,
     pub updated: i64,
     pub total: i64,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AddPositions {
     /// Saved position UUIDs in selection order. Every occurrence receives an outcome.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(min_items = 1, max_items = 200)
-    )]
     pub position_ids: Vec<Uuid>,
 }
 impl AddPositions {
@@ -230,7 +197,6 @@ impl AddPositions {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PositionAddStatus {
     Added,
@@ -240,7 +206,6 @@ pub enum PositionAddStatus {
     NotFound,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PositionAddItem {
     pub position_id: Uuid,
     pub status: PositionAddStatus,
@@ -250,7 +215,6 @@ pub struct PositionAddItem {
     pub message: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AddPositionsResult {
     pub added: i64,
     pub updated: i64,
@@ -259,15 +223,10 @@ pub struct AddPositionsResult {
     pub items: Vec<PositionAddItem>,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AddDecisions {
     /// Analysed decisions in selection order, as decision search and recurring
     /// mistakes return them. Every occurrence receives an outcome.
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        schema(min_items = 1, max_items = 200)
-    )]
     pub decisions: Vec<crate::recurring_mistakes::MistakeReference>,
 }
 impl AddDecisions {
@@ -299,7 +258,6 @@ impl AddDecisions {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionAddStatus {
     Added,
@@ -312,7 +270,6 @@ pub enum DecisionAddStatus {
     NotFound,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DecisionAddItem {
     pub reference: crate::recurring_mistakes::MistakeReference,
     pub status: DecisionAddStatus,
@@ -322,7 +279,6 @@ pub struct DecisionAddItem {
     pub message: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AddDecisionsResult {
     pub added: i64,
     pub updated: i64,
@@ -331,7 +287,6 @@ pub struct AddDecisionsResult {
     pub items: Vec<DecisionAddItem>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardSource {
     pub kind: String,
     pub job_id: Option<Uuid>,
@@ -364,7 +319,6 @@ impl CardSource {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardSolution {
     pub engine: String,
     pub plies: Option<i32>,
@@ -374,7 +328,6 @@ pub struct CardSolution {
     pub decision: Option<Decision>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardAnswer {
     pub solution: Option<CardSolution>,
     pub notes: String,
@@ -382,7 +335,6 @@ pub struct CardAnswer {
     pub played: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardQuestion {
     pub id: Uuid,
     pub version: i64,
@@ -398,7 +350,6 @@ pub struct CardQuestion {
     pub tags_version: i64,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct CardPage {
     pub items: Vec<CardBrowseItem>,
     pub next_cursor: Option<Uuid>,
@@ -406,7 +357,6 @@ pub struct CardPage {
     pub total: i64,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ReviewCounts {
     pub total: i64,
     /// Due cards that have been reviewed before.
@@ -418,7 +368,6 @@ pub struct ReviewCounts {
     pub new_available: i64,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct NextCard {
     pub card: Option<CardQuestion>,
     pub counts: ReviewCounts,
@@ -426,12 +375,10 @@ pub struct NextCard {
     pub active_attempt: Option<AttemptedCard>,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RevealCard {
     pub expected_version: i64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RatingIntervals {
     /// Seconds until due for each rating; Again and initial Hard use learning steps.
     pub again: i64,
@@ -440,7 +387,6 @@ pub struct RatingIntervals {
     pub easy: i64,
 }
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct RevealedCard {
     pub card_id: Uuid,
     pub version: i64,
@@ -449,7 +395,6 @@ pub struct RevealedCard {
     pub session_id: Uuid,
 }
 #[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CardAttemptRequest {
     pub expected_version: i64,
@@ -458,14 +403,12 @@ pub struct CardAttemptRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AttemptedCard {
     pub revealed: RevealedCard,
     pub submitted: PracticeAnswer,
     pub evaluation: PracticeEvaluation,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Rating {
     Again,
@@ -505,14 +448,12 @@ impl Rating {
     }
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ReviewCard {
     pub session_id: Uuid,
     pub request_id: Uuid,
     pub rating: Rating,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ReviewResult {
     pub card_id: Uuid,
     pub version: i64,
@@ -523,10 +464,6 @@ pub struct ReviewResult {
     pub review_count: i32,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(
-    any(test, feature = "postgres-reference"),
-    derive(IntoParams, ToSchema)
-)]
 pub struct ExportQuery {
     pub locale: Option<ConfigurationLocale>,
 }
@@ -569,11 +506,9 @@ impl CardPayload {
     }
 }
 #[derive(Debug)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct CardRow {
     id: Uuid,
     version: i64,
-    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     payload: CardPayload,
     due_at: DateTime<Utc>,
     review_count: i32,
@@ -633,13 +568,6 @@ impl CardRow {
         }
     }
 
-    #[cfg(any(test, feature = "postgres-reference"))]
-    async fn answer(&self, connection: &mut sqlx::PgConnection) -> anyhow::Result<CardAnswer> {
-        let Some(content) = self.decision() else {
-            return Ok(self.anki_answer());
-        };
-        content::answer_on_connection(connection, self.id, content).await
-    }
 
     /// The answer to a rendered Anki card: its tags.
     fn anki_answer(&self) -> CardAnswer {
@@ -652,24 +580,13 @@ impl CardRow {
     }
 }
 
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 struct AttemptRow {
     session_id: Uuid,
     request_id: Uuid,
-    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     submitted: PracticeAnswer,
-    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json))]
     evaluation: PracticeEvaluation,
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
-struct DueCardRow {
-    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(flatten))]
-    card: CardRow,
-    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
-    active_attempt: Option<AttemptData>,
-}
 
 #[derive(Deserialize)]
 struct AttemptData {

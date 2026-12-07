@@ -6,10 +6,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-#[cfg(any(test, feature = "postgres-reference"))]
-use serde_json::json;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::PgPool;
 
 pub(crate) mod sqlite;
 use std::time::Duration;
@@ -143,11 +139,7 @@ impl RunningJobs {
 /// and `Some(false)` when it has already finished. Results a match job saved
 /// for completed games stay with the job, as after any other failure.
 pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, Job)>> {
-    let cancelled = match state.storage() {
-        crate::api::StorageRef::Library(library) => sqlite::cancel(library, id).await?,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => cancel_on_postgres(pool, id).await?,
-    };
+    let cancelled = sqlite::cancel(state.library(), id).await?;
     let Some((true, job)) = cancelled else {
         return Ok(cancelled);
     };
@@ -162,30 +154,6 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
     Ok(Some((true, job)))
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn cancel_on_postgres(pool: &PgPool, id: Uuid) -> Result<Option<(bool, Job)>> {
-    let mut tx = pool.begin().await?;
-    let cancelled = sqlx::query_as::<_, Job>("UPDATE jobs SET status='failed',error=$2,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND status IN ('queued','running') RETURNING *")
-        .bind(id)
-        .bind(CANCELLED_ERROR)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some(job) = cancelled else {
-        tx.rollback().await?;
-        return Ok(store::get_job(pool, id).await?.map(|job| (false, job)));
-    };
-    sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'failed',$2)")
-        .bind(id)
-        .bind(json!({"status":"failed","progress":job.progress,"error":CANCELLED_ERROR,"completed_games":job.completed_games,"total_games":job.total_games}))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(Some((true, job)))
-}
 
 /// Runs queued benchmarks and up to the configured number of analysis jobs at
 /// the same time. Each job runs in its own task and keeps its own lease,
@@ -357,31 +325,7 @@ struct Claimed {
     token: Uuid,
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Requeue or fail the jobs whose worker lease expired.
-const RECOVER_EXPIRED: &str = "UPDATE jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, error=CASE WHEN attempts>=3 THEN 'Worker lease expired after 3 attempts' ELSE NULL END, lease_token=NULL, lease_until=NULL, progress=CASE WHEN kind='match' THEN progress WHEN kind='rollout' THEN CASE WHEN result->>'subject'='checker' THEN least(99,jsonb_array_length(result->'lines')*50) WHEN jsonb_array_length(result->'lines') IN (3,4) THEN 99 ELSE 0 END ELSE 0 END, updated_at=now() WHERE status='running' AND lease_until<now() RETURNING id";
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Claim the oldest queued job with lease token `$1` and lease seconds `$2`.
-const CLAIM_NEXT: &str = "UPDATE jobs SET status='running',lease_token=$1,lease_until=now()+make_interval(secs=>$2),attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *";
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Support for the ignored large-library performance test: the plans of lease
-/// recovery and of the claim, executed in a transaction that is rolled back.
-#[doc(hidden)]
-pub async fn explain_claim(pool: &PgPool) -> Result<Vec<(&'static str, Value)>> {
-    const EXPLAIN: &str = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ";
-    let mut tx = pool.begin().await?;
-    let recover = sqlx::query_scalar(&format!("{EXPLAIN}{RECOVER_EXPIRED}"))
-        .fetch_one(&mut *tx)
-        .await?;
-    let claim = sqlx::query_scalar(&format!("{EXPLAIN}{CLAIM_NEXT}"))
-        .bind(Uuid::new_v4())
-        .bind(LEASE.as_secs_f64())
-        .fetch_one(&mut *tx)
-        .await?;
-    tx.rollback().await?;
-    Ok(vec![("recover", recover), ("claim", claim)])
-}
 
 #[cfg(test)]
 /// Recovers only already-expired job leases (`lease_until < now()`), safe for
@@ -397,94 +341,15 @@ pub(crate) async fn recover_expired(pool: &PgPool) -> Result<usize> {
     Ok(expired.len())
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn recover_expired_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-) -> Result<Vec<Uuid>> {
-    let expired: Vec<Uuid> = sqlx::query_scalar(RECOVER_EXPIRED)
-        .fetch_all(&mut **tx)
-        .await?;
-    for &id in &expired {
-        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1")
-            .bind(id)
-            .execute(&mut **tx)
-            .await?;
-        sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
-            .bind(id)
-            .execute(&mut **tx)
-            .await?;
-    }
-    Ok(expired)
-}
 
 /// [`release_leases`] on the store `state` runs on.
 pub(crate) async fn release_leases_in(
     state: &AppState,
     claims: Vec<(Uuid, Uuid)>,
 ) -> Result<Vec<Uuid>> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => sqlite::release_leases(library, claims).await,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => release_leases(pool, &claims).await,
-    }
+    sqlite::release_leases(state.library(), claims).await
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Releases running leases owned by this worker back to `'queued'` during clean
-/// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
-/// leases and finished/cancelled jobs are untouched, and decrements `attempts`
-/// so clean restarts do not count against the crash retry budget.
-pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Result<Vec<Uuid>> {
-    if claims.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut tx = pool.begin().await?;
-    let mut released = Vec::new();
-    for &(id, token) in claims {
-        let updated: Option<Uuid> = sqlx::query_scalar(
-            "UPDATE jobs
-             SET status='queued',
-                 error=NULL,
-                 attempts=GREATEST(attempts - 1, 0),
-                 lease_token=NULL,
-                 lease_until=NULL,
-                 progress=CASE
-                     WHEN kind='match' THEN progress
-                     WHEN kind='rollout' THEN CASE
-                         WHEN result->>'subject'='checker' THEN least(99,jsonb_array_length(result->'lines')*50)
-                         WHEN jsonb_array_length(result->'lines') IN (3,4) THEN 99
-                         ELSE 0
-                     END
-                     ELSE 0
-                 END,
-                 updated_at=now()
-             WHERE id=$1 AND lease_token=$2 AND status='running'
-             RETURNING id",
-        )
-        .bind(id)
-        .bind(token)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if updated.is_some() {
-            sqlx::query(
-                "UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2",
-            )
-            .bind(id)
-            .bind(token)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-            released.push(id);
-        }
-    }
-    tx.commit().await?;
-    Ok(released)
-}
 
 /// Claim the oldest queued job, after recovering expired leases.
 async fn claim(state: &AppState) -> Result<Option<Claimed>> {
@@ -496,14 +361,10 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
 /// their lease expired. PostgreSQL ignores `owned`.
 async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Claimed>> {
     let token = Uuid::new_v4();
-    let (expired, job) = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            let claim = sqlite::claim(library, token, owned).await?;
+    let (expired, job) = {
+            let claim = sqlite::claim(state.library(), token, owned).await?;
             (claim.expired, claim.job)
-        }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => claim_on_postgres(pool, token).await?,
-    };
+        };
     for &id in &expired {
         state.notify_job_status(id);
     }
@@ -516,34 +377,6 @@ async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Clai
     Ok(job.map(|job| Claimed { job, token }))
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn claim_on_postgres(pool: &PgPool, token: Uuid) -> Result<(Vec<Uuid>, Option<Job>)> {
-    let mut tx = pool.begin().await?;
-    // Serialize claims so concurrent claimers observe each other's running rows.
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(crate::advisory_locks::ANALYSIS_JOB_CLAIM)
-        .execute(&mut *tx)
-        .await?;
-    let expired = recover_expired_in_tx(&mut tx).await?;
-    let job = sqlx::query_as::<_, Job>(CLAIM_NEXT)
-        .bind(token)
-        .bind(LEASE.as_secs_f64())
-        .fetch_optional(&mut *tx)
-        .await?;
-    if let Some(ref job) = job {
-        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1")
-            .bind(job.id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'running',$2)")
-            .bind(job.id)
-            .bind(json!({"status":"running","progress":job.progress,"attempt":job.attempts,"completed_games":job.completed_games,"total_games":job.total_games}))
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    Ok((expired, job))
-}
 
 #[cfg(test)]
 pub(crate) async fn claim_for_test(state: &AppState) -> Result<Option<(Job, Uuid)>> {
@@ -559,15 +392,9 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
         Ok(data) => ("completed", Some(data), None),
         Err(error) => ("failed", None, Some(format!("{error:#}"))),
     };
-    let changed = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::finish(library, job.id, token, status, data, error).await?
-        }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            finish_on_postgres(pool, job.id, token, status, data, error).await?
-        }
-    };
+    let changed = {
+            sqlite::finish(state.library(), job.id, token, status, data, error).await?
+        };
     if changed {
         state.notify_job_status(job.id);
     }
@@ -581,27 +408,6 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     Ok(true)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn finish_on_postgres(
-    pool: &PgPool,
-    id: Uuid,
-    token: Uuid,
-    status: &str,
-    data: Option<Value>,
-    error: Option<String>,
-) -> Result<bool> {
-    let mut tx = pool.begin().await?;
-    let changed = sqlx::query("UPDATE jobs SET status=$3,result=COALESCE($4,result),error=$5,progress=CASE WHEN $3='completed' THEN 100 ELSE progress END,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-        .bind(id).bind(token).bind(status).bind(&data).bind(&error).execute(&mut *tx).await?;
-    let changed = changed.rows_affected() == 1;
-    if changed {
-        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2").bind(id).bind(token).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
-            .bind(id).execute(&mut *tx).await?;
-    }
-    tx.commit().await?;
-    Ok(changed)
-}
 
 async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let claim = state.running_jobs.register(job.id, token);
@@ -626,12 +432,6 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
 
 pub(crate) use crate::api::StorageRef as JobStore;
 
-#[cfg(any(test, feature = "postgres-reference"))]
-impl<'a> From<&'a PgPool> for JobStore<'a> {
-    fn from(pool: &'a PgPool) -> Self {
-        Self::Postgres(pool)
-    }
-}
 
 impl<'a> From<&'a crate::sqlite_store::Store> for JobStore<'a> {
     fn from(library: &'a crate::sqlite_store::Store) -> Self {
@@ -649,15 +449,6 @@ impl<'a> JobStore<'a> {
     async fn renew(self, id: Uuid, token: Uuid) -> Result<bool> {
         match self {
             Self::Library(library) => sqlite::renew(library, id, token).await,
-            #[cfg(any(test, feature = "postgres-reference"))]
-            Self::Postgres(pool) => Ok(sqlx::query("UPDATE jobs SET lease_until=now()+make_interval(secs=>$3) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-                .bind(id)
-                .bind(token)
-                .bind(LEASE.as_secs_f64())
-                .execute(pool)
-                .await?
-                .rows_affected()
-                == 1),
         }
     }
 }
@@ -706,11 +497,6 @@ pub(crate) async fn with_heartbeat<'a>(
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Database errors after which the same query may succeed again.
-pub(crate) fn transient(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::PoolTimedOut | sqlx::Error::Io(_))
-}
 
 /// Whether a failed renewal may wait for another attempt: that attempt, one
 /// interval later, must still fall within the lease of the last renewal.
@@ -719,17 +505,11 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 }
 
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
-    let configured_engine = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::claimed_engine_snapshot(library, job.id, token)
+    let configured_engine = {
+            sqlite::claimed_engine_snapshot(state.library(), job.id, token)
                 .await?
                 .engine()?
-        }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            store::claimed_job_engine(pool, job.id, token).await?
-        }
-    };
+        };
     if job.kind == "rollout" {
         return crate::position_rollouts::execute(state, job, token, configured_engine).await;
     }
@@ -739,25 +519,15 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let position_id = job
         .position_uuid
         .context("Position job has no position target")?;
-    let position = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            library
+    let position = {
+            state.library()
                 .read(move |db| store::matches_sqlite::get_position(db, position_id))
                 .await?
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => store::get_position(pool, position_id).await?,
-    }
     .context("Position no longer exists")?;
-    let cube_enabled = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            store::matches_sqlite::evaluation_cube_rule(library, &position).await?
+    let cube_enabled = {
+            store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await?
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            store::evaluation_cube_rule(pool, &position).await?
-        }
-    }
     .native_cube_enabled()?;
     let configured_engine =
         configured_engine.for_checker_rules(cube_enabled, &position.gnubg_match_id)?;
@@ -815,10 +585,6 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
 }
 
 pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
-    #[cfg(any(test, feature = "postgres-reference"))]
-    if error.downcast_ref::<sqlx::Error>().is_some_and(transient) {
-        return true;
-    }
     error
         .downcast_ref::<rusqlite::Error>()
         .is_some_and(|error| {
@@ -830,13 +596,9 @@ pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
 }
 
 pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
-    let updated = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::progress(library, id, token, progress).await
-        }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => progress_once(pool, id, token, progress).await,
-    };
+    let updated = {
+            sqlite::progress(state.library(), id, token, progress).await
+        };
     match updated {
         Ok(()) => {
             state.notify_job_progress(id);
@@ -855,25 +617,6 @@ pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: 
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn progress_once(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    let result = sqlx::query("UPDATE jobs SET progress=$3,updated_at=now(),lease_until=now()+make_interval(secs=>$4) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-        .bind(id)
-        .bind(token)
-        .bind(progress)
-        .bind(LEASE.as_secs_f64())
-        .execute(&mut *tx)
-        .await?;
-    ensure!(result.rows_affected() == 1, "Job lease was lost");
-    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
-        .bind(id)
-        .bind(json!({"status":"running","progress":progress}))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(())
-}
 
 #[cfg(test)]
 #[path = "jobs_tests.rs"]

@@ -101,15 +101,3 @@ where
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub struct Multipart(pub axum::extract::Multipart);
-#[cfg(any(test, feature = "postgres-reference"))]
-impl<S: Send + Sync> FromRequest<S> for Multipart {
-    type Rejection = ApiError;
-    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        <axum::extract::Multipart as FromRequest<S>>::from_request(request, state)
-            .await
-            .map(Self)
-            .map_err(|error| ApiError(error.status(), error.body_text().into()))
-    }
-}

@@ -2,12 +2,8 @@ use super::{Series, sqlite};
 use crate::jobs::JobStore;
 use crate::play::engine_match::{DuelUnit, GameProgress};
 use serde::Serialize;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{FromRow, PgPool};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 const UPDATE_INTERVAL: Duration = Duration::from_secs(2);
@@ -15,8 +11,6 @@ const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The current unit's provisional score, in series A/B order.
 #[derive(Debug, Clone, Copy, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct LiveProgress {
     /// One-based index of the match or money block, counting both legs.
     pub unit_number: i32,
@@ -29,22 +23,6 @@ pub struct LiveProgress {
     pub estimated_remaining_seconds: Option<i64>,
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn load(pool: &PgPool, series: &Series) -> sqlx::Result<Option<LiveProgress>> {
-    if series.status != "running" {
-        return Ok(None);
-    }
-    sqlx::query_as(
-        "SELECT p.* FROM engine_match_progress p JOIN engine_match_runs r ON r.id=p.run_id
-         WHERE r.id=$1 AND r.status='running' AND r.lease_until>now()
-           AND p.lease_token=r.lease_token AND p.unit_number=r.completed_matches+1
-           AND r.completed_matches=$2",
-    )
-    .bind(series.id)
-    .bind(series.completed_matches)
-    .fetch_optional(pool)
-    .await
-}
 
 pub(super) struct ProgressReporter<'a> {
     store: JobStore<'a>,
@@ -164,15 +142,9 @@ async fn store(
     progress: LiveProgress,
 ) {
     let write = async {
-        match store {
-            #[cfg(any(test, feature = "postgres-reference"))]
-            JobStore::Postgres(pool) => write_on_postgres(pool, id, token, progress)
-                .await
-                .map_err(anyhow::Error::from),
-            JobStore::Library(library) => {
-                sqlite::store_progress(library, id, token, progress).await
+        {
+                sqlite::store_progress(store, id, token, progress).await
             }
-        }
     };
     match tokio::time::timeout(WRITE_TIMEOUT, write).await {
         Ok(Ok(true)) => {
@@ -188,44 +160,6 @@ async fn store(
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Write `progress` for the unit the lease `token` holds; whether it was
-/// written.
-pub(super) async fn write_on_postgres(
-    pool: &PgPool,
-    id: Uuid,
-    token: Uuid,
-    progress: LiveProgress,
-) -> sqlx::Result<bool> {
-    // Lock the run before writing so cancellation or a new lease cannot race
-    // a stale worker's upsert. A delayed progress write can be skipped.
-    Ok(sqlx::query(
-        "WITH owned AS MATERIALIZED (
-             SELECT id,lease_until FROM engine_match_runs
-             WHERE id=$1 AND lease_token=$2 AND status='running' AND completed_matches=$3-1 FOR UPDATE
-         )
-         INSERT INTO engine_match_progress
-             (run_id,lease_token,unit_number,game_number,completed_games,score_a,score_b,estimated_remaining_seconds)
-         SELECT id,$2,$3,$4,$5,$6,$7,$8 FROM owned WHERE lease_until>clock_timestamp()
-         ON CONFLICT (run_id) DO UPDATE SET
-             lease_token=excluded.lease_token, unit_number=excluded.unit_number,
-             game_number=excluded.game_number, completed_games=excluded.completed_games,
-             score_a=excluded.score_a, score_b=excluded.score_b,
-             estimated_remaining_seconds=excluded.estimated_remaining_seconds",
-    )
-    .bind(id)
-    .bind(token)
-    .bind(progress.unit_number)
-    .bind(progress.game_number)
-    .bind(progress.completed_games)
-    .bind(progress.score_a)
-    .bind(progress.score_b)
-    .bind(progress.estimated_remaining_seconds)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        > 0)
-}
 
 #[cfg(test)]
 mod tests {

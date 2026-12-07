@@ -4,13 +4,10 @@ use super::container::{bool_at, f32_at, f64_at, i32_at, u32_at};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 const CONTEXT_BYTES: usize = 2184;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgRolloutDetail {
     pub engine_version: Option<String>,
     pub settings: XgRolloutSettings,
@@ -29,7 +26,6 @@ pub struct XgRolloutDetail {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgRolloutSettings {
     pub truncated: bool,
     pub error_limited: bool,
@@ -65,7 +61,6 @@ pub struct XgRolloutSettings {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgRolloutOutcomes {
     pub lose_backgammon: f64,
     pub lose_gammon: f64,
@@ -76,7 +71,6 @@ pub struct XgRolloutOutcomes {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgRawRolloutLine {
     pub raw_result: [f64; 7],
     /// XG's Mwc1/2 slot contains point equity in money sessions.
@@ -85,7 +79,6 @@ pub struct XgRawRolloutLine {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgRolloutLine {
     pub label: String,
     pub trials: i32,
@@ -99,7 +92,6 @@ pub struct XgRolloutLine {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgFirstRoll {
     /// XG slot 0 aggregates all trials. Preserve source slot numbering for
     /// the others because the format also supports different dice rotations.
@@ -114,7 +106,6 @@ pub struct XgFirstRoll {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct XgPreviousEvaluation {
     pub level: i32,
     pub raw_result: [f64; 7],

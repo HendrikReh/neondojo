@@ -3,8 +3,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command};
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 pub(crate) mod cpu;
 mod gate;
@@ -79,7 +77,6 @@ pub(crate) fn plies_from_gnubg(native: i32) -> i32 {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GnubgMoveFilter {
     Top14,
@@ -116,7 +113,6 @@ pub struct Engine {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Candidate {
     pub rank: i32,
     pub notation: String,
@@ -134,7 +130,6 @@ pub struct Candidate {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Analysis {
     pub engine: String,
     pub plies: i32,
@@ -145,7 +140,6 @@ pub struct Analysis {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct DiceEvaluation {
     pub dice: [i32; 2],
     pub weight: i32,
@@ -154,7 +148,6 @@ pub struct DiceEvaluation {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Distribution {
     pub engine: String,
     pub plies: i32,

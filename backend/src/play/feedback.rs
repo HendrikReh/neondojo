@@ -3,13 +3,7 @@ use super::*;
 use crate::async_temp_dir::AsyncTempDir;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(
-    any(test, feature = "postgres-reference"),
-    sqlx(type_name = "text", rename_all = "snake_case")
-)]
 pub enum PlayMode {
     #[default]
     Competition,
@@ -28,7 +22,6 @@ pub(crate) fn default_auto_analysis() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayAlternative {
     #[serde(default)]
     pub rating_decisions: i32,
@@ -40,7 +33,6 @@ pub struct PlayAlternative {
     pub probabilities: Option<Vec<f64>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayAttempt {
     #[serde(default)]
     pub rating_decisions: Option<i32>,
@@ -53,7 +45,6 @@ pub struct PlayAttempt {
     pub assisted: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayDecision {
     #[serde(default)]
     pub first_rating_decisions: Option<i32>,
@@ -85,7 +76,6 @@ pub struct PlayDecision {
     pub committed: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct PlayReview {
     pub analysis_plies: i32,
     /// Actual played match only; native statistics preserve GNUbg's denominator.
@@ -105,13 +95,11 @@ pub struct PlayReview {
     pub assisted_first_attempt_count: usize,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PlayReviewRequest {
     pub version: i64,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FeedbackOperation {
     Hint,
@@ -119,7 +107,6 @@ pub enum FeedbackOperation {
     Retry,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PlayFeedbackRequest {
     pub version: i64,

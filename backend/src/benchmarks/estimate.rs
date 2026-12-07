@@ -3,42 +3,26 @@ use super::{
     BenchmarkRun, Machine, known_protocol_id, machine, reference, reference_for,
     running_engine_version_in,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::api::{ApiResult, ErrorBody};
 use crate::domain_error::DomainError;
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::json_errors::{Json, Path, Query};
 use crate::{
     api::AppState,
     engine::{Engine, GnubgMoveFilter, resolve_binary_async},
     engines::EngineId,
     store,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
-#[cfg(any(test, feature = "postgres-reference"))]
-use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 #[derive(Debug, Default, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
 pub struct EstimateQuery {
-    #[cfg_attr(
-        any(test, feature = "postgres-reference"),
-        param(minimum = 1, maximum = 5)
-    )]
     pub plies: Option<i32>,
     pub game_no: Option<i32>,
     /// Provider for this estimate; omitted uses the saved analysis engine.
     pub engine_id: Option<String>,
 }
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EstimateUnavailableReason {
     NoMatchingBenchmark,
@@ -46,7 +30,6 @@ pub enum EstimateUnavailableReason {
     NoCheckerMoves,
 }
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct EstimateBenchmark {
     pub id: Uuid,
     pub finished_at: DateTime<Utc>,
@@ -55,7 +38,6 @@ pub struct EstimateBenchmark {
     pub protocol_id: String,
 }
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AnalysisTimeEstimate {
     pub match_id: Uuid,
     pub game_no: Option<i32>,
@@ -72,10 +54,6 @@ impl AnalysisTimeEstimate {
         self.unavailable_reason = Some(reason);
         self
     }
-}
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/api/matches/{id}/analysis/estimate", get(estimate))
 }
 /// The saved analysis engine, depth, GNU Backgammon path and thread counts.
 type SettingsRow = (String, i32, String, Option<i32>, Option<i32>);
@@ -189,16 +167,7 @@ pub(crate) async fn estimate_match_analysis(
     }
     // The existing settings loader initializes missing rows. An estimate must
     // stay read-only, including on a fresh installation.
-    let saved: Option<SettingsRow> = match state.storage() {
-        crate::api::StorageRef::Library(library) => library.read(sqlite::settings).await?,
-        #[cfg(any(test, feature = "postgres-reference"))]
-crate::api::StorageRef::Postgres(pool) => sqlx::query_as(
-            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,neongammon_threads FROM app_settings WHERE singleton=true",
-        )
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?,
-    };
+    let saved: Option<SettingsRow> = state.library().read(sqlite::settings).await?;
     let (default_engine, default_plies, binary, gnubg_threads, neongammon_threads) = saved
         .unwrap_or_else(|| {
             (
@@ -219,30 +188,15 @@ crate::api::StorageRef::Postgres(pool) => sqlx::query_as(
         ));
     };
     if let Some(game_no) = query.game_no {
-        let games: Vec<i32> = match state.storage() {
-            crate::api::StorageRef::Library(library) => {
-                library.read(move |db| sqlite::games(db, id)).await?
-            }
-            #[cfg(any(test, feature = "postgres-reference"))]
-            crate::api::StorageRef::Postgres(pool) => {
-                sqlx::query_scalar("SELECT game_no FROM match_games WHERE match_uuid=$1")
-                    .bind(id)
-                    .fetch_all(pool)
-                    .await
-                    .map_err(anyhow::Error::from)?
-            }
-        };
+        let games: Vec<i32> = {
+                state.library().read(move |db| sqlite::games(db, id)).await?
+            };
         if !games.contains(&game_no) {
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
     let game_no = query.game_no;
-    let count: i64 = match state.storage() {
-        crate::api::StorageRef::Library(library) => library.read(move |db| sqlite::positions(db, id, game_no)).await?,
-        #[cfg(any(test, feature = "postgres-reference"))]
-crate::api::StorageRef::Postgres(pool) => sqlx::query_scalar("SELECT count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2)")
-            .bind(id).bind(query.game_no).fetch_one(pool).await.map_err(anyhow::Error::from)?,
-    };
+    let count: i64 = state.library().read(move |db| sqlite::positions(db, id, game_no)).await?;
     let mut result = AnalysisTimeEstimate {
         match_id: id,
         game_no: query.game_no,
@@ -355,15 +309,6 @@ crate::api::StorageRef::Postgres(pool) => sqlx::query_scalar("SELECT count(*) FR
     Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark))
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(get,path="/api/matches/{id}/analysis/estimate",params(("id"=Uuid,Path),EstimateQuery),responses((status=200,body=AnalysisTimeEstimate),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Match analysis")]
-async fn estimate(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<EstimateQuery>,
-) -> ApiResult<Json<AnalysisTimeEstimate>> {
-    Ok(Json(estimate_match_analysis(&state, id, query).await?))
-}
 
 /// Shared read-only compatibility lookup. Callers supply their saved engine basis.
 pub(crate) async fn matching_benchmark<'a>(
@@ -379,8 +324,7 @@ pub(crate) async fn matching_benchmark<'a>(
         return Ok(None);
     };
     let expected = reference();
-    match store {
-        crate::jobs::JobStore::Library(library) => {
+    {
             let (engine_id, path, version, machine_id, sha256) = (
                 engine_id.to_owned(),
                 path.to_owned(),
@@ -388,7 +332,7 @@ pub(crate) async fn matching_benchmark<'a>(
                 machine.id,
                 expected.sha256.clone(),
             );
-            let runs = library
+            let runs = store
                 .read(move |db| {
                     super::sqlite::completed_runs(
                         db, &engine_id, &path, &version, plies, machine_id, &sha256,
@@ -399,27 +343,8 @@ pub(crate) async fn matching_benchmark<'a>(
                 .into_iter()
                 .find_map(|run| compatible_estimate(run, &machine, move_filter)))
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::jobs::JobStore::Postgres(pool) => {
-            let mut rows=sqlx::query_as::<_,BenchmarkRun>("SELECT * FROM benchmark_runs WHERE status='completed' AND play_reference IS NULL AND engine_id=$1 AND engine_path=$2 AND engine_version=$3 AND plies=$4 AND machine->>'id'=$5 AND reference->>'sha256'=$6 ORDER BY finished_at DESC,created_at DESC,queue_no DESC")
-        .bind(engine_id).bind(path).bind(version).bind(plies).bind(machine.id.to_string()).bind(expected.sha256).fetch(pool);
-            while let Some(run) = rows.try_next().await? {
-                if let Some(estimate) = compatible_estimate(run, &machine, move_filter) {
-                    return Ok(Some(estimate));
-                }
-            }
-            Ok(None)
-        }
-    }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(OpenApi)]
-#[openapi(
-    paths(estimate),
-    components(schemas(AnalysisTimeEstimate, EstimateBenchmark, EstimateUnavailableReason))
-)]
-pub struct EstimateDoc;
 
 #[cfg(test)]
 mod tests {
@@ -444,68 +369,4 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// Opening a 4-ply worker runs a real evaluation that outlasts any
-    /// interactive timeout, so the estimate names the profile a job would
-    /// save without starting one.
-    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
-    #[cfg_attr(
-        not(feature = "postgres-reference"),
-        ignore = "requires the legacy PostgreSQL test server"
-    )]
-    async fn neongammon_estimate_uses_the_profile_identity_without_starting_a_worker(
-        pool: sqlx::PgPool,
-    ) {
-        let measured = NeonGammonEngine::new(NeonGammonSnapshot::native(
-            4,
-            crate::settings::neongammon_default_analysis_threads(),
-        ))
-        .unwrap();
-        let reference = reference_for("neongammon", 4, None);
-        sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,'neongammon','NeonGammon',$3,$4,4,$5,$6,$7,10,460,$8,$9)")
-            .bind(Uuid::new_v4())
-            .bind(sqlx::types::Json(machine::snapshot(&pool).await.unwrap()))
-            .bind(measured.saved_version().unwrap())
-            .bind(measured.binary())
-            .bind(sqlx::types::Json(&reference))
-            .bind(sqlx::types::Json(&reference.protocol))
-            .bind(super::super::REFERENCE_SGF)
-            .bind(1260.0 * 460.0)
-            .bind(1260.0)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let source = super::super::REFERENCE_SGF;
-        let id = store::import_match(
-            &pool,
-            "estimate.sgf",
-            "sgf",
-            source.as_bytes(),
-            source,
-            &crate::import::parse_sgf(source).unwrap(),
-        )
-        .await
-        .unwrap()
-        .r#match
-        .id;
-        let state = AppState::new(pool.clone(), Engine::new("/unused".into()));
-
-        let estimate = get_estimate(&state, id).await;
-        if !crate::engines::native_assets_available() {
-            assert_eq!(
-                estimate["unavailable_reason"], "engine_unavailable",
-                "{estimate}"
-            );
-            return;
-        }
-        assert_eq!(
-            estimate["unavailable_reason"],
-            serde_json::Value::Null,
-            "{estimate}"
-        );
-        assert_eq!(estimate["estimated_ms"], 1260.0 * 460.0, "{estimate}");
-        assert_eq!(
-            estimate["engine_version"],
-            measured.saved_version().unwrap()
-        );
-    }
 }

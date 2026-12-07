@@ -7,28 +7,10 @@ pub(in crate::learning::anki) async fn deck_cards(
 ) -> ApiResult<HashMap<String, Uuid>> {
     let rows = match state.storage() {
         crate::api::StorageRef::Library(library) => sqlite::deck_card_rows(library, id).await?,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => deck_card_rows(pool, id).await?,
     };
     identities(rows)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// At most one more than [`MAX_CARDS`] cards of the deck `id`.
-async fn deck_card_rows(pool: &PgPool, id: Uuid) -> ApiResult<Vec<CardRow>> {
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    lock_deck(&mut tx, id).await?;
-    let rows: Vec<CardRow> = sqlx::query_as(
-        "SELECT c.* FROM learning_cards c JOIN deck_cards dc ON dc.card_id=c.id
-         WHERE dc.deck_id=$1 LIMIT 1001",
-    )
-    .bind(id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(rows)
-}
 
 fn identities(rows: Vec<CardRow>) -> ApiResult<HashMap<String, Uuid>> {
     let unsupported =

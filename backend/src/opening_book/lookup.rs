@@ -221,9 +221,8 @@ impl LookupCache {
             return Ok(Some(false));
         }
         let id = position.match_uuid;
-        let row: Option<(MatchFormat, Option<bool>)> = match state.storage() {
-            crate::api::StorageRef::Library(library) => {
-                library
+        let row: Option<(MatchFormat, Option<bool>)> = {
+                state.library()
                     .read(move |db| -> anyhow::Result<_> {
                         use rusqlite::OptionalExtension;
                         let row = db
@@ -245,15 +244,7 @@ impl LookupCache {
                         .transpose()
                     })
                     .await?
-            }
-            #[cfg(any(test, feature = "postgres-reference"))]
-            crate::api::StorageRef::Postgres(pool) => {
-                sqlx::query_as("SELECT format,beaver_enabled FROM matches WHERE id=$1")
-                    .bind(id)
-                    .fetch_optional(pool)
-                    .await?
-            }
-        };
+            };
         let Some((format, beaver_enabled)) = row else {
             return Ok(None);
         };

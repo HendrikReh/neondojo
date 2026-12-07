@@ -1,13 +1,7 @@
-#[cfg(any(test, feature = "postgres-reference"))]
-mod reference_router;
-#[cfg(any(test, feature = "postgres-reference"))]
-pub use reference_router::router;
 
 mod analysis;
 mod jobs;
 mod matches;
-#[cfg(any(test, feature = "postgres-reference"))]
-mod openapi;
 
 pub use analysis::{
     MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest, MoveAnalysisQuery,
@@ -25,41 +19,29 @@ pub(crate) use matches::{
     get_match_by_id, get_match_dice, get_match_games, get_match_import_warnings,
     get_match_source_sgf, get_position_by_id, import_match_from_path, list_positions,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-pub use openapi::{ApiDoc, BaseApiDoc};
 
 use crate::json_errors::Json;
 use crate::{
     configuration::ConfigurationIssue, engine::Engine, match_assessment::AssessmentProvider,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::extract::State;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Notify, Semaphore, broadcast};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub(crate) enum OwnedStorage {
     Library(crate::library::Library),
-    #[cfg(any(test, feature = "postgres-reference"))]
-    Postgres(PgPool),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum StorageRef<'a> {
     Library(&'a crate::sqlite_store::Store),
-    #[cfg(any(test, feature = "postgres-reference"))]
-    Postgres(&'a PgPool),
 }
 
 #[derive(Clone)]
@@ -94,27 +76,13 @@ pub struct AppState {
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
     environment_provider: Arc<AssessmentProvider>,
     desktop_provider: Arc<std::sync::RwLock<Option<Arc<AssessmentProvider>>>>,
-    #[cfg(any(test, feature = "postgres-reference"))]
-    pub(crate) review_hit_queue: Arc<crate::review_decisions::HitRefreshQueue>,
     /// Tests of what a configuration write stores skip the engine and book checks.
     #[cfg(test)]
     pub(crate) resources_assumed: bool,
 }
 
 impl AppState {
-    #[cfg(any(test, feature = "postgres-reference"))]
-    pub fn new(pool: PgPool, engine: Engine) -> Self {
-        Self::new_with_openai(pool, engine, AssessmentProvider::from_env(&[]))
-    }
 
-    #[cfg(any(test, feature = "postgres-reference"))]
-    pub(crate) fn new_with_openai(
-        pool: PgPool,
-        engine: Engine,
-        openai: AssessmentProvider,
-    ) -> Self {
-        Self::with_storage(OwnedStorage::Postgres(pool), engine, openai, None, None)
-    }
 
     fn with_storage(
         storage: OwnedStorage,
@@ -152,8 +120,6 @@ impl AppState {
             running_jobs: Arc::default(),
             environment_provider: Arc::new(openai),
             desktop_provider: Default::default(),
-            #[cfg(any(test, feature = "postgres-reference"))]
-            review_hit_queue: Arc::default(),
             #[cfg(test)]
             resources_assumed: false,
         }
@@ -180,8 +146,6 @@ impl AppState {
     pub(crate) fn storage(&self) -> StorageRef<'_> {
         match &self.storage {
             OwnedStorage::Library(library) => StorageRef::Library(library.store()),
-            #[cfg(any(test, feature = "postgres-reference"))]
-            OwnedStorage::Postgres(pool) => StorageRef::Postgres(pool),
         }
     }
 
@@ -192,18 +156,9 @@ impl AppState {
     pub(crate) fn library_handle(&self) -> Option<&crate::library::Library> {
         match &self.storage {
             OwnedStorage::Library(library) => Some(library),
-            #[cfg(any(test, feature = "postgres-reference"))]
-            OwnedStorage::Postgres(_) => None,
         }
     }
 
-    #[cfg(any(test, feature = "postgres-reference"))]
-    pub(crate) fn reference_pool(&self) -> &PgPool {
-        match &self.storage {
-            OwnedStorage::Postgres(pool) => pool,
-            OwnedStorage::Library(_) => panic!("PostgreSQL reference operation called on SQLite"),
-        }
-    }
 
     pub(crate) async fn close_library(&self) -> anyhow::Result<()> {
         match self.library_handle() {
@@ -364,16 +319,13 @@ impl AppState {
 
 /// The body of every API error.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ErrorBody {
     pub error: String,
     /// A stable identifier of the problem, where the endpoint defines one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(nullable = false))]
     pub code: Option<String>,
     /// The configuration values that caused the error.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(any(test, feature = "postgres-reference"), schema(nullable = false))]
     pub issues: Option<Vec<ConfigurationIssue>>,
 }
 impl<T: Into<String>> From<T> for ErrorBody {
@@ -391,11 +343,6 @@ impl ApiError {
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
         Self(StatusCode::UNPROCESSABLE_ENTITY, message.into().into())
     }
-    #[cfg(any(test, feature = "postgres-reference"))]
-    /// The same error as HTTP 422, for a path that documents that status.
-    pub(crate) fn into_invalid(self) -> Self {
-        Self(StatusCode::UNPROCESSABLE_ENTITY, self.1)
-    }
     pub(crate) fn missing() -> Self {
         Self(StatusCode::NOT_FOUND, "Not found".into())
     }
@@ -407,22 +354,9 @@ impl ApiError {
 pub(crate) const STORE_CLOSED: &str = "The PostgreSQL store is closed: the app is shutting down, \
      or this operation has not moved to the SQLite library yet.";
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) fn store_closed(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<sqlx::Error>(),
-            Some(sqlx::Error::PoolClosed)
-        )
-    })
-}
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        if store_closed(&error) {
-            return Self(StatusCode::SERVICE_UNAVAILABLE, STORE_CLOSED.into());
-        }
         tracing::error!(error=?error, "Request failed");
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -443,7 +377,6 @@ impl IntoResponse for ApiError {
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct VersionInfo {
     /// NeonDojo release version, for example `1.1.0`.
     pub release: &'static str,
@@ -458,14 +391,8 @@ pub fn version_info() -> VersionInfo {
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(get, path="/api/version", responses((status=200, body=VersionInfo)), tag="System")]
-async fn version() -> Json<VersionInfo> {
-    Json(version_info())
-}
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct Health {
     pub status: String,
     pub database: bool,
@@ -478,10 +405,6 @@ pub async fn check_health(state: &AppState) -> (bool, Health) {
             .read(|db| Ok::<i64, anyhow::Error>(db.query_row("SELECT 1", [], |row| row.get(0))?))
             .await
             .is_ok(),
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            sqlx::query("SELECT 1").execute(pool).await.is_ok()
-        }
     };
     let gnubg = match crate::settings::load(state).await {
         Ok(settings) => {
@@ -504,26 +427,11 @@ pub async fn check_health(state: &AppState) -> (bool, Health) {
     )
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(get, path="/api/health", responses((status=200, body=Health), (status=503, body=Health)), tag="System")]
-async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
-    let (ready, body) = check_health(&state).await;
-    (
-        if ready {
-            StatusCode::OK
-        } else {
-            StatusCode::SERVICE_UNAVAILABLE
-        },
-        Json(body),
-    )
-}
 
 #[cfg(test)]
 mod tests {
     use super::ApiDoc;
     use std::collections::HashMap;
-    #[cfg(any(test, feature = "postgres-reference"))]
-    use utoipa::OpenApi;
 
     #[test]
     fn openapi_operation_ids_are_present_and_unique() {

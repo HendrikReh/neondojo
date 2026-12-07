@@ -10,8 +10,6 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{Acquire, PgPool};
 use std::{
     io::{self, Read, Seek, Write},
     sync::Arc,
@@ -79,84 +77,7 @@ fn zip_archive(mut incoming: mpsc::Receiver<ExportEntry>) -> Result<std::fs::Fil
     anyhow::bail!("Backup export was interrupted")
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn stream_snapshot(
-    pool: &PgPool,
-    created_at: DateTime<Utc>,
-    outgoing: Sender<ExportEntry>,
-) -> Result<()> {
-    let mut connection = pool.acquire().await?;
-    // Cancel an unfinished COPY by closing this connection instead of returning
-    // it to the pool with pending COPY protocol messages.
-    connection.close_on_drop();
-    let mut tx = connection.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    transfer_settings(&mut tx).await?;
-    let schema = schema(&mut tx).await?;
-    for table in TABLES {
-        let columns = columns(&mut tx, table).await?;
-        outgoing.send(ExportEntry::Table(table)).await?;
-        let mut stream = tx
-            .copy_out_raw(&format!(
-                "COPY {} ({columns}) TO STDOUT WITH (ENCODING 'UTF8')",
-                relation(table)
-            ))
-            .await?;
-        while let Some(chunk) = stream.next().await {
-            outgoing.send(ExportEntry::Data(chunk?)).await?;
-        }
-    }
-    let mut next_values = Vec::new();
-    for sequence in sequences(&mut tx).await? {
-        let (value, called): (i64, bool) = sqlx::query_as(&format!(
-            "SELECT last_value, is_called FROM {}",
-            relation(&sequence.name)
-        ))
-        .fetch_one(&mut *tx)
-        .await?;
-        next_values.push(if called {
-            value.checked_add(1).context("Backup sequence exhausted")?
-        } else {
-            value
-        });
-    }
-    tx.commit().await?;
-    outgoing
-        .send(ExportEntry::Finish(Manifest {
-            format: FORMAT,
-            schema,
-            sequences: next_values,
-            created_at: Some(created_at),
-        }))
-        .await?;
-    Ok(())
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn export(pool: &PgPool, created_at: DateTime<Utc>) -> Result<(File, u64)> {
-    let (sender, receiver) = mpsc::channel(16);
-    let writer = tokio::task::spawn_blocking(move || zip_archive(receiver));
-    let snapshot = stream_snapshot(pool, created_at, sender).await;
-    let result = writer.await?;
-    // Surface a ZIP or disk error if the writer stopped receiving.
-    let file = File::from_std(match snapshot {
-        Ok(()) => result?,
-        Err(error) => match result {
-            Err(writer_error)
-                if error
-                    .downcast_ref::<mpsc::error::SendError<ExportEntry>>()
-                    .is_some() =>
-            {
-                return Err(writer_error);
-            }
-            _ => return Err(error),
-        },
-    });
-    let length = file.metadata().await?.len();
-    Ok((file, length))
-}
 
 fn too_large() -> ApiError {
     ApiError(

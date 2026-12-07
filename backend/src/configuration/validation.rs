@@ -1,7 +1,5 @@
 use super::*;
 use crate::api::AppState;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{Postgres, Transaction};
 
 pub(crate) const LIBRARY_COLUMNS: &[(&str, i32)] = &[
     ("id", 44),
@@ -534,19 +532,6 @@ pub(crate) fn normalize(mut config: ProfileConfiguration) -> Result<ProfileConfi
     Ok(config)
 }
 
-/// Which resources that a changed configuration newly relies on are unavailable.
-/// Changing other settings checks none, so they can be saved while an
-/// installation is missing.
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) async fn changed_resources(
-    state: &AppState,
-    tx: &mut Transaction<'_, Postgres>,
-    old: &ProfileConfiguration,
-    new: &ProfileConfiguration,
-) -> Result<Vec<ConfigurationIssue>> {
-    let (engine, book) = changed(old, new);
-    resources(state, tx, new, engine, book).await
-}
 
 /// [`changed_resources`] against installation settings that were already read.
 pub(crate) async fn changed_resources_with(
@@ -570,23 +555,6 @@ fn changed(old: &ProfileConfiguration, new: &ProfileConfiguration) -> (bool, boo
     (engine, book)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) async fn resources(
-    state: &AppState,
-    tx: &mut Transaction<'_, Postgres>,
-    config: &ProfileConfiguration,
-    engine: bool,
-    book: bool,
-) -> Result<Vec<ConfigurationIssue>> {
-    if !engine {
-        return unavailable(state, None, config, book).await;
-    }
-    let settings: crate::settings::AppSettings =
-        sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
-            .fetch_one(&mut **tx)
-            .await?;
-    unavailable(state, Some(&settings), config, book).await
-}
 
 /// [`resources`] against installation settings that were already read.
 pub(crate) async fn resources_with(

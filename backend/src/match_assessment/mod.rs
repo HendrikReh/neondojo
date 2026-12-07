@@ -6,23 +6,13 @@ pub use openai::{
     AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL, ReasoningEffort,
 };
 
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::api::ErrorBody;
 use crate::domain_error::DomainError;
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::json_errors::{Json, Path, Query};
 use crate::{
     api::{ApiResult, AppState},
     configuration::ConfigurationLocale,
     play::PlaySession,
 };
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::types::Json as DbJson;
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 const PROMPT_VERSION: i32 = 1;
@@ -32,7 +22,6 @@ const LEASE_SECONDS: i32 = 660;
 const _: () = assert!(LEASE_SECONDS as u64 > openai::REQUEST_DEADLINE_SECONDS + 30);
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Assessment {
     pub summary: String,
@@ -44,7 +33,6 @@ pub struct Assessment {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Topic {
     pub topic: TopicName,
@@ -53,7 +41,6 @@ pub struct Topic {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TopicName {
     Cube,
@@ -83,7 +70,6 @@ impl TopicName {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KeyDecision {
     pub evidence_ref: String,
@@ -92,7 +78,6 @@ pub struct KeyDecision {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Training {
     pub focus: String,
@@ -102,7 +87,6 @@ pub struct Training {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
     Ready,
@@ -112,7 +96,6 @@ pub enum Availability {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentStatus {
     Queued,
@@ -122,7 +105,6 @@ pub enum AssessmentStatus {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {
     Provider,
@@ -133,7 +115,6 @@ pub enum Failure {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AssessmentState {
     pub availability: Availability,
     pub abbreviated_match: bool,
@@ -141,7 +122,6 @@ pub struct AssessmentState {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct AssessmentJob {
     pub status: AssessmentStatus,
     pub model: String,
@@ -151,13 +131,11 @@ pub struct AssessmentJob {
     pub result: Option<Assessment>,
 }
 
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct JobRow {
     status: String,
     model: String,
     reasoning_effort: Option<ReasoningEffort>,
     error_code: Option<String>,
-    #[cfg_attr(any(test, feature = "postgres-reference"), sqlx(json(nullable)))]
     result: Option<Assessment>,
 }
 
@@ -184,28 +162,8 @@ impl From<JobRow> for AssessmentJob {
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(IntoParams))]
-struct AssessmentQuery {
-    language: ConfigurationLocale,
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
-#[serde(deny_unknown_fields)]
-struct StartAssessment {
-    report_version: i64,
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route(
-        "/api/study/reports/{id}/assessment",
-        get(get_assessment).post(start_assessment),
-    )
-}
 
 fn availability(provider: &AssessmentProvider, session: &PlaySession) -> Availability {
     if session.match_length <= 0 {
@@ -236,19 +194,6 @@ pub(crate) async fn get_assessment_service(
     Ok(load(state, id, &session, &language).await?)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(get, path="/api/study/reports/{id}/assessment",
-    params(("id"=Uuid, Path), AssessmentQuery),
-    responses((status=200,body=AssessmentState),(status=404,body=ErrorBody),(status=422,body=ErrorBody)), tag="Study")]
-async fn get_assessment(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<AssessmentQuery>,
-) -> ApiResult<Json<AssessmentState>> {
-    Ok(Json(
-        get_assessment_service(&state, id, query.language).await?,
-    ))
-}
 
 pub(crate) async fn start_assessment_service(
     state: &AppState,
@@ -287,10 +232,9 @@ pub(crate) async fn start_assessment_service(
     if !provider.configured() {
         return Err(DomainError::unavailable("AI provider is not configured"));
     }
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
+    {
             sqlite::queue(
-                library,
+                state.library(),
                 sqlite::Request {
                     report_id: id,
                     report_version: session.version,
@@ -305,53 +249,8 @@ pub(crate) async fn start_assessment_service(
             state.notify_assessment_update(id);
             Ok(load(state, id, &session, &language).await?)
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            sqlx::query(
-                "INSERT INTO match_assessments
-            (id,report_id,report_version,language,prompt_version,model,provider_base_url,
-             reasoning_effort,status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued')
-         ON CONFLICT (report_id,report_version,language,prompt_version) DO UPDATE
-            SET status='queued',error_code=NULL,model=EXCLUDED.model,
-                provider_base_url=EXCLUDED.provider_base_url,
-                reasoning_effort=EXCLUDED.reasoning_effort,created_at=now()
-         WHERE match_assessments.status='failed'",
-            )
-            .bind(Uuid::new_v4())
-            .bind(id)
-            .bind(session.version)
-            .bind(&language)
-            .bind(PROMPT_VERSION)
-            .bind(provider.model())
-            .bind(provider.base_url())
-            .bind(provider.reasoning_effort())
-            .execute(pool)
-            .await
-            .map_err(anyhow::Error::from)?;
-            state.assessment_wake.notify_one();
-            state.notify_assessment_update(id);
-            Ok(load(state, id, &session, &language).await?)
-        }
-    }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(post, path="/api/study/reports/{id}/assessment",
-    params(("id"=Uuid, Path), AssessmentQuery),
-    request_body=StartAssessment,
-    responses((status=200,body=AssessmentState),(status=404,body=ErrorBody),
-        (status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)), tag="Study")]
-async fn start_assessment(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<AssessmentQuery>,
-    Json(request): Json<StartAssessment>,
-) -> ApiResult<Json<AssessmentState>> {
-    Ok(Json(
-        start_assessment_service(&state, id, query.language, request.report_version).await?,
-    ))
-}
 
 async fn load(
     state: &AppState,
@@ -359,24 +258,9 @@ async fn load(
     session: &PlaySession,
     language: &str,
 ) -> ApiResult<AssessmentState> {
-    let job = match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            sqlite::job(library, id, session, language).await?
-        }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => sqlx::query_as::<_, JobRow>(
-            "SELECT status,model,reasoning_effort,error_code,result FROM match_assessments
-             WHERE report_id=$1 AND report_version=$2 AND language=$3 AND prompt_version=$4",
-        )
-        .bind(id)
-        .bind(session.version)
-        .bind(language)
-        .bind(PROMPT_VERSION)
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?
-        .map(Into::into),
-    };
+    let job = {
+            sqlite::job(state.library(), id, session, language).await?
+        };
     Ok(AssessmentState {
         availability: availability(&state.assessment_provider(), session),
         abbreviated_match: session.match_forfeited,
@@ -384,7 +268,6 @@ async fn load(
     })
 }
 
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::FromRow))]
 struct Claimed {
     id: Uuid,
     report_id: Uuid,
@@ -418,66 +301,7 @@ pub async fn worker(state: AppState) {
 }
 
 pub(crate) async fn run_one(state: &AppState) -> anyhow::Result<bool> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => run_one_on_library(state, library).await,
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            // An expired request may already have been billed. Retry only on explicit user action.
-            sqlx::query(
-                "UPDATE match_assessments SET status='failed',error_code='interrupted',
-             lease_token=NULL,lease_until=NULL WHERE status='running' AND lease_until<=now()",
-            )
-            .execute(pool)
-            .await?;
-            let token = Uuid::new_v4();
-            let job = sqlx::query_as::<_, Claimed>(
-                "UPDATE match_assessments SET status='running',lease_token=$1,
-             lease_until=now()+make_interval(secs=>$2) WHERE id=(
-             SELECT id FROM match_assessments WHERE status='queued'
-             ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING id,report_id,report_version,language,model,provider_base_url,
-             reasoning_effort",
-            )
-            .bind(token)
-            .bind(LEASE_SECONDS)
-            .fetch_optional(pool)
-            .await?;
-            let Some(job) = job else { return Ok(false) };
-            state.notify_assessment_update(job.report_id);
-            let provider = state.assessment_provider();
-            let source = if !provider.configured() || provider.base_url() != job.provider_base_url {
-                Source::Failed("not_configured")
-            } else {
-                load_source(pool, &job).await
-            };
-            let outcome = match source {
-                Source::Ready(session, sgf) => execute(&provider, &job, *session, sgf).await,
-                Source::Failed(code) => Err(code),
-                Source::Retry(error) => {
-                    // Nothing was sent to the provider yet, so the job can wait in the
-                    // queue. Returning `false` lets the worker pause before its next claim.
-                    tracing::warn!(job = %job.id, %error, "Requeuing AI assessment after a database error");
-                    requeue(pool, job.id, token).await?;
-                    state.notify_assessment_update(job.report_id);
-                    return Ok(false);
-                }
-            };
-            let saved = match outcome {
-                Ok(output) => {
-                    let saved = save(pool, job.id, token, "completed", Some(&output), None).await;
-                    if !matches!(saved, Ok(true)) {
-                        // Logs never carry response text, so only the job is named.
-                        tracing::error!(job = %job.id, "Could not save the AI assessment result");
-                    }
-                    saved
-                }
-                Err(code) => save(pool, job.id, token, "failed", None, Some(code)).await,
-            };
-            state.notify_assessment_update(job.report_id);
-            saved?;
-            Ok(true)
-        }
-    }
+    run_one_on_library(state, state.library()).await
 }
 
 /// [`run_one`] on a library. Its reads and writes have no transient errors
@@ -525,94 +349,10 @@ async fn run_one_on_library(
     Ok(true)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-enum Source {
-    Ready(Box<PlaySession>, String),
-    Failed(&'static str),
-    Retry(sqlx::Error),
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Loads the report a claimed job assesses. A busy pool or a dropped
-/// connection is [`Source::Retry`]; other database errors and a missing or
-/// changed report fail the job.
-async fn load_source(pool: &sqlx::PgPool, job: &Claimed) -> Source {
-    match crate::study::load_report_checkpoint(pool, job.report_id).await {
-        Ok(Some((session, _))) if session.version != job.report_version => {
-            Source::Failed("source_unavailable")
-        }
-        Ok(Some((session, sgf))) => Source::Ready(Box::new(session), sgf),
-        Ok(None) => Source::Failed("source_unavailable"),
-        Err(error) if crate::jobs::transient(&error) => Source::Retry(error),
-        Err(error) => {
-            tracing::error!(job = %job.id, %error, "Could not load the report for an AI assessment");
-            Source::Failed("source_unavailable")
-        }
-    }
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Returns a claimed job to the queue. The token fences out a stale worker.
-async fn requeue(pool: &sqlx::PgPool, id: Uuid, token: Uuid) -> sqlx::Result<bool> {
-    let updated = sqlx::query(
-        "UPDATE match_assessments SET status='queued',lease_token=NULL,lease_until=NULL
-         WHERE id=$1 AND lease_token=$2 AND status='running'",
-    )
-    .bind(id)
-    .bind(token)
-    .execute(pool)
-    .await?;
-    Ok(updated.rows_affected() == 1)
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// How long the final write keeps retrying a busy pool or dropped connection.
-const SAVE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Records the outcome of a claimed job, retrying transient database errors
-/// for up to [`SAVE_RETRY_LIMIT`]. Returns `false` if the claim was lost.
-///
-/// The write is fenced by the claim's token, not by `lease_until`: expiry
-/// handling and a new claim both replace the token, so a result that arrives
-/// after the lease ran out is still saved until another worker acts on the job.
-async fn save(
-    pool: &sqlx::PgPool,
-    id: Uuid,
-    token: Uuid,
-    status: &str,
-    result: Option<&Assessment>,
-    error: Option<&str>,
-) -> sqlx::Result<bool> {
-    let started = std::time::Instant::now();
-    let mut delay = std::time::Duration::from_millis(250);
-    loop {
-        let written = sqlx::query(
-            "UPDATE match_assessments SET status=$3,result=$4,error_code=$5,
-                 lease_token=NULL,lease_until=NULL
-             WHERE id=$1 AND lease_token=$2 AND status='running'",
-        )
-        .bind(id)
-        .bind(token)
-        .bind(status)
-        .bind(result.map(DbJson))
-        .bind(error)
-        .execute(pool)
-        .await;
-        match written {
-            Ok(done) => return Ok(done.rows_affected() == 1),
-            Err(error)
-                if crate::jobs::transient(&error)
-                    && started.elapsed() + delay < SAVE_RETRY_LIMIT =>
-            {
-                tracing::warn!(job = %id, %error, "Retrying the AI assessment write");
-                tokio::time::sleep(delay).await;
-                delay = (delay * 2).min(std::time::Duration::from_secs(10));
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
 
 async fn execute(
     provider: &AssessmentProvider,
@@ -633,26 +373,6 @@ async fn execute(
         .ok_or("invalid_report")
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[derive(OpenApi)]
-#[openapi(
-    paths(get_assessment, start_assessment),
-    components(schemas(
-        AssessmentState,
-        AssessmentJob,
-        Availability,
-        AssessmentStatus,
-        Failure,
-        ReasoningEffort,
-        Assessment,
-        Topic,
-        TopicName,
-        KeyDecision,
-        Training,
-        StartAssessment
-    ))
-)]
-pub(crate) struct AssessmentDoc;
 
 #[cfg(test)]
 mod tests;

@@ -1,21 +1,13 @@
 use super::*;
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) async fn require_review_available(pool: &sqlx::PgPool, match_id: Uuid) -> ApiResult<()> {
-    require_review_available_on(pool, match_id).await
-}
 
 /// [`require_review_available`] on the store `state` runs on.
 pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid) -> ApiResult<()> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            library
+    {
+            state.library()
                 .read(move |db| require_review_available_sqlite(db, match_id))
                 .await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => require_review_available_on(pool, match_id).await,
-    }
 }
 
 /// [`require_review_available_in`] inside a library read or write.
@@ -83,115 +75,19 @@ pub(super) fn finished(session: &PlaySession) -> bool {
     matches!(session.phase, PlayPhase::MatchOver) || super::reports::money_finished(session)
 }
 
-/// SQL for [`finished`], given the alias of a `play_sessions` row.
-#[cfg(any(test, feature = "postgres-reference"))]
-macro_rules! finished_session_sql {
-    ($session:literal) => {
-        concat!(
-            "(",
-            $session,
-            ".state->>'phase'='match_over' OR (",
-            $session,
-            ".state->>'match_length'='0' AND ",
-            $session,
-            ".state->>'phase'='game_over'))"
-        )
-    };
-}
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use finished_session_sql;
 
-/// SQL for a session that must not be reviewed yet: an unfinished Competition
-/// match. Sessions saved before play modes existed count as Competition.
-/// The views of the migrations repeat this rule; a test compares them.
-#[cfg(any(test, feature = "postgres-reference"))]
-macro_rules! active_competition_sql {
-    ($session:literal) => {
-        concat!(
-            "(coalesce(",
-            $session,
-            ".state->>'play_mode','competition')='competition' AND NOT ",
-            $crate::play::finished_session_sql!($session),
-            ")"
-        )
-    };
-}
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use active_competition_sql;
 
-/// SQL for whether a library match, given its id expression, belongs to an
-/// unfinished Competition match.
-#[cfg(any(test, feature = "postgres-reference"))]
-macro_rules! review_blocked_sql {
-    ($match_id:literal) => {
-        concat!(
-            "EXISTS(SELECT 1 FROM play_sessions live WHERE live.library_match_id=",
-            $match_id,
-            " AND ",
-            $crate::play::active_competition_sql!("live"),
-            ")"
-        )
-    };
-}
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use review_blocked_sql;
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) async fn require_review_available_on(
-    executor: impl sqlx::PgExecutor<'_>,
-    match_id: Uuid,
-) -> ApiResult<()> {
-    let active: bool = sqlx::query_scalar(concat!("SELECT ", review_blocked_sql!("$1")))
-        .bind(match_id)
-        .fetch_one(executor)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if active {
-        return Err(ApiError::invalid(
-            "Complete the competition match before requesting analysis",
-        ));
-    }
-    Ok(())
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) async fn require_position_review_available(
-    pool: &sqlx::PgPool,
-    position_id: Uuid,
-) -> ApiResult<()> {
-    let match_id: Option<Uuid> = sqlx::query_scalar("SELECT match_uuid FROM positions WHERE id=$1")
-        .bind(position_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if let Some(match_id) = match_id {
-        require_review_available(pool, match_id).await?;
-    }
-    Ok(())
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) async fn require_job_review_available(
-    pool: &sqlx::PgPool,
-    job: &crate::model::Job,
-) -> ApiResult<()> {
-    if let Some(match_id) = job.match_uuid {
-        require_review_available(pool, match_id).await?;
-    }
-    if let Some(position_id) = job.position_uuid {
-        require_position_review_available(pool, position_id).await?;
-    }
-    Ok(())
-}
 
 /// [`require_position_review_available`] on the store `state` runs on.
 pub(crate) async fn require_position_review_available_in(
     state: &AppState,
     position_id: Uuid,
 ) -> ApiResult<()> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            let match_id: Option<Uuid> = library
+    {
+            let match_id: Option<Uuid> = state.library()
                 .read(move |db| -> anyhow::Result<_> {
                     use rusqlite::OptionalExtension as _;
                     Ok(db
@@ -209,11 +105,6 @@ pub(crate) async fn require_position_review_available_in(
                 None => Ok(()),
             }
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            require_position_review_available(pool, position_id).await
-        }
-    }
 }
 
 /// [`require_job_review_available`] on the store `state` runs on.
@@ -221,10 +112,6 @@ pub(crate) async fn require_job_review_available_in(
     state: &AppState,
     job: &crate::model::Job,
 ) -> ApiResult<()> {
-    #[cfg(any(test, feature = "postgres-reference"))]
-    if let crate::api::StorageRef::Postgres(pool) = state.storage() {
-        return require_job_review_available(pool, job).await;
-    }
     if let Some(match_id) = job.match_uuid {
         require_review_available_in(state, match_id).await?;
     }
@@ -310,104 +197,6 @@ mod tests {
         id
     }
 
-    /// The migrations' views keep their own copy of the rule, because an applied
-    /// migration cannot change.
-    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
-    #[cfg_attr(
-        not(feature = "postgres-reference"),
-        ignore = "requires the legacy PostgreSQL test server"
-    )]
-    async fn rust_sql_and_views_agree_for_every_session_state(pool: sqlx::PgPool) {
-        let id = analyzed_match(&pool).await;
-        sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES($1,'{}','','','',$2)")
-            .bind(Uuid::new_v4())
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let modes = ["competition", "training", "coach", "tutor"];
-        let phases = [
-            "opening_roll",
-            "opening_result",
-            "roll",
-            "move",
-            "double_response",
-            "game_over",
-            "match_over",
-        ];
-        for mode in modes {
-            for phase in phases {
-                for match_length in [0, 7] {
-                    let case = format!("{mode:?} {phase} {match_length}");
-                    let state = state(mode, phase, match_length);
-                    let session: PlaySession = serde_json::from_value(state.clone()).unwrap();
-                    let finished = finished(&session);
-                    assert_eq!(
-                        finished,
-                        phase == "match_over" || (match_length == 0 && phase == "game_over"),
-                        "{case}"
-                    );
-                    let active = session.play_mode == PlayMode::Competition && !finished;
-                    sqlx::query("UPDATE play_sessions SET state=$1")
-                        .bind(&state)
-                        .execute(&pool)
-                        .await
-                        .unwrap();
-                    sqlx::query("UPDATE matches SET play_mode=$2,play_human_side=0 WHERE id=$1")
-                        .bind(id)
-                        .bind(session.play_mode)
-                        .execute(&pool)
-                        .await
-                        .unwrap();
-
-                    let sql: (bool, bool, bool) = sqlx::query_as(concat!(
-                        "SELECT ",
-                        finished_session_sql!("ps"),
-                        ",",
-                        active_competition_sql!("ps"),
-                        ",",
-                        review_blocked_sql!("$1"),
-                        " FROM play_sessions ps"
-                    ))
-                    .bind(id)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-                    assert_eq!(sql, (finished, active, active), "{case}");
-                    assert_eq!(
-                        require_review_available(&pool, id).await.is_err(),
-                        active,
-                        "{case}"
-                    );
-
-                    let sources: Vec<(String, String)> = sqlx::query_as(
-                        "SELECT source,scope FROM analysis_catalog_sources WHERE match_id=$1 ORDER BY 1,2",
-                    )
-                    .bind(id)
-                    .fetch_all(&pool)
-                    .await
-                    .unwrap();
-                    assert_eq!(
-                        sources.len(),
-                        if active { 0 } else { 3 },
-                        "{case} {sources:?}"
-                    );
-                    let rated: Vec<bool> = sqlx::query_scalar(
-                        "SELECT rated FROM player_match_sides WHERE match_id=$1",
-                    )
-                    .bind(id)
-                    .fetch_all(&pool)
-                    .await
-                    .unwrap();
-                    assert_eq!(
-                        rated,
-                        [session.play_mode == PlayMode::Competition && finished],
-                        "{case}"
-                    );
-                }
-            }
-        }
-    }
 
     #[test]
     fn the_rule_is_written_once() {

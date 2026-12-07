@@ -1,8 +1,6 @@
 //! Immutable report checkpoints outlive later games in the same native session.
 use super::{PlayPhase, PlaySession, feedback, library};
 use anyhow::{Context, Result};
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 pub(super) fn money_finished(session: &PlaySession) -> bool {
@@ -93,17 +91,6 @@ pub(super) fn snapshot(session: &PlaySession) -> (Uuid, i32, PlaySession) {
     (id, game, snapshot)
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn archive(
-    tx: &mut Transaction<'_, Postgres>,
-    session: &PlaySession,
-    sgf: &str,
-) -> Result<(Uuid, i64)> {
-    let (id, game, snapshot) = snapshot(session);
-    sqlx::query("INSERT INTO study_report_snapshots(id,session_id,game_no,library_match_id,state,sgf) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(session_id,game_no) DO NOTHING")
-        .bind(id).bind(session.id).bind(game).bind(session.library_match_id).bind(sqlx::types::Json(snapshot)).bind(sgf).execute(&mut **tx).await?;
-    Ok(sqlx::query_as("SELECT id,(state->>'version')::bigint FROM study_report_snapshots WHERE session_id=$1 AND game_no=$2").bind(session.id).bind(game).fetch_one(&mut **tx).await?)
-}
 
 /// The study report snapshots a rewind of `session` invalidates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,30 +119,3 @@ pub(super) fn pruned(session: &PlaySession) -> Pruned {
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Remove archived study report snapshots invalidated when rewinding out of a completed game or match.
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(super) async fn prune_after_rewind(
-    tx: &mut Transaction<'_, Postgres>,
-    session: &PlaySession,
-) -> Result<()> {
-    let delete = match pruned(session) {
-        Pruned::Nothing => return Ok(()),
-        Pruned::MatchReport => {
-            sqlx::query("DELETE FROM study_report_snapshots WHERE session_id=$1 AND game_no=0")
-                .bind(session.id)
-        }
-        Pruned::After(game) => {
-            sqlx::query("DELETE FROM study_report_snapshots WHERE session_id=$1 AND game_no>$2")
-                .bind(session.id)
-                .bind(game)
-        }
-        Pruned::From(game) => {
-            sqlx::query("DELETE FROM study_report_snapshots WHERE session_id=$1 AND game_no>=$2")
-                .bind(session.id)
-                .bind(game)
-        }
-    };
-    delete.execute(&mut **tx).await?;
-    Ok(())
-}

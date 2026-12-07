@@ -1,18 +1,8 @@
 //! Rendered Anki cards share the ordinary deck and review tables. Card faces and
 //! media are loaded separately from card lists and the learning queue.
 use super::super::*;
-#[cfg(any(test, feature = "postgres-reference"))]
-use crate::json_errors::Multipart;
 use anyhow::{Context, Result, ensure};
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::extract::DefaultBodyLimit;
-#[cfg(any(test, feature = "postgres-reference"))]
-use axum::response::Response;
-#[cfg(any(test, feature = "postgres-reference"))]
-use sqlx::{PgConnection, Postgres, Transaction};
 use std::{ffi::OsString, path::Path as FilePath, process::Stdio, time::Duration};
-#[cfg(any(test, feature = "postgres-reference"))]
-use tokio::io::AsyncWriteExt;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
 const MAX_UPLOAD: usize = 128 * 1024 * 1024;
@@ -50,19 +40,8 @@ struct ImportedCard {
     back: String,
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/cards/{id}/anki/{side}", get(face))
-        .route("/api/anki-media/{package}/{name}", get(media))
-        .route(
-            "/api/study/anki-imports",
-            post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD + 64 * 1024)),
-        )
-}
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 pub struct ImportedAnkiDeck {
     pub name: String,
     pub cards: usize,
@@ -146,10 +125,6 @@ async fn import_package_file_inner(
         ));
     }
     let decks = import_rendered(state, &output).await.map_err(|error| {
-        #[cfg(any(test, feature = "postgres-reference"))]
-        if error.is::<sqlx::Error>() {
-            return crate::domain_error::DomainError::from(error);
-        }
         if error.is::<rusqlite::Error>() {
             crate::domain_error::DomainError::from(error)
         } else {
@@ -203,55 +178,6 @@ pub(crate) async fn import_anki_package_from_path(
     import_package_file_inner(state, directory, package, permit).await
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(post,path="/api/study/anki-imports",operation_id="upload_anki_import",request_body(content=super::import::AnkiUpload,content_type="multipart/form-data"),
-    responses((status=201,body=Vec<ImportedAnkiDeck>),(status=413,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
-pub(in crate::learning) async fn upload(
-    State(state): State<AppState>,
-    Multipart(mut multipart): Multipart,
-) -> ApiResult<(StatusCode, Json<Vec<ImportedAnkiDeck>>)> {
-    let permit = state
-        .anki_limits
-        .package_import
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| {
-            ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "An Anki package import is already running".into(),
-            )
-        })?;
-    let mut field = multipart
-        .next_field()
-        .await
-        .map_err(|error| ApiError(error.status(), error.body_text().into()))?
-        .filter(|field| field.name() == Some("file"))
-        .ok_or_else(|| ApiError::invalid("Select an Anki package"))?;
-    let directory = crate::async_temp_dir::AsyncTempDir::new().await?;
-    let package = directory.path().join("upload.apkg");
-    let mut file = tokio::fs::File::create(&package)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let mut size = 0;
-    while let Some(chunk) = field
-        .chunk()
-        .await
-        .map_err(|error| ApiError(error.status(), error.body_text().into()))?
-    {
-        size += chunk.len();
-        if size > MAX_UPLOAD {
-            return Err(ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "Anki package exceeds 128 MiB".into(),
-            ));
-        }
-        file.write_all(&chunk).await.map_err(anyhow::Error::from)?;
-    }
-    file.flush().await.map_err(anyhow::Error::from)?;
-    drop(file);
-    let decks = import_package_file_inner(&state, directory, package, permit).await?;
-    Ok((StatusCode::CREATED, Json(decks)))
-}
 
 fn renderer_unavailable() -> ApiError {
     ApiError(
@@ -298,7 +224,6 @@ fn inspect_archive_within(path: &FilePath, limit: u64) -> Result<()> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Front,
@@ -324,7 +249,6 @@ impl Side {
 
 /// Imported template fields for one card side. The transport supplies the document shell.
 #[derive(Debug)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(FromRow))]
 pub struct AnkiCardFaceParts {
     pub package: String,
     pub css: String,
@@ -364,24 +288,11 @@ pub(crate) async fn load_card_face_parts(
     card_id: Uuid,
     side: Side,
 ) -> Result<AnkiCardFaceParts, crate::domain_error::DomainError> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            super::sqlite::card_face(library, card_id, side)
+    {
+            super::sqlite::card_face(state.library(), card_id, side)
                 .await?
                 .ok_or_else(crate::domain_error::DomainError::missing)
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => sqlx::query_as::<_, AnkiCardFaceParts>(
-            "SELECT package, css, CASE WHEN $2 THEN back ELSE front END AS content, template_number
-         FROM anki_card_faces WHERE card_id=$1",
-        )
-        .bind(card_id)
-        .bind(side == Side::Back)
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(crate::domain_error::DomainError::missing),
-    }
 }
 
 fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
@@ -411,84 +322,19 @@ fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(get, path="/api/cards/{id}/anki/{side}", params(("id"=Uuid,Path),("side"=Side,Path)),
-    responses((status=200, content_type="text/html", body=String), (status=404, body=ErrorBody)), tag="Learning")]
-pub(in crate::learning) async fn face(
-    State(state): State<AppState>,
-    Path((id, side)): Path<(Uuid, Side)>,
-) -> ApiResult<Response> {
-    let html = load_card_face_parts(&state, id, side)
-        .await?
-        .http_document();
-    Ok((
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts; default-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        html,
-    )
-        .into_response())
-}
 
 pub(crate) async fn load_media_blob(
     state: &AppState,
     package: &str,
     name: &str,
 ) -> Result<AnkiMediaBlob, crate::domain_error::DomainError> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            super::sqlite::media(library, package.to_owned(), name.to_owned())
+    {
+            super::sqlite::media(state.library(), package.to_owned(), name.to_owned())
                 .await?
                 .ok_or_else(crate::domain_error::DomainError::missing)
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => {
-            let (content_type, bytes): (String, Vec<u8>) = sqlx::query_as(
-                "SELECT content_type,content FROM anki_media WHERE package=$1 AND name=$2",
-            )
-            .bind(package)
-            .bind(name)
-            .fetch_optional(pool)
-            .await
-            .map_err(anyhow::Error::from)?
-            .ok_or_else(crate::domain_error::DomainError::missing)?;
-            Ok(AnkiMediaBlob {
-                content_type,
-                bytes,
-            })
-        }
-    }
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-#[utoipa::path(get, path="/api/anki-media/{package}/{name}", params(("package"=String,Path),("name"=String,Path)),
-    responses((status=200, description="Anki media bytes", body=Vec<u8>), (status=404, body=ErrorBody)), tag="Learning")]
-pub(in crate::learning) async fn media(
-    State(state): State<AppState>,
-    Path((package, name)): Path<(String, String)>,
-) -> ApiResult<Response> {
-    let blob = load_media_blob(&state, &package, &name).await?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, blob.content_type.as_str()),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; sandbox",
-            ),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (
-                header::CACHE_CONTROL,
-                "private, max-age=31536000, immutable",
-            ),
-        ],
-        blob.bytes,
-    )
-        .into_response())
-}
 
 fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
     let media_type = match bytes {
@@ -565,83 +411,7 @@ fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     })
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn save_card(
-    tx: &mut PgConnection,
-    package: &str,
-    input: ImportedCard,
-    deck_id: Uuid,
-) -> Result<bool> {
-    let card = prepare_card(input)?;
-    let candidate = Uuid::new_v4();
-    let card_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO learning_cards(id,signature,payload,tags) VALUES($1,$2,$3,$4)
-         ON CONFLICT(signature) DO UPDATE SET payload=EXCLUDED.payload RETURNING id",
-    )
-    .bind(candidate)
-    .bind(&card.signature)
-    .bind(&card.payload)
-    .bind(card.tags)
-    .fetch_one(&mut *tx)
-    .await?;
-    let updated = sqlx::query(
-        "INSERT INTO anki_card_faces(card_id,package,css,front,back,template_number)
-         VALUES($1,$2,$3,$4,$5,$6)
-         ON CONFLICT(card_id) DO UPDATE SET package=EXCLUDED.package,css=EXCLUDED.css,
-           front=EXCLUDED.front,back=EXCLUDED.back,template_number=EXCLUDED.template_number
-         WHERE anki_card_faces IS DISTINCT FROM EXCLUDED",
-    )
-    .bind(card_id)
-    .bind(package)
-    .bind(card.css)
-    .bind(card.front)
-    .bind(card.back)
-    .bind(card.template_number)
-    .execute(&mut *tx)
-    .await?;
-    if card_id != candidate && updated.rows_affected() > 0 {
-        sqlx::query("UPDATE learning_cards SET version=version+1,updated_at=now() WHERE id=$1")
-            .bind(card_id)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let membership =
-        sqlx::query("INSERT INTO deck_cards(deck_id,card_id) VALUES($1,$2) ON CONFLICT DO NOTHING")
-            .bind(deck_id)
-            .bind(card_id)
-            .execute(&mut *tx)
-            .await?;
-    Ok(membership.rows_affected() == 1)
-}
 
-#[cfg(any(test, feature = "postgres-reference"))]
-async fn source_deck(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<Uuid> {
-    deck_name(name).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
-    if let Some(id) =
-        sqlx::query_scalar("SELECT deck_id FROM anki_source_decks WHERE source_name=$1")
-            .bind(name)
-            .fetch_optional(&mut **tx)
-            .await?
-    {
-        sqlx::query("SELECT id FROM decks WHERE id=$1 FOR UPDATE")
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await?;
-        return Ok(id);
-    }
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO decks(id,name) VALUES($1,$2)")
-        .bind(id)
-        .bind(name)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("INSERT INTO anki_source_decks(source_name,deck_id) VALUES($1,$2)")
-        .bind(name)
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
-    Ok(id)
-}
 
 const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
 // JSON escaping can take six bytes per byte of the 5 MiB of permitted CSS and card faces.
@@ -777,76 +547,6 @@ fn count_card(
     Ok(())
 }
 
-#[cfg(any(test, feature = "postgres-reference"))]
-/// Import an Anki collection prepared by tools/import_anki_flashcards.py.
-pub async fn import_rendered_package(
-    pool: &PgPool,
-    directory: &FilePath,
-) -> Result<Vec<(String, usize)>> {
-    let manifest = read_manifest(directory).await?;
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(crate::advisory_locks::ANKI_PACKAGE_IMPORT)
-        .execute(&mut *tx)
-        .await?;
-    let mut decks = BTreeMap::new();
-    let mut counts = BTreeMap::new();
-    for deck in manifest.decks {
-        check_deck_size(&deck)?;
-        let id = source_deck(&mut tx, &deck.name).await?;
-        ensure!(
-            decks.insert(deck.name.clone(), (id, false)).is_none(),
-            "Duplicate source deck"
-        );
-        counts.insert(deck.name, (deck.cards, 0));
-    }
-
-    let mut remaining_media = MAX_UNCOMPRESSED;
-    let mut media = tokio::fs::read_dir(directory.join("media")).await?;
-    while let Some((name, content_type, bytes)) =
-        next_media(&mut media, &mut remaining_media).await?
-    {
-        sqlx::query("INSERT INTO anki_media(package,name,content_type,content) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
-            .bind(&manifest.package)
-            .bind(name)
-            .bind(content_type)
-            .bind(bytes)
-            .execute(&mut *tx)
-            .await?;
-    }
-
-    let mut cards =
-        tokio::io::BufReader::new(tokio::fs::File::open(directory.join("cards.jsonl")).await?);
-    let mut imported = BTreeSet::new();
-    let mut remaining_cards = MAX_CARD_RECORDS_BYTES;
-    while let Some(input) =
-        read_card_record(&mut cards, MAX_CARD_RECORD_BYTES, &mut remaining_cards).await?
-    {
-        count_card(&input, &mut counts, &mut imported)?;
-        let (deck_id, added) = decks.get_mut(&input.deck).context("Unknown source deck")?;
-        *added |= save_card(&mut tx, &manifest.package, input, *deck_id).await?;
-    }
-    let mut imported = Vec::new();
-    for (name, (id, added)) in decks {
-        let (expected, seen) = counts[&name];
-        ensure!(
-            seen == expected,
-            "Incomplete deck {name}: {seen}/{expected}"
-        );
-        check_deck_capacity(&mut tx, id)
-            .await
-            .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
-        if added {
-            sqlx::query("UPDATE decks SET version=version+1 WHERE id=$1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        imported.push((name, seen));
-    }
-    tx.commit().await?;
-    Ok(imported)
-}
 
 /// A rendered package read and checked in full, for the library, which
 /// writes it in one transaction.
@@ -919,13 +619,9 @@ pub(crate) async fn import_rendered(
     state: &AppState,
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
-    match state.storage() {
-        crate::api::StorageRef::Library(library) => {
-            import_rendered_into_library(library, directory).await
+    {
+            import_rendered_into_library(state.library(), directory).await
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => import_rendered_package(pool, directory).await,
-    }
 }
 
 #[cfg(test)]

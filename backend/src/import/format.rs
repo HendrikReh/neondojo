@@ -9,11 +9,6 @@ use std::future::Future;
 /// The stored format of a match. Its text value is the one in the database,
 /// the API and, except for `.txt` transcripts, the file extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
-#[cfg_attr(
-    any(test, feature = "postgres-reference"),
-    sqlx(type_name = "text", rename_all = "lowercase")
-)]
 pub(crate) enum MatchFormat {
     Mat,
     Sgf,
@@ -51,16 +46,6 @@ pub(crate) fn supported_extensions() -> String {
 /// Reads something from the bytes of a match file.
 type Read<T> = fn(&[u8]) -> Result<T>;
 
-/// Matches whose file can hold evaluations that count as decisions, see
-/// [`MatchFormat::supplies_decisions`].
-#[cfg(any(test, feature = "postgres-reference"))]
-macro_rules! supplies_decisions_sql {
-    ($match_row:literal) => {
-        concat!($match_row, ".format IN ('xg','bgf','sgf')")
-    };
-}
-#[cfg(any(test, feature = "postgres-reference"))]
-pub(crate) use supplies_decisions_sql;
 
 impl MatchFormat {
     #[cfg(test)]
@@ -201,31 +186,6 @@ mod tests {
         ids
     }
 
-    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
-    #[cfg_attr(
-        not(feature = "postgres-reference"),
-        ignore = "requires the legacy PostgreSQL test server"
-    )]
-    async fn the_database_accepts_and_indexes_the_same_formats(pool: sqlx::PgPool) {
-        let check: String = sqlx::query_scalar(
-            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='matches_format_check'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(named(&check), ids(|_| true));
-        let decisions =
-            ids(|format| format.supplies_decisions("checker") || format.supplies_decisions("cube"));
-        assert_eq!(named(supplies_decisions_sql!("m")), decisions);
-        for format in MatchFormat::ALL {
-            let stored: MatchFormat = sqlx::query_scalar("SELECT $1::text")
-                .bind(format.id())
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert_eq!(stored, format);
-        }
-    }
 
     #[test]
     fn extensions_are_unique_and_match_shared_options() {

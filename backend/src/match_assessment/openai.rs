@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-#[cfg(any(test, feature = "postgres-reference"))]
-use utoipa::ToSchema;
 
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
@@ -24,13 +22,7 @@ const HTTP_STATUS_BYTES: usize = 4;
 /// Reasoning effort for the OpenAI Responses API. Compatible Chat Completions
 /// providers receive no reasoning setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(sqlx::Type))]
-#[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(
-    any(test, feature = "postgres-reference"),
-    sqlx(type_name = "text", rename_all = "snake_case")
-)]
 pub enum ReasoningEffort {
     Low,
     Medium,
@@ -110,10 +102,6 @@ impl AssessmentProvider {
         Self::new(None, None, None)
     }
 
-    #[cfg(any(test, feature = "postgres-reference"))]
-    pub(crate) fn from_env(dotenv: &[u8]) -> Self {
-        Self::from_env_layers(&[dotenv])
-    }
 
     pub(crate) fn from_env_layers<B: AsRef<[u8]>>(dotenvs: &[B]) -> Self {
         Self::from_env_values_layers(

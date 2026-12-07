@@ -86,14 +86,6 @@ pub(in crate::learning) async fn decision_cards(
         crate::api::StorageRef::Library(library) => {
             super::sqlite::imported_owners(library, ids).await?
         }
-        #[cfg(any(test, feature = "postgres-reference"))]
-        crate::api::StorageRef::Postgres(pool) => sqlx::query_as(
-            "SELECT id, match_uuid, game_no FROM imported_analyses WHERE id = ANY($1)",
-        )
-        .bind(ids)
-        .fetch_all(pool)
-        .await
-        .map_err(anyhow::Error::from)?,
     };
     for ((match_id, game_no), ids) in imported_groups(owners) {
         let result =
