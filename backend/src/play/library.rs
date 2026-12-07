@@ -245,25 +245,22 @@ pub(super) fn assisted(session: &PlaySession) -> bool {
 mod tests {
     #[test]
     fn sync_does_not_parse_or_replay_inside_transaction() {
-        let source = include_str!("library.rs");
-        let sync_start = source
-            .find("pub(super) async fn sync(")
-            .expect("sync function must exist");
-        let sync_end = source[sync_start..]
-            .find("pub(super) async fn update_mode_metadata(")
-            .expect("update_mode_metadata function must follow sync");
-        let sync_body = &source[sync_start..sync_start + sync_end];
+        let source = include_str!("sqlite.rs");
+        let (_, definition) = source
+            .split_once("pub(super) fn sync(")
+            .expect("SQLite sync");
+        let (sync_body, _) = definition.split_once("\n}").expect("end of SQLite sync");
         assert!(
             sync_body.contains("prepared: PreparedSync"),
-            "library::sync must require PreparedSync computed before opening a transaction"
+            "play::sqlite::sync must require PreparedSync computed before opening a transaction"
         );
         assert!(
             !sync_body.contains("normalize_and_replay_native"),
-            "library::sync must not call normalize_and_replay_native inside an open transaction"
+            "play::sqlite::sync must not call normalize_and_replay_native inside an open transaction"
         );
         assert!(
             !sync_body.contains("spawn_blocking"),
-            "library::sync must not run spawn_blocking work inside an open transaction"
+            "play::sqlite::sync must not run spawn_blocking work inside an open transaction"
         );
     }
 }
