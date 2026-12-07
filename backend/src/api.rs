@@ -36,6 +36,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+#[cfg(any(test, feature = "postgres-reference"))]
 use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Notify, Semaphore, broadcast};
@@ -44,11 +45,21 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 #[derive(Clone)]
+pub(crate) enum OwnedStorage {
+    Library(crate::library::Library),
+    #[cfg(any(test, feature = "postgres-reference"))]
+    Postgres(PgPool),
+}
+
+pub(crate) enum StorageRef<'a> {
+    Library(&'a crate::sqlite_store::Store),
+    #[cfg(any(test, feature = "postgres-reference"))]
+    Postgres(&'a PgPool),
+}
+
+#[derive(Clone)]
 pub struct AppState {
-    /// The PostgreSQL store. On a SQLite library it is closed: an area that
-    /// has not moved to the library yet fails at once with [`STORE_CLOSED`].
-    pub pool: PgPool,
-    library: Option<crate::library::Library>,
+    pub(crate) storage: OwnedStorage,
     pub engine: Engine,
     pub wake: Arc<Notify>,
     pub(crate) browse_wake: Arc<Notify>,
@@ -96,19 +107,18 @@ impl AppState {
         engine: Engine,
         openai: AssessmentProvider,
     ) -> Self {
-        Self::new_with_config(pool, engine, openai, None, None)
+        Self::with_storage(OwnedStorage::Postgres(pool), engine, openai, None, None)
     }
 
-    pub(crate) fn new_with_config(
-        pool: PgPool,
+    fn with_storage(
+        storage: OwnedStorage,
         engine: Engine,
         openai: AssessmentProvider,
         anki_connect_key: Option<String>,
         anki_python: Option<std::ffi::OsString>,
     ) -> Self {
         Self {
-            pool,
-            library: None,
+            storage,
             engine,
             wake: Arc::new(Notify::new()),
             browse_wake: Arc::default(),
@@ -150,30 +160,46 @@ impl AppState {
         anki_connect_key: Option<String>,
         anki_python: Option<std::ffi::OsString>,
     ) -> anyhow::Result<Self> {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new_without_pgpass());
-        pool.close().await;
         crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
-        let mut state = Self::new_with_config(pool, engine, openai, anki_connect_key, anki_python);
-        state.library = Some(library);
-        Ok(state)
+        Ok(Self::with_storage(
+            OwnedStorage::Library(library),
+            engine,
+            openai,
+            anki_connect_key,
+            anki_python,
+        ))
     }
 
-    /// The SQLite library, when this state runs on one. An area that has
-    /// moved to the library branches on it; the others use `pool`.
+    pub(crate) fn storage(&self) -> StorageRef<'_> {
+        match &self.storage {
+            OwnedStorage::Library(library) => StorageRef::Library(library.store()),
+            #[cfg(any(test, feature = "postgres-reference"))]
+            OwnedStorage::Postgres(pool) => StorageRef::Postgres(pool),
+        }
+    }
+
     pub(crate) fn library(&self) -> Option<&crate::sqlite_store::Store> {
-        self.library.as_ref().map(crate::library::Library::store)
+        self.library_handle().map(crate::library::Library::store)
     }
 
-    /// The owning [`crate::library::Library`] handle (for backup/restore
-    /// generation management) when this state runs on SQLite.
     pub(crate) fn library_handle(&self) -> Option<&crate::library::Library> {
-        self.library.as_ref()
+        match &self.storage {
+            OwnedStorage::Library(library) => Some(library),
+            #[cfg(any(test, feature = "postgres-reference"))]
+            OwnedStorage::Postgres(_) => None,
+        }
     }
 
-    /// Close the SQLite library and release its lock for other processes.
+    #[cfg(any(test, feature = "postgres-reference"))]
+    pub(crate) fn reference_pool(&self) -> &PgPool {
+        match &self.storage {
+            OwnedStorage::Postgres(pool) => pool,
+            OwnedStorage::Library(_) => panic!("PostgreSQL reference operation called on SQLite"),
+        }
+    }
+
     pub(crate) async fn close_library(&self) -> anyhow::Result<()> {
-        match &self.library {
+        match self.library_handle() {
             Some(library) => library.close().await,
             None => Ok(()),
         }
@@ -433,12 +459,15 @@ pub struct Health {
 }
 
 pub async fn check_health(state: &AppState) -> (bool, Health) {
-    let database = match state.library() {
-        Some(library) => library
+    let database = match state.storage() {
+        crate::api::StorageRef::Library(library) => library
             .read(|db| Ok::<i64, anyhow::Error>(db.query_row("SELECT 1", [], |row| row.get(0))?))
             .await
             .is_ok(),
-        None => sqlx::query("SELECT 1").execute(&state.pool).await.is_ok(),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query("SELECT 1").execute(pool).await.is_ok()
+        }
     };
     let gnubg = match crate::settings::load(state).await {
         Ok(settings) => {
