@@ -748,9 +748,6 @@ async fn schema_functions_back_indexes_and_generated_columns_on_every_connection
 
 #[test]
 fn reports_the_linked_sqlite_version() {
-    assert!(sqlite_version().starts_with("3."));
-    assert_eq!(
-        ensure_supported_sqlite().is_ok(),
-        rusqlite::version_number() >= MIN_SQLITE_VERSION
-    );
+    assert_eq!(sqlite_version(), "3.51.3");
+    ensure_supported_sqlite().unwrap();
 }

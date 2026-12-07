@@ -311,7 +311,6 @@ pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
     state.library().read(sqlite::has_live_run).await
 }
 
-/// [`has_active_run`] on the store `state` runs on.
 async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
     state.library().read(|db| Ok(sqlite::has_active(db)?)).await
 }

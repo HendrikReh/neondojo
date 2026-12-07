@@ -1,10 +1,6 @@
-//! Card content of saved positions on the SQLite library.
-//!
-//! [`saved_position_cards`](super::saved_position_cards) reads the same
-//! analysis per occurrence: the match's effective selection, its catalog
-//! entry, the latest move analysis of a native job or the primary imported
-//! record. PostgreSQL looks these up in lateral joins; here materialized CTEs
-//! choose each match's analysis once.
+//! Build card content for saved positions. Materialized CTEs resolve each match's effective
+//! analysis once, then select the latest native move analysis or primary imported record for
+//! each occurrence.
 
 use super::{
     CardContent, CardRow, ImportedDecisionRow, cards_of_rows,
@@ -158,22 +154,18 @@ fn format(text: &str) -> anyhow::Result<MatchFormat> {
     MatchFormat::from_extension(text).context("Unknown stored match format")
 }
 
-/// [`get_job`](crate::store::get_job) on the library.
 pub(super) async fn job(library: &Store, id: Uuid) -> ApiResult<Option<Job>> {
     Ok(library
         .read(move |db| crate::jobs::sqlite::get_job(db, id))
         .await?)
 }
 
-/// [`get_position`](crate::store::get_position) on the library.
 pub(super) async fn position(library: &Store, id: Uuid) -> ApiResult<Option<Position>> {
     Ok(library
         .read(move |db| crate::store::matches_sqlite::get_position(db, id))
         .await?)
 }
 
-/// [`resolve_selection`](crate::analysis_catalog::resolve_selection) on the
-/// library.
 pub(super) async fn selection(
     library: &Store,
     match_id: Uuid,

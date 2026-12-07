@@ -1,10 +1,7 @@
 //! Typed in-process backend facade for native desktop clients (GPUI).
 //!
-//! Every database-backed method (except database backup export/check/restore,
-//! which coordinate through `state.backup.transfer` and exclusive restore
-//! locks) acquires the same shared restore lock as the HTTP `database_access`
-//! middleware (`state.backup.requests.try_read_owned()`) so database
-//! restoration drains in-process desktop requests identically.
+//! Normal requests hold a shared guard. Restore takes the exclusive guard after
+//! in-flight requests finish. Backup operations coordinate through `state.backup`.
 
 mod analysis;
 mod extras;

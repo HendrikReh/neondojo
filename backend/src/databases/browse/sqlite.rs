@@ -248,8 +248,7 @@ pub(crate) async fn library_match(library: &Store, id: Uuid) -> ApiResult<Databa
         .await
 }
 
-/// The library rows of `ids`, in the order of `ids`; missing matches are
-/// omitted. [`database_matches`](super::database_matches) on a library.
+/// Return the matches in the order of `ids`, skipping missing matches.
 pub(crate) fn library_matches(
     db: &Connection,
     ids: &[Uuid],

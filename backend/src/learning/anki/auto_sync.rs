@@ -323,7 +323,6 @@ impl FinishedSync {
     }
 }
 
-/// [`set_paused`] on the store `state` opens.
 async fn pause(state: &AppState, id: Uuid, paused: bool) -> ApiResult<()> {
     sqlite::set_paused(state.library(), id, paused).await
 }
@@ -553,7 +552,6 @@ fn detail(error: Option<&ApiError>) -> Option<String> {
     })
 }
 
-/// [`finish`] on the store `state` opens.
 async fn finish_in(
     state: &AppState,
     claimed: ClaimedSync,
@@ -572,7 +570,6 @@ async fn finish_in(
     .await
 }
 
-/// [`claim`] on the store `state` opens.
 async fn claim_in(
     state: &AppState,
     key: &str,

@@ -61,8 +61,7 @@ pub(super) async fn build(session: &mut PlaySession, sgf: &str, _path: &str) -> 
     session.review = Some(feedback::build_review(&reviewed, games));
     Ok(())
 }
-/// The study report snapshot [`archive`] keeps of `session`: its id, its
-/// game number (0 for a point match) and its frozen state.
+/// Snapshot the session ID, game number (zero for a point match) and frozen session state.
 pub(super) fn snapshot(session: &PlaySession) -> (Uuid, i32, PlaySession) {
     let game = if session.match_length == 0 {
         session.game_no

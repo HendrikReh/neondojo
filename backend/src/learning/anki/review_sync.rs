@@ -339,7 +339,6 @@ async fn read_reviews(
     }
 }
 
-/// [`reconcile`] on the store `state` opens.
 async fn reconcile_in(
     state: &AppState,
     deck_id: Uuid,

@@ -33,7 +33,6 @@ pub(crate) fn any_active(db: &Connection, ids: &[Uuid]) -> rusqlite::Result<bool
     )
 }
 
-/// [`action_one`](super::action_one) on a library, inside its write.
 pub(crate) fn action_one(tx: &WriteTx<'_>, a: &LibraryAction, id: Uuid) -> ApiResult<ActionItem> {
     let source: Option<(Uuid, String)> = tx
         .query_row(
@@ -161,7 +160,6 @@ fn new_ids(db: &Connection, query: &str, source: Uuid) -> rusqlite::Result<HashM
         .collect()
 }
 
-/// [`copy_children`](super::copy_children) on a library.
 fn copy_children(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> ApiResult<()> {
     let positions = new_ids(tx, "SELECT id FROM positions WHERE match_uuid = ?1", source)?;
     tx.execute(
@@ -413,7 +411,6 @@ fn copy_job_sql(db: &Connection) -> rusqlite::Result<String> {
     ))
 }
 
-/// [`update_match_tags`](crate::annotations::update_match_tags) on a library.
 fn update_match_tags(
     tx: &WriteTx<'_>,
     match_id: Uuid,

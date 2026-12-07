@@ -388,7 +388,6 @@ pub(crate) fn position(row: &Row<'_>, at: usize) -> rusqlite::Result<crate::mode
     })
 }
 
-/// [`get_position`](super::get_position) inside a read.
 pub(crate) fn get_position(db: &Connection, id: Uuid) -> Result<Option<crate::model::Position>> {
     Ok(db
         .query_row(
@@ -399,7 +398,6 @@ pub(crate) fn get_position(db: &Connection, id: Uuid) -> Result<Option<crate::mo
         .optional()?)
 }
 
-/// [`evaluation_cube_rule`](super::evaluation_cube_rule) on a library.
 pub(crate) async fn evaluation_cube_rule(
     library: &Store,
     position: &crate::model::Position,
@@ -426,8 +424,7 @@ pub(crate) async fn evaluation_cube_rule(
     super::cube_rule(position, row)
 }
 
-/// [`game_catalog`](super::game_catalog) on a library: the games of a match,
-/// or `None` for a missing match.
+/// List the games in a match. A missing match returns `None`.
 pub(crate) async fn game_catalog(
     library: &Store,
     match_id: Uuid,

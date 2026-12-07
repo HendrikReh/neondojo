@@ -1,6 +1,5 @@
 use super::*;
 
-/// [`require_review_available`] on the store `state` runs on.
 pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid) -> ApiResult<()> {
     state
         .library()
@@ -21,8 +20,8 @@ pub(crate) fn require_review_available_sqlite(
     Ok(())
 }
 
-/// [`finished_session_sql`] on a library. SQLite's `->>` keeps a JSON number
-/// a number, so `match_length` is compared as text the way PostgreSQL reads it.
+/// Test whether a stored session is finished. Cast `match_length` to text so numeric and
+/// string JSON values compare consistently.
 macro_rules! finished_session_sqlite {
     ($session:literal) => {
         concat!(
@@ -38,7 +37,6 @@ macro_rules! finished_session_sqlite {
 }
 pub(crate) use finished_session_sqlite;
 
-/// [`active_competition_sql`] on a library.
 macro_rules! active_competition_sqlite {
     ($session:literal) => {
         concat!(
@@ -55,7 +53,6 @@ pub(crate) use active_competition_sqlite;
 /// [`active_competition_sqlite`] for a `play_sessions` row named `live`.
 pub(crate) const ACTIVE_COMPETITION_SQLITE: &str = active_competition_sqlite!("live");
 
-/// [`review_blocked_sql`] on a library.
 pub(crate) fn review_blocked(db: &rusqlite::Connection, match_id: Uuid) -> anyhow::Result<bool> {
     Ok(db.query_row(
         &format!(
@@ -68,12 +65,11 @@ pub(crate) fn review_blocked(db: &rusqlite::Connection, match_id: Uuid) -> anyho
 }
 
 /// Whether a session's result is final: the match is over, or a money game is.
-/// SQL reads the same rule from `finished_session_sql!`.
+/// SQL reads the same rule from `finished_session_sqlite!`.
 pub(super) fn finished(session: &PlaySession) -> bool {
     matches!(session.phase, PlayPhase::MatchOver) || super::reports::money_finished(session)
 }
 
-/// [`require_position_review_available`] on the store `state` runs on.
 pub(crate) async fn require_position_review_available_in(
     state: &AppState,
     position_id: Uuid,
@@ -98,7 +94,6 @@ pub(crate) async fn require_position_review_available_in(
     }
 }
 
-/// [`require_job_review_available`] on the store `state` runs on.
 pub(crate) async fn require_job_review_available_in(
     state: &AppState,
     job: &crate::model::Job,

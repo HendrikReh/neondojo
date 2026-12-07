@@ -1,6 +1,5 @@
 use super::{anki, *};
 
-/// [`require_deck`] on the store `state` opens.
 pub(crate) async fn list_decks_service(
     state: &AppState,
 ) -> Result<Vec<Deck>, crate::domain_error::DomainError> {

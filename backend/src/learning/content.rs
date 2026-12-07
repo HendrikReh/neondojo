@@ -16,12 +16,10 @@ use crate::{
 use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
 
-/// [`store::get_job`] on the store `state` opens.
 async fn get_job(state: &AppState, id: Uuid) -> ApiResult<Option<crate::model::Job>> {
     sqlite::job(state.library(), id).await
 }
 
-/// [`analysis_catalog::resolve_selection`] on the store `state` opens.
 async fn resolve_selection(
     state: &AppState,
     match_id: Uuid,

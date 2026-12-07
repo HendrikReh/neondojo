@@ -33,8 +33,7 @@ macro_rules! payload_id {
     };
 }
 
-/// [`NOTE_SCOPE`](super::NOTE_SCOPE) on a library: the notes `a` of the card
-/// `c`'s match, position, game and move.
+/// Match notes from the card’s match, position, game and move.
 pub(in crate::learning) const NOTE_SCOPE: &str = concat!(
     "(a.match_uuid = ",
     payload_id!("$.source.match_id"),
@@ -64,7 +63,7 @@ pub(in crate::learning) const NOTE_SCOPE: &str = concat!(
              AND ma.data ->> 'played' <> 'no double'))))"
 );
 
-/// [`filters`](super::filters) on a library, due times compared with `now`.
+/// Build card filters using `now` for due-time comparisons.
 pub(in crate::learning) fn filters(
     sql: &mut Sql,
     q: &CardQuery,
@@ -159,12 +158,10 @@ pub(in crate::learning) fn filters(
     }
 }
 
-/// Batches of [`prepare_game_plans`](super::prepare_game_plans): eight of
-/// 512 cards, then one card to learn whether any are left.
+/// Process eight batches of 512 cards, then probe one more card to detect remaining work.
 const GAME_PLAN_BATCHES: [i64; 9] = [512, 512, 512, 512, 512, 512, 512, 512, 1];
 
-/// [`prepare_game_plans`](super::prepare_game_plans) on a library. The
-/// batches land in one write, which PostgreSQL commits one by one.
+/// Prepare the game-plan batches in one write transaction.
 pub(in crate::learning) async fn prepare_game_plans(
     library: &Store,
     query: &CardQuery,
@@ -236,7 +233,6 @@ fn sort_key(sort: CardTableSort) -> String {
     }
 }
 
-/// [`page`](super::page) on a library.
 pub(super) async fn page(
     library: &Store,
     q: CardQuery,
@@ -366,7 +362,6 @@ fn notes(db: &Connection, id: Uuid) -> ApiResult<Vec<(Vec<String>, String)>> {
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// [`card`](super::card) on a library.
 pub(super) async fn card(library: &Store, id: Uuid) -> ApiResult<Option<CardRows>> {
     library
         .read(move |db| {
@@ -386,7 +381,6 @@ pub(super) async fn card(library: &Store, id: Uuid) -> ApiResult<Option<CardRows
         .await
 }
 
-/// [`CardRow::answer`] on a library.
 pub(in crate::learning) fn answer(db: &Connection, row: &CardRow) -> ApiResult<CardAnswer> {
     let Some(content) = row.decision() else {
         return Ok(row.anki_answer());

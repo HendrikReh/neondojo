@@ -91,7 +91,6 @@ fn item_card(db: &Connection, item: &Item) -> ApiResult<Option<CardRow>> {
     }
 }
 
-/// [`snapshot`](super::snapshot) on a library.
 fn snapshot(db: &Connection, round: Round) -> ApiResult<PracticeRound> {
     let item = current(db, &round)?;
     let card = match &item {
@@ -127,8 +126,7 @@ fn snapshot(db: &Connection, round: Round) -> ApiResult<PracticeRound> {
     Ok(practice_round(&round, item, card, counts, summary))
 }
 
-/// [`finish`](super::finish) on a library: the snapshot, completing a
-/// transfer round's first pass at its end.
+/// Snapshot the round and complete a transfer round’s first pass when it reaches the end.
 fn finish(db: &Connection, round: Round, now: Micros) -> ApiResult<PracticeRound> {
     let needs_completion = round.transfer.is_some() && round.completed_at.is_none();
     let snapshot = snapshot(db, round)?;
@@ -207,8 +205,7 @@ pub(super) async fn start(
         .await
 }
 
-/// [`start_transfer`](super::start_transfer) on a library, in the write
-/// that chose its questions.
+/// Start the transfer round in the transaction that chose its questions.
 pub(in crate::learning) fn start_transfer(
     db: &Connection,
     now: Micros,

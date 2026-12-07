@@ -52,7 +52,6 @@ impl Restore {
     }
 }
 
-/// [`load`] on `store`.
 pub(super) async fn load_in(
     store: &'_ crate::sqlite_store::Store,
     id: Uuid,

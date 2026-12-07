@@ -1,5 +1,4 @@
-//! [`pending`](super::pending) and [`refresh`](super::refresh) on the SQLite
-//! library.
+//! Find and refresh game plans for saved positions.
 
 use super::label;
 use crate::{

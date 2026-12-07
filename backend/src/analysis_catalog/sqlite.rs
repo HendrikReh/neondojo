@@ -76,7 +76,6 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<AnalysisCatalogEntry> {
     })
 }
 
-/// [`entry_on`](super::entry_on) on a library.
 fn entry_of(
     db: &Connection,
     match_id: Uuid,
@@ -289,8 +288,7 @@ pub(super) async fn select_analysis(
     })
 }
 
-/// [`resolve_selection_on`](super::resolve_selection_on) on a library: the
-/// analysis `requested`, or the match's stored or automatic selection.
+/// Resolve the requested analysis or the match’s stored or automatic selection.
 pub(crate) fn resolve_selection(
     db: &Connection,
     match_id: Uuid,

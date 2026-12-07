@@ -549,9 +549,8 @@ pub(super) struct RenderedPackage {
     pub(super) seen: BTreeMap<String, usize>,
 }
 
-/// Read the rendered package in `directory` with the checks
-/// [`import_rendered_package`] makes before it writes, in its order. The
-/// size limits keep the package within memory.
+/// Read and validate the rendered package before opening a write transaction. Size limits
+/// bound its memory use.
 async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> {
     let manifest = read_manifest(directory).await?;
     let mut counts = BTreeMap::new();
@@ -603,7 +602,6 @@ pub async fn import_rendered_into_library(
     super::sqlite::save_rendered_package(library, package).await
 }
 
-/// [`import_rendered_package`] on the store `state` opens.
 pub(crate) async fn import_rendered(
     state: &AppState,
     directory: &FilePath,

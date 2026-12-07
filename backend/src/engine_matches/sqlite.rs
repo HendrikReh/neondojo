@@ -308,8 +308,6 @@ pub(super) async fn stored_sgf(library: &Store, id: Uuid, index: i32) -> Result<
         .await
 }
 
-/// [`library_match_by_source`](crate::store::library_match_by_source) on a
-/// library.
 pub(super) async fn match_by_source(
     library: &Store,
     hash: String,

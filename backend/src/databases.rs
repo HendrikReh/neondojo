@@ -34,12 +34,11 @@ pub(crate) use routes::{
 pub use source_metadata::{SourceMetadata, source_metadata};
 pub(crate) use sqlite::library_database_exists as library_database_exists_on_library;
 
-/// [`browse`] on the store `state` runs on.
+/// Browse the library with the supplied filters and page cursor.
 pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {
     browse_library(state.library(), query).await
 }
 
-/// [`unrated_match_ids`] on the store `state` runs on.
 pub(crate) async fn unrated_match_ids_in(
     state: &AppState,
     player_id: Uuid,
@@ -48,7 +47,6 @@ pub(crate) async fn unrated_match_ids_in(
     unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await
 }
 
-/// [`library_analysis_statuses`] on the store `state` runs on.
 pub(crate) async fn library_analysis_statuses_in(
     state: &AppState,
     match_ids: &[Uuid],
@@ -57,7 +55,6 @@ pub(crate) async fn library_analysis_statuses_in(
     library_analysis_statuses_on_library(state.library(), match_ids.to_vec(), changed_job).await
 }
 
-/// [`library_bulk_job_statuses`] on the store `state` runs on.
 pub(crate) async fn library_bulk_job_statuses_in(
     state: &AppState,
     job_ids: &[Uuid],
@@ -99,7 +96,6 @@ pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid>
         .await
 }
 
-/// [`require_library_destination`] on the store `state` runs on.
 pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
     match state
         .library()

@@ -89,7 +89,6 @@ pub(crate) fn analysis_job_slots(configured: Option<i32>) -> usize {
     usize::try_from(slots).unwrap_or(1)
 }
 
-/// [`load_analysis_job_slots`] on the store `state` runs on.
 pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Result<usize> {
     let configured: Option<Option<i32>> = state
         .library()

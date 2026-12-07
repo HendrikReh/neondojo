@@ -373,7 +373,6 @@ pub(super) async fn transition(
         .await
 }
 
-/// [`reports::archive`] inside a library write.
 fn archive_report(tx: &WriteTx<'_>, session: &PlaySession, sgf: &str) -> Result<(Uuid, i64)> {
     let (id, game, snapshot) = reports::snapshot(session);
     let now = Micros(tx.now());
@@ -400,7 +399,6 @@ fn archive_report(tx: &WriteTx<'_>, session: &PlaySession, sgf: &str) -> Result<
     )?)
 }
 
-/// [`reports::prune_after_rewind`] inside a library write.
 fn prune_after_rewind(tx: &WriteTx<'_>, session: &PlaySession) -> Result<()> {
     let (condition, game) = match reports::pruned(session) {
         Pruned::Nothing => return Ok(()),
@@ -416,9 +414,7 @@ fn prune_after_rewind(tx: &WriteTx<'_>, session: &PlaySession) -> Result<()> {
     Ok(())
 }
 
-/// [`library::update_mode_metadata`] inside a library write. A bot match
-/// whose play mode changes gets its player catalog rebuilt, as PostgreSQL's
-/// `catalog_match_players` trigger does on `UPDATE OF play_mode`.
+/// Rebuild the player catalog when a bot match changes its play mode.
 fn update_mode_metadata(tx: &WriteTx<'_>, session: &PlaySession, id: Uuid) -> Result<()> {
     let assisted = library::assisted(session);
     if session.is_human_vs_human() {
@@ -506,7 +502,6 @@ fn fail_match_jobs(tx: &WriteTx<'_>, id: Uuid) -> Result<Vec<Uuid>> {
     Ok(ids)
 }
 
-/// [`library::sync`] inside a library write.
 pub(super) fn sync(
     tx: &WriteTx<'_>,
     session: &PlaySession,
@@ -723,7 +718,6 @@ pub(super) fn sync(
     })
 }
 
-/// [`crate::move_catalog::trim_moves`] inside a library write.
 fn trim_moves(
     tx: &WriteTx<'_>,
     id: Uuid,

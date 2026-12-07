@@ -1,12 +1,5 @@
-//! Recurring mistakes and the decision search on the SQLite library.
-//!
-//! The decision index keeps PostgreSQL's tables, fingerprint and rows: both
-//! stores project a match's selected analysis with the same code
-//! ([`source::reconstruct`], [`imported::reconstruct`]) and build its rows
-//! with [`index::index_rows`]. PostgreSQL answers 503 while a match in the
-//! request's scope is stale and its browse-index worker rebuilds it; a
-//! library runs no such worker, so a read first rebuilds the stale matches
-//! of its scope, then answers.
+//! Project the selected match analysis into the decision index using [`index::index_rows`]. A
+//! search rebuilds stale matches in its scope before returning results.
 
 use super::{
     MistakePracticeDay, MistakePracticeHistory, MistakeReference, SourceDecision,

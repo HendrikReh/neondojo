@@ -532,7 +532,7 @@ pub(crate) fn normalize(mut config: ProfileConfiguration) -> Result<ProfileConfi
     Ok(config)
 }
 
-/// [`changed_resources`] against installation settings that were already read.
+/// Validate changed resources against the installation settings already read.
 pub(crate) async fn changed_resources_with(
     state: &AppState,
     host: &crate::settings::AppSettings,
@@ -554,7 +554,7 @@ fn changed(old: &ProfileConfiguration, new: &ProfileConfiguration) -> (bool, boo
     (engine, book)
 }
 
-/// [`resources`] against installation settings that were already read.
+/// Validate resources against the installation settings already read.
 pub(crate) async fn resources_with(
     state: &AppState,
     host: &crate::settings::AppSettings,

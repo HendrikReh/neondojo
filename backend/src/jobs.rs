@@ -319,7 +319,6 @@ struct Claimed {
     token: Uuid,
 }
 
-/// [`release_leases`] on the store `state` runs on.
 pub(crate) async fn release_leases_in(
     state: &AppState,
     claims: Vec<(Uuid, Uuid)>,

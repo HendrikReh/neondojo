@@ -73,7 +73,6 @@ struct GroupRow {
     total_matches: i64,
 }
 
-/// [`find`] on the store `state` runs on.
 pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
     sqlite::find(state.library(), q).await
 }

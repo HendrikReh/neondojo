@@ -7,7 +7,6 @@ pub(crate) mod sqlite;
 
 // Keep large source artifacts out of every summary/list response at the SQL boundary.
 
-/// [`import_source_in_database`] on the store `state` runs on.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn import_source(
     state: &AppState,
@@ -25,7 +24,6 @@ pub(crate) async fn import_source(
     sqlite::insert_match_import(state.library(), database_id, prepared).await
 }
 
-/// [`get_match`] on the store `state` runs on.
 pub(crate) async fn get_match_on(state: &AppState, id: Uuid) -> Result<Option<MatchSummary>> {
     sqlite::get_match(state.library(), id).await
 }
@@ -108,7 +106,6 @@ impl<'a> MatchImport<'a> {
     }
 }
 
-/// [`game_catalog`] on the store `state` runs on.
 pub(crate) async fn game_catalog_on(
     state: &AppState,
     match_id: Uuid,

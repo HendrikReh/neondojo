@@ -247,9 +247,7 @@ fn save_card(
     )? == 1)
 }
 
-/// [`import_rendered_package`](super::flashcards::import_rendered_package)
-/// on the library, for a package read in full: the same writes in one
-/// transaction, and the checks that follow them in the same order.
+/// Import the validated, fully read package in one transaction.
 pub(super) async fn save_rendered_package(
     library: &Store,
     rendered: RenderedPackage,

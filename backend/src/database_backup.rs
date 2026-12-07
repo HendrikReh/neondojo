@@ -219,8 +219,6 @@ fn busy() -> ApiError {
     )
 }
 
-// The archive is the raw request/response body.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackupCompatibility {

@@ -413,26 +413,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_choices_check_the_linked_sqlite_before_writing() {
+    async fn a_new_library_passes_the_open_file_check() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(DEFAULT_FILE_NAME);
-        let create = create_library(path.clone()).await;
-        assert_eq!(
-            create.is_ok(),
-            neondojo::sqlite_store::ensure_supported_sqlite().is_ok()
-        );
-        assert_eq!(path.exists(), create.is_ok());
-        if create.is_err() {
-            Library::create_new(path.clone())
-                .await
-                .unwrap()
-                .close()
-                .await
-                .unwrap();
-            let error = check_library(path).await.unwrap_err();
-            assert!(error.to_string().contains("requires SQLite"));
-        } else {
-            check_library(path).await.unwrap();
-        }
+        create_library(path.clone()).await.unwrap();
+        check_library(path).await.unwrap();
     }
 }

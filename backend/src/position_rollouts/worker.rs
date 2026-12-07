@@ -188,9 +188,7 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(saved)?)
 }
 
-/// Save the finished lines of a NeonGammon rollout, fenced by the lease: on
-/// PostgreSQL by its token and expiry, on a library by its token alone (see
-/// [`super::sqlite::checkpoint`]).
+/// Save the finished lines of a NeonGammon rollout while its worker holds the claim token.
 async fn checkpoint(
     state: &AppState,
     id: Uuid,

@@ -971,13 +971,6 @@ mod tests {
         assert!(
             matches!(&config.storage, neondojo::runtime::Storage::ExistingLibrary(path) if path == &library)
         );
-        if neondojo::sqlite_store::ensure_supported_sqlite().is_err() {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            let err = rt.block_on(CoreRuntime::start(config)).err().unwrap();
-            assert!(err.to_string().contains("requires SQLite"));
-            assert!(!library.exists());
-        }
-
         // Settings without a selected file prompt for a library.
         cfg.library_path = Some(PathBuf::new());
         cfg.save_atomic(&cfg_path).unwrap();

@@ -18,12 +18,11 @@ pub async fn run_one(state: &AppState) -> Result<bool> {
     run_with_token(state, Uuid::new_v4()).await
 }
 
-/// [`release`] on the store `state` runs on.
 pub(crate) async fn release_in(state: &AppState, token: Uuid) -> Result<Option<Uuid>> {
     sqlite::release(state.library(), token).await
 }
 
-/// [`run_one`] with a claim token the caller keeps for [`release`].
+/// Run a benchmark with a claim token the caller can pass to [`release_in`].
 pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool> {
     let store = state.library();
     let claimed_at = Instant::now();

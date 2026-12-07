@@ -77,14 +77,8 @@ pub(crate) fn holds_library(
     )?)
 }
 
-/// [`watch`] on a library: return when the worker no longer holds its run,
-/// renewing the lease while it does.
-///
-/// Unlike PostgreSQL's watch it sets no deadline. Its single writer runs one
-/// write at a time, so a renewal can wait behind a long write until the
-/// lease has run out; it still holds the run when it gets its turn (see
-/// [`renew_library`]). The worker stops when it loses the run, not when the
-/// writer is busy.
+/// Watch ownership of the run and renew the lease while it is held. A renewal can wait behind
+/// a long write, so only loss of the claim ends the watch. See [`renew_library`].
 pub(crate) async fn watch_library(
     owner: Owner,
     library: &crate::sqlite_store::Store,
