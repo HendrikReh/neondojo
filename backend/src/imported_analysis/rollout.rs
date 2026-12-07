@@ -30,7 +30,6 @@ impl ImportedAnalysisData {
     }
 }
 
-
 pub(crate) async fn load(
     state: &AppState,
     analysis_id: Uuid,
@@ -38,9 +37,7 @@ pub(crate) async fn load(
 ) -> Result<XgRolloutDetail, DomainError> {
     // Waiting requests must not pin a pool of connections during inflation.
     let mut cached = state.xg_rollouts.0.lock().await;
-    {
-            load_from_library(state.library(), &mut cached, analysis_id, candidate_slot).await
-        }
+    { load_from_library(state.library(), &mut cached, analysis_id, candidate_slot).await }
 }
 
 /// The rollout record `index` of a decision of `kind` in the cached archive.
@@ -134,4 +131,3 @@ async fn load_from_library(
     }
     decode(cached, index, &data.kind)
 }
-

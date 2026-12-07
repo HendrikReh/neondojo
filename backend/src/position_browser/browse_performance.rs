@@ -89,7 +89,6 @@ fn summary(plan: &Value) -> String {
     )
 }
 
-
 fn report(name: &str, plan: &Value) -> String {
     format!(
         "{name}: {}; move_analyses {} rows, match_analysis_games {} rows",
@@ -98,4 +97,3 @@ fn report(name: &str, plan: &Value) -> String {
         relation_rows(&plan[0]["Plan"], "match_analysis_games"),
     )
 }
-

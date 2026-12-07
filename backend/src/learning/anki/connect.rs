@@ -140,7 +140,6 @@ pub(crate) async fn send_deck_service(
     Ok(())
 }
 
-
 fn package_request(path: &FilePath, key: Option<&str>) -> anyhow::Result<Value> {
     let path = path
         .to_str()

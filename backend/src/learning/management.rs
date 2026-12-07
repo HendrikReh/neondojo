@@ -129,9 +129,6 @@ fn validate_selection(ids: &[Uuid]) -> ApiResult<()> {
     Ok(())
 }
 
-
-
-
 pub(crate) async fn add_deck_cards_service(
     state: &AppState,
     id: Uuid,
@@ -190,8 +187,8 @@ pub(super) async fn add_deck_cards(
 ) -> ApiResult<Json<AddDeckCardsResult>> {
     validate_selection(&body.card_ids)?;
     Ok(Json(
-            super::sqlite::add_deck_cards(state.library(), id, body).await?,
-        ))
+        super::sqlite::add_deck_cards(state.library(), id, body).await?,
+    ))
 }
 
 pub(super) async fn move_cards(
@@ -204,8 +201,8 @@ pub(super) async fn move_cards(
         return Err(ApiError::invalid("Choose a different target deck"));
     }
     Ok(Json(
-            super::sqlite::move_cards(state.library(), source_id, body).await?,
-        ))
+        super::sqlite::move_cards(state.library(), source_id, body).await?,
+    ))
 }
 
 pub(super) async fn remove_cards(
@@ -215,11 +212,10 @@ pub(super) async fn remove_cards(
 ) -> ApiResult<StatusCode> {
     validate_selection(&body.card_ids)?;
     {
-            super::sqlite::remove_cards(state.library(), id, body).await?;
-            Ok(StatusCode::NO_CONTENT)
-        }
+        super::sqlite::remove_cards(state.library(), id, body).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
 }
-
 
 pub(super) async fn delete_cards(
     State(state): State<AppState>,
@@ -242,9 +238,9 @@ pub(super) async fn delete_cards(
         .into_iter()
         .collect();
     {
-            super::sqlite::delete_cards(state.library(), body, expected_memberships, decks).await?;
-            Ok(StatusCode::NO_CONTENT)
-        }
+        super::sqlite::delete_cards(state.library(), body, expected_memberships, decks).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
 }
 
 pub(super) async fn duplicates(
@@ -254,10 +250,9 @@ pub(super) async fn duplicates(
     const LIMIT: usize = DUPLICATES;
     let offset = crate::search::page_offset(query.page, query.after.is_some(), LIMIT as i64)?;
     Ok(Json(
-            super::sqlite::duplicates(state.library(), query.after, offset).await?,
-        ))
+        super::sqlite::duplicates(state.library(), query.after, offset).await?,
+    ))
 }
-
 
 pub(super) async fn resolve_duplicate(
     State(state): State<AppState>,
@@ -269,7 +264,7 @@ pub(super) async fn resolve_duplicate(
         ));
     }
     {
-            super::sqlite::resolve_duplicate(state.library(), body).await?;
-            Ok(StatusCode::NO_CONTENT)
-        }
+        super::sqlite::resolve_duplicate(state.library(), body).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
 }

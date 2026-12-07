@@ -25,6 +25,16 @@ fn main() -> anyhow::Result<()> {
             neondojo_desktop::app_context::open_main_library(library);
             None
         }
+        None if objc2_foundation::NSBundle::mainBundle()
+            .bundleIdentifier()
+            .is_some_and(|id| id.to_string() == "dev.neondojo.standalone") =>
+        {
+            let directory = dirs::data_dir()
+                .ok_or_else(|| anyhow::anyhow!("Application Support directory unavailable"))?
+                .join("NeonDojo Standalone");
+            std::fs::create_dir_all(&directory)?;
+            Some(Storage::Sqlite(directory.join("library.sqlite3")))
+        }
         None => None,
         Some(arg) => anyhow::bail!("Unknown argument {arg}"),
     };

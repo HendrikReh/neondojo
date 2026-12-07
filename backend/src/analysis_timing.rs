@@ -1,6 +1,6 @@
 //! Durable confirmed work and read-only adaptive job estimates.
 use crate::domain_error::DomainError;
-use crate::{api::AppState,  model::Job, store};
+use crate::{api::AppState, model::Job, store};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -130,16 +130,16 @@ pub(crate) async fn load_remaining_time(
         ));
     }
     {
-            // PostgreSQL's statement_timestamp().
-            let now = Utc::now();
-            let sample = state.library()
-                .read(move |db| crate::match_jobs::sqlite::remaining_time_sample(db, id, now))
-                .await?
-                .ok_or_else(DomainError::missing)?;
-            Ok(sample.estimate())
-        }
+        // PostgreSQL's statement_timestamp().
+        let now = Utc::now();
+        let sample = state
+            .library()
+            .read(move |db| crate::match_jobs::sqlite::remaining_time_sample(db, id, now))
+            .await?
+            .ok_or_else(DomainError::missing)?;
+        Ok(sample.estimate())
+    }
 }
-
 
 pub(crate) async fn initialize<'a>(
     store: &'a crate::sqlite_store::Store,
@@ -150,7 +150,6 @@ pub(crate) async fn initialize<'a>(
     total_moves: i32,
     completed_moves: i32,
 ) -> Result<()> {
-    
     // The engine is the job's own snapshot engine.
     let engine_id = engine.id().id();
     // Benchmarks measure GNUbg single-threaded.
@@ -169,16 +168,16 @@ pub(crate) async fn initialize<'a>(
         _ => None,
     };
     {
-            return crate::match_jobs::sqlite::initialize_timing(
-                store,
-                job,
-                token,
-                total_moves,
-                completed_moves,
-                benchmark.map(|benchmark| (benchmark.id, benchmark.average_move_ms)),
-            )
-            .await;
-        }
+        return crate::match_jobs::sqlite::initialize_timing(
+            store,
+            job,
+            token,
+            total_moves,
+            completed_moves,
+            benchmark.map(|benchmark| (benchmark.id, benchmark.average_move_ms)),
+        )
+        .await;
+    }
 }
 pub(crate) async fn start_game<'a>(
     store: &'a crate::sqlite_store::Store,
@@ -186,8 +185,8 @@ pub(crate) async fn start_game<'a>(
     token: Uuid,
 ) -> Result<()> {
     {
-            return crate::match_jobs::sqlite::start_game(store, job, token).await;
-        }
+        return crate::match_jobs::sqlite::start_game(store, job, token).await;
+    }
 }
 /// Persist only a monotonic duration; wall-clock timestamps are ownership/start
 /// metadata and never become elapsed analysis time. Run concurrently with work
@@ -203,7 +202,6 @@ pub(crate) async fn sample_until_lease_lost<'a>(
     started: std::time::Instant,
     interval: std::time::Duration,
 ) -> Result<()> {
-    
     loop {
         tokio::time::sleep(interval).await;
         match sample_game(store, job, token, started.elapsed().as_secs_f64() * 1000.0).await {
@@ -225,13 +223,12 @@ pub(crate) async fn sample_game<'a>(
     elapsed_ms: f64,
 ) -> Result<bool> {
     {
-            return crate::match_jobs::sqlite::sample_game(store, job, token, elapsed_ms).await;
-        }
+        return crate::match_jobs::sqlite::sample_game(store, job, token, elapsed_ms).await;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sqlx::PgPool;
-
 }

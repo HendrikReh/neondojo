@@ -2,7 +2,6 @@ use super::*;
 use crate::domain_error::DomainError;
 use std::path::{Path as FsPath, PathBuf};
 
-
 pub(crate) async fn list_databases_service(state: &AppState) -> Result<Vec<Database>, DomainError> {
     Ok(sqlite::list(state.library()).await?)
 }
@@ -12,9 +11,7 @@ pub(crate) async fn create_database_service(
     w: DatabaseWrite,
 ) -> Result<Database, DomainError> {
     validate_database(&w)?;
-    {
-            Ok(sqlite::create(state.library(), w.name.trim(), &w.description).await?)
-        }
+    { Ok(sqlite::create(state.library(), w.name.trim(), &w.description).await?) }
 }
 
 pub(crate) async fn update_database_service(
@@ -27,9 +24,7 @@ pub(crate) async fn update_database_service(
         .version
         .filter(|v| *v > 0)
         .ok_or_else(|| DomainError::invalid("version is required"))?;
-    {
-            Ok(sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await?)
-        }
+    { Ok(sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await?) }
 }
 
 pub(crate) async fn delete_database_service(
@@ -62,8 +57,8 @@ async fn remove(
     removal: DatabaseRemoval,
 ) -> Result<(), DomainError> {
     {
-            sqlite::remove(state.library(), id, version, removal).await?
-        };
+        sqlite::remove(state.library(), id, version, removal).await?
+    };
     Ok(())
 }
 
@@ -93,9 +88,8 @@ pub(crate) async fn update_metadata_service(
         return Err(DomainError::invalid("Invalid match metadata"));
     }
     {
-            sqlite::write_match_metadata(state.library(), id, w).await?
-        }
-    state.wake_browse_match(id);
+        sqlite::write_match_metadata(state.library(), id, w).await?
+    }
     Ok(match_row(state, id).await?)
 }
 
@@ -142,11 +136,12 @@ pub(crate) async fn apply_actions_service(
             continue;
         }
         let outcome = {
-                let a = a.clone();
-                state.library()
-                    .write(move |tx| actions::sqlite::action_one(tx, &a, id))
-                    .await
-            };
+            let a = a.clone();
+            state
+                .library()
+                .write(move |tx| actions::sqlite::action_one(tx, &a, id))
+                .await
+        };
         results.push(match outcome {
             Ok(item) => item,
             Err(error) => {
@@ -170,12 +165,6 @@ pub(crate) async fn apply_actions_service(
             }
         })
     }
-    state.wake_browse_matches(
-        results
-            .iter()
-            .flat_map(|item| [Some(item.match_id), item.created_id])
-            .flatten(),
-    );
     Ok(ActionResponse { results })
 }
 
@@ -195,9 +184,8 @@ async fn build_export_service(
     if r.match_ids.iter().any(|id| !seen.insert(*id)) {
         return Err(DomainError::invalid("Duplicate match IDs are not allowed"));
     }
-    let sources = {
-            sqlite::load_export_sources(state.library(), r.match_ids.clone(), r.format).await?
-        };
+    let sources =
+        { sqlite::load_export_sources(state.library(), r.match_ids.clone(), r.format).await? };
     let files = match sources {
         ExportSources::Files(files) => files,
         ExportSources::Xg(sources) => {
@@ -256,10 +244,7 @@ async fn build_export_service(
         let bytes = build_zip_archive(entries, MAX_EXPORT_UNCOMPRESSED_BYTES).await?;
         ("matches.zip".into(), bytes, "application/zip")
     };
-    Ok(ExportArtifact {
-        filename,
-        bytes,
-    })
+    Ok(ExportArtifact { filename, bytes })
 }
 
 const MAX_EXPORT_UNCOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
@@ -318,18 +303,6 @@ pub(crate) async fn export_to_path_service(
     crate::export_file::write(&target, Cursor::new(artifact.bytes), "library export").await?;
     Ok(target)
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[cfg(test)]
 mod tests {

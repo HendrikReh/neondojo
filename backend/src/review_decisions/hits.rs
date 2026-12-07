@@ -1,11 +1,5 @@
 use super::*;
 
-
-
-
-
-
-
 /// One validated decision of a hit set, in review order.
 pub(super) struct Hit {
     pub(super) game_no: i32,
@@ -80,6 +74,3 @@ pub(super) fn hit_page_ids(
         .collect();
     Ok((page, total))
 }
-
-
-

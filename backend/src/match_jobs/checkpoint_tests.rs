@@ -52,8 +52,3 @@ fn summary(game: &AnalyzedGame) -> MatchAnalysisSummary {
         ],
     }
 }
-
-
-
-
-

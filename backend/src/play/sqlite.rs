@@ -165,7 +165,6 @@ fn linked_match(db: &Connection, session_id: Uuid) -> Result<Option<(Uuid, Uuid)
 /// library match and the match jobs it failed.
 pub(super) struct Persisted {
     pub(super) session: PlaySession,
-    pub(super) linked: Option<Uuid>,
     pub(super) invalidated_jobs: Vec<Uuid>,
 }
 
@@ -246,7 +245,6 @@ pub(super) async fn persist(
             }
             Ok(Persisted {
                 session: current,
-                linked,
                 invalidated_jobs,
             })
         })

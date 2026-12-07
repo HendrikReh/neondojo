@@ -141,11 +141,8 @@ pub struct AnalysisSelection {
     pub analysis_id: Option<String>,
 }
 
-
-
 // A native match can span games with different cube rules. The selected
 // position result reports the applied unit for its own game or position job.
-
 
 pub(crate) async fn list_catalog(
     state: &AppState,
@@ -159,7 +156,6 @@ pub(crate) async fn list_catalog(
     sqlite::list_catalog(state, id, query, limit).await
 }
 
-
 pub(crate) async fn delete_analysis_entry(
     state: &AppState,
     id: Uuid,
@@ -169,11 +165,8 @@ pub(crate) async fn delete_analysis_entry(
     if source_revision < 0 {
         return Err(DomainError::invalid("Source revision must be nonnegative"));
     }
-    {
-            sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await
-        }
+    { sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await }
 }
-
 
 pub(crate) async fn select_analysis(
     state: &AppState,
@@ -182,5 +175,3 @@ pub(crate) async fn select_analysis(
 ) -> Result<AnalysisSelection, DomainError> {
     sqlite::select_analysis(state, id, request).await
 }
-
-

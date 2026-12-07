@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub(super) fn configuration(value: Value) -> Result<ProfileConfiguration> {
     let mut config: ProfileConfiguration = serde_json::from_value(value)
         .map_err(|e| ConfigurationError::invalid("configuration", e.to_string()))?;
@@ -94,7 +93,6 @@ impl ProfileSettings {
         config.play.training_auto_analysis = self.training_auto_analysis;
         config.appearance.bearoff_direction = self.bearoff_direction;
     }
-
 }
 impl From<&crate::opening_book::BookConfig> for ConfigurationBook {
     fn from(book: &crate::opening_book::BookConfig) -> Self {
@@ -110,27 +108,20 @@ impl From<&crate::opening_book::BookConfig> for ConfigurationBook {
         }
     }
 }
-impl ConfigurationBook {
-}
+impl ConfigurationBook {}
 
 pub(crate) async fn update(
     state_ref: &AppState,
     input: UpdateConfiguration,
 ) -> Result<ConfigurationState> {
-    {
-            super::sqlite::update(state_ref, state_ref.library(), input).await
-        }
+    { super::sqlite::update(state_ref, state_ref.library(), input).await }
 }
 pub(crate) async fn restore(
     state_ref: &AppState,
     input: RestoreConfiguration,
 ) -> Result<ConfigurationState> {
-    {
-            super::sqlite::restore(state_ref, state_ref.library(), input).await
-        }
+    { super::sqlite::restore(state_ref, state_ref.library(), input).await }
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -251,7 +242,4 @@ mod tests {
         save_book(&mut tx, &book_settings(config)).await.unwrap();
         tx.commit().await.unwrap();
     }
-
-
-
 }

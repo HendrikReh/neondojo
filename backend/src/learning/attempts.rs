@@ -1,7 +1,5 @@
 use super::*;
 
-
-
 /// The card `card` revealed with its `answer` in the session `session_id`,
 /// with its rating intervals at `now`.
 pub(super) fn revealed(
@@ -18,7 +16,6 @@ pub(super) fn revealed(
         session_id,
     })
 }
-
 
 /// The card `card` with its `answer` after the first attempt `attempt`.
 pub(super) fn attempted(
@@ -54,22 +51,21 @@ pub(super) async fn evaluate_card(
     .await
 }
 
-
 pub(super) async fn submit_card_attempt(
     state: &AppState,
     id: Uuid,
     body: CardAttemptRequest,
 ) -> ApiResult<AttemptedCard> {
     {
-            use super::reviews::sqlite::{AttemptStart, finish_attempt, start_attempt};
-            let row = match start_attempt(state.library(), id, body.clone()).await? {
-                AttemptStart::Done(attempted) => return Ok(*attempted),
-                AttemptStart::Evaluate(row) => row,
-            };
-            let card = row
-                .decision()
-                .expect("an attempt is evaluated for a decision");
-            let evaluation = evaluate_card(state, card, &body.answer).await?;
-            finish_attempt(state.library(), id, body, evaluation).await
-        }
+        use super::reviews::sqlite::{AttemptStart, finish_attempt, start_attempt};
+        let row = match start_attempt(state.library(), id, body.clone()).await? {
+            AttemptStart::Done(attempted) => return Ok(*attempted),
+            AttemptStart::Evaluate(row) => row,
+        };
+        let card = row
+            .decision()
+            .expect("an attempt is evaluated for a decision");
+        let evaluation = evaluate_card(state, card, &body.answer).await?;
+        finish_attempt(state.library(), id, body, evaluation).await
+    }
 }

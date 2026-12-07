@@ -148,10 +148,7 @@ impl LinkedAnkiDeck {
 pub(in crate::learning) async fn overview(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<LinkedAnkiDeck>>> {
-    let mut decks: Vec<LinkedAnkiDeck> = {
-sqlite::linked_decks(state.library()).await?
-}
-;
+    let mut decks: Vec<LinkedAnkiDeck> = { sqlite::linked_decks(state.library()).await? };
     let connection = state.anki_connection.0.read().await;
     for deck in &mut decks {
         deck.status = deck.status(&connection);
@@ -254,8 +251,10 @@ pub(in crate::learning) async fn history(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<AnkiSyncHistoryEntry>>> {
     {
-            Ok(Json(sqlite::history(state.library(), id, HISTORY_LIMIT).await?))
-        }
+        Ok(Json(
+            sqlite::history(state.library(), id, HISTORY_LIMIT).await?,
+        ))
+    }
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -328,17 +327,16 @@ impl FinishedSync {
     }
 }
 
-
 /// [`set_paused`] on the store `state` opens.
 async fn pause(state: &AppState, id: Uuid, paused: bool) -> ApiResult<()> {
     sqlite::set_paused(state.library(), id, paused).await
 }
 
-
 async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<FinishedSync> {
     let _permit = connect::reserve(state)?;
-    let key: String = sqlite::collection_key(state.library(), id).await?
-    .ok_or_else(ApiError::missing)?;
+    let key: String = sqlite::collection_key(state.library(), id)
+        .await?
+        .ok_or_else(ApiError::missing)?;
     let Some(claimed) = claim_in(state, &key, Some(id), retry).await? else {
         if !matches!(retry, Retry::None) {
             return Err(conflict(
@@ -369,10 +367,10 @@ pub(in crate::learning) async fn settings(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<AutoSyncSettings>> {
     Ok(Json(
-            sqlite::settings(state.library(), id)
-                .await?
-                .ok_or_else(ApiError::missing)?,
-        ))
+        sqlite::settings(state.library(), id)
+            .await?
+            .ok_or_else(ApiError::missing)?,
+    ))
 }
 
 pub(in crate::learning) async fn set_settings(
@@ -414,9 +412,7 @@ async fn link(
     profile: String,
     key: String,
 ) -> ApiResult<Option<AutoSyncSettings>> {
-    {
-sqlite::link(state.library(), id, profile, key).await
-}
+    { sqlite::link(state.library(), id, profile, key).await }
 }
 
 /// Checks the active Anki collection only when at least one deck is enabled.
@@ -570,16 +566,16 @@ async fn finish_in(
     error: Option<&ApiError>,
 ) -> ApiResult<SyncAttemptResult> {
     {
-            sqlite::finish(
-                state.library(),
-                claimed,
-                outcome,
-                problem,
-                detail(error),
-                HISTORY_LIMIT,
-            )
-            .await
-        }
+        sqlite::finish(
+            state.library(),
+            claimed,
+            outcome,
+            problem,
+            detail(error),
+            HISTORY_LIMIT,
+        )
+        .await
+    }
 }
 
 /// [`claim`] on the store `state` opens.
@@ -589,14 +585,11 @@ async fn claim_in(
     requested: Option<Uuid>,
     retry: Retry,
 ) -> ApiResult<Option<ClaimedSync>> {
-    {
-            sqlite::claim(state.library(), key.to_owned(), requested, retry).await
-        }
+    { sqlite::claim(state.library(), key.to_owned(), requested, retry).await }
 }
 
 // The claim excludes other tracked runs for this link. Subtracting its starting
 // totals includes every confirmed batch even when a later operation fails.
-
 
 #[cfg(test)]
 mod tests;

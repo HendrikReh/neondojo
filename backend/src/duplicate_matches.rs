@@ -64,9 +64,6 @@ pub struct DuplicateMatchQuery {
     pub limit: Option<i64>,
 }
 
-
-
-
 struct GroupRow {
     first_match_no: i64,
     ids: Vec<Uuid>,
@@ -75,7 +72,6 @@ struct GroupRow {
     total_groups: i64,
     total_matches: i64,
 }
-
 
 /// [`find`] on the store `state` runs on.
 pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
@@ -132,5 +128,3 @@ fn page(rows: Vec<GroupRow>, limit: i64, members: Vec<DatabaseMatch>) -> Duplica
         total_matches,
     }
 }
-
-

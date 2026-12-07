@@ -13,7 +13,6 @@ pub(crate) enum Owner {
     EngineDuel,
 }
 
-
 /// The runs of `owner` on a library: its table, the column of its worker's
 /// token, and how often [`watch_library`] checks a run.
 fn library_runs(owner: Owner) -> (&'static str, &'static str, Duration) {

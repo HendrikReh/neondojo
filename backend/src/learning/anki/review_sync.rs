@@ -189,7 +189,6 @@ pub(crate) async fn sync_deck_service(
     Ok(sync_deck(state, id, &client, &collection, &cards, None).await?)
 }
 
-
 pub(super) async fn sync_deck(
     state: &AppState,
     id: Uuid,
@@ -231,9 +230,7 @@ async fn linked(state: &AppState, id: Uuid, link: Uuid) -> ApiResult<bool> {
 
 /// Count `sent` reviews towards the link `link` of the deck `id`.
 async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
-    {
-            sqlite::count_sent(state.library(), id, link, sent).await
-        }
+    { sqlite::count_sent(state.library(), id, link, sent).await }
 }
 
 impl Collection {
@@ -245,8 +242,6 @@ impl Collection {
         match_cards(client, &self.session, cards).await
     }
 }
-
-
 
 async fn match_cards(
     client: &Client,
@@ -355,10 +350,16 @@ async fn reconcile_in(
     auto_link: Option<Uuid>,
 ) -> ApiResult<(usize, Vec<OutgoingReview>)> {
     {
-            sqlite::reconcile(state.library(), deck_id, matched.clone(), remote.clone(), auto_link).await
-        }
+        sqlite::reconcile(
+            state.library(),
+            deck_id,
+            matched.clone(),
+            remote.clone(),
+            auto_link,
+        )
+        .await
+    }
 }
-
 
 /// Where a sync's review ids may fall: from the first local review's time
 /// to well past the last's.
@@ -473,7 +474,6 @@ fn incoming_rating(review: &RemoteReview) -> Option<Rating> {
     }
 }
 
-
 /// The FSRS memory replayed for a card NeonDojo has not rated yet.
 struct Seed {
     card: Uuid,
@@ -507,7 +507,6 @@ fn anki_seeds(reviews: Vec<(Uuid, i64, String)>) -> anyhow::Result<Vec<Seed>> {
 fn parse_received(rating: &str) -> anyhow::Result<Rating> {
     Rating::parse(rating).ok_or_else(|| anyhow::anyhow!("Invalid received Anki review rating"))
 }
-
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

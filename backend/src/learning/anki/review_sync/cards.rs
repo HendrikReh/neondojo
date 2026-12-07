@@ -9,7 +9,6 @@ pub(in crate::learning::anki) async fn deck_cards(
     identities(rows)
 }
 
-
 fn identities(rows: Vec<CardRow>) -> ApiResult<HashMap<String, Uuid>> {
     let unsupported =
         || ApiError::invalid("Select a non-empty native NeonDojo deck with at most 1000 cards");

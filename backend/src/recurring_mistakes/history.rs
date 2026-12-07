@@ -52,9 +52,7 @@ pub(super) async fn record(
     row: &SourceDecision,
     evaluation: &PracticeEvaluation,
 ) -> ApiResult<()> {
-    {
-            super::sqlite::record_attempt(state.library(), row, evaluation).await
-        }
+    { super::sqlite::record_attempt(state.library(), row, evaluation).await }
 }
 
 #[derive(Serialize)]
@@ -88,4 +86,3 @@ pub(crate) async fn list_history_service(
 pub(super) fn average_loss(total: f64, attempts: i64) -> f64 {
     crate::analysis_statistics::summed_loss(total) / attempts as f64
 }
-

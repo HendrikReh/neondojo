@@ -221,5 +221,3 @@ pub struct SeriesPage {
     pub runs: Vec<Series>,
     pub next_cursor: Option<Uuid>,
 }
-
-

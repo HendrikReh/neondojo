@@ -811,9 +811,6 @@ async fn host_settings_on_a_library() {
     test_support::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
 }
 
-
-
-
 /// The profile scenario with the real engine checks, and a settings save
 /// through the facade.
 async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
@@ -841,4 +838,3 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .unwrap();
     assert!(availability.valid, "{:?}", availability.issues);
 }
-

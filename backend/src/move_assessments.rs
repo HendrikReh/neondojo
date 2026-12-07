@@ -50,9 +50,7 @@ pub(crate) async fn load_move_assessments(
     if query.game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    {
-            sqlite::move_assessments(state.library(), id, query).await
-        }
+    { sqlite::move_assessments(state.library(), id, query).await }
 }
 
 /// The marks of the evaluated and forced checker plays among `rows`.
@@ -79,7 +77,6 @@ fn checker_marks(rows: Vec<crate::review_decisions::ReviewDecision>) -> Vec<Move
         })
         .collect()
 }
-
 
 pub(crate) fn rounded_loss(played: f64, best: f64) -> Option<f64> {
     let loss = crate::match_analysis::rounded_equity_difference(played, best);
@@ -169,4 +166,3 @@ pub(crate) fn after_checker_play(
     crate::backgammon::expand_joined_play(&mut board, player, dice, &runs).ok()?;
     Some(board)
 }
-

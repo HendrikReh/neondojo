@@ -44,7 +44,3 @@ async fn bookmark(pool: PgPool, position: Uuid, method: &str) -> u16 {
         .status()
         .as_u16()
 }
-
-
-
-

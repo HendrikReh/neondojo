@@ -88,8 +88,6 @@ pub struct CheckerPracticeScore {
     pub equity_loss: f64,
 }
 
-
-
 pub(crate) async fn find_similar(
     state: &AppState,
     id: Uuid,
@@ -97,7 +95,6 @@ pub(crate) async fn find_similar(
 ) -> Result<SimilarPositions, crate::domain_error::DomainError> {
     sqlite::find_similar(state.library(), id, query).await
 }
-
 
 pub(crate) async fn reveal_practice_answer(
     state: &AppState,
@@ -108,7 +105,6 @@ pub(crate) async fn reveal_practice_answer(
     crate::play::require_review_available_in(state, position.match_uuid).await?;
     Ok(answer)
 }
-
 
 async fn practice_position(state: &AppState, id: Uuid) -> ApiResult<Position> {
     let position = crate::api::get_position_by_id(state, id).await?;
@@ -145,7 +141,6 @@ pub(crate) async fn score_practice_move(
     })
 }
 
-
 async fn checker_answer(state: &AppState, position: &Position) -> ApiResult<CheckerPracticeAnswer> {
     let Some((best, engine, depth)) = crate::learning::saved_checker_move(state, position).await?
     else {
@@ -176,7 +171,6 @@ struct Filter {
     same_cube: bool,
 }
 
-
 /// The band of the next pass after a pass over `band` found `closest`, or
 /// None when `closest` is final.
 fn next_band(closest: &BinaryHeap<(i32, Uuid)>, band: i32) -> Option<i32> {
@@ -204,7 +198,6 @@ fn keep(
         *closest.peek_mut().expect("full heap") = rank;
     }
 }
-
 
 /// Own and opposing pip counts of the player on roll. A side's pip count is
 /// the sum of its cumulative profile, and the distance adds both sides'
@@ -247,7 +240,6 @@ fn distance(first: &CheckerProfile, second: &CheckerProfile) -> i32 {
         .map(|(a, b)| (a - b).abs())
         .sum()
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -314,8 +306,6 @@ mod tests {
         .await
         .unwrap()
     }
-
-
 
     #[test]
     fn orientation_bar_and_bearoff_are_measured_in_checker_pips() {

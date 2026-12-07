@@ -2,9 +2,6 @@ use super::*;
 
 pub(crate) mod sqlite;
 
-
-
-
 pub(super) fn action_item(
     id: Uuid,
     status: &str,
@@ -20,7 +17,3 @@ pub(super) fn action_item(
         error_code: None,
     }
 }
-
-
-
-

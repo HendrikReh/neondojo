@@ -108,9 +108,7 @@ pub(crate) async fn list_reports_service(
             "Report cursor uses a different grouping",
         ));
     }
-    let mut rows = {
-            sqlite::report_rows(state.library(), cursor, limit, grouped).await?
-        };
+    let mut rows = { sqlite::report_rows(state.library(), cursor, limit, grouped).await? };
     let mut group_ids = Vec::new();
     for row in &rows {
         if group_ids.last() != Some(&row.page_id) {
@@ -136,8 +134,6 @@ pub(crate) async fn list_reports_service(
     Ok(StudyReportPage { items, next_cursor })
 }
 
-
-
 pub(crate) async fn get_report_service(
     state: &AppState,
     id: Uuid,
@@ -150,8 +146,9 @@ pub(crate) async fn report_checkpoint(
     state: &AppState,
     id: Uuid,
 ) -> ApiResult<(PlaySession, String)> {
-    sqlite::report_checkpoint(state.library(), id).await?
-    .ok_or_else(ApiError::missing)
+    sqlite::report_checkpoint(state.library(), id)
+        .await?
+        .ok_or_else(ApiError::missing)
 }
 /// The saved report and its SGF on the library `library`, or `None` when the
 /// report no longer exists.
@@ -178,5 +175,3 @@ pub(crate) async fn report_history_service(
             .map_err(anyhow::Error::from)??;
     Ok(history)
 }
-
-

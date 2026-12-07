@@ -214,9 +214,6 @@ pub fn explain(request: &MoveExplanationRequest) -> Result<MoveExplanation, &'st
     })
 }
 
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

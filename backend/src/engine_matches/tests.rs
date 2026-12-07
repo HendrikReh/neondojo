@@ -11,7 +11,6 @@ use crate::{
 };
 use uuid::Uuid;
 
-
 #[tokio::test]
 #[ignore = "requires local GNUbg with embedded Python"]
 async fn identical_engines_split_a_pair_with_multiple_games() {
@@ -554,9 +553,6 @@ fn saved_configuration_selects_a_validated_duel_unit() {
     }
 }
 
-
-
-
 async fn read_json(response: axum::response::Response) -> serde_json::Value {
     let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
         .await
@@ -657,4 +653,3 @@ async fn mixed_duel_preserves_legal_moves_for_retained_seed() {
     .await
     .unwrap();
 }
-

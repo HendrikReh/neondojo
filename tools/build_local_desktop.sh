@@ -83,7 +83,6 @@ build=(cargo build)
 package_options=()
 if [ "$standalone_sqlite" = true ]; then
     app_name="NeonDojo Standalone"
-    build+=(--features standalone-sqlite)
     package_options+=(--standalone-sqlite)
 fi
 if [ "$restart_app" = true ]; then

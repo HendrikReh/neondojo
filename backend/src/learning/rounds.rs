@@ -135,7 +135,6 @@ struct Item {
     marked: bool,
 }
 
-
 pub(super) async fn start(
     State(state): State<AppState>,
     Query(query): Query<CardQuery>,
@@ -148,13 +147,10 @@ pub(super) async fn start(
         ));
     }
     {
-            let round = sqlite::start(state.library(), filters, limit).await?;
-            Ok((StatusCode::CREATED, Json(round)))
-        }
+        let round = sqlite::start(state.library(), filters, limit).await?;
+        Ok((StatusCode::CREATED, Json(round)))
+    }
 }
-
-
-
 
 /// The card of a transfer item, which keeps its question instead of a card.
 fn question_card(id: Uuid, question: &CardContent) -> CardRow {
@@ -172,10 +168,6 @@ fn question_card(id: Uuid, question: &CardContent) -> CardRow {
         tags_version: 0,
     }
 }
-
-
-
-
 
 /// The round `round` at its current item `item`, whose card is `card`, with
 /// `total` items in its pass and `index` of them advanced.
@@ -229,14 +221,12 @@ fn advance_notes(
     Ok((diagnosis, lesson.filter(|value| !value.trim().is_empty())))
 }
 
-
 fn check_version(round: &Round, version: i64) -> ApiResult<()> {
     if round.version != version {
         return Err(conflict("Practice round changed; reload it"));
     }
     Ok(())
 }
-
 
 pub(super) async fn read(
     State(state): State<AppState>,
@@ -257,8 +247,8 @@ pub(super) async fn answer(
         .transpose()
         .map_err(anyhow::Error::from)?;
     Ok(Json(
-            sqlite::answer(&state, state.library(), id, body, submitted).await?,
-        ))
+        sqlite::answer(&state, state.library(), id, body, submitted).await?,
+    ))
 }
 
 pub(super) async fn advance(
@@ -266,9 +256,7 @@ pub(super) async fn advance(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
-    {
-            Ok(Json(sqlite::advance(state.library(), id, body).await?))
-        }
+    { Ok(Json(sqlite::advance(state.library(), id, body).await?)) }
 }
 
 pub(super) async fn mark(
@@ -276,9 +264,7 @@ pub(super) async fn mark(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
-    {
-            Ok(Json(sqlite::mark(state.library(), id, body).await?))
-        }
+    { Ok(Json(sqlite::mark(state.library(), id, body).await?)) }
 }
 
 pub(super) async fn retry(
@@ -287,6 +273,8 @@ pub(super) async fn retry(
     Json(body): Json<RoundVersion>,
 ) -> ApiResult<Json<PracticeRound>> {
     {
-            Ok(Json(sqlite::retry(state.library(), id, body.version).await?))
-        }
+        Ok(Json(
+            sqlite::retry(state.library(), id, body.version).await?,
+        ))
+    }
 }

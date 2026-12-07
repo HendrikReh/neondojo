@@ -83,7 +83,6 @@ pub struct VirtualPlayerMemberWrite {
     pub version: i64,
 }
 
-
 #[derive(Debug, Clone, Serialize)]
 pub struct MyPlayerProfile {
     /// The virtual profile that counts as "me", if any.
@@ -106,7 +105,6 @@ const RATEABLE_MATCH_COUNT: &str = "(SELECT count(DISTINCT s.match_id) FROM virt
 const GAME_COUNT: &str = "(SELECT count(*) FROM match_games g WHERE g.match_uuid IN (
         SELECT s.match_id FROM virtual_player_sides s WHERE s.virtual_id=vp.id))";
 
-
 pub(crate) async fn list_virtual_service(
     state: &AppState,
 ) -> Result<VirtualPlayerList, DomainError> {
@@ -126,8 +124,11 @@ pub(crate) async fn get_virtual_service(
     id: Uuid,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     {
-            state.library().read(move |db| sqlite::details(db, id)).await
-        }
+        state
+            .library()
+            .read(move |db| sqlite::details(db, id))
+            .await
+    }
 }
 
 pub(crate) async fn rename_virtual_service(
@@ -137,9 +138,7 @@ pub(crate) async fn rename_virtual_service(
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     let name = virtual_name(name)?;
-    {
-            sqlite::rename(state.library(), id, name.to_owned(), version).await
-        }
+    { sqlite::rename(state.library(), id, name.to_owned(), version).await }
 }
 
 pub(crate) async fn delete_virtual_service(
@@ -156,9 +155,7 @@ pub(crate) async fn add_virtual_member_service(
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    {
-            sqlite::add_member(state.library(), id, profile_id, version).await
-        }
+    { sqlite::add_member(state.library(), id, profile_id, version).await }
 }
 
 pub(crate) async fn remove_virtual_member_service(
@@ -167,9 +164,7 @@ pub(crate) async fn remove_virtual_member_service(
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    {
-            sqlite::remove_member(state.library(), id, profile_id, version).await
-        }
+    { sqlite::remove_member(state.library(), id, profile_id, version).await }
 }
 
 pub(crate) async fn get_my_profile_service(
@@ -184,18 +179,6 @@ pub(crate) async fn set_my_profile_service(
 ) -> Result<MyPlayerProfile, DomainError> {
     sqlite::set_me(state.library(), id).await
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 fn virtual_name(value: &str) -> ApiResult<&str> {
     let name = clean_name(value, 120)?;
@@ -218,4 +201,3 @@ fn changed() -> ApiError {
 fn already_member() -> ApiError {
     conflict("Player profile already belongs to another virtual profile; remove it there first")
 }
-

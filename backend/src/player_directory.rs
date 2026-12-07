@@ -160,9 +160,6 @@ pub struct PlayerPage {
     pub total: Option<i64>,
 }
 
-
-
-
 /// A validated directory request, shared by both stores.
 struct ListPlan {
     search: String,
@@ -227,12 +224,12 @@ pub(crate) async fn get_player_details_service(
     id: Uuid,
 ) -> Result<PlayerDetails, DomainError> {
     {
-            state.library().read(move |db| sqlite::details(db, id)).await
-        }
+        state
+            .library()
+            .read(move |db| sqlite::details(db, id))
+            .await
+    }
 }
-
-
-
 
 #[derive(Default)]
 struct RatingTotals {
@@ -355,7 +352,6 @@ impl RatingHistory {
     }
 }
 
-
 pub(crate) async fn update_player_service(
     state: &AppState,
     id: Uuid,
@@ -363,11 +359,8 @@ pub(crate) async fn update_player_service(
 ) -> Result<PlayerDetails, DomainError> {
     let first_name = clean_name(&body.first_name, 120)?.to_owned();
     let last_name = clean_name(&body.last_name, 120)?.to_owned();
-    {
-            sqlite::update(state.library(), id, first_name, last_name, body.version).await
-        }
+    { sqlite::update(state.library(), id, first_name, last_name, body.version).await }
 }
-
 
 fn stale() -> ApiError {
     conflict("Player profile changed; reload before saving")
@@ -396,7 +389,6 @@ pub(crate) async fn merge_players_service(
     sqlite::merge(state.library(), id, body).await
 }
 
-
 /// Source identifiers accepted when adding an alias. An empty identifier covers other sources.
 pub const PLAYER_ALIAS_PLATFORMS: &[&str] =
     &["", "backgammongalaxy.com", "opengammon.com", "neondojo"];
@@ -411,9 +403,7 @@ pub(crate) async fn add_player_alias_service(
         return Err(DomainError::invalid("Invalid player alias"));
     }
     {
-            let name = name.to_owned();
-            sqlite::add_alias(state.library(), id, body.platform, name, body.version).await
-        }
+        let name = name.to_owned();
+        sqlite::add_alias(state.library(), id, body.platform, name, body.version).await
+    }
 }
-
-

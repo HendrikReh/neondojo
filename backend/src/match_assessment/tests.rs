@@ -71,7 +71,3 @@ async fn an_unreachable_database_requeues_instead_of_failing_the_source() {
         Source::Ready(..) => panic!("loaded a report from an unreachable database"),
     }
 }
-
-
-
-

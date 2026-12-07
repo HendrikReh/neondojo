@@ -91,7 +91,6 @@ pub(super) fn snapshot(session: &PlaySession) -> (Uuid, i32, PlaySession) {
     (id, game, snapshot)
 }
 
-
 /// The study report snapshots a rewind of `session` invalidates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pruned {
@@ -118,4 +117,3 @@ pub(super) fn pruned(session: &PlaySession) -> Pruned {
         Pruned::From(session.game_no)
     }
 }
-

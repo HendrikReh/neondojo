@@ -16,4 +16,3 @@ use uuid::Uuid;
 // Run both profile workers through begin_batch and then stall GNUbg inside
 // the opening request. This leaves the GNUbg child and both NeonGammon
 // workers owned by the game.
-

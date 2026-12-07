@@ -222,29 +222,28 @@ impl LookupCache {
         }
         let id = position.match_uuid;
         let row: Option<(MatchFormat, Option<bool>)> = {
-                state.library()
-                    .read(move |db| -> anyhow::Result<_> {
-                        use rusqlite::OptionalExtension;
-                        let row = db
-                            .query_row(
-                                "SELECT format,beaver_enabled FROM matches WHERE id=?1",
-                                [crate::sqlite_store::codec::Id(id)],
-                                |row| {
-                                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<bool>>(1)?))
-                                },
-                            )
-                            .optional()?;
-                        row.map(|(format, enabled)| {
-                            Ok((
-                                MatchFormat::from_extension(&format)
-                                    .context("Unknown source match format")?,
-                                enabled,
-                            ))
-                        })
-                        .transpose()
+            state
+                .library()
+                .read(move |db| -> anyhow::Result<_> {
+                    use rusqlite::OptionalExtension;
+                    let row = db
+                        .query_row(
+                            "SELECT format,beaver_enabled FROM matches WHERE id=?1",
+                            [crate::sqlite_store::codec::Id(id)],
+                            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<bool>>(1)?)),
+                        )
+                        .optional()?;
+                    row.map(|(format, enabled)| {
+                        Ok((
+                            MatchFormat::from_extension(&format)
+                                .context("Unknown source match format")?,
+                            enabled,
+                        ))
                     })
-                    .await?
-            };
+                    .transpose()
+                })
+                .await?
+        };
         let Some((format, beaver_enabled)) = row else {
             return Ok(None);
         };

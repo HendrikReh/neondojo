@@ -74,11 +74,6 @@ async fn status(pool: &PgPool, id: Uuid) -> (String, Option<String>, Option<Uuid
         .unwrap()
 }
 
-
-
-
-
-
 #[test]
 fn an_expired_claim_cannot_unregister_its_successor() {
     let jobs = RunningJobs::default();
@@ -103,8 +98,6 @@ fn a_job_registering_during_a_drain_is_stopped_until_the_drain_ends() {
     let after = jobs.register(Uuid::new_v4(), Uuid::new_v4());
     assert!(!after.stop.token.is_cancelled());
 }
-
-
 
 /// A stand-in GNUbg that records its process id and never answers.
 struct SleepingEngine {
@@ -166,7 +159,6 @@ async fn terminated(pid: i32) {
     .expect("the engine process must be terminated");
 }
 
-
 #[test]
 fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {
     let interval = DEFAULT_HEARTBEAT;
@@ -185,7 +177,6 @@ fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {
     assert!(!transient(&sqlx::Error::PoolClosed));
 }
 
-
 async fn event_names(pool: &PgPool, id: Uuid) -> Vec<String> {
     sqlx::query_scalar("SELECT event FROM job_events WHERE job_id=$1 ORDER BY id")
         .bind(id)
@@ -193,5 +184,3 @@ async fn event_names(pool: &PgPool, id: Uuid) -> Vec<String> {
         .await
         .unwrap()
 }
-
-

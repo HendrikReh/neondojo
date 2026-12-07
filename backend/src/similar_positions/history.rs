@@ -62,7 +62,6 @@ pub struct SimilarPracticeHistory {
     pub next_cursor: Option<Uuid>,
 }
 
-
 pub(crate) async fn save_similar_practice_summary_service(
     state: &AppState,
     round: SaveSimilarPracticeSummary,
@@ -98,24 +97,21 @@ pub(crate) async fn save_similar_practice_summary_service(
         is_retry: round.is_retry,
     };
     {
-            let saved = super::sqlite::save_summary(state.library(), summary).await?;
-            Ok(saved.with_average())
-        }
+        let saved = super::sqlite::save_summary(state.library(), summary).await?;
+        Ok(saved.with_average())
+    }
 }
 
 /// A retried save of a round that was saved with another summary.
 pub(super) const SAVED_DIFFERENTLY: &str =
     "This practice round was already saved with a different summary";
 
-
 pub(crate) async fn list_similar_practice_history_service(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SimilarPracticeHistory, DomainError> {
-    let mut items: Vec<SimilarPracticeSummary> = {
-super::sqlite::summaries(state.library(), before, PAGE_SIZE + 1).await?
-}
-;
+    let mut items: Vec<SimilarPracticeSummary> =
+        { super::sqlite::summaries(state.library(), before, PAGE_SIZE + 1).await? };
     let next_cursor = if items.len() > PAGE_SIZE {
         items.truncate(PAGE_SIZE);
         items.last().map(|item| item.id)
@@ -131,8 +127,6 @@ super::sqlite::summaries(state.library(), before, PAGE_SIZE + 1).await?
     })
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +136,4 @@ mod tests {
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
-
 }

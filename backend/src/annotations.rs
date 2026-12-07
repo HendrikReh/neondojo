@@ -109,7 +109,6 @@ pub struct TagQuery {
     pub database_id: Option<Uuid>,
 }
 
-
 pub(crate) const MAX_TAGS: usize = 30;
 /// Joins an `annotations` row (`a`) to every target table that resolves back to
 /// its owning `match_uuid`.
@@ -119,11 +118,6 @@ pub(crate) const ANNOTATION_MATCH_UUID_EXPR: &str =
     "coalesce(a.match_uuid,p.match_uuid,g.match_uuid,mv.match_uuid)";
 /// Subquery `FROM … WHERE` joining `annotations` (`n`) to an outer `matches m`.
 pub(crate) const MATCH_ANNOTATION_EXISTS_FROM: &str = "FROM annotations n LEFT JOIN positions np ON np.id=n.position_uuid LEFT JOIN match_games ng ON ng.id=n.game_uuid LEFT JOIN match_moves nm ON nm.id=n.move_uuid WHERE coalesce(n.match_uuid,np.match_uuid,ng.match_uuid,nm.match_uuid)=m.id";
-
-
-
-
-
 
 pub(crate) async fn load_target_annotation(
     state: &AppState,
@@ -142,15 +136,8 @@ pub(crate) async fn load_game_move_annotations(
     if game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    {
-            sqlite::game_moves(state.library(), match_id, game_no).await
-        }
+    { sqlite::game_moves(state.library(), match_id, game_no).await }
 }
-
-
-
-
-
 
 pub(crate) fn normalize_tag(tag: &str) -> ApiResult<String> {
     if tag.chars().any(char::is_control) {
@@ -201,15 +188,8 @@ pub(crate) async fn save_target_annotation(
     id: Uuid,
     update: AnnotationUpdate,
 ) -> Result<Annotation, DomainError> {
-    {
-            sqlite::save(state.library(), kind, id, validate_update(update)?).await
-        }
+    { sqlite::save(state.library(), kind, id, validate_update(update)?).await }
 }
-
-
-
-
-
 
 fn limit(value: Option<i64>) -> ApiResult<i64> {
     let limit = value.unwrap_or(50);
@@ -243,20 +223,20 @@ pub(crate) async fn run_search_annotations(
     }
     let limit = limit(query.limit)?;
     let offset = crate::search::page_offset(query.page, query.after.is_some(), limit)?;
-    {let library = state.library(); 
-            let search = sqlite::Search {
-                pattern: (!q.is_empty()).then(|| literal_pattern(q)),
-                tag,
-                kind: query.kind,
-                database_id: query.database_id,
-                after: query.after,
-                offset,
-                limit,
-            };
-            sqlite::search(library, search).await
-        }
+    {
+        let library = state.library();
+        let search = sqlite::Search {
+            pattern: (!q.is_empty()).then(|| literal_pattern(q)),
+            tag,
+            kind: query.kind,
+            database_id: query.database_id,
+            after: query.after,
+            offset,
+            limit,
+        };
+        sqlite::search(library, search).await
+    }
 }
-
 
 pub(crate) async fn list_annotation_tags(
     state: &AppState,
@@ -265,8 +245,12 @@ pub(crate) async fn list_annotation_tags(
     let q = normalize_tag(query.q.as_deref().unwrap_or(""))?;
     let limit = limit(query.limit)?;
     {
-            sqlite::tags(state.library(), literal_pattern(&q), limit, query.database_id).await
-        }
+        sqlite::tags(
+            state.library(),
+            literal_pattern(&q),
+            limit,
+            query.database_id,
+        )
+        .await
+    }
 }
-
-

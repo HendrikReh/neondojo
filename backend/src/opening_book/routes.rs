@@ -1,7 +1,6 @@
 use super::*;
 use crate::domain_error::DomainError;
 
-
 pub(super) fn validate_path(path: &str) -> ApiResult<()> {
     if path.is_empty()
         || path.len() > 4096
@@ -44,35 +43,36 @@ pub(crate) async fn write_settings(
     if let Some(path) = &config.xg_path {
         validate_path(path)?;
     }
-    {let library = state.library(); 
-            use crate::configuration::sqlite;
-            let config = library
-                .write(move |tx| {
-                    let latest = sqlite::book(tx)?;
-                    if latest.version != config.version {
-                        return Err(DomainError::conflict(
-                            "Opening book settings changed; reload before saving",
-                        ));
-                    }
-                    let config = BookConfig {
-                        version: config.version,
-                        provider: config.provider,
-                        path: config.path,
-                        xg_path: config.xg_path.unwrap_or(latest.xg_path),
-                    };
-                    sqlite::save_book(tx, &config)?;
-                    sqlite::raise_book_version(tx, config.version)?;
-                    Ok(sqlite::book(tx)?)
-                })
-                .await?;
-            let status = status(&config).await;
-            let xg_status = state.opening_books.xg.status(&config.xg_path).await;
-            Ok(BookSettings {
-                config,
-                status,
-                xg_status,
+    {
+        let library = state.library();
+        use crate::configuration::sqlite;
+        let config = library
+            .write(move |tx| {
+                let latest = sqlite::book(tx)?;
+                if latest.version != config.version {
+                    return Err(DomainError::conflict(
+                        "Opening book settings changed; reload before saving",
+                    ));
+                }
+                let config = BookConfig {
+                    version: config.version,
+                    provider: config.provider,
+                    path: config.path,
+                    xg_path: config.xg_path.unwrap_or(latest.xg_path),
+                };
+                sqlite::save_book(tx, &config)?;
+                sqlite::raise_book_version(tx, config.version)?;
+                Ok(sqlite::book(tx)?)
             })
-        }
+            .await?;
+        let status = status(&config).await;
+        let xg_status = state.opening_books.xg.status(&config.xg_path).await;
+        Ok(BookSettings {
+            config,
+            status,
+            xg_status,
+        })
+    }
 }
 
 pub(crate) async fn check_book_path(path: String) -> Result<BookStatus, DomainError> {
@@ -119,12 +119,6 @@ pub(crate) async fn install_xg_book_path(
         .map_err(|error| DomainError::invalid(format!("Cannot install XG opening book: {error:#}")))
 }
 
-
-
-
-
-
-
 pub(crate) async fn lookup_position_book(
     state: &AppState,
     id: Uuid,
@@ -139,9 +133,8 @@ pub(crate) async fn lookup_position_book(
             .lookup(&config, &position, None, None)
             .await?);
     }
-    let rule = {
-            crate::store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await?
-        };
+    let rule =
+        { crate::store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await? };
     if rule != crate::import::EvaluationCubeRule::Standard {
         let mut result = BookLookup::miss("The opening book does not cover this game's cube rules");
         result.provider = config.provider;
@@ -156,5 +149,3 @@ pub(crate) async fn lookup_position_book(
         .lookup(&config, &position, None, beaver)
         .await?)
 }
-
-

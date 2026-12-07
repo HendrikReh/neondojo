@@ -34,10 +34,7 @@ pub(super) const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
 /// original file can tell.
 pub(super) type RecordedRules = (Option<bool>, Option<i32>);
 
-
-
 impl Source {
-
     /// The rules the match records, without its original file.
     pub(super) fn recorded_rules(&self) -> Result<RecordedRules, DomainError> {
         let money = EngineContext::decode(&self.gnubg_match_id)
@@ -673,5 +670,4 @@ mod tests {
             hitting.notation
         );
     }
-
 }

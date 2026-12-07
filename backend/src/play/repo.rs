@@ -1,7 +1,6 @@
 use super::*;
 use crate::domain_error::DomainError;
 
-
 pub(super) struct Saved {
     pub(super) state: PlaySession,
     pub(super) undo_stack: Vec<PlayCheckpoint>,
@@ -10,7 +9,6 @@ pub(super) struct Saved {
     pub(super) native_id: String,
     pub(super) paused_from_database_id: Option<Uuid>,
 }
-
 
 pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainError> {
     super::sqlite::saved(state.library(), id).await
@@ -124,24 +122,20 @@ async fn persist_session_with_prepared(
     prepared: Option<(library::PreparedSync, library::SyncMode)>,
     completed_report: Option<&PlaySession>,
 ) -> Result<PlaySession, DomainError> {
-    let (current, linked, invalidated_jobs) = {
-            let persisted = super::sqlite::persist(
-                state.library(),
-                session.clone(),
-                undo_stack.to_vec(),
-                sgf.to_owned(),
-                native_id.to_owned(),
-                version,
-                prepared,
-                completed_report.cloned(),
-            )
-            .await?;
-            (
-                persisted.session,
-                persisted.linked,
-                persisted.invalidated_jobs,
-            )
-        };
+    let (current, invalidated_jobs) = {
+        let persisted = super::sqlite::persist(
+            state.library(),
+            session.clone(),
+            undo_stack.to_vec(),
+            sgf.to_owned(),
+            native_id.to_owned(),
+            version,
+            prepared,
+            completed_report.cloned(),
+        )
+        .await?;
+        (persisted.session, persisted.invalidated_jobs)
+    };
     if !invalidated_jobs.is_empty() {
         for job_id in invalidated_jobs {
             state
@@ -151,12 +145,8 @@ async fn persist_session_with_prepared(
         }
         state.wake.notify_one();
     }
-    if let Some(match_id) = linked {
-        state.wake_browse_match(match_id);
-    }
     present_with_results(current, sgf.to_owned()).await
 }
-
 
 pub(super) async fn recent_sessions(
     state: &AppState,
@@ -172,17 +162,16 @@ pub(super) async fn insert_saved_session(
     let sgf = "";
     let prepared = library::PreparedSync::prepare(session, sgf).await?;
     {
-            let match_id = super::sqlite::insert_saved_session(
-                state.library(),
-                session.clone(),
-                pinned_path.to_owned(),
-                prepared,
-            )
-            .await?;
-            session.library_match_id = Some(match_id);
-            state.wake_browse_match(match_id);
-            Ok(())
-        }
+        let match_id = super::sqlite::insert_saved_session(
+            state.library(),
+            session.clone(),
+            pinned_path.to_owned(),
+            prepared,
+        )
+        .await?;
+        session.library_match_id = Some(match_id);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -205,5 +194,4 @@ mod tests {
             "prepare wrapper must complete before opening a DB transaction"
         );
     }
-
 }

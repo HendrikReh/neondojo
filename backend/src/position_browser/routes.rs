@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub(super) fn conflict(message: &str) -> ApiError {
     ApiError(StatusCode::CONFLICT, message.into())
 }
@@ -12,9 +11,7 @@ pub(crate) async fn check_analysis_readiness(
     let mut ids = input.validated_ids()?;
     let mut seen = BTreeSet::new();
     ids.retain(|id| seen.insert(*id));
-    let resolved = {
-            crate::learning::saved_position_cards_on_library(s.library(), &ids).await?
-        };
+    let resolved = { crate::learning::saved_position_cards_on_library(s.library(), &ids).await? };
     let mut result = PositionAnalysisReadiness {
         analysis_required: 0,
         unavailable: 0,
@@ -32,5 +29,3 @@ pub(crate) async fn check_analysis_readiness(
     }
     Ok(result)
 }
-
-

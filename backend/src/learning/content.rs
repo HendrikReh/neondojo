@@ -27,9 +27,7 @@ async fn resolve_selection(
     match_id: Uuid,
     requested: Option<&str>,
 ) -> ApiResult<Option<SelectedAnalysis>> {
-    {
-            sqlite::selection(state.library(), match_id, requested.map(str::to_owned)).await
-        }
+    { sqlite::selection(state.library(), match_id, requested.map(str::to_owned)).await }
 }
 
 pub(super) async fn from_source(
@@ -90,8 +88,9 @@ async fn from_position(
     id: Uuid,
     request: &AddCards,
 ) -> ApiResult<Vec<CardContent>> {
-    let position = sqlite::position(state.library(), id).await?
-    .ok_or_else(ApiError::missing)?;
+    let position = sqlite::position(state.library(), id)
+        .await?
+        .ok_or_else(ApiError::missing)?;
     if request.match_id.is_some_and(|m| m != position.match_uuid) {
         return Err(ApiError::invalid("match_id does not match this position"));
     }
@@ -119,8 +118,6 @@ async fn from_position(
     Ok(vec![card])
 }
 
-
-
 async fn position_cards(
     state: &AppState,
     ids: &[Uuid],
@@ -128,13 +125,15 @@ async fn position_cards(
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
     {
-            Ok(
-                sqlite::position_cards(state.library(), ids, requested.map(str::to_owned), saved_only)
-                    .await?,
-            )
-        }
+        Ok(sqlite::position_cards(
+            state.library(),
+            ids,
+            requested.map(str::to_owned),
+            saved_only,
+        )
+        .await?)
+    }
 }
-
 
 /// One occurrence with its chosen analysis, as either store reads it.
 pub(super) struct CardRow {
@@ -323,15 +322,15 @@ async fn imported_decision_cards(
     ids: Option<&[Uuid]>,
 ) -> ApiResult<Vec<(Uuid, Result<CardContent, String>)>> {
     let rows = {
-            sqlite::imported_decision_rows(
-                state.library(),
-                match_id,
-                game_no,
-                player,
-                ids.map(<[Uuid]>::to_vec),
-            )
-            .await?
-        };
+        sqlite::imported_decision_rows(
+            state.library(),
+            match_id,
+            game_no,
+            player,
+            ids.map(<[Uuid]>::to_vec),
+        )
+        .await?
+    };
     if rows.len() > 200000 {
         return Err(ApiError::invalid(
             "Analysis exceeds supported decision count",
@@ -361,7 +360,6 @@ pub(super) struct ImportedDecisionRow {
     pub(super) black: String,
     pub(super) format: MatchFormat,
 }
-
 
 async fn from_match(state: &AppState, id: Uuid, request: &AddCards) -> ApiResult<Vec<CardContent>> {
     let player = request.player;
@@ -480,7 +478,6 @@ fn prompt(kind: &str) -> &'static str {
         _ => "What is the best checker play?",
     }
 }
-
 
 /// The answer to the card `c`, with the tags and comments of its notes and
 /// the card's own tags in `annotations`.

@@ -82,9 +82,8 @@ pub(in crate::learning) async fn decision_cards(
     }
 
     let ids: Vec<_> = imported.keys().copied().collect();
-    let owners: Vec<(Uuid, Uuid, i32)> = {
-            super::sqlite::imported_owners(state.library(), ids).await?
-        };
+    let owners: Vec<(Uuid, Uuid, i32)> =
+        { super::sqlite::imported_owners(state.library(), ids).await? };
     for ((match_id, game_no), ids) in imported_groups(owners) {
         let result =
             imported_decision_cards(state, match_id, Some(game_no), None, Some(&ids)).await;

@@ -7,7 +7,6 @@ use crate::{
         self, ActionResponse, Database, DatabaseMatch, DatabaseWrite, ExportFormat, ExportRequest,
         LibraryAction, LibraryPage, LibraryQuery, MetadataWrite,
     },
-    domain_error::DomainError,
     duplicate_matches::{self, DuplicateMatchPage, DuplicateMatchQuery},
     library::standalone_import::{StandaloneImportReport, import_standalone_library},
     model::{ImportResponse, MatchSummary},

@@ -109,7 +109,5 @@ pub(super) async fn write_cards_with_policy(
     unique: BTreeMap<String, (CardContent, BTreeSet<String>)>,
     policy: CardConflictPolicy,
 ) -> ApiResult<WrittenCards> {
-    {
-            super::sqlite::write_cards(state.library(), deck_id, unique, policy).await
-        }
+    { super::sqlite::write_cards(state.library(), deck_id, unique, policy).await }
 }
