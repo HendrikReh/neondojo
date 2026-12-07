@@ -6,9 +6,11 @@ pub(super) mod connect;
 mod deck_export;
 pub mod flashcards;
 pub(super) mod import;
+mod native_package;
 pub(super) mod review_sync;
 mod source_model;
 mod sqlite;
+mod template;
 
 pub(super) use deck_export::build_deck_package;
 

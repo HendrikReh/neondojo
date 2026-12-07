@@ -67,14 +67,15 @@ def make_packages(root):
                 legacy.writestr(dest, source.read(name))
 
 
-def check_native_notes(package, reference, *, stored=False):
+def check_native_notes(package, reference, *, rendered=False):
     executable = os.environ.get("NEONDOJO_ANKI_FIDELITY")
     if executable:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reference.json"
             path.write_text(json.dumps(reference), encoding="utf-8")
-            mode = "--stored-model" if stored else "--notes-only"
-            subprocess.run([executable, mode, package, path], check=True)
+            mode = "--rendered" if rendered else "--notes-only"
+            subprocess.run([executable, mode, package, path], check=True,
+                           env={**os.environ, "NEONDOJO_ANKI_PYTHON": str(path.parent / "no-anki")})
 
 
 class ComparisonTests(unittest.TestCase):
@@ -136,26 +137,48 @@ class ReferenceTests(unittest.TestCase):
                                         for row in data["cards"].values()))
 
     @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
-    def test_modern_model_after_desktop_import(self):
+    def test_typed_and_cloze_faces_after_desktop_import(self):
         from anki.collection import Collection, ExportAnkiPackageOptions
         from anki.lang import set_lang
 
         set_lang("en")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            package = root / "typed.apkg"
+            packages = [(root / "typed-modern.apkg", False), (root / "typed-v2.apkg", True)]
             with closing(Collection(str(root / "collection.anki2"))) as col:
-                note = col.new_note(col.models.by_name("Basic (and reversed card)"))
-                note["Front"] = "<b>Point 6</b> "
-                note["Back"] = "Cube &amp; score"
+                model = col.models.by_name("Basic (and reversed card)")
+                model["tmpls"][0]["qfmt"] = "{{#Back}}{{Front}} {{type:Back}}{{/Back}}"
+                model["tmpls"][0]["afmt"] = "{{FrontSide}} / {{text:Back}}"
+                col.models.save(model)
+                note = col.new_note(model)
+                (Path(col.media.dir()) / "point.png").write_bytes(
+                    bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+                                  "0000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"))
+                note["Front"] = '<b>Point 6</b> <img src="point.png">'
+                note["Back"] = "<b>Cube &amp; score</b>"
                 note.tags = ["MixedCase::A,B"]
                 col.add_note(note, col.decks.id("Model"))
-                col.export_anki_package(out_path=str(package), limit=None,
-                                        options=ExportAnkiPackageOptions(with_media=False))
-            reference = snapshot(package)
-            self.assertEqual(len(reference["faces"]), 2)
-            self.assertTrue(reference["source"]["configs"])
-            check_native_notes(package, reference, stored=True)
+                cloze = col.models.by_name("Cloze")
+                cloze["tmpls"][0]["qfmt"] = "{{#c1}}First: {{/c1}}{{cloze:Text}} {{type:cloze:Text}}"
+                cloze["tmpls"][0]["afmt"] = "{{FrontSide}} / {{cloze:Text}}"
+                col.models.save(cloze)
+                note = col.new_note(cloze)
+                note["Text"] = "One {{c1::a &amp; b::hint}}, {{c1::c}}, {{c1::a &amp; b}} and {{c2::two}}."
+                col.add_note(note, col.decks.id("Model::Cloze"))
+                for package, legacy in packages:
+                    col.export_anki_package(out_path=str(package), limit=None,
+                                            options=ExportAnkiPackageOptions(with_media=True, legacy=legacy))
+            for package, legacy in packages:
+                with self.subTest(package=package.name):
+                    reference = snapshot(package)
+                    self.assertEqual(len(reference["faces"]), 4)
+                    self.assertIn("point.png", reference["media"])
+                    typed = next(key for key, face in reference["faces"].items()
+                                 if face["decks"] == ["Model"] and key.endswith(":1"))
+                    for side in ("front", "back"):
+                        self.assertNotEqual(reference["faces"][typed][side], reference["reviewer"][typed][side])
+                    self.assertTrue(reference["source"]["legacy" if legacy else "configs"])
+                    check_native_notes(package, reference, rendered=True)
 
     def test_local_reference_corpus(self):
         baseline = json.loads((ROOT / "tests/fixtures/anki-reference.json").read_text())
@@ -168,4 +191,4 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual(ANKI_VERSION, "25.9.4", "use the pinned Anki reference interpreter")
                 reference = snapshot(package)
                 self.assertEqual(summary(reference), expected)
-                check_native_notes(package, reference, stored=True)
+                check_native_notes(package, reference, rendered=True)

@@ -16,7 +16,7 @@ struct Metadata {
     version: u32,
 }
 
-fn version<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<u32> {
+pub(super) fn version<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<u32> {
     let compressed = archive.index_for_name("collection.anki21b").is_some();
     let legacy_v2 = archive.index_for_name("collection.anki21").is_some();
     match archive.by_name("meta") {

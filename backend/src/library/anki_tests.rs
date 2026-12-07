@@ -5,7 +5,8 @@
 //!
 //! The seed is the card search seed: decision decks, and an Anki card in
 //! Zeta. A stand-in renderer copies a prepared rendered package where the
-//! Anki renderer would write it, so no test needs Anki's Python package.
+//! PostgreSQL importer reads it. SQLite consumes the same staged fixture to
+//! compare persistence. The fidelity corpus exercises the native SQLite import path.
 //! Nothing here talks to AnkiConnect.
 
 use super::{
@@ -171,12 +172,17 @@ async fn import_rendered(
     folders: &Folders,
     name: &str,
 ) {
-    record(
-        t,
-        name,
-        facade.import_anki_package_from_path(&folders.package).await,
-    )
-    .ok();
+    let result = if facade.state().library().is_some() {
+        crate::learning::anki_flashcards::import_staged_fixture(
+            facade.state(),
+            &folders.rendered,
+            &folders.package,
+        )
+        .await
+    } else {
+        facade.import_anki_package_from_path(&folders.package).await
+    };
+    record(t, name, result).ok();
 }
 
 fn face(

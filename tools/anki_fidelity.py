@@ -31,6 +31,8 @@ def file_hash(path):
 
 
 def collect_reference(col):
+    from import_anki_flashcards import render_typed_answer
+
     decks = {deck["id"]: deck for deck in col.decks.all()}
     models = {str(model["id"]): json_hash(model) for model in col.models.all()}
     notes = {}
@@ -42,6 +44,7 @@ def collect_reference(col):
         }
 
     faces = {}
+    reviewer = {}
     schedules = {}
     for cid in col.find_cards(""):
         card = col.get_card(cid)
@@ -50,6 +53,10 @@ def collect_reference(col):
         if signature in faces:
             raise ValueError(f"Duplicate note GUID and card ordinal: {signature}")
         rendered = card.render_output()
+        reviewer[signature] = {
+            side: text_hash(render_typed_answer(html, col, card, card.note(), show_answer=side == "back"))
+            for side, html in (("front", rendered.question_text), ("back", rendered.answer_text))
+        }
         faces[signature] = {
             "front": text_hash(rendered.question_text), "back": text_hash(rendered.answer_text),
             "css": text_hash(rendered.css), "decks": [decks[card.did]["name"]],
@@ -64,7 +71,7 @@ def collect_reference(col):
         schedules[str(cid)] = dict(zip(columns, values, strict=True))
     return {
         "creation_time": col.crt,  # review due days are relative to the collection epoch
-        "notes": notes, "cards": schedules, "faces": faces, "models": models,
+        "notes": notes, "cards": schedules, "faces": faces, "reviewer": reviewer, "models": models,
         "decks": {str(did): json_hash(deck) for did, deck in decks.items()},
         "presets": {str(p["id"]): json_hash(p) for p in col.decks.all_config()},
         "tags": sorted(col.tags.all()),
@@ -172,7 +179,7 @@ def snapshot(package):
             source["models"] = {str(m["id"]): model_projection(m) for m in col.models.all()}
         source["links"] = {sig: sig[5:].rsplit(":", 1)[0] for sig in records["faces"]}
     return {
-        "format": 2, "source": source, "anki": version("anki"), "package": file_hash(package),
+        "format": 3, "source": source, "anki": version("anki"), "package": file_hash(package),
         "generation": generation, **records,
     }
 

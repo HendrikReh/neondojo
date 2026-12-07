@@ -1,6 +1,7 @@
 //! Original note data from a package, read independently of Anki's rendered
 //! output. IDs are local to the package. GUIDs connect the source notes to
 //! the learning cards that share schedules across imports.
+#[cfg(test)]
 use super::collection_file::with_notes_table_limit;
 use anyhow::{Context, Result, ensure};
 use prost::Message;
@@ -9,7 +10,9 @@ use rusqlite::{
     types::{Value as SqlValue, ValueRef},
 };
 use serde_json::json;
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::path::Path;
 
 struct Note {
     id: i64,
@@ -42,6 +45,7 @@ pub(super) struct SourceModel {
 }
 
 impl SourceModel {
+    #[cfg(test)]
     pub(super) fn read(path: &Path) -> Result<Self> {
         with_notes_table_limit(
             std::fs::File::open(path)?,
@@ -50,7 +54,7 @@ impl SourceModel {
         )
     }
 
-    fn from_db(db: &Connection) -> Result<Self> {
+    pub(super) fn from_db(db: &Connection) -> Result<Self> {
         require_table(db, "col")?;
         let version: i64 = db.query_row("SELECT ver FROM col", [], |row| row.get(0))?;
         let mut remaining = super::flashcards::MAX_UNCOMPRESSED;
@@ -383,18 +387,75 @@ mod tests {
             decks: vec![(deck.clone(), count)],
             media: vec![],
             seen: BTreeMap::from([(deck.clone(), 1)]),
-            cards: vec![PreparedCard {
-                deck,
-                signature: "anki:word:1".into(),
-                guid: "word".into(),
-                payload: json!({"kind":"anki","prompt":"Word"}),
-                tags: vec!["initial".into()],
-                css: "".into(),
-                front: "q".into(),
-                back: "a".into(),
-                template_number: 1,
-            }],
+            cards: vec![super::super::flashcards::PackageCard::Prepared(
+                PreparedCard {
+                    deck,
+                    signature: "anki:word:1".into(),
+                    guid: "word".into(),
+                    payload: json!({"kind":"anki","prompt":"Word"}),
+                    tags: vec!["initial".into()],
+                    css: "".into(),
+                    front: "q".into(),
+                    back: "a".into(),
+                    template_number: 1,
+                },
+            )],
         }
+    }
+
+    #[tokio::test]
+    async fn native_faces_use_the_persisted_model_and_render_errors_roll_back() -> Result<()> {
+        use super::super::{
+            flashcards::{PackageCard, Side},
+            native_package::SourceCard,
+            sqlite::card_face,
+        };
+        let dir = tempfile::tempdir()?;
+        let store = crate::library::open(dir.path().join("library.sqlite")).await?;
+        let mut model = source("Question\x1f<b>42 &amp; 1</b>")?;
+        model.models.insert(10,json!({
+            "name":"Math","type":0,"css":".card {color:red}",
+            "flds":[{"ord":0,"name":"Front"},{"ord":1,"name":"Back"}],
+            "tmpls":[{"ord":0,"name":"Typed","qfmt":"{{Front}} {{type:Back}}","afmt":"{{FrontSide}}"}]
+        }).to_string());
+        let package = |hash| {
+            let mut p = rendered(hash, 1);
+            p.cards = vec![PackageCard::Source(SourceCard {
+                deck: "Words".into(),
+                guid: "word".into(),
+                number: 1,
+                flags: 0,
+            })];
+            p
+        };
+        save_rendered_package(&store, package("first"), model).await?;
+        let bad = source("unrenderable")?;
+        assert!(
+            save_rendered_package(&store, package("broken"), bad)
+                .await
+                .is_err()
+        );
+        let id = store
+            .read(|db| -> Result<_> {
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM anki_source_packages", [], |r| r
+                        .get::<_, i64>(0))?,
+                    1
+                );
+                Ok(db
+                    .query_row("SELECT card_id FROM anki_card_notes", [], |r| {
+                        r.get::<_, crate::sqlite_store::codec::Id>(0)
+                    })?
+                    .0)
+            })
+            .await?;
+        let back = card_face(&store, id, Side::Back).await?.unwrap();
+        assert_eq!(
+            back.content,
+            "Question <div class=\"typeGood\">42 &amp; 1</div>"
+        );
+        assert_eq!(back.css, ".card {color:red}");
+        store.close().await
     }
 
     #[tokio::test]

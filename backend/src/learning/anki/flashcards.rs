@@ -33,15 +33,15 @@ struct PackageImport {
 }
 
 #[derive(Deserialize)]
-struct ImportedCard {
-    guid: String,
-    template_number: i32,
-    deck: String,
-    prompt: String,
-    tags: Vec<String>,
-    css: String,
-    front: String,
-    back: String,
+pub(super) struct ImportedCard {
+    pub(super) guid: String,
+    pub(super) template_number: i32,
+    pub(super) deck: String,
+    pub(super) prompt: String,
+    pub(super) tags: Vec<String>,
+    pub(super) css: String,
+    pub(super) front: String,
+    pub(super) back: String,
 }
 
 pub fn routes() -> Router<AppState> {
@@ -88,20 +88,37 @@ async fn import_package_file_inner(
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
     let inspected = package.clone();
-    let configured_python = state
-        .anki_python
-        .clone()
-        .or_else(|| std::env::var_os("NEONDOJO_ANKI_PYTHON"));
-    let (directory, inspection, python, _permit) = tokio::task::spawn_blocking(move || {
-        let result = inspect_archive(&inspected);
-        let python = renderer_python(configured_python, std::env::home_dir().as_deref());
-        (directory, result, python, permit)
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let (directory, inspection, _permit) =
+        tokio::task::spawn_blocking(move || (directory, inspect_archive(&inspected), permit))
+            .await
+            .map_err(anyhow::Error::from)?;
     inspection.map_err(|error| {
         crate::domain_error::DomainError::invalid(format!("Invalid Anki package: {error}"))
     })?;
+    if let Some(library) = state.library() {
+        // A cancelled caller must leave the import permit and temporary file
+        // with the blocking ZIP reader until it finishes.
+        let (_directory, _permit, result) = tokio::task::spawn_blocking(move || {
+            (directory, _permit, super::native_package::read(&package))
+        })
+        .await
+        .map_err(anyhow::Error::from)?;
+        let (package, source) = result.map_err(|e| {
+            crate::domain_error::DomainError::invalid(format!(
+                "Cannot import this Anki package: {e:#}"
+            ))
+        })?;
+        return import_result(super::sqlite::save_rendered_package(library, package, source).await);
+    }
+    let configured = state
+        .anki_python
+        .clone()
+        .or_else(|| std::env::var_os("NEONDOJO_ANKI_PYTHON"));
+    let python = tokio::task::spawn_blocking(move || {
+        renderer_python(configured, std::env::home_dir().as_deref())
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
     let output = directory.path().join("rendered");
     tokio::fs::create_dir(&output)
         .await
@@ -137,17 +154,21 @@ async fn import_package_file_inner(
             "Anki could not render this package",
         ));
     }
-    let decks = import_rendered(state, &output, &package)
-        .await
-        .map_err(|error| {
-            if error.is::<sqlx::Error>() || error.is::<rusqlite::Error>() {
-                crate::domain_error::DomainError::from(error)
-            } else {
-                crate::domain_error::DomainError::invalid(format!(
-                    "Cannot import this Anki package: {error}"
-                ))
-            }
-        })?;
+    import_result(import_rendered_package(&state.pool, &output).await)
+}
+
+fn import_result(
+    result: Result<Vec<(String, usize)>>,
+) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
+    let decks = result.map_err(|error| {
+        if error.is::<sqlx::Error>() || error.is::<rusqlite::Error>() {
+            crate::domain_error::DomainError::from(error)
+        } else {
+            crate::domain_error::DomainError::invalid(format!(
+                "Cannot import this Anki package: {error}"
+            ))
+        }
+    })?;
     Ok(decks
         .into_iter()
         .map(|(name, cards)| ImportedAnkiDeck { name, cards })
@@ -466,7 +487,7 @@ pub(in crate::learning) async fn media(
         .into_response())
 }
 
-fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
+pub(super) fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
     let media_type = match bytes {
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, ..] => "image/png",
@@ -504,7 +525,7 @@ pub(super) struct PreparedCard {
     pub(super) template_number: i32,
 }
 
-fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
+pub(super) fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     ensure!(
         !input.guid.is_empty() && input.guid.len() <= 64,
         "Invalid Anki card GUID"
@@ -619,13 +640,13 @@ async fn source_deck(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<U
     Ok(id)
 }
 
-const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
 // JSON escaping can take six bytes per byte of the 5 MiB of permitted CSS and card faces.
 const MAX_CARD_RECORD_BYTES: u64 = 32 * 1024 * 1024;
 /// All card records of one package together, like its media.
-const MAX_CARD_RECORDS_BYTES: u64 = MAX_UNCOMPRESSED;
+pub(super) const MAX_CARD_RECORDS_BYTES: u64 = MAX_UNCOMPRESSED;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_PACKAGE_DECKS: usize = 200;
+pub(super) const MAX_PACKAGE_DECKS: usize = 200;
 
 async fn read_media_file(path: &FilePath, remaining: &mut u64) -> Result<Vec<u8>> {
     let limit = MAX_MEDIA_FILE_BYTES.min(*remaining);
@@ -823,21 +844,27 @@ pub async fn import_rendered_package(
     Ok(imported)
 }
 
-/// A rendered package read and checked in full, for the library, which
-/// writes it in one transaction.
+/// Package contents prepared for a single SQLite import transaction.
 pub(super) struct RenderedPackage {
     pub(super) package: String,
     /// The decks in manifest order, with the number of cards each announced.
     pub(super) decks: Vec<(String, usize)>,
     pub(super) media: Vec<(String, &'static str, Vec<u8>)>,
-    pub(super) cards: Vec<PreparedCard>,
+    pub(super) cards: Vec<PackageCard>,
     /// How many cards of each deck arrived.
     pub(super) seen: BTreeMap<String, usize>,
+}
+
+pub(super) enum PackageCard {
+    Source(super::native_package::SourceCard),
+    #[cfg(test)]
+    Prepared(PreparedCard),
 }
 
 /// Read the rendered package in `directory` with the checks
 /// [`import_rendered_package`] makes before it writes, in its order. The
 /// size limits keep the package within memory.
+#[cfg(test)]
 async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> {
     let manifest = read_manifest(directory).await?;
     let mut counts = BTreeMap::new();
@@ -866,7 +893,7 @@ async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> 
         read_card_record(&mut records, MAX_CARD_RECORD_BYTES, &mut remaining_cards).await?
     {
         count_card(&input, &mut counts, &mut imported)?;
-        cards.push(prepare_card(input)?);
+        cards.push(PackageCard::Prepared(prepare_card(input)?));
     }
     Ok(RenderedPackage {
         package: manifest.package,
@@ -880,24 +907,20 @@ async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> 
     })
 }
 
-/// [`import_rendered_package`] on the store `state` opens.
-async fn import_rendered(
+/// Exercise the old rendered-package write contract against both stores.
+#[cfg(test)]
+pub(crate) async fn import_staged_fixture(
     state: &AppState,
     directory: &FilePath,
-    source: &FilePath,
-) -> Result<Vec<(String, usize)>> {
-    match state.library() {
-        Some(library) => {
-            let package = read_rendered_package(directory).await?;
-            let path = source.to_owned();
-            let source =
-                tokio::task::spawn_blocking(move || super::source_model::SourceModel::read(&path))
-                    .await?
-                    .map_err(|error| anyhow::anyhow!("Invalid Anki source model: {error:#}"))?;
-            super::sqlite::save_rendered_package(library, package, source).await
-        }
-        None => import_rendered_package(&state.pool, directory).await,
+    path: &FilePath,
+) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
+    let result = async {
+        let rendered = read_rendered_package(directory).await?;
+        let source = super::source_model::SourceModel::read(path)?;
+        super::sqlite::save_rendered_package(state.library().unwrap(), rendered, source).await
     }
+    .await;
+    import_result(result)
 }
 
 #[cfg(test)]

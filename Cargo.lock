@@ -4860,6 +4860,7 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "libc",
+ "markup5ever",
  "neondojo-rules",
  "neondojo-tachiai",
  "neongammon-engine",

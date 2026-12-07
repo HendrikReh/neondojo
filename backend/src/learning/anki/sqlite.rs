@@ -124,7 +124,7 @@ pub(super) async fn card_face(
 ) -> anyhow::Result<Option<AnkiCardFaceParts>> {
     library
         .read(move |db| {
-            Ok(db
+            let face = db
                 .query_row(
                     "SELECT package, css, CASE WHEN ?2 THEN back ELSE front END, template_number
                      FROM anki_card_faces WHERE card_id = ?1",
@@ -138,7 +138,32 @@ pub(super) async fn card_face(
                         })
                     },
                 )
-                .optional()?)
+                .optional()?;
+            let Some(mut face) = face else {
+                return Ok(None);
+            };
+            if face.content.contains("[[type:") {
+                let source: Option<(String, String)> = db
+                    .query_row(
+                        "SELECT m.definition,n.fields FROM anki_card_notes l
+                     JOIN anki_notes n ON (n.package,n.guid)=(l.package,l.guid)
+                     JOIN anki_note_types m ON (m.package,m.source_id)=(n.package,n.model_id)
+                     WHERE l.card_id=?1",
+                        [Id(card)],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((definition, values)) = source {
+                    let model: super::template::Model = serde_json::from_str(&definition)?;
+                    face.content = super::template::reviewer(
+                        &face.content,
+                        &model.fields(&values),
+                        face.template_number,
+                        side,
+                    )?;
+                }
+            }
+            Ok(Some(face))
         })
         .await
 }
@@ -253,6 +278,42 @@ fn save_card(
     )? == 1)
 }
 
+/// Render from the persisted source in the same transaction that publishes
+/// the card. Several cards of a model reuse its decoded template definition.
+fn render_card(
+    tx: &WriteTx<'_>,
+    package: &str,
+    card: super::native_package::SourceCard,
+    models: &mut BTreeMap<i64, super::template::Model>,
+) -> anyhow::Result<PreparedCard> {
+    let (model_id, fields, tags): (i64, String, String) = tx
+        .prepare_cached("SELECT model_id,fields,tags FROM anki_notes WHERE package=?1 AND guid=?2")?
+        .query_row(params![package, card.guid], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+    if let std::collections::btree_map::Entry::Vacant(slot) = models.entry(model_id) {
+        let definition: String = tx.query_row(
+            "SELECT definition FROM anki_note_types WHERE package=?1 AND source_id=?2",
+            params![package, model_id],
+            |r| r.get(0),
+        )?;
+        slot.insert(serde_json::from_str(&definition)?);
+    }
+    let model = &models[&model_id];
+    let (front, back, prompt) =
+        model.render(&fields, &tags, &card.deck, card.number, card.flags)?;
+    super::flashcards::prepare_card(super::flashcards::ImportedCard {
+        guid: card.guid,
+        template_number: card.number,
+        deck: card.deck,
+        prompt,
+        tags: tags.split_ascii_whitespace().map(str::to_owned).collect(),
+        css: model.css.clone(),
+        front,
+        back,
+    })
+}
+
 /// [`import_rendered_package`](super::flashcards::import_rendered_package)
 /// on the library, for a package read in full: the same writes in one
 /// transaction, and the checks that follow them in the same order.
@@ -264,6 +325,7 @@ pub(super) async fn save_rendered_package(
     library
         .write_with(crate::sqlite_store::Priority::Background, move |tx| {
             source.save(tx, &rendered.package)?;
+            drop(source);
             let now = Micros(tx.now());
             let mut decks = BTreeMap::new();
             for (name, expected) in &rendered.decks {
@@ -277,7 +339,19 @@ pub(super) async fn save_rendered_package(
                     params![rendered.package, name, content_type, bytes],
                 )?;
             }
+            let mut models = BTreeMap::new();
+            let mut remaining = super::flashcards::MAX_CARD_RECORDS_BYTES;
             for card in rendered.cards {
+                let card = match card {
+                    super::flashcards::PackageCard::Source(card) => {
+                        render_card(tx, &rendered.package, card, &mut models)?
+                    }
+                    #[cfg(test)]
+                    super::flashcards::PackageCard::Prepared(card) => card,
+                };
+                remaining = remaining
+                    .checked_sub((card.front.len() + card.back.len() + card.css.len()) as u64)
+                    .context("Anki package card records exceed the total size limit")?;
                 let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
                 let deck = *deck;
                 *added |= save_card(tx, &rendered.package, card, deck, now)?;
