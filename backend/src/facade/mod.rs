@@ -50,6 +50,13 @@ impl BackendFacade {
         &self.state
     }
 
+    /// The stable root of this facade's main SQLite library, across restore generations.
+    pub fn library_root(&self) -> Option<&std::path::Path> {
+        self.state
+            .library_handle()
+            .map(crate::library::Library::root)
+    }
+
     /// Acquires a non-blocking shared read guard against active database
     /// restores. Mirrors Axum's `database_access` middleware.
     pub fn db_access_guard(&self) -> Result<OwnedRwLockReadGuard<()>, DomainError> {

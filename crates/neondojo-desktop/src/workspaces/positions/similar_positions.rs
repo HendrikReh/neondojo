@@ -17,7 +17,7 @@ use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
-use crate::local_state::{LocalUiState, PendingSimilarPractice};
+use crate::local_state::{LocalUiState, PendingSimilarPractice, PracticeStore};
 use crate::review::preview_controls::{ArrowComparisonTarget, move_preview_radios};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
@@ -112,15 +112,19 @@ impl PendingPracticeSummaryPayload {
 /// Failed-save retry queue synced with [`LocalUiState::study.pending_similar_practice`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PendingSimilarPracticeQueue {
+    store: Option<PracticeStore>,
     pub entries: Vec<PendingPracticeSummaryPayload>,
 }
 
 impl PendingSimilarPracticeQueue {
     /// Parses all valid pending practice summaries from [`LocalUiState`].
-    pub fn load_from_local_state(state: &LocalUiState) -> Self {
+    pub fn load_from_local_state(state: &LocalUiState, store: Option<PracticeStore>) -> Self {
         let mut entries = Vec::new();
         let mut seen = HashSet::new();
         for raw in &state.study.pending_similar_practice {
+            if store.is_none() || raw.store != store {
+                continue;
+            }
             let Ok(payload) =
                 serde_json::from_str::<PendingPracticeSummaryPayload>(&raw.payload_json)
             else {
@@ -130,32 +134,7 @@ impl PendingSimilarPracticeQueue {
                 entries.push(payload);
             }
         }
-        Self { entries }
-    }
-
-    /// Writes the current queue into `state.study.pending_similar_practice` and
-    /// saves atomically when `path` is provided.
-    pub fn sync_to_local_state(
-        &self,
-        state: &mut LocalUiState,
-        path: Option<&Path>,
-    ) -> anyhow::Result<()> {
-        state.study.pending_similar_practice = self
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                serde_json::to_string(entry)
-                    .ok()
-                    .map(|payload_json| PendingSimilarPractice {
-                        id: entry.id,
-                        payload_json,
-                    })
-            })
-            .collect();
-        if let Some(path) = path {
-            state.save_debounced(path);
-        }
-        Ok(())
+        Self { store, entries }
     }
 
     /// Enqueues (or replaces by round ID) a completed round before saving to backend.
@@ -166,8 +145,24 @@ impl PendingSimilarPracticeQueue {
         path: Option<&Path>,
     ) -> anyhow::Result<()> {
         self.entries.retain(|e| e.id != payload.id);
+        let payload_json = serde_json::to_string(&payload)?;
+        state
+            .study
+            .pending_similar_practice
+            .retain(|entry| entry.store != self.store || entry.id != payload.id);
+        state
+            .study
+            .pending_similar_practice
+            .push(PendingSimilarPractice {
+                store: self.store.clone(),
+                id: payload.id,
+                payload_json,
+            });
         self.entries.push(payload);
-        self.sync_to_local_state(state, path)
+        if let Some(path) = path {
+            state.save_debounced(path);
+        }
+        Ok(())
     }
 
     /// Removes a round from the retry queue once saved (or resolved).
@@ -177,10 +172,13 @@ impl PendingSimilarPracticeQueue {
         state: &mut LocalUiState,
         path: Option<&Path>,
     ) -> anyhow::Result<()> {
-        let before = self.entries.len();
         self.entries.retain(|e| e.id != id);
-        if self.entries.len() != before {
-            self.sync_to_local_state(state, path)?;
+        state
+            .study
+            .pending_similar_practice
+            .retain(|entry| entry.store != self.store || entry.id != id);
+        if let Some(path) = path {
+            state.save_debounced(path);
         }
         Ok(())
     }
@@ -242,6 +240,39 @@ pub struct SimilarPositionsView {
     pending_retry_error: Option<SharedString>,
 }
 
+async fn save_pending(
+    facade: BackendFacade,
+    items: Vec<PendingPracticeSummaryPayload>,
+) -> (Vec<Uuid>, Option<DomainError>) {
+    let mut succeeded = Vec::new();
+    let mut first_error = None;
+    for item in items {
+        match facade
+            .save_similar_practice_summary(item.to_backend())
+            .await
+        {
+            Ok(_) => succeeded.push(item.id),
+            Err(err) if err.kind == ErrorKind::Conflict => {
+                // Round ID already saved previously with different payload: drop stuck entry
+                succeeded.push(item.id);
+            }
+            Err(err) => {
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
+    }
+    (succeeded, first_error)
+}
+
+fn practice_store(facade: &BackendFacade) -> PracticeStore {
+    match facade.library_root() {
+        Some(root) => PracticeStore::Library(root.to_owned()),
+        None => PracticeStore::postgres(&facade.state().pool.connect_options()),
+    }
+}
+
 impl EventEmitter<SimilarPositionsEvent> for SimilarPositionsView {}
 
 impl SimilarPositionsView {
@@ -253,7 +284,12 @@ impl SimilarPositionsView {
         let app_ctx = cx.try_global::<DesktopAppContext>().cloned();
         let facade = app_ctx.as_ref().and_then(|c| c.facade());
         let local_state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
-        let pending_queue = PendingSimilarPracticeQueue::load_from_local_state(&local_state);
+        let store = facade.as_ref().map(practice_store).or_else(|| {
+            app_ctx
+                .as_ref()
+                .and_then(|ctx| PracticeStore::configured(&ctx.bootstrap))
+        });
+        let pending_queue = PendingSimilarPracticeQueue::load_from_local_state(&local_state, store);
 
         let preview_board = cx.new(|cx| themed_board("similar-positions-preview-board", cx));
         let chart = cx.new(SimilarPracticeChartView::new);
@@ -290,6 +326,12 @@ impl SimilarPositionsView {
                 self.facade = cx
                     .try_global::<DesktopAppContext>()
                     .and_then(|c| c.facade());
+                if let Some(facade) = &self.facade {
+                    self.pending_queue = PendingSimilarPracticeQueue::load_from_local_state(
+                        cx.global::<LocalUiState>(),
+                        Some(practice_store(facade)),
+                    );
+                }
             }
             if !self.history_loaded && self.facade.is_some() {
                 self.history_loaded = true;
@@ -476,28 +518,7 @@ impl SimilarPositionsView {
         self.flushing_pending = true;
         self.pending_retry_error = None;
 
-        let Some(task) = spawn_facade_write(cx, move || async move {
-            let mut succeeded = Vec::new();
-            let mut first_error = None;
-            for item in items {
-                match facade
-                    .save_similar_practice_summary(item.to_backend())
-                    .await
-                {
-                    Ok(_) => succeeded.push(item.id),
-                    Err(err) if err.kind == ErrorKind::Conflict => {
-                        // Round ID already saved previously with different payload: drop stuck entry
-                        succeeded.push(item.id);
-                    }
-                    Err(err) => {
-                        if first_error.is_none() {
-                            first_error = Some(err);
-                        }
-                    }
-                }
-            }
-            (succeeded, first_error)
-        }) else {
+        let Some(task) = spawn_facade_write(cx, move || save_pending(facade, items)) else {
             self.flushing_pending = false;
             return;
         };
@@ -1965,6 +1986,55 @@ mod tests {
             losses: vec![0.0, 0.1, 0.0],
             is_retry: false,
         }
+    }
+
+    #[tokio::test]
+    async fn pending_rounds_retry_only_when_the_originating_library_reopens() {
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A.sqlite3");
+        let b = dir.path().join("B.sqlite3");
+        let open = |path| CoreRuntime::start(CoreConfig::on_library(path).allow_test_sqlite());
+        let mut local = LocalUiState::default();
+        let round = summary();
+        // Keep unidentified rounds from older versions until their origin can be established.
+        local
+            .study
+            .pending_similar_practice
+            .push(PendingSimilarPractice {
+                store: None,
+                id: round.id,
+                payload_json: serde_json::to_string(&round).unwrap(),
+            });
+        let origin = open(a.clone()).await.unwrap();
+        let mut queue = PendingSimilarPracticeQueue::load_from_local_state(
+            &local,
+            Some(practice_store(&origin.facade())),
+        );
+        assert!(queue.entries.is_empty());
+        queue.enqueue(round.clone(), &mut local, None).unwrap();
+        origin.shutdown().await.unwrap();
+
+        for (path, should_save) in [(b, false), (a, true)] {
+            let runtime = open(path).await.unwrap();
+            let facade = runtime.facade();
+            let mut queue = PendingSimilarPracticeQueue::load_from_local_state(
+                &local,
+                Some(practice_store(&facade)),
+            );
+            let (saved, error) = save_pending(facade.clone(), queue.entries.clone()).await;
+            assert!(error.is_none());
+            assert_eq!(saved.contains(&round.id), should_save);
+            for id in saved {
+                queue.remove(id, &mut local, None).unwrap();
+            }
+            let history = facade.list_similar_practice_history(None).await.unwrap();
+            assert_eq!(history.items.iter().any(|r| r.id == round.id), should_save);
+            drop(facade);
+            runtime.shutdown().await.unwrap();
+        }
+        assert_eq!(local.study.pending_similar_practice.len(), 1);
+        assert!(local.study.pending_similar_practice[0].store.is_none());
     }
 
     #[gpui_kit::test]
