@@ -280,9 +280,7 @@ pub(super) fn build(db: &Connection, deck: Uuid, progress: bool, all_media: bool
         } else {
             references(&tx, &pkg)?
         };
-        let mut stmt = db.prepare(
-            "SELECT name,content_type,content FROM anki_media WHERE package=? ORDER BY name",
-        )?;
+        let mut stmt = db.prepare(super::super::sqlite::merged_media::EXPORT)?;
         let mut rows = stmt.query([&pkg])?;
         while let Some(r) = rows.next()? {
             let name: String = r.get(0)?;

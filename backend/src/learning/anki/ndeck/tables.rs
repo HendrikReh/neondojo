@@ -104,6 +104,9 @@ pub(super) const TABLES: &[Table] = &[
         "card_id",
         CARD
     ),
+    table!("anki_merged_models","digest,definition","digest",
+        "digest IN (SELECT model_digest FROM anki_merged_cards WHERE card_id IN members)"),
+    table!("anki_merged_cards","card_id,model_digest,fields,tags,modified_secs,template_number,display_deck,flags","card_id",CARD),
     table!(
         "anki_card_faces",
         "card_id,package,css,front,back,template_number",
@@ -226,6 +229,9 @@ fn constraints(name: &str) -> &'static str {
         "deck_cards" => {
             ",FOREIGN KEY(deck_id) REFERENCES decks(id),FOREIGN KEY(card_id) REFERENCES learning_cards(id)"
         }
+        "anki_merged_cards" => {
+            ",FOREIGN KEY(card_id) REFERENCES learning_cards(id),FOREIGN KEY(model_digest) REFERENCES anki_merged_models(digest)"
+        }
         "anki_card_faces"
         | "learning_card_game_plans"
         | "anki_local_card_schedules"
@@ -276,11 +282,11 @@ fn constraints(name: &str) -> &'static str {
     }
 }
 pub(super) fn schema(db: &Connection) -> Result<()> {
-    define_schema(db, true, true)
+    define_schema(db, true, true, true)
 }
-fn define_schema(db: &Connection, tags: bool, foreign_keys: bool) -> Result<()> {
+fn define_schema(db: &Connection, tags: bool, foreign_keys: bool, projections: bool) -> Result<()> {
     for t in TABLES {
-        if t.name == "anki_package_tags" && !tags {
+        if t.name == "anki_package_tags" && !tags || !projections && projection_table(t.name) {
             continue;
         }
         let cols = t
@@ -314,7 +320,8 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
     );
     let clean = Connection::open_in_memory()?;
     let tags = crate::untrusted_sqlite::is_regular_table(db, "anki_package_tags")?;
-    define_schema(&clean, tags, true)?;
+    let projections = crate::untrusted_sqlite::is_regular_table(db, "anki_merged_cards")?;
+    define_schema(&clean, tags, true, projections)?;
     fn definitions(c: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         c.prepare(
             "SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name",
@@ -327,7 +334,7 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
         return Ok(());
     }
     let legacy = Connection::open_in_memory()?;
-    define_schema(&legacy, false, false)?;
+    define_schema(&legacy, false, false, false)?;
     ensure!(
         !tags && definitions(&legacy)? == actual,
         "Unexpected .ndeck SQLite schema"
@@ -335,7 +342,10 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
     // Early v1 files omit the tag directory and foreign-key declarations.
     // Check their rows against our own schema before letting a target library
     // with an overlapping ID satisfy a missing reference.
-    for table in TABLES.iter().filter(|t| t.name != "anki_package_tags") {
+    for table in TABLES
+        .iter()
+        .filter(|t| t.name != "anki_package_tags" && !projection_table(t.name))
+    {
         let keys = clean
             .prepare(
                 r#"SELECT id,"table","from","to" FROM pragma_foreign_key_list(?1) ORDER BY id,seq"#,
@@ -368,8 +378,13 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn projection_table(name: &str) -> bool {
+    matches!(name, "anki_merged_cards" | "anki_merged_models")
+}
+
 pub(super) fn present(db: &Connection, t: &Table) -> Result<bool> {
-    Ok(t.name != "anki_package_tags" || crate::untrusted_sqlite::is_regular_table(db, t.name)?)
+    Ok((t.name != "anki_package_tags" && !projection_table(t.name))
+        || crate::untrusted_sqlite::is_regular_table(db, t.name)?)
 }
 
 pub(super) fn scoped_sql(t: &Table) -> String {
@@ -438,7 +453,7 @@ mod tests {
     #[test]
     fn early_version_one_without_tag_directory_still_checks_foreign_keys() -> Result<()> {
         let early = Connection::open_in_memory()?;
-        define_schema(&early, false, false)?;
+        define_schema(&early, false, false, false)?;
         validate_schema(&early)?;
         early.execute(
             "INSERT INTO deck_cards VALUES(zeroblob(16),zeroblob(16))",
@@ -446,7 +461,7 @@ mod tests {
         )?;
         assert!(validate_schema(&early).is_err());
         let current = Connection::open_in_memory()?;
-        define_schema(&current, false, true)?;
+        define_schema(&current, false, true, false)?;
         validate_schema(&current)?;
         Ok(())
     }

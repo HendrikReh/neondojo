@@ -442,3 +442,47 @@ fn rejects_changed_database_schema_and_newer_manifest() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn merged_note_fields_and_media_stay_studyable_after_a_portable_round_trip() -> Result<()> {
+    use crate::learning::anki::{flashcards::Side, sqlite};
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir()?;
+    let source = crate::library::open(temp.path().join("source.sqlite")).await?;
+    source.write(|tx|->Result<()> {
+        seed(tx)?;
+        let model=serde_json::json!({"name":"Merged","type":0,"css":"",
+            "flds":[{"ord":0,"name":"Original"},{"ord":1,"name":"Local"}],
+            "tmpls":[{"ord":0,"name":"Card","qfmt":"{{Original}}","afmt":"{{type:Local}}"}]}).to_string();
+        let digest=format!("{:x}",Sha256::digest(model.as_bytes()));
+        tx.execute("INSERT INTO anki_merged_models VALUES(?,?)",params![digest,model])?;
+        tx.execute("INSERT INTO anki_merged_cards VALUES(?,?,?,' source ',20,1,'Positions',0)",params![Id(CARD),digest,"source\x1fmy retained answer"])?;
+        let old="b".repeat(64);
+        let namespace="c".repeat(64);
+        tx.execute("INSERT INTO anki_media VALUES(?,'local.png','image/png',?)",params![old,b"\x89PNG\r\n\x1a\nlocal".as_slice()])?;
+        tx.execute("INSERT INTO anki_media_layers VALUES(?,0,?),(?,1,?)",params![namespace,SOURCE,namespace,old])?;
+        tx.execute("UPDATE anki_card_faces SET package=?,front='<img src=diagram.png><img src=local.png>',back='[[type:Local]]' WHERE card_id=?",params![namespace,Id(CARD)])?;
+        Ok(())
+    }).await?;
+    let path = temp.path().join("merged.ndeck");
+    export(&source, &path, true, false).await?;
+    let target = crate::library::open(temp.path().join("target.sqlite")).await?;
+    import(&target, &path, true).await?;
+    let face = sqlite::card_face(&target, CARD, Side::Back).await?.unwrap();
+    assert_eq!(
+        face.content,
+        "<div class=\"typeGood\">my retained answer</div>"
+    );
+    assert!(
+        sqlite::media(&target, face.package.clone(), "diagram.png".into())
+            .await?
+            .is_some()
+    );
+    assert!(
+        sqlite::media(&target, face.package, "local.png".into())
+            .await?
+            .is_some()
+    );
+    source.close().await?;
+    target.close().await
+}

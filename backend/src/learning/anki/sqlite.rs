@@ -6,6 +6,12 @@
 //! Byte order of signatures is SQLite's default `BINARY` collation, the
 //! `COLLATE "C"` order PostgreSQL exports in.
 
+#[cfg(test)]
+mod conflict_tests;
+mod conflicts;
+pub(super) mod merged_media;
+mod model_merge;
+
 use super::audio::{CardAudio, FaceAudio};
 use super::flashcards::{
     AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, ImportedAnkiDeck,
@@ -134,9 +140,9 @@ pub(super) async fn card_face(
         .read(move |db| {
             let face = db
                 .query_row(
-                    "SELECT f.package, f.css, CASE WHEN ?2 THEN f.back ELSE f.front END, f.template_number, l.audio,
+                    "SELECT f.package, f.css, CASE WHEN ?2 THEN f.back ELSE f.front END, coalesce(p.template_number,f.template_number), l.audio,
                             json_type(c.payload,'$.source.xg2anki') IS 'object'
-                     FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id LEFT JOIN anki_card_notes l USING(card_id)
+                     FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id LEFT JOIN anki_card_notes l USING(card_id) LEFT JOIN anki_merged_cards p ON p.card_id=f.card_id
                      WHERE f.card_id = ?1",
                     params![Id(card), side == Side::Back],
                     |row| {
@@ -158,7 +164,8 @@ pub(super) async fn card_face(
             if face.content.contains("[[type:") {
                 let source: Option<(String, String)> = db
                     .query_row(
-                        "SELECT m.definition,n.fields FROM anki_card_notes l
+                        "SELECT coalesce(mm.definition,m.definition),coalesce(p.fields,n.fields) FROM anki_card_notes l
+                     LEFT JOIN anki_merged_cards p ON p.card_id=l.card_id LEFT JOIN anki_merged_models mm ON mm.digest=p.model_digest
                      JOIN anki_notes n ON (n.package,n.guid)=(l.package,l.guid)
                      JOIN anki_note_types m ON (m.package,m.source_id)=(n.package,n.model_id)
                      WHERE l.card_id=?1",
@@ -192,7 +199,10 @@ pub(super) async fn media(
             Ok(db
                 .query_row(
                     "SELECT content_type, content FROM anki_media
-                     WHERE package = ?1 AND name = ?2",
+                     WHERE package = coalesce((SELECT m.package FROM anki_media m
+                        WHERE m.package=?1 AND m.name=?2),
+                        (SELECT l.source FROM anki_media_layers l JOIN anki_media m ON m.package=l.source AND m.name=?2
+                         WHERE l.namespace=?1 ORDER BY l.priority LIMIT 1)) AND name = ?2",
                     params![package, name],
                     |row| {
                         Ok(AnkiMediaBlob {
@@ -278,13 +288,13 @@ pub(super) const INSERT_IMPORTED_MEMBERSHIP: &str =
 /// Save `card` of `package` into `deck`; whether it joined the deck.
 fn save_card(
     tx: &WriteTx<'_>,
-    package: &str,
+    (package, media): (&str, &str),
     card: PreparedCard,
     home_id: Option<(i64, i64)>,
     has_source: bool,
-    deck: Uuid,
+    deck: Option<Uuid>,
     now: Micros,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<(Uuid, bool)> {
     let candidate = Uuid::new_v4();
     let Id(id) = tx.query_row(
         "INSERT INTO learning_cards (id, signature, payload, tags, due_at, created_at, updated_at)
@@ -315,7 +325,7 @@ fn save_card(
                 excluded.template_number)",
         params![
             Id(id),
-            package,
+            media,
             card.css,
             card.front,
             card.back,
@@ -353,54 +363,189 @@ fn save_card(
             )?;
         }
     }
-    Ok(tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(deck), Id(id)])? == 1)
+    let added = if let Some(deck) = deck {
+        tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(deck), Id(id)])? == 1
+    } else {
+        false
+    };
+    Ok((id, added))
+}
+
+fn charge_card(remaining: &mut u64, card: &PreparedCard) -> anyhow::Result<()> {
+    *remaining = remaining
+        .checked_sub(
+            (card.front.len()
+                + card.back.len()
+                + card.css.len()
+                + card.audio.as_ref().map_or(0, String::len)) as u64,
+        )
+        .context("Anki package card records exceed the total size limit")?;
+    Ok(())
 }
 
 /// Render from the persisted source in the same transaction that publishes
 /// the card. Several cards of a model reuse its decoded template definition.
 fn render_card(
-    tx: &WriteTx<'_>,
-    package: &str,
-    card: super::native_package::SourceCard,
-    models: &mut BTreeMap<i64, super::template::Model>,
+    model: &super::template::Model,
+    fields: &str,
+    tags: &str,
+    guid: &str,
+    deck: &str,
+    number: i32,
+    flags: i64,
 ) -> anyhow::Result<PreparedCard> {
-    let (model_id, fields, tags): (i64, String, String) = tx
-        .prepare_cached("SELECT model_id,fields,tags FROM anki_notes WHERE package=?1 AND guid=?2")?
-        .query_row(params![package, card.guid], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?;
-    if let std::collections::btree_map::Entry::Vacant(slot) = models.entry(model_id) {
-        let definition: String = tx.query_row(
-            "SELECT definition FROM anki_note_types WHERE package=?1 AND source_id=?2",
-            params![package, model_id],
-            |r| r.get(0),
-        )?;
-        slot.insert(serde_json::from_str(&definition)?);
-    }
-    let model = &models[&model_id];
     let super::template::RenderedFaces {
         front,
         back,
         prompt,
         audio,
-    } = model.render(&fields, &tags, &card.deck, card.number, card.flags)?;
+    } = model.render(fields, tags, deck, number, flags)?;
     let mut prepared = super::flashcards::prepare_card(super::flashcards::ImportedCard {
-        guid: card.guid,
-        template_number: card.number,
-        deck: card.deck,
+        guid: guid.to_owned(),
+        template_number: number,
+        deck: deck.to_owned(),
         prompt,
         tags: tags.split_ascii_whitespace().map(str::to_owned).collect(),
         css: model.css.clone(),
         front,
         back,
     })?;
-    if let Some(decision) = super::xg2anki::recognize(model, &fields, &tags) {
+    if let Some(decision) = super::xg2anki::recognize(model, fields, tags) {
         prepared.payload = serde_json::to_value(decision)?;
     }
     if !audio.is_empty() {
         prepared.audio = Some(serde_json::to_string(&audio)?);
     }
     Ok(prepared)
+}
+
+/// Keep sibling identities fixed while processing a note in source order.
+/// Discard its field buffers as soon as its last source card is published.
+fn publish_cards(
+    tx: &WriteTx<'_>,
+    package: &str,
+    cards: Vec<super::flashcards::PackageCard>,
+    decks: &mut BTreeMap<String, (Uuid, usize, bool)>,
+    (has_source, has_options): (bool, bool),
+    policy: crate::learning::AnkiReimportPolicy,
+    now: Micros,
+) -> anyhow::Result<()> {
+    use super::flashcards::PackageCard;
+    use std::collections::btree_map::Entry;
+    let mut pending = BTreeMap::<String, usize>::new();
+    for card in &cards {
+        if let PackageCard::Source(card) = card {
+            *pending.entry(card.guid.clone()).or_default() += 1;
+        }
+    }
+    let mut models = conflicts::Definitions::default();
+    let mut plans = BTreeMap::<String, conflicts::Plan>::new();
+    let mut remaining = super::flashcards::MAX_CARD_RECORDS_BYTES;
+    for card in cards {
+        let card = match card {
+            PackageCard::Prepared(card) => {
+                charge_card(&mut remaining, &card)?;
+                let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
+                *added |= save_card(
+                    tx,
+                    (package, package),
+                    card,
+                    None,
+                    has_source,
+                    Some(*deck),
+                    now,
+                )?
+                .1;
+                continue;
+            }
+            PackageCard::Source(card) => card,
+        };
+        let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
+        let guid = &card.guid;
+        let plan = match plans.entry(guid.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(conflicts::Plan::load(
+                tx,
+                package,
+                guid,
+                policy,
+                &mut models,
+            )?),
+        };
+        match plan.select(guid, card.number)? {
+            conflicts::Choice::Keep(id) => {
+                *added |= tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(*deck), Id(id)])? == 1;
+            }
+            conflicts::Choice::Render { signature, number } => {
+                let (mut rendered, media) = if number == 0 {
+                    (plan.original(tx, package, &card)?, package)
+                } else {
+                    (
+                        render_card(
+                            &plan.model.view,
+                            &plan.fields,
+                            &plan.tags,
+                            guid,
+                            &card.deck,
+                            number,
+                            card.flags,
+                        )?,
+                        plan.media.as_str(),
+                    )
+                };
+                rendered.signature = signature;
+                rendered.template_number = card.number;
+                charge_card(&mut remaining, &rendered)?;
+                let home = has_options.then_some((card.home_id, card.source_id));
+                let (id, joined) =
+                    save_card(tx, (package, media), rendered, home, true, Some(*deck), now)?;
+                *added |= joined;
+                plan.store(
+                    tx,
+                    id,
+                    number,
+                    number != card.number,
+                    &card.deck,
+                    card.flags,
+                )?;
+            }
+        }
+        let count = pending
+            .get_mut(guid)
+            .context("Missing Anki note occurrence")?;
+        *count -= 1;
+        if *count == 0 {
+            let plan = plans.remove(guid).context("Missing planned Anki note")?;
+            if policy == crate::learning::AnkiReimportPolicy::MergeNoteTypes {
+                for retained in plan.retained()? {
+                    let old = retained.card;
+                    let mut rendered = render_card(
+                        &plan.model.view,
+                        &plan.fields,
+                        &plan.tags,
+                        guid,
+                        &old.deck,
+                        retained.number,
+                        old.flags,
+                    )?;
+                    rendered.signature = old.signature.clone();
+                    rendered.template_number = old.source_number;
+                    charge_card(&mut remaining, &rendered)?;
+                    save_card(
+                        tx,
+                        (&old.package, &plan.media),
+                        rendered,
+                        None,
+                        true,
+                        None,
+                        now,
+                    )?;
+                    plan.store(tx, old.id, retained.number, true, &old.deck, old.flags)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`import_rendered_package`](super::flashcards::import_rendered_package)
@@ -410,6 +555,21 @@ pub(super) async fn save_rendered_package(
     library: &Store,
     rendered: RenderedPackage,
     source: Option<super::source_model::SourceModel>,
+) -> anyhow::Result<AnkiImportReport> {
+    save_rendered_package_with_policy(
+        library,
+        rendered,
+        source,
+        crate::learning::AnkiReimportPolicy::Update,
+    )
+    .await
+}
+
+pub(super) async fn save_rendered_package_with_policy(
+    library: &Store,
+    rendered: RenderedPackage,
+    source: Option<super::source_model::SourceModel>,
+    policy: crate::learning::AnkiReimportPolicy,
 ) -> anyhow::Result<AnkiImportReport> {
     library
         .write_with(crate::sqlite_store::Priority::Background, move |tx| {
@@ -440,29 +600,7 @@ pub(super) async fn save_rendered_package(
                     params![rendered.package, name, content_type, bytes],
                 )?;
             }
-            let mut models = BTreeMap::new();
-            let mut remaining = super::flashcards::MAX_CARD_RECORDS_BYTES;
-            for card in rendered.cards {
-                let (card, home_id) = match card {
-                    super::flashcards::PackageCard::Source(card) => {
-                        let home = has_options.then_some((card.home_id, card.source_id));
-                        (render_card(tx, &rendered.package, card, &mut models)?, home)
-                    }
-                    super::flashcards::PackageCard::Prepared(card) => (card, None),
-                };
-                remaining = remaining
-                    .checked_sub(
-                        (card.front.len()
-                            + card.back.len()
-                            + card.css.len()
-                            + card.audio.as_ref().map_or(0, String::len))
-                            as u64,
-                    )
-                    .context("Anki package card records exceed the total size limit")?;
-                let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
-                let deck = *deck;
-                *added |= save_card(tx, &rendered.package, card, home_id, has_source, deck, now)?;
-            }
+            publish_cards(tx,&rendered.package,rendered.cards,&mut decks,(has_source,has_options),policy,now)?;
             if with_progress {
                 super::scheduling::apply(tx, &rendered.package)?;
             }
