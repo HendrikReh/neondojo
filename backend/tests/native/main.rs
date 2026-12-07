@@ -1,9 +1,12 @@
 mod checker_turns;
+mod engine_installation;
 mod game_plan_rules;
+mod game_results;
 mod mat_corpus;
 mod match_reads;
 mod neongammon;
 mod ogxm_import;
+mod saved_filters;
 mod similar_practice;
 
 use neondojo::{

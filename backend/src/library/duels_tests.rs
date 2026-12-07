@@ -1,5 +1,4 @@
-//! Engine duels on PostgreSQL and on a new library: the answers of every
-//! call, the worker's store steps and the rows they leave behind.
+//! Engine duel scheduling, results and worker leases on a temporary library.
 //!
 //! The first scenario starts no engine. It seeds series in every state with
 //! their results, live progress and game checkpoints, and calls the facade
@@ -7,11 +6,11 @@
 //! entries, cancel, resume and delete. It then drives the worker's store
 //! steps directly: claims and expired leases, live progress, checkpoints,
 //! unit commits, failures and the lease watch. An opt-in second scenario
-//! plays duels with GNU Backgammon on both stores.
+//! plays duels with GNU Backgammon.
 
 use super::{
-    parity::{self, MISSING_GNUBG, Transcript},
     play_tests::{exec, rows},
+    test_support::{self, MISSING_GNUBG, Transcript},
 };
 use crate::{
     api::AppState,
@@ -19,7 +18,6 @@ use crate::{
     facade::BackendFacade,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -62,10 +60,6 @@ fn two_games() -> &'static str {
         .find(")\n(")
         .map_or(SOURCE.len(), |end| first_game().len() + end + 2);
     &SOURCE[..second]
-}
-
-fn pg(id: Uuid) -> String {
-    format!("'{id}'::uuid")
 }
 
 fn lib(id: Uuid) -> String {
@@ -138,36 +132,20 @@ async fn seed_series(state: &AppState, seed: Seed) {
         .to_utc()
         + chrono::Duration::minutes(seed.minute);
     let now = chrono::Utc::now();
-    let lease = |id: fn(Uuid) -> String, time: &dyn Fn(i64) -> String| match seed.lease {
-        Some((token, seconds)) => (id(token), time(seconds)),
+    let (lib_token, lib_until) = match seed.lease {
+        Some((token, seconds)) => (
+            lib(token),
+            (now + chrono::Duration::seconds(seconds))
+                .timestamp_micros()
+                .to_string(),
+        ),
         None => ("NULL".into(), "NULL".into()),
     };
-    let (pg_token, pg_until) = lease(pg, &|seconds| {
-        format!("now() + make_interval(secs => {seconds})")
-    });
-    let (lib_token, lib_until) = lease(lib, &|seconds| {
-        (now + chrono::Duration::seconds(seconds))
-            .timestamp_micros()
-            .to_string()
-    });
     let error = seed.error.map_or("NULL".into(), text);
     let columns = "id, configuration, engines, dice_version, status, total_matches,
         completed_matches, attempts, lease_token, lease_until, error, created_at";
     exec(
         state,
-        format!(
-            "INSERT INTO engine_match_runs ({columns}) VALUES ({}, {}::jsonb, {}::jsonb,
-                 'test', '{}', {}, {}, {}, {pg_token}, {pg_until}, {error},
-                 '{}'::timestamptz)",
-            pg(seed.id),
-            text(&seed.configuration.to_string()),
-            text(&engines().to_string()),
-            seed.status,
-            seed.total,
-            seed.completed,
-            seed.attempts,
-            created.to_rfc3339(),
-        ),
         format!(
             "INSERT INTO engine_match_runs ({columns}) VALUES ({}, {}, {}, 'test', '{}', {},
                  {}, {}, {lib_token}, {lib_until}, {error}, {})",
@@ -216,12 +194,6 @@ async fn seed_result(
     exec(
         state,
         insert(
-            pg,
-            listed
-                .as_ref()
-                .map_or("NULL".into(), |list| format!("ARRAY[{list}]::int[]")),
-        ),
-        insert(
             lib,
             listed.map_or("NULL".into(), |list| format!("'[{list}]'")),
         ),
@@ -259,12 +231,7 @@ async fn seed_checkpoint(
             text(tail),
         )
     };
-    exec(
-        state,
-        insert(pg(id), format!("decode('{hex}', 'hex')")),
-        insert(lib(id), format!("x'{hex}'")),
-    )
-    .await;
+    exec(state, insert(lib(id), format!("x'{hex}'"))).await;
 }
 
 async fn seed_progress(state: &AppState, id: Uuid, token: Uuid, unit: i32) {
@@ -275,12 +242,7 @@ async fn seed_progress(state: &AppState, id: Uuid, token: Uuid, unit: i32) {
              VALUES ({id}, {token}, {unit}, 3, 2, 1, 2, 99)"
         )
     };
-    exec(
-        state,
-        insert(pg(id), pg(token)),
-        insert(lib(id), lib(token)),
-    )
-    .await;
+    exec(state, insert(lib(id), lib(token))).await;
 }
 
 async fn seed(state: &AppState) {
@@ -398,51 +360,33 @@ async fn seed(state: &AppState) {
 }
 
 /// The rows engine duels leave behind.
-const TABLES: [(&str, &str, &str); 5] = [
+const TABLES: [(&str, &str); 5] = [
     (
         "runs",
-        "SELECT json_build_array(id::text, status, total_matches, completed_matches, attempts,
-             lease_token::text, lease_until IS NOT NULL, error)::text
-         FROM engine_match_runs ORDER BY id",
         "SELECT json_array(nd_uuid(id), status, total_matches, completed_matches, attempts,
              nd_uuid(lease_token), json(iif(lease_until IS NOT NULL, 'true', 'false')), error)
          FROM engine_match_runs ORDER BY id",
     ),
     (
         "results",
-        "SELECT json_build_array(run_id::text, match_index, seed::text, score_a, score_b, games,
-             sgf, cpu_us_a, wall_us_a, moves_a, cpu_us_b, wall_us_b, moves_b,
-             to_json(outcomes))::text
-         FROM engine_match_results ORDER BY run_id, match_index",
         "SELECT json_array(nd_uuid(run_id), match_index, nd_uuid(seed), score_a, score_b, games,
              sgf, cpu_us_a, wall_us_a, moves_a, cpu_us_b, wall_us_b, moves_b, json(outcomes))
          FROM engine_match_results ORDER BY run_id, match_index",
     ),
     (
         "progress",
-        "SELECT json_build_array(run_id::text, lease_token::text, unit_number, game_number,
-             completed_games, score_a, score_b, estimated_remaining_seconds)::text
-         FROM engine_match_progress ORDER BY run_id",
         "SELECT json_array(nd_uuid(run_id), nd_uuid(lease_token), unit_number, game_number,
              completed_games, score_a, score_b, estimated_remaining_seconds)
          FROM engine_match_progress ORDER BY run_id",
     ),
     (
         "checkpoints",
-        "SELECT json_build_array(run_id::text, unit_index, game_number, sgf_prefix_bytes,
-             sgf_suffix, encode(state, 'hex'))::text
-         FROM engine_match_game_checkpoints ORDER BY run_id, unit_index, game_number",
         "SELECT json_array(nd_uuid(run_id), unit_index, game_number, sgf_prefix_bytes,
              sgf_suffix, hex(state))
          FROM engine_match_game_checkpoints ORDER BY run_id, unit_index, game_number",
     ),
     (
         "duel matches",
-        "SELECT json_build_array(m.filename, m.sha256, m.white, m.black, m.match_length,
-             m.position_count, m.database_id::text, m.result_state,
-             (SELECT count(*) FROM positions p WHERE p.match_uuid = m.id))::text
-         FROM matches m WHERE m.filename LIKE 'Engine duel %'
-         ORDER BY m.filename COLLATE \"C\", m.database_id",
         "SELECT json_array(m.filename, m.sha256, m.white, m.black, m.match_length,
              m.position_count, nd_uuid(m.database_id), m.result_state,
              (SELECT count(*) FROM positions p WHERE p.match_uuid = m.id))
@@ -452,9 +396,8 @@ const TABLES: [(&str, &str, &str); 5] = [
 ];
 
 async fn tables(state: &AppState, t: &mut Transcript, label: &str) {
-    for (name, postgres, library) in TABLES {
-        let mut found = rows(state, postgres, library).await;
-        // PostgreSQL writes hex in lower case.
+    for (name, library) in TABLES {
+        let mut found = rows(state, library).await;
         if name == "checkpoints" {
             for row in &mut found {
                 row[5] = json!(row[5].as_str().unwrap().to_lowercase());
@@ -600,14 +543,14 @@ async fn facade_calls(facade: &BackendFacade, t: &mut Transcript) {
          WHERE filename = {}",
         text(&archived)
     );
-    exec(state, to_unsorted.clone(), to_unsorted).await;
+    exec(state, to_unsorted).await;
     t.step(
         "library entry moved",
         facade.engine_match_library_entry(DONE, 0).await,
     )
     .unwrap();
     let delete = format!("DELETE FROM matches WHERE filename = {}", text(&archived));
-    exec(state, delete.clone(), delete.clone()).await;
+    exec(state, delete.clone()).await;
     t.step(
         "library entry restored again",
         facade.engine_match_library_entry(DONE, 0).await,
@@ -631,18 +574,6 @@ async fn facade_calls(facade: &BackendFacade, t: &mut Transcript) {
         |at: i64| format!(", {at}, (SELECT value FROM counters WHERE name = 'matches.match_no')");
     exec(
         state,
-        format!(
-            "INSERT INTO databases (id, name) VALUES ({}, 'Copies');{}{}",
-            pg(COPIES),
-            copy("gen_random_uuid()", "copy.sgf", unsorted, "", ""),
-            copy(
-                "gen_random_uuid()",
-                "newer copy.sgf",
-                &pg(COPIES),
-                ", created_at",
-                ", now() + interval '1 minute'",
-            ),
-        ),
         format!(
             "INSERT INTO databases (id, name, created_at, updated_at)
                  VALUES ({}, 'Copies', 0, 0);{bump}{}{bump}{}",
@@ -669,7 +600,7 @@ async fn facade_calls(facade: &BackendFacade, t: &mut Transcript) {
         facade.engine_match_library_entry(DONE, 0).await,
     )
     .unwrap();
-    exec(state, delete.clone(), delete).await;
+    exec(state, delete).await;
     t.step(
         "library entry found in the older copy",
         facade.engine_match_library_entry(DONE, 0).await,
@@ -709,12 +640,7 @@ async fn facade_calls(facade: &BackendFacade, t: &mut Transcript) {
     // A series cancelled once its last unit was in stays finished.
     let cancel_finished =
         |id: String| format!("UPDATE engine_match_runs SET status = 'cancelled' WHERE id = {id}");
-    exec(
-        state,
-        cancel_finished(pg(MONEY)),
-        cancel_finished(lib(MONEY)),
-    )
-    .await;
+    exec(state, cancel_finished(lib(MONEY))).await;
     t.step(
         "resume a finished cancelled series",
         facade.resume_engine_match(MONEY).await,
@@ -850,18 +776,11 @@ async fn worker_steps(facade: &BackendFacade, t: &mut Transcript) {
     // An expired lease is requeued, and failed after three attempts; a
     // commit starts the count again.
     let expire = |id: Uuid, attempts: &str| {
-        (
-            format!(
-                "UPDATE engine_match_runs SET lease_until = now() - interval '1 second',
-                     attempts = {attempts} WHERE id = {}",
-                pg(id)
-            ),
-            format!(
-                "UPDATE engine_match_runs SET lease_until = {}, attempts = {attempts}
+        format!(
+            "UPDATE engine_match_runs SET lease_until = {}, attempts = {attempts}
                  WHERE id = {}",
-                (chrono::Utc::now() - chrono::Duration::seconds(1)).timestamp_micros(),
-                lib(id)
-            ),
+            (chrono::Utc::now() - chrono::Duration::seconds(1)).timestamp_micros(),
+            lib(id)
         )
     };
     t.step(
@@ -869,16 +788,8 @@ async fn worker_steps(facade: &BackendFacade, t: &mut Transcript) {
         Ok(testing::fail(state, RUNNING, STRANGER, "nope").await),
     )
     .unwrap();
-    let (postgres, library) = expire(RUNNING, "1");
-    exec(state, postgres, library).await;
-    // PostgreSQL refuses a worker's writes once its lease expired, since
-    // another backend may have taken the series. A library fences them by
-    // the claim alone, so they run on PostgreSQL only here;
-    // `a_library_duel_keeps_its_series_past_its_lease` covers the library.
-    if state.library().is_none() {
-        assert!(!testing::store_progress(state, RUNNING, FIRST, shown(3)).await);
-        assert!(!testing::fail(state, RUNNING, FIRST, "late").await);
-    }
+    let library = expire(RUNNING, "1");
+    exec(state, library).await;
     t.step(
         "details after expiry",
         facade.get_engine_match(RUNNING, 0).await,
@@ -901,19 +812,14 @@ async fn worker_steps(facade: &BackendFacade, t: &mut Transcript) {
              WHERE run_id = {id}"
         )
     };
-    exec(
-        state,
-        other_unit(pg(RUNNING), pg(SECOND)),
-        other_unit(lib(RUNNING), lib(SECOND)),
-    )
-    .await;
+    exec(state, other_unit(lib(RUNNING), lib(SECOND))).await;
     t.step(
         "details with progress of another unit",
         facade.get_engine_match(RUNNING, 0).await,
     )
     .unwrap();
-    let (postgres, library) = expire(RUNNING, "attempts");
-    exec(state, postgres, library).await;
+    let library = expire(RUNNING, "attempts");
+    exec(state, library).await;
     t.step(
         "claim after two attempts",
         Ok(testing::claim(state, SIXTH).await),
@@ -924,15 +830,15 @@ async fn worker_steps(facade: &BackendFacade, t: &mut Transcript) {
         "commit unit 3",
         testing::commit(state, RUNNING, SIXTH, 2, first_game(), unit(2)).await,
     );
-    let (postgres, library) = expire(RUNNING, "attempts");
-    exec(state, postgres, library).await;
+    let library = expire(RUNNING, "attempts");
+    exec(state, library).await;
     t.step(
         "claim after a commit",
         Ok(testing::claim(state, SEVENTH).await),
     )
     .unwrap();
-    let (postgres, library) = expire(RUNNING, "3");
-    exec(state, postgres, library).await;
+    let library = expire(RUNNING, "3");
+    exec(state, library).await;
     t.step(
         "claim after three attempts",
         Ok(testing::claim(state, THIRD).await),
@@ -990,7 +896,6 @@ async fn worker_steps(facade: &BackendFacade, t: &mut Transcript) {
     };
     exec(
         state,
-        soon(pg(WATCHED), "now() + interval '2 seconds'".into()),
         soon(
             lib(WATCHED),
             (chrono::Utc::now() + chrono::Duration::seconds(2))
@@ -1076,18 +981,9 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
     );
 }
 
-#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
-#[cfg_attr(
-    not(feature = "postgres-reference"),
-    ignore = "requires the legacy PostgreSQL test server"
-)]
-async fn engine_duels_match_postgres(pool: PgPool) {
-    parity::compare(pool, MISSING_GNUBG, |state| state, scenario).await;
-}
-
 #[tokio::test]
 async fn engine_duels_sqlite_facade_scenario() {
-    parity::on_library(MISSING_GNUBG, |state| state, scenario).await;
+    test_support::on_library(MISSING_GNUBG, |state| state, scenario).await;
 }
 
 /// A queued series reaches its engine even when the desktop only owns a local library.
@@ -1129,12 +1025,11 @@ async fn the_library_runtime_claims_queued_engine_duels() {
 /// it once it used its three attempts, before any worker claims one.
 #[tokio::test]
 async fn opening_a_library_recovers_interrupted_duels() {
-    let library = parity::OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let library = test_support::OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let state = library.facade.state();
     let status = async || {
         rows(
             state,
-            "",
             "SELECT json_array(nd_uuid(id), status, attempts, error,
                  lease_token IS NULL AND lease_until IS NULL)
              FROM engine_match_runs ORDER BY id",
@@ -1173,14 +1068,13 @@ async fn opening_a_library_recovers_interrupted_duels() {
 #[tokio::test]
 async fn a_library_duel_keeps_its_series_past_its_lease() {
     use crate::worker_lease::{Owner, renew_library};
-    let library = parity::OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let library = test_support::OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let state = library.facade.state();
     seed_series(state, Seed::new(RUNNING, 0, "queued", 2, 0)).await;
     assert_eq!(testing::claim(state, FIRST).await, Some(RUNNING));
     let expire = async || {
         exec(
             state,
-            String::new(),
             format!(
                 "UPDATE engine_match_runs SET lease_until = {} WHERE id = {}",
                 (chrono::Utc::now() - chrono::Duration::seconds(1)).timestamp_micros(),
@@ -1282,7 +1176,7 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
         facade.cancel_engine_match(cancelled.id).await,
     )
     .unwrap();
-    // The archived SGF names its series, whose id is new on each store.
+    // The archived SGF names its series, whose id is generated for each run.
     let named = |text: &str| {
         text.replace(&matches.id.to_string(), "<matches>")
             .replace(&money.id.to_string(), "<money>")
@@ -1321,16 +1215,13 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
     }
     let results = rows(
         state,
-        "SELECT json_build_array(run_id::text, match_index, seed::text, score_a, score_b, games,
-             sgf, moves_a, moves_b, cpu_us_a IS NOT NULL, to_json(outcomes))::text
-         FROM engine_match_results ORDER BY run_id, match_index",
         "SELECT json_array(nd_uuid(run_id), match_index, nd_uuid(seed), score_a, score_b, games,
              sgf, moves_a, moves_b, json(iif(cpu_us_a IS NOT NULL, 'true', 'false')),
              json(outcomes))
          FROM engine_match_results ORDER BY run_id, match_index",
     )
     .await;
-    // The series ids are new on each store: order their results by content.
+    // The series ids are generated for each run: order their results by content.
     let mut results = results;
     for row in &mut results {
         row[0] = json!("series");
@@ -1338,9 +1229,8 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
     }
     results.sort_by_key(|row| row.to_string());
     t.step::<Vec<Value>>("results", Ok(results)).unwrap();
-    let (_, _, library) = TABLES[4];
-    let (_, postgres, _) = TABLES[4];
-    let mut archived = rows(state, postgres, library).await;
+    let (_, library) = TABLES[4];
+    let mut archived = rows(state, library).await;
     for row in &mut archived {
         // The filename names the series, and the hash covers its name.
         (row[0], row[1]) = (json!("Engine duel"), json!("hash"));
@@ -1350,9 +1240,9 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .unwrap();
 }
 
-#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[tokio::test]
 #[ignore = "requires native GNUbg in GNUBG_BIN"]
-async fn duels_with_gnubg_match_postgres(pool: PgPool) {
+async fn duels_with_gnubg_on_a_library() {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());
-    parity::compare(pool, &gnubg, |state| state, engine_scenario).await;
+    test_support::on_library(&gnubg, |state| state, engine_scenario).await;
 }

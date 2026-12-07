@@ -241,3 +241,19 @@ async fn running_competition_hides_match_reads_and_cross_match_position_search()
     );
     library.close().await.unwrap();
 }
+
+#[test]
+fn source_metadata_uses_explicit_sgf_context_and_rejects_guesses() {
+    let m = neondojo::databases::source_metadata(
+        "(;MI[length:7][ws:5][bs:4]DT[2025-04-03]EV[Open]RO[Final]PC[Berlin]RE[W+2R])",
+    );
+    assert_eq!(m.played_on.unwrap().to_string(), "2025-04-03");
+    assert_eq!(m.tournament.as_deref(), Some("Open"));
+    assert_eq!(m.result_state, "completed");
+    assert_eq!(m.white_score, Some(7));
+    assert_eq!(m.black_score, Some(4));
+    let m = neondojo::databases::source_metadata("(;DT[2025]RE[W+2])");
+    assert!(m.played_on.is_none());
+    assert_eq!(m.result_state, "unknown");
+    assert!(m.white_score.is_none());
+}

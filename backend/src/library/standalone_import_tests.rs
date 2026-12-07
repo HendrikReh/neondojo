@@ -1,4 +1,4 @@
-use super::parity::{MISSING_GNUBG, OnLibrary};
+use super::test_support::{MISSING_GNUBG, OnLibrary};
 use crate::{
     annotations::{AnnotationKind, SearchQuery},
     databases::LibraryQuery,

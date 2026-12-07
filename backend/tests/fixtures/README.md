@@ -199,10 +199,7 @@ test requires copying local games into versioned fixtures. See
 
 Synthetic and public-fixture tests cover source engine and native depth labels,
 checker candidates, pre-roll and actual cube-event identities, MWC versus
-normalized equity, foreign precision, and raw unknown fields. PostgreSQL tests
-prove transactional import, independent deep copies, recovery from an older
-normalized SGF using exact original XG bytes, and coexistence with later GNUbg
-analysis. Source statistics never supply this app's computed PR. The GNUbg
+normalized equity, foreign precision, and raw unknown fields. Source statistics never supply this app's computed PR. The GNUbg
 SGF evaluation and rollout encodings follow the producer's `sgf.c`
 (`WriteMoveAnalysis`, `WriteDoubleAnalysis`, `WriteRolloutAnalysis`):
 https://sources.debian.org/src/gnubg/1.05.002-2/sgf.c/ .
