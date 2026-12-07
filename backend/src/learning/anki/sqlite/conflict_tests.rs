@@ -235,3 +235,92 @@ async fn incompatible_cloze_and_regular_note_types_follow_the_selected_policy() 
     assert_eq!(faces(&store).await?, before);
     store.close().await
 }
+
+#[tokio::test]
+async fn source_updates_use_the_effective_merged_tag_baseline() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("notes.sqlite")).await?;
+    let model = definition(
+        12,
+        &[("Question", Some(101))],
+        &[("Card", Some(23), "{{Question}}")],
+    );
+    import(&store, "first", Update, model.clone(), 10, &["Old"]).await?;
+    store.write(|tx| -> Result<()> {
+        let model: String = tx.query_row("SELECT definition FROM anki_note_types", [], |r| r.get(0))?;
+        tx.execute("INSERT INTO anki_merged_models VALUES('prior',?)", [model])?;
+        tx.execute("INSERT INTO anki_merged_cards SELECT id,'prior','Old',' effective removed ',10,1,'Words',0 FROM learning_cards", [])?;
+        tx.execute(r#"UPDATE learning_cards SET tags='["effective","local"]'"#, [])?;
+        Ok(())
+    }).await?;
+    import(&store, "next", Update, model, 20, &["New"]).await?;
+    store
+        .read(|db| -> Result<()> {
+            let tags: String = db.query_row("SELECT tags FROM learning_cards", [], |r| r.get(0))?;
+            assert_eq!(
+                serde_json::from_str::<Vec<String>>(&tags)?,
+                ["local", "source"]
+            );
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+#[tokio::test]
+async fn original_archive_refreshes_a_portable_snapshot_and_keeps_card_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("notes.sqlite")).await?;
+    let original = "a".repeat(64);
+    let portable = format!("ndeck-{}-{original}", "b".repeat(64));
+    let local_model = definition(
+        30,
+        &[("Prompt", None)],
+        &[("Local version", Some(101), "{{Prompt}}")],
+    );
+    let original_model = definition(
+        10,
+        &[("Question", None)],
+        &[("Original", Some(101), "{{Question}}")],
+    );
+    import(
+        &store,
+        &portable,
+        Update,
+        local_model,
+        30,
+        &["Portable wording"],
+    )
+    .await?;
+    let id = faces(&store).await?[0].0;
+    store
+        .write(move |tx| -> Result<()> {
+            tx.execute(
+                "UPDATE learning_cards SET review_count=4 WHERE id=?",
+                [Id(id)],
+            )?;
+            Ok(())
+        })
+        .await?;
+    import(
+        &store,
+        &original,
+        KeepMine,
+        original_model.clone(),
+        10,
+        &["Original wording"],
+    )
+    .await?;
+    assert_eq!(faces(&store).await?, [(id, "Portable wording".into(), 4)]);
+    import(
+        &store,
+        &original,
+        Update,
+        original_model,
+        10,
+        &["Original wording"],
+    )
+    .await?;
+    assert_eq!(faces(&store).await?, [(id, "Original wording".into(), 4)]);
+    store.close().await
+}

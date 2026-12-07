@@ -101,6 +101,7 @@ pub(super) struct Previous {
     pub signature: String,
     pub package: String,
     pub source_number: i32,
+    from_portable_snapshot: bool,
     media: String,
     number: i32,
     model: Rc<Definition>,
@@ -118,6 +119,7 @@ pub(super) struct Plan {
     pub tags: String,
     modified: i64,
     projection: bool,
+    refresh_original: bool,
     keep: bool,
     incompatible: bool,
     existing: Vec<Previous>,
@@ -155,13 +157,17 @@ impl Plan {
             WHERE l.guid=?1 ORDER BY coalesce(p.modified_secs,n.modified_secs) DESC,c.signature")?;
         let mut rows = statement.query([guid])?;
         while let Some(row) = rows.next()? {
-            let package: String = row.get(2)?;
-            let model = models.previous(tx, &package, row.get(5)?, row.get(6)?)?;
+            let previous_package: String = row.get(2)?;
+            let from_portable_snapshot =
+                super::super::flashcards::portable_source_hash(&previous_package)
+                    .is_some_and(|source| source.eq_ignore_ascii_case(package));
+            let model = models.previous(tx, &previous_package, row.get(5)?, row.get(6)?)?;
             existing.push(Previous {
                 id: row.get::<_, Id>(0)?.0,
                 signature: row.get(1)?,
-                package,
+                package: previous_package,
                 source_number: row.get(3)?,
+                from_portable_snapshot,
                 number: row.get(4)?,
                 model,
                 fields: row.get(7)?,
@@ -181,6 +187,7 @@ impl Plan {
             tags,
             modified,
             projection: false,
+            refresh_original: false,
             keep: false,
             incompatible: false,
             existing,
@@ -190,9 +197,12 @@ impl Plan {
         let Some(old) = plan.existing.first() else {
             return Ok(plan);
         };
+        // The original archive is authoritative for a portable snapshot of it.
+        // The explicit Keep and Merge policies still operate on local content.
+        plan.refresh_original = policy == AnkiReimportPolicy::Update && old.from_portable_snapshot;
         // A cloze number identifies a deletion, while a regular card number
         // identifies a template. Anki cannot reconcile these identities.
-        if plan.incoming.raw["type"] != old.model.raw["type"] {
+        if !plan.refresh_original && plan.incoming.raw["type"] != old.model.raw["type"] {
             ensure!(
                 policy != AnkiReimportPolicy::MergeNoteTypes,
                 "Cannot merge a cloze note type with a standard note type"
@@ -201,8 +211,9 @@ impl Plan {
             return Ok(plan);
         }
         let keep_mine = policy == AnkiReimportPolicy::KeepMine;
-        let new_note = !keep_mine && plan.modified > old.modified;
-        let new_model = !keep_mine && plan.incoming.modified() > old.model.modified();
+        let new_note = plan.refresh_original || (!keep_mine && plan.modified > old.modified);
+        let new_model = plan.refresh_original
+            || (!keep_mine && plan.incoming.modified() > old.model.modified());
         let same_revision = old.package == package;
         plan.keep = keep_mine
             || (!same_revision && !new_note && !new_model && policy == AnkiReimportPolicy::Update);
@@ -280,7 +291,12 @@ impl Plan {
         }
         let mut matched = None;
         for old in &self.existing {
-            if old.model.number(&self.incoming, number)? == Some(old.number) {
+            let same_card = if self.refresh_original && old.from_portable_snapshot {
+                old.source_number == number
+            } else {
+                old.model.number(&self.incoming, number)? == Some(old.number)
+            };
+            if same_card {
                 ensure!(
                     matched.is_none(),
                     "Multiple local cards match an Anki template"

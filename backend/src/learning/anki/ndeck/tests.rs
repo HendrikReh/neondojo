@@ -261,6 +261,15 @@ async fn selected_deck_round_trip_merges_media_notes_presets_and_both_histories(
             Ok(())
         })
         .await?;
+    export(&fresh, &path, true, false).await?;
+    let reopened = archive::open(&path)?;
+    assert_eq!(
+        reopened
+            .db
+            .query_row("SELECT count(*) FROM anki_notes", [], |r| r
+                .get::<_, usize>(0))?,
+        2
+    );
     Ok(())
 }
 
@@ -502,4 +511,113 @@ async fn merged_note_fields_and_media_stay_studyable_after_a_portable_round_trip
     local.close().await?;
     source.close().await?;
     target.close().await
+}
+
+#[tokio::test]
+async fn portable_import_checks_destination_capacity_and_rolls_back() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = crate::library::open(dir.path().join("source.sqlite")).await?;
+    source.write(|tx| seed(tx)).await?;
+    let path = dir.path().join("capacity.ndeck");
+    export(&source, &path, true, false).await?;
+    let target = crate::library::open(dir.path().join("target.sqlite")).await?;
+    target.write(|tx| -> Result<()> {
+        tx.execute("INSERT INTO decks(id,name,created_at) VALUES(?,'Local deck',0)", [Id(DECK)])?;
+        tx.execute_batch(
+            r#"WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<999)
+               INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at)
+               SELECT unhex(printf('%032x',n+1000)),printf('anki:local:%d',n),'{"kind":"anki","prompt":"Local"}',0,0,0 FROM seq;"#,
+        )?;
+        tx.execute("INSERT INTO deck_cards SELECT ?,id FROM learning_cards", [Id(DECK)])?;
+        Ok(())
+    }).await?;
+    let err = import(&target, &path, true).await.unwrap_err();
+    assert!(err.to_string().contains("Deck exceeds 1000 cards"));
+    target
+        .read(|db| -> Result<()> {
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM deck_cards", [], |r| r
+                    .get::<_, i64>(0))?,
+                999
+            );
+            for table in [
+                "anki_card_faces",
+                "anki_source_packages",
+                "card_reviews",
+                "anki_media",
+            ] {
+                assert_eq!(
+                    db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                        .get::<_, i64>(0))?,
+                    0
+                );
+            }
+            Ok(())
+        })
+        .await?;
+    target.close().await?;
+    source.close().await
+}
+
+#[tokio::test]
+async fn portable_sources_and_media_are_isolated_from_original_packages() -> Result<()> {
+    use crate::learning::anki::{flashcards::Side, sqlite};
+    let dir = tempfile::tempdir()?;
+    let source = crate::library::open(dir.path().join("source.sqlite")).await?;
+    source.write(|tx| seed(tx)).await?;
+    let path = dir.path().join("snapshot.ndeck");
+    export(&source, &path, true, false).await?;
+    let target = crate::library::open(dir.path().join("target.sqlite")).await?;
+    import(&target, &path, true).await?;
+    import(&target, &path, true).await?;
+    let face = sqlite::card_face(&target, CARD, Side::Front)
+        .await?
+        .unwrap();
+    target
+        .read(|db| -> Result<()> {
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM anki_source_packages WHERE package=?",
+                    [SOURCE],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM anki_media WHERE package=?",
+                    [SOURCE],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM anki_media", [], |r| r
+                    .get::<_, i64>(0))?,
+                1
+            );
+            Ok(())
+        })
+        .await?;
+    assert!(
+        sqlite::media(&target, face.package, "diagram.png".into())
+            .await?
+            .is_some()
+    );
+
+    let copied = dir.path().join("copied.ndeck");
+    export(&target, &copied, true, false).await?;
+    let recipient = crate::library::open(dir.path().join("recipient.sqlite")).await?;
+    import(&recipient, &copied, true).await?;
+    let face = sqlite::card_face(&recipient, CARD, Side::Front)
+        .await?
+        .unwrap();
+    assert!(
+        sqlite::media(&recipient, face.package, "diagram.png".into())
+            .await?
+            .is_some()
+    );
+    recipient.close().await?;
+    target.close().await?;
+    source.close().await
 }

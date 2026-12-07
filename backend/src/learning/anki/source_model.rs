@@ -127,8 +127,7 @@ impl SourceModel {
     }
 
     pub(super) fn save(&self, tx: &crate::sqlite_store::WriteTx<'_>, package: &str) -> Result<()> {
-        // A .ndeck may already hold a subset of this immutable source. Fill in
-        // each missing row when the full Anki package arrives.
+        // Keep original package revisions immutable across repeated imports.
         tx.execute(
             "INSERT INTO anki_source_packages(package) VALUES(?1) ON CONFLICT DO NOTHING",
             [package],

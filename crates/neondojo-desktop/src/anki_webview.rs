@@ -22,7 +22,7 @@ use gpui_kit::{
     TestSupportExt, Window, base::StyledExt, div, px,
 };
 use neondojo::learning::AnkiCardFaceParts;
-pub use neondojo::learning::{Side as AnkiCardSide, anki_flashcards::is_valid_package_hash};
+pub use neondojo::learning::{Side as AnkiCardSide, anki_flashcards::is_valid_media_namespace};
 use neondojo_i18n::{I18n, Locale};
 use uuid::Uuid;
 
@@ -152,7 +152,7 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
             if raw_name.is_empty() || raw_name.contains('/') {
                 return None;
             }
-            if !is_valid_package_hash(package) {
+            if !is_valid_media_namespace(package) {
                 return None;
             }
             let name = percent_decode_segment(raw_name)?;
@@ -237,7 +237,7 @@ fn prepare_anki_face(
     review_state: &str,
     locale: Locale,
 ) -> CardFaceDocument {
-    let (base_tag, base_uri) = if is_valid_package_hash(&parts.package) {
+    let (base_tag, base_uri) = if is_valid_media_namespace(&parts.package) {
         let base = format!("{ANKI_SCHEME}://media/{}/", parts.package);
         (
             format!(r#"<base href="{base}">"#),
@@ -1328,25 +1328,31 @@ mod tests {
     fn root_relative_and_package_relative_media_resolve_through_the_same_handler() {
         use objc2_foundation::{NSString, NSURL};
 
-        let base = NSURL::URLWithString(&NSString::from_str(&format!(
-            "neondojo-anki://media/{VALID_PKG}/"
-        )))
-        .unwrap();
-        for path in [
-            "sample%20image.png".into(),
-            format!("/api/anki-media/{VALID_PKG}/sample%20image.png"),
+        for package in [
+            VALID_PKG.to_owned(),
+            format!("ndeck-{VALID_PKG}-{VALID_PKG}"),
         ] {
-            let url = NSURL::URLWithString_relativeToURL(&NSString::from_str(&path), Some(&base))
-                .unwrap()
-                .absoluteString()
-                .unwrap();
-            assert_eq!(
-                parse_anki_scheme_url(&url.to_string()),
-                Some(AnkiSchemeRoute::Media {
-                    package: VALID_PKG.to_owned(),
-                    name: "sample image.png".into(),
-                })
-            );
+            let base = NSURL::URLWithString(&NSString::from_str(&format!(
+                "neondojo-anki://media/{package}/"
+            )))
+            .unwrap();
+            for path in [
+                "sample%20image.png".into(),
+                format!("/api/anki-media/{package}/sample%20image.png"),
+            ] {
+                let url =
+                    NSURL::URLWithString_relativeToURL(&NSString::from_str(&path), Some(&base))
+                        .unwrap()
+                        .absoluteString()
+                        .unwrap();
+                assert_eq!(
+                    parse_anki_scheme_url(&url.to_string()),
+                    Some(AnkiSchemeRoute::Media {
+                        package: package.clone(),
+                        name: "sample image.png".into(),
+                    })
+                );
+            }
         }
     }
 

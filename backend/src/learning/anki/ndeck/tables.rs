@@ -37,14 +37,17 @@ const CARD: &str = "card_id IN (SELECT id FROM members)";
 const DECK: &str = "deck_id IN (SELECT id FROM local_decks)";
 const PACKAGE: &str = "package IN (SELECT package FROM sources)";
 const CTE:&str="WITH members(id) AS (SELECT card_id FROM deck_cards WHERE deck_id=?1),
- links AS (SELECT n.package,n.guid,n.source_id,n.model_id FROM anki_notes n JOIN anki_card_notes l USING(package,guid) WHERE l.card_id IN members),
+ linked_notes AS (SELECT n.package,n.guid,n.source_id,n.model_id FROM anki_notes n JOIN anki_card_notes l USING(package,guid) WHERE l.card_id IN members),
+ progress_cards AS (SELECT s.package,s.id,s.nid,s.did,s.odid FROM anki_card_schedules s
+ JOIN anki_imported_progress p ON (s.package,s.id)=(p.package,p.source_id) WHERE ?2 AND p.card_id IN members),
+ links AS (SELECT * FROM linked_notes UNION
+ SELECT n.package,n.guid,n.source_id,n.model_id FROM anki_notes n JOIN progress_cards p ON (p.package,p.nid)=(n.package,n.source_id)),
  homes AS (SELECT d.package,d.source_id,d.name FROM anki_card_homes h JOIN anki_package_decks d USING(package,source_id) WHERE h.card_id IN members),
  local_decks(id) AS (SELECT ?1 UNION SELECT l.deck_id FROM anki_source_decks l JOIN homes h
  ON l.source_name=h.name OR substr(h.name,1,length(l.source_name)+2)=l.source_name||'::'),
  schedules AS (SELECT s.package,s.id,s.did,s.odid FROM anki_card_schedules s JOIN anki_notes n ON (n.package,n.source_id)=(s.package,s.nid)
  JOIN anki_card_notes l ON (l.package,l.guid)=(n.package,n.guid) JOIN anki_card_faces f ON f.card_id=l.card_id AND f.template_number=s.ord+1
- WHERE l.card_id IN members UNION SELECT s.package,s.id,s.did,s.odid FROM anki_card_schedules s JOIN anki_imported_progress p
- ON (s.package,s.id)=(p.package,p.source_id) WHERE p.card_id IN members),
+ WHERE l.card_id IN members UNION SELECT package,id,did,odid FROM progress_cards),
  source_decks(package,source_id) AS (SELECT package,source_id FROM homes UNION
  SELECT package,source_id FROM anki_deck_preset_sources WHERE deck_id IN local_decks UNION
  SELECT package,did FROM schedules WHERE ?2 UNION SELECT package,odid FROM schedules WHERE ?2 AND odid<>0),

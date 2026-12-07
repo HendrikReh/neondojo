@@ -34,6 +34,7 @@ pub(super) struct Opened {
     pub db: Connection,
     _file: NamedTempFile,
     pub manifest: Manifest,
+    pub snapshot: [u8; 32],
     pub media: Vec<(String, String, String, Vec<u8>)>,
 }
 
@@ -78,6 +79,8 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
         .take(4097)
         .read_to_end(&mut manifest)?;
     ensure!(manifest.len() <= 4096, "Deck package manifest is too large");
+    let mut snapshot = Sha256::new();
+    snapshot.update(Sha256::digest(&manifest));
     let manifest: Manifest = serde_json::from_slice(&manifest)?;
     ensure!(
         manifest.format == "NeonDojo deck" && manifest.version == 1,
@@ -90,6 +93,8 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
     )?;
     ensure!(size <= MAX_DATA, "Deck database exceeds 256 MiB");
     dbfile.flush()?;
+    // The database includes the checksums of the validated media members.
+    std::io::copy(&mut dbfile.reopen()?, &mut snapshot)?;
     let db = crate::untrusted_sqlite::open(dbfile.path())?;
     tables::validate_schema(&db)?;
     ensure!(
@@ -114,7 +119,7 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
     for (pkg, name, ct, digest) in records {
         filename(&name, &digest)?;
         ensure!(
-            flashcards::is_valid_package_hash(&pkg),
+            flashcards::is_valid_media_namespace(&pkg),
             "Invalid source package identifier"
         );
         let path = format!("media/{digest}");
@@ -176,6 +181,7 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
         db,
         _file: dbfile,
         manifest,
+        snapshot: snapshot.finalize().into(),
         media,
     })
 }

@@ -251,8 +251,9 @@ fn merge_source_tags(
     use std::collections::BTreeSet;
     let previous = tx
         .query_row(
-            "SELECT n.tags,c.tags FROM learning_cards c JOIN anki_card_notes l ON c.id=l.card_id
-         JOIN anki_notes n USING(package,guid) WHERE c.id=?1 AND l.package!=?2",
+            "SELECT coalesce(p.tags,n.tags),c.tags FROM learning_cards c JOIN anki_card_notes l ON c.id=l.card_id
+         JOIN anki_notes n USING(package,guid) LEFT JOIN anki_merged_cards p ON p.card_id=c.id
+         WHERE c.id=?1 AND l.package!=?2",
             params![Id(id), package],
             |row| {
                 Ok((
@@ -532,6 +533,7 @@ fn publish_cards(
                     rendered.signature = old.signature.clone();
                     rendered.template_number = old.source_number;
                     charge_card(&mut remaining, &rendered)?;
+                    merge_source_tags(tx, old.id, package, &rendered.tags)?;
                     save_card(
                         tx,
                         (&old.package, &plan.media),

@@ -237,6 +237,15 @@ pub fn is_valid_package_hash(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub(super) fn portable_source_hash(value: &str) -> Option<&str> {
+    let (snapshot, source) = value.strip_prefix("ndeck-")?.split_once('-')?;
+    (is_valid_package_hash(snapshot) && is_valid_package_hash(source)).then_some(source)
+}
+
+pub fn is_valid_media_namespace(value: &str) -> bool {
+    is_valid_package_hash(value) || portable_source_hash(value).is_some()
+}
+
 impl AnkiCardFaceParts {
     pub fn style_text(&self) -> std::borrow::Cow<'_, str> {
         escape_css_for_style_tag(&self.css)
@@ -273,7 +282,7 @@ impl AnkiCardFaceParts {
     }
 
     pub(crate) fn http_document(&self) -> String {
-        let base = if is_valid_package_hash(&self.package) {
+        let base = if is_valid_media_namespace(&self.package) {
             format!(
                 r#"<base href="/api/anki-media/{}/" target="_blank">"#,
                 self.package

@@ -3,7 +3,7 @@ use super::{
     archive::Opened,
     tables::{self, TABLES, Table},
 };
-use crate::sqlite_store::codec::Id;
+use crate::sqlite_store::{WriteTx, codec::Id};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use sha2::{Digest, Sha256};
@@ -192,13 +192,29 @@ fn card(
     Ok(())
 }
 
-pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) -> Result<Uuid> {
+fn source_namespace(snapshot: &[u8; 32], original: &str) -> Result<String> {
+    ensure!(
+        super::super::flashcards::is_valid_media_namespace(original),
+        "Invalid Anki source identifier"
+    );
+    let mut hash = Sha256::new();
+    hash.update(snapshot);
+    hash.update(original.as_bytes());
+    let source = super::super::flashcards::portable_source_hash(original).unwrap_or(original);
+    Ok(format!("ndeck-{:x}-{source}", hash.finalize()))
+}
+
+pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -> Result<Uuid> {
     let mut ids = Identities::default();
     let progress = progress && pkg.manifest.progress;
+    // A snapshot can claim that its rows came from any APKG. All package
+    // references and resolved media use a key scoped to this verified snapshot.
+    let mut namespaces = HashMap::<String, String>::new();
     for t in TABLES {
         if (t.progress && !progress) || !tables::present(&pkg.db, t)? {
             continue;
         }
+        let package_column = t.fields.split(',').position(|c| c == "package");
         tables::rows(
             &pkg.db,
             t,
@@ -254,11 +270,17 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
                         "Merged Anki note type digest mismatch"
                     );
                 }
-                if t.name == "anki_source_packages" {
-                    ensure!(
-                        super::super::flashcards::is_valid_package_hash(text(&r, 0)?),
-                        "Invalid Anki source identifier"
-                    );
+                if let Some(i) = package_column {
+                    let original = text(&r, i)?;
+                    let namespace = match namespaces.get(original) {
+                        Some(namespace) => namespace.clone(),
+                        None => {
+                            let namespace = source_namespace(&pkg.snapshot, original)?;
+                            namespaces.insert(original.to_owned(), namespace.clone());
+                            namespace
+                        }
+                    };
+                    r[i] = namespace.into();
                 }
                 let sql = format!(
                     "{} ON CONFLICT({}) DO NOTHING",
@@ -302,14 +324,20 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
             },
         )?;
     }
+    let deck_id = mapped(&ids.decks, pkg.manifest.deck)?;
+    super::super::super::sqlite::check_deck_capacity(db, deck_id)
+        .map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
     for id in ids.edited_decks {
         db.execute("UPDATE decks SET version=version+1 WHERE id=?", [Id(id)])?;
     }
-    for (pkg, name, ct, bytes) in pkg.media {
+    for (source, name, ct, bytes) in pkg.media {
+        let pkg = namespaces
+            .get(&source)
+            .context("Media has no source card")?;
         let inserted=db.execute("INSERT INTO anki_media(package,name,content_type,content) VALUES (?,?,?,?) ON CONFLICT(package,name) DO NOTHING",params![pkg,name,ct,bytes])?;
         if inserted == 0 {
             ensure!(db.query_row("SELECT content_type=?3 AND content=?4 FROM anki_media WHERE package=?1 AND name=?2",params![pkg,name,ct,bytes],|r|r.get::<_,bool>(0))?,"A different local file uses this source media name");
         }
     }
-    mapped(&ids.decks, pkg.manifest.deck)
+    Ok(deck_id)
 }
