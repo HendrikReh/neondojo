@@ -140,7 +140,7 @@ impl AppState {
     }
 
     /// A state on a SQLite library that this process owns.
-    pub(crate) async fn on_library(
+    pub async fn on_library(
         library: crate::library::Library,
         engine: Engine,
         openai: AssessmentProvider,

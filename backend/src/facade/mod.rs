@@ -363,9 +363,9 @@ mod tests {
         };
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
 
-        assert_send(&CoreRuntime::start(
-            CoreConfig::new(PgConnectOptions::new()),
-        ));
+        assert_send(&CoreRuntime::start(CoreConfig::on_library(
+            "library.sqlite3".into(),
+        )));
         assert_send(&facade.health());
         assert_send(&facade.get_job(id));
         assert_send(&facade.watch_job_events(id, 0));

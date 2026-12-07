@@ -272,8 +272,10 @@ fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Con
         if found.1 < 1 {
             return Err(OpenError::Unsupported.into());
         }
-        if schema.latest_unreleased && found.1 == latest {
-            ensure_current_draft(&db, schema)?;
+        // Pre-release builds used user_version 1 for several incompatible drafts.
+        // Compare that version even after release, including before an upgrade.
+        if found.1 == 1 || (schema.latest_unreleased && found.1 == latest) {
+            ensure_schema_objects(&db, schema, found.1 as usize)?;
         }
     }
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
@@ -353,22 +355,24 @@ pub(crate) fn validate_snapshot(db: &Connection, schema: &Schema) -> Result<Snap
                 found.1
             )));
         }
-        if let Err(error) = ensure_current_draft(db, schema) {
-            return Ok(SnapshotSchema::Incompatible(error.to_string()));
-        }
+    }
+    if (found.1 == 1 || schema.latest_unreleased)
+        && let Err(error) = ensure_schema_objects(db, schema, found.1 as usize)
+    {
+        return Ok(SnapshotSchema::Incompatible(error.to_string()));
     }
     Ok(SnapshotSchema::Compatible)
 }
 
 /// Refuse a file whose objects differ from what the steps of `schema` build
 /// in a new, empty database.
-fn ensure_current_draft(db: &Connection, schema: &Schema) -> Result<()> {
+fn ensure_schema_objects(db: &Connection, schema: &Schema, version: usize) -> Result<()> {
     let mut draft = Connection::open_in_memory()?;
     draft.execute_batch("PRAGMA trusted_schema=OFF;")?;
     (schema.functions)(&draft)?;
     let expected = {
         let tx = draft.transaction()?;
-        for (index, step) in schema.steps.iter().enumerate() {
+        for (index, step) in schema.steps[..version].iter().enumerate() {
             step(&tx).with_context(|| format!("Library schema step {}", index + 1))?;
         }
         schema_objects(&tx)?

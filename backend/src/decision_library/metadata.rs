@@ -1,8 +1,5 @@
 use super::DecisionLibrary;
-use crate::{
-    databases::{DatabaseMatch, MetadataWrite},
-    domain_error::DomainError,
-};
+use crate::{databases::DatabaseMatch, domain_error::DomainError};
 use anyhow::Result;
 use chrono::{Datelike, NaiveDate};
 use uuid::Uuid;
@@ -28,10 +25,7 @@ impl From<DatabaseMatch> for MatchDetails {
 
 impl DecisionLibrary {
     pub async fn match_details(&self, id: Uuid) -> Result<MatchDetails> {
-        match self {
-            Self::Sqlite(db) => db.match_details(id).await,
-            Self::Postgres(core) => Ok(core.facade().get_match_metadata(id).await?.into()),
-        }
+        self.0.match_details(id).await
     }
 
     pub async fn update_match_details(
@@ -58,24 +52,6 @@ impl DecisionLibrary {
         {
             return Err(DomainError::invalid("Invalid match metadata").into());
         }
-        match self {
-            Self::Sqlite(db) => db.update_match_details(id, edit).await,
-            Self::Postgres(core) => {
-                let facade = core.facade();
-                let current = facade.get_match_metadata(id).await?;
-                let update = MetadataWrite {
-                    version: edit.version,
-                    display_name: edit.display_name,
-                    played_on: edit.played_on,
-                    tournament: edit.tournament,
-                    round: current.round,
-                    place: current.place,
-                    result_state: current.result_state,
-                    white_score: current.white_score,
-                    black_score: current.black_score,
-                };
-                Ok(facade.update_match_metadata(id, update).await?.into())
-            }
-        }
+        self.0.update_match_details(id, edit).await
     }
 }

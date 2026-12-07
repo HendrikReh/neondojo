@@ -116,6 +116,27 @@ impl std::fmt::Display for TransferError {
 
 impl std::error::Error for TransferError {}
 
+/// Connect to a legacy PostgreSQL library for the duration of a read-only transfer.
+pub async fn transfer_url_with(
+    database_url: &str,
+    destination: &Path,
+    progress: impl Fn(&TransferProgress) + Send + 'static,
+    cancel: CancellationToken,
+) -> Result<TransferReport> {
+    crate::sqlite_store::ensure_supported_sqlite()?;
+    let pool = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err(TransferError::Cancelled.into()),
+        pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect(database_url) => pool.context("Could not connect to PostgreSQL")?,
+    };
+    let report = transfer_with(&pool, destination, progress, cancel).await;
+    pool.close().await;
+    report
+}
+
 /// Copy the library in `source` into a new SQLite library at `destination`.
 ///
 /// `destination` must not exist. `progress` runs after each copied table.

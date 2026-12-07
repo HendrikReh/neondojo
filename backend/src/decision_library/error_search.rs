@@ -70,12 +70,10 @@ impl DecisionLibrary {
         }
         let after = after.unwrap_or_default();
         let kind = kind.map(kind_key);
-        let rows = match self {
-            Self::Sqlite(db) => {
-                db.read(move |db| sqlite_page(db, &player, kind, after))
-                    .await?
-            }
-            Self::Postgres(core) => postgres_page(&core.state().pool, &player, kind, after).await?,
+        let rows = {
+            self.0
+                .read(move |db| sqlite_page(db, &player, kind, after))
+                .await?
         };
         let mut items = rows
             .into_iter()
@@ -101,7 +99,6 @@ fn kind_key(kind: ReviewKind) -> i32 {
     i32::from(kind == ReviewKind::Checker)
 }
 
-#[derive(sqlx::FromRow)]
 struct ErrorSearchRecord {
     event_id: Uuid,
     source_hash: Vec<u8>,
@@ -203,40 +200,6 @@ fn sqlite_page(
             },
         )?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(rows)
-}
-
-// The opt-in PostgreSQL reviewer reads the native recurring-mistakes index.
-// A source hash gives both editions the same ordering for exactly tied losses.
-async fn postgres_page(
-    pool: &sqlx::PgPool,
-    player: &str,
-    kind: Option<i32>,
-    after: ErrorSearchCursor,
-) -> Result<Vec<ErrorSearchRecord>> {
-    let rows = sqlx::query_as(
-        "SELECT e.id AS event_id,decode(m.sha256,'hex') AS source_hash,
-            coalesce(nullif(m.display_name,''),m.filename) AS match_name,
-            CASE e.player WHEN 0 THEN m.white ELSE m.black END AS player, e.player AS player_color,
-            e.game_no,e.move_no,p.ply AS checker_ply,e.notation,
-            (d.question_kind='checker')::int AS kind,
-            d.question_kind<>'checker' AND e.kind='checker' AS before_roll,
-            -d.equity_loss AS loss_key
-         FROM decision_index d JOIN matches m ON m.id=d.match_id
-         JOIN match_moves e ON (e.match_uuid,e.game_no,e.move_no)=(m.id,d.game_no,d.decision_no)
-         LEFT JOIN positions p ON p.id=e.position_uuid
-         WHERE d.player_name=$1 AND ($2::int IS NULL OR (d.question_kind='checker')::int=$2)
-           AND d.equity_loss >= $3 AND NOT m.collection_only AND m.format='xg'
-           AND m.database_id=(SELECT id FROM databases WHERE is_default)
-           AND d.hit->'reference' ? 'imported_analysis_id'
-           AND (-d.equity_loss,decode(m.sha256,'hex'),e.game_no,e.move_no,(d.question_kind='checker')::int)
-                >($4,$5,$6,$7,$8)
-         ORDER BY loss_key,source_hash,e.game_no,e.move_no,kind LIMIT $9",
-    )
-    .bind(player).bind(kind).bind(ErrorThresholds::default().questionable)
-    .bind(after.loss_key).bind(after.source_hash.as_slice()).bind(after.game_no)
-    .bind(after.move_no).bind(after.kind).bind((PAGE_SIZE + 1) as i64)
-    .fetch_all(pool).await?;
     Ok(rows)
 }
 

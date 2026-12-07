@@ -196,7 +196,7 @@ async fn an_unreleased_version_refuses_files_from_another_draft() -> Result<()> 
         "{redrafted}"
     );
     assert_eq!(std::fs::read(&f.path)?, before, "refusal must not write");
-    // A released version is not compared.
+    // The same draft can open as the released schema.
     Store::open(f.path.clone(), &V1).await?.close().await?;
 
     // An upgrade into the draft builds the same objects as a new file.
