@@ -235,6 +235,12 @@ fn save_card(
             card.template_number
         ],
     )?;
+    tx.execute(
+        "INSERT INTO anki_card_notes(card_id,package,guid) VALUES(?1,?2,?3)
+         ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,guid=excluded.guid
+         WHERE (anki_card_notes.package,anki_card_notes.guid) IS NOT (excluded.package,excluded.guid)",
+        params![Id(id), package, card.guid],
+    )?;
     if id != candidate && updated > 0 {
         tx.execute(
             "UPDATE learning_cards SET version = version + 1, updated_at = ?2 WHERE id = ?1",
@@ -253,9 +259,11 @@ fn save_card(
 pub(super) async fn save_rendered_package(
     library: &Store,
     rendered: RenderedPackage,
+    source: super::source_model::SourceModel,
 ) -> anyhow::Result<Vec<(String, usize)>> {
     library
-        .write(move |tx| {
+        .write_with(crate::sqlite_store::Priority::Background, move |tx| {
+            source.save(tx, &rendered.package)?;
             let now = Micros(tx.now());
             let mut decks = BTreeMap::new();
             for (name, expected) in &rendered.decks {

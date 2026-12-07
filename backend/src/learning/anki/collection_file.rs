@@ -43,6 +43,14 @@ pub(super) fn with_notes_table<R: Read + Seek, T>(
     package: R,
     read: impl FnOnce(&Connection) -> Result<T>,
 ) -> Result<T> {
+    with_notes_table_limit(package, MAX_DB_BYTES, read)
+}
+
+pub(super) fn with_notes_table_limit<R: Read + Seek, T>(
+    package: R,
+    limit: u64,
+    read: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
     let mut archive = ZipArchive::new(package)?;
     ensure!(archive.len() <= 20_000, "Too many package entries");
     let name = match version(&mut archive)? {
@@ -54,18 +62,18 @@ pub(super) fn with_notes_table<R: Read + Seek, T>(
     let member = archive
         .by_name(name)
         .with_context(|| format!("Missing {name}"))?;
-    ensure!(member.size() <= MAX_DB_BYTES, "Collection is too large");
+    ensure!(member.size() <= limit, "Collection is too large");
     let mut file = NamedTempFile::new()?;
-    let mut input = member.take(MAX_DB_BYTES + 1);
+    let mut input = member.take(limit + 1);
     let copied = if name == "collection.anki21b" {
         let mut decoder = zstd::stream::read::Decoder::new(&mut input)?;
-        decoder.window_log_max(25)?; // cap the decompressor's window at 32 MiB
-        std::io::copy(&mut decoder.take(MAX_DB_BYTES + 1), &mut file)?
+        decoder.window_log_max(limit.ilog2())?;
+        std::io::copy(&mut decoder.take(limit + 1), &mut file)?
     } else {
         std::io::copy(&mut input, &mut file)?
     };
     ensure!(
-        input.limit() > 0 && copied <= MAX_DB_BYTES,
+        input.limit() > 0 && copied <= limit,
         "Collection is too large"
     );
     file.flush()?;

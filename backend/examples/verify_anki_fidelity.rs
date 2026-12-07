@@ -63,13 +63,16 @@ fn compare_notes(package: &Path, reference: &Path) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (package, reference, notes_only) = match args.as_slice() {
-        [package, reference] => (package, reference, false),
-        [flag, package, reference] if flag == "--notes-only" => (package, reference, true),
-        _ => anyhow::bail!("usage: verify_anki_fidelity [--notes-only] PACKAGE REFERENCE.json"),
+    let (package, reference, mode) = match args.as_slice() {
+        [package, reference] => (package, reference, "all"),
+        [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),
+        [flag, package, reference] if flag == "--stored-model" => (package, reference, "source"),
+        _ => anyhow::bail!(
+            "usage: verify_anki_fidelity [--notes-only|--stored-model] PACKAGE REFERENCE.json"
+        ),
     };
     compare_notes(Path::new(package), Path::new(reference))?;
-    if notes_only {
+    if mode == "notes" {
         return Ok(());
     }
     let directory = tempfile::tempdir()?;
@@ -82,12 +85,20 @@ async fn main() -> Result<()> {
     runtime.shutdown().await?;
     result.context("importing reference package through BackendFacade")?;
     let checker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/anki_fidelity.py");
-    let status = Command::new("python3")
-        .arg(checker)
-        .arg("compare-library")
-        .arg(reference)
-        .arg(library)
-        .status()?;
-    ensure!(status.success(), "stored Anki cards differ from reference");
+    for check in ["compare-source", "compare-library"] {
+        let status = Command::new("python3")
+            .arg(&checker)
+            .arg(check)
+            .arg(reference)
+            .arg(&library)
+            .status()?;
+        ensure!(
+            status.success(),
+            "{check}: stored Anki data differs from reference"
+        );
+        if mode == "source" {
+            break;
+        }
+    }
     Ok(())
 }

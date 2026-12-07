@@ -36,7 +36,14 @@ const BATCH_ROWS: usize = 256;
 /// Page cache of the loading connection, in KiB.
 const LOAD_CACHE_KIB: i64 = 262_144;
 /// Tables of the SQLite schema without a PostgreSQL table.
-const TARGET_ONLY: &[&str] = &["counters"];
+const TARGET_ONLY: &[&str] = &[
+    "counters",
+    "anki_source_packages",
+    "anki_note_types",
+    "anki_note_type_configs",
+    "anki_notes",
+    "anki_card_notes",
+];
 
 /// What a completed transfer copied.
 #[derive(Clone, Debug)]

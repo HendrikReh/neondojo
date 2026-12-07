@@ -679,10 +679,30 @@ async fn anki_packages_match_postgres(pool: PgPool) {
         package: folder.path().join("upload.apkg"),
     };
     std::fs::create_dir(&folders.exports).unwrap();
+    // The stand-in renderer below supplies the faces. Give the native reader
+    // real source notes for the same GUIDs, including the capacity test.
+    let path = folder.path().join("collection.sqlite");
+    let source = rusqlite::Connection::open(&path).unwrap();
+    source.execute_batch(r#"CREATE TABLE col(ver INTEGER, models TEXT);
+        INSERT INTO col VALUES(11,'{"10":{"id":10,"name":"Vocabulary","type":0,"sortf":0,"css":"","flds":[{"ord":0,"name":"Word"}],"tmpls":[{"ord":0,"name":"Front","qfmt":"{{Word}}","afmt":"{{Word}}"},{"ord":1,"name":"Reverse","qfmt":"{{Word}}","afmt":"{{Word}}"}]}}');
+        CREATE TABLE notes(id INTEGER PRIMARY KEY,guid TEXT,mid INTEGER,mod INTEGER,usn INTEGER,csum INTEGER,flags INTEGER,sfld TEXT,data TEXT,tags TEXT,flds TEXT);"#).unwrap();
+    for guid in ["word-1", "kanji-1", "kanji-2", "radical-1", "x"]
+        .map(String::from)
+        .into_iter()
+        .chain((0..1000).map(|n| format!("many-{n}")))
+    {
+        source
+            .execute(
+                "INSERT INTO notes VALUES(NULL,?1,10,0,0,0,0,?1,'','',?1)",
+                [guid],
+            )
+            .unwrap();
+    }
+    drop(source);
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&folders.package).unwrap());
     zip.start_file("collection.anki2", zip::write::SimpleFileOptions::default())
         .unwrap();
-    zip.write_all(b"SQLite format 3\0").unwrap();
+    zip.write_all(&std::fs::read(path).unwrap()).unwrap();
     zip.finish().unwrap();
     let python = renderer(folder.path(), &folders.rendered).into_os_string();
     let configure = |mut state: crate::api::AppState| {

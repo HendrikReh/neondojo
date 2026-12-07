@@ -54,8 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    // 63 PostgreSQL tables and the counters.
-    assert_eq!(tables.len(), 64);
+    // 63 PostgreSQL tables, counters and five native Anki source tables.
+    assert_eq!(tables.len(), 69);
     assert_eq!(
         collections,
         [

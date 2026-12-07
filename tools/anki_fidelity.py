@@ -7,6 +7,7 @@ from hashlib import sha256
 from importlib.metadata import version
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -74,6 +75,67 @@ def collect_reference(col):
     }
 
 
+def model_projection(model):
+    # Compare values both storage generations expose to a future renderer.
+    return {
+        "name": model["name"], "type": model["type"], "sortf": model["sortf"],
+        "css": text_hash(model["css"]),
+        "fields": [[f["ord"], f["name"], f.get("id")] for f in model["flds"]],
+        "templates": [[t["ord"], t["name"], t.get("id"),
+                       *[text_hash(t.get(key) or "") for key in ("qfmt", "afmt", "bqfmt", "bafmt")]]
+                      for t in model["tmpls"]],
+    }
+
+
+def original_rows(path):
+    # Capture storage details Anki normalizes when exposing the note model.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        notes = {str(row[0]): json_hash(row[1:]) for row in db.execute(
+            "SELECT id,guid,mid,mod,usn,csum,flags,sfld,data,tags,flds FROM notes"
+        )}
+        legacy = {}
+        configs = {}
+        if db.execute("SELECT ver FROM col").fetchone()[0] == 11:
+            definitions = json.loads(db.execute("SELECT models FROM col").fetchone()[0])
+            legacy = {key: json_hash(value) for key, value in definitions.items()}
+        else:
+            for part, sql in (
+                ("model", "SELECT id,0,name,mtime_secs,usn,config FROM notetypes"),
+                ("field", "SELECT ntid,ord,name,NULL,NULL,config FROM fields"),
+                ("template", "SELECT ntid,ord,name,mtime_secs,usn,config FROM templates"),
+            ):
+                for mid, ordinal, name, modified, usn, data in db.execute(sql):
+                    configs[f"{mid}/{part}/{ordinal}"] = [name, modified, usn, sha256(data).hexdigest()]
+        return {"notes": notes, "legacy": legacy, "configs": configs}
+
+
+def stored_model(path, package):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        notes = {str(row[0]): json_hash(row[1:]) for row in db.execute(
+            "SELECT source_id,guid,model_id,modified_secs,usn,checksum,flags,sort_value,data,tags,fields "
+            "FROM anki_notes WHERE package=?", (package,),
+        )}
+        configs = {f"{mid}/{part}/{ordinal}": [name, modified, usn, sha256(config).hexdigest()]
+                   for mid, part, ordinal, name, modified, usn, config in db.execute(
+                       "SELECT model_id,part,ordinal,name,modified_secs,usn,config FROM anki_note_type_configs WHERE package=?",
+                       (package,))}
+        models = {}
+        legacy = {}
+        for mid, definition in db.execute(
+            "SELECT source_id,definition FROM anki_note_types WHERE package=?", (package,),
+        ):
+            model = json.loads(definition)
+            models[str(mid)] = model_projection(model)
+            if f"{mid}/model/0" not in configs:
+                legacy[str(mid)] = json_hash(model)
+        links = {signature: guid for signature, guid in db.execute(
+            "SELECT c.signature,n.guid FROM anki_card_notes n JOIN learning_cards c ON c.id=n.card_id "
+            "WHERE n.package=?", (package,),
+        )}
+        return {"notes": notes, "legacy": legacy, "configs": configs, "models": models, "links": links}
+
+
 def snapshot(package):
     # The optional reference interpreter is needed only to make a snapshot.
     from anki._backend import RustBackend
@@ -96,10 +158,21 @@ def snapshot(package):
             col_path=str(path), backup_path=str(package.resolve()),
             media_folder=str(root / "collection.media"), media_db=str(root / "collection.media.db2"),
         )
+        if generation == "collection.anki21b":
+            source = original_rows(path)
+        else:
+            # Even restore (before Collection opens) upgrades schema-11 models
+            # to protobuf. Take the legacy JSON from the original ZIP member.
+            legacy = root / "original.sqlite"
+            with ZipFile(package) as archive, archive.open(generation) as member, legacy.open("wb") as target:
+                shutil.copyfileobj(member, target)
+            source = original_rows(legacy)
         with closing(Collection(str(path))) as col:
             records = collect_reference(col)
+            source["models"] = {str(m["id"]): model_projection(m) for m in col.models.all()}
+        source["links"] = {sig: sig[5:].rsplit(":", 1)[0] for sig in records["faces"]}
     return {
-        "format": 1, "anki": version("anki"), "package": file_hash(package),
+        "format": 2, "source": source, "anki": version("anki"), "package": file_hash(package),
         "generation": generation, **records,
     }
 
@@ -162,9 +235,10 @@ def main():
     capture = commands.add_parser("snapshot", help="write Anki's reference snapshot to stdout")
     capture.add_argument("package", type=Path)
     capture.add_argument("--summary", action="store_true", help="emit counts and per-section digests")
-    for name in ("compare", "compare-library"):
+    for name in ("compare", "compare-library", "compare-source"):
         compare = commands.add_parser(name, help=(
             "compare full snapshots" if name == "compare" else
+            "compare stored original notes, models and links" if name == "compare-source" else
             "compare stored faces, deck memberships, tags and media in a SQLite library"
         ))
         compare.add_argument("reference", type=Path)
@@ -179,7 +253,10 @@ def main():
         print(json.dumps(reference, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     expected = json.loads(args.reference.read_text(encoding="utf-8"))
-    if args.command == "compare-library":
+    if args.command == "compare-source":
+        actual = stored_model(args.actual, expected["package"])
+        expected = expected["source"]
+    elif args.command == "compare-library":
         actual = library_faces(args.actual, expected["package"])
         expected = {key: expected[key] for key in ("faces", "media")}
     else:

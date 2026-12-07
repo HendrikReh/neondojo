@@ -67,13 +67,14 @@ def make_packages(root):
                 legacy.writestr(dest, source.read(name))
 
 
-def check_native_notes(package, reference):
+def check_native_notes(package, reference, *, stored=False):
     executable = os.environ.get("NEONDOJO_ANKI_FIDELITY")
     if executable:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reference.json"
             path.write_text(json.dumps(reference), encoding="utf-8")
-            subprocess.run([executable, "--notes-only", package, path], check=True)
+            mode = "--stored-model" if stored else "--notes-only"
+            subprocess.run([executable, mode, package, path], check=True)
 
 
 class ComparisonTests(unittest.TestCase):
@@ -134,6 +135,28 @@ class ReferenceTests(unittest.TestCase):
                     self.assertTrue(any(row["queue"] == 2 and row["reps"] == 1 and row["flags"] == 3
                                         for row in data["cards"].values()))
 
+    @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
+    def test_modern_model_after_desktop_import(self):
+        from anki.collection import Collection, ExportAnkiPackageOptions
+        from anki.lang import set_lang
+
+        set_lang("en")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "typed.apkg"
+            with closing(Collection(str(root / "collection.anki2"))) as col:
+                note = col.new_note(col.models.by_name("Basic (and reversed card)"))
+                note["Front"] = "<b>Point 6</b> "
+                note["Back"] = "Cube &amp; score"
+                note.tags = ["MixedCase::A,B"]
+                col.add_note(note, col.decks.id("Model"))
+                col.export_anki_package(out_path=str(package), limit=None,
+                                        options=ExportAnkiPackageOptions(with_media=False))
+            reference = snapshot(package)
+            self.assertEqual(len(reference["faces"]), 2)
+            self.assertTrue(reference["source"]["configs"])
+            check_native_notes(package, reference, stored=True)
+
     def test_local_reference_corpus(self):
         baseline = json.loads((ROOT / "tests/fixtures/anki-reference.json").read_text())
         folder = Path(os.environ.get("NEONDOJO_ANKI_CORPUS", ROOT / "assets/anki decks"))
@@ -145,4 +168,4 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual(ANKI_VERSION, "25.9.4", "use the pinned Anki reference interpreter")
                 reference = snapshot(package)
                 self.assertEqual(summary(reference), expected)
-                check_native_notes(package, reference)
+                check_native_notes(package, reference, stored=True)

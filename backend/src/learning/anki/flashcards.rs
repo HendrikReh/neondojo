@@ -137,15 +137,17 @@ async fn import_package_file_inner(
             "Anki could not render this package",
         ));
     }
-    let decks = import_rendered(state, &output).await.map_err(|error| {
-        if error.is::<sqlx::Error>() || error.is::<rusqlite::Error>() {
-            crate::domain_error::DomainError::from(error)
-        } else {
-            crate::domain_error::DomainError::invalid(format!(
-                "Cannot import this Anki package: {error}"
-            ))
-        }
-    })?;
+    let decks = import_rendered(state, &output, &package)
+        .await
+        .map_err(|error| {
+            if error.is::<sqlx::Error>() || error.is::<rusqlite::Error>() {
+                crate::domain_error::DomainError::from(error)
+            } else {
+                crate::domain_error::DomainError::invalid(format!(
+                    "Cannot import this Anki package: {error}"
+                ))
+            }
+        })?;
     Ok(decks
         .into_iter()
         .map(|(name, cards)| ImportedAnkiDeck { name, cards })
@@ -249,7 +251,7 @@ fn renderer_unavailable() -> ApiError {
 }
 
 /// Upper bound for the decompressed contents of an uploaded package.
-const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
 
 fn inspect_archive(path: &FilePath) -> Result<()> {
     inspect_archive_within(path, MAX_UNCOMPRESSED)
@@ -493,6 +495,7 @@ fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
 pub(super) struct PreparedCard {
     pub(super) deck: String,
     pub(super) signature: String,
+    pub(super) guid: String,
     pub(super) payload: serde_json::Value,
     pub(super) tags: Vec<String>,
     pub(super) css: String,
@@ -527,6 +530,7 @@ fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     Ok(PreparedCard {
         deck: input.deck,
         signature: format!("anki:{}:{}", input.guid, input.template_number),
+        guid: input.guid,
         payload: serde_json::to_value(AnkiCard {
             kind: KIND.into(),
             prompt: input.prompt,
@@ -877,14 +881,20 @@ async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> 
 }
 
 /// [`import_rendered_package`] on the store `state` opens.
-pub(crate) async fn import_rendered(
+async fn import_rendered(
     state: &AppState,
     directory: &FilePath,
+    source: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
     match state.library() {
         Some(library) => {
             let package = read_rendered_package(directory).await?;
-            super::sqlite::save_rendered_package(library, package).await
+            let path = source.to_owned();
+            let source =
+                tokio::task::spawn_blocking(move || super::source_model::SourceModel::read(&path))
+                    .await?
+                    .map_err(|error| anyhow::anyhow!("Invalid Anki source model: {error:#}"))?;
+            super::sqlite::save_rendered_package(library, package, source).await
         }
         None => import_rendered_package(&state.pool, directory).await,
     }
