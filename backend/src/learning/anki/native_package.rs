@@ -27,7 +27,9 @@ pub(super) fn read(path: &Path, with_progress: bool) -> Result<(RenderedPackage,
             if with_progress {
                 source.scheduling = Some(super::scheduling::PackageScheduling::read(db)?);
             }
-            let (decks, cards) = card_records(db)?;
+            let options = super::deck_options::DeckOptions::read(db)?;
+            let (decks, cards) = card_records(db, &options)?;
+            source.deck_options = Some(options);
             Ok((source, decks, cards))
         })?;
     let mut hash = Sha256::new();
@@ -46,43 +48,32 @@ pub(super) fn read(path: &Path, with_progress: bool) -> Result<(RenderedPackage,
     ))
 }
 
-fn card_records(db: &Connection) -> Result<(BTreeMap<String, usize>, Vec<PackageCard>)> {
+fn card_records(
+    db: &Connection,
+    options: &super::deck_options::DeckOptions,
+) -> Result<(BTreeMap<String, usize>, Vec<PackageCard>)> {
     ensure!(
         crate::untrusted_sqlite::is_regular_table(db, "cards")?,
         "Missing Anki cards table"
     );
-    let version: i64 = db.query_row("SELECT ver FROM col", [], |r| r.get(0))?;
-    let sql = if version == 11 {
-        "SELECT CAST(d.key AS INTEGER), json_extract(d.value,'$.name') FROM col,json_each(col.decks) d"
-    } else {
-        ensure!(
-            crate::untrusted_sqlite::is_regular_table(db, "decks")?,
-            "Missing Anki decks table"
-        );
-        "SELECT id,replace(name,char(31),'::') FROM decks"
-    };
-    let mut names = BTreeMap::new();
-    let mut stmt = db.prepare(sql)?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let name = row.get_ref(1)?.as_str()?;
-        ensure!(
-            name.len() <= 1024 && names.len() < 20_000,
-            "Anki deck directory is too large"
-        );
-        names.insert(id, name.to_owned());
-    }
     let mut decks = BTreeMap::new();
+    for deck in options.decks.values() {
+        super::super::deck_name(&deck.name).map_err(|e| anyhow::anyhow!("{}", e.1.error))?;
+        ensure!(
+            decks.insert(deck.name.clone(), 0).is_none(),
+            "Duplicate Anki deck name"
+        );
+    }
     let mut cards = Vec::new();
     let mut identities = HashSet::new();
     let mut stmt=db.prepare("SELECT c.did,n.guid,c.ord,c.flags FROM cards c LEFT JOIN notes n ON n.id=c.nid ORDER BY c.id")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let deck = names
+        let deck = &options
+            .decks
             .get(&row.get::<_, i64>(0)?)
-            .context("Card refers to missing Anki deck")?;
-        super::super::deck_name(deck).map_err(|e| anyhow::anyhow!("{}", e.1.error))?;
+            .context("Card refers to missing Anki deck")?
+            .name;
         let guid = row.get_ref(1)?.as_str()?;
         ensure!(
             !guid.is_empty() && guid.len() <= 64,
@@ -103,7 +94,6 @@ fn card_records(db: &Connection) -> Result<(BTreeMap<String, usize>, Vec<Package
             *count <= super::super::MAX_CARDS as usize,
             "Invalid size for {deck}"
         );
-        ensure!(decks.len() <= MAX_PACKAGE_DECKS, "Too many Anki decks");
         cards.push(PackageCard::Source(SourceCard {
             deck: deck.clone(),
             guid: guid.into(),

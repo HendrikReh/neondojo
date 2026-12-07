@@ -47,6 +47,9 @@ const TARGET_ONLY: &[&str] = &[
     "anki_card_schedules",
     "anki_package_revlog",
     "anki_imported_progress",
+    "anki_deck_presets",
+    "anki_package_decks",
+    "anki_deck_preset_sources",
 ];
 
 /// What a completed transfer copied.

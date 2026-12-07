@@ -143,6 +143,42 @@ def original_rows(path):
         return {"notes": notes, "legacy": legacy, "configs": configs}
 
 
+def original_presets(path):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("SELECT ver FROM col").fetchone()[0] == 11:
+            presets = json.loads(db.execute("SELECT dconf FROM col").fetchone()[0])
+            return {key: [p["name"], p.get("mod"), p.get("usn"), p, None] for key, p in presets.items()}
+
+        from anki.deck_config_pb2 import DeckConfig
+        from google.protobuf.json_format import MessageToDict
+        result = {}
+        for pid, name, modified, usn, blob in db.execute("SELECT id,name,mtime_secs,usn,config FROM deck_config"):
+            config = DeckConfig.Config.FromString(blob)
+            settings = MessageToDict(config, preserving_proto_field_name=True, use_integers_for_enums=True,
+                                     always_print_fields_with_no_presence=True)
+            settings["other"] = list(config.other)
+            result[str(pid)] = [name, modified, usn, settings, sha256(blob).hexdigest()]
+        return result
+
+
+def stored_deck_options(path, package):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        presets = {str(pid): [name, modified, usn, json.loads(settings),
+                              sha256(blob).hexdigest() if blob is not None else None]
+                   for pid, name, modified, usn, settings, blob in db.execute(
+                       "SELECT source_id,name,modified_secs,usn,settings,config FROM anki_deck_presets WHERE package=?",
+                       (package,))}
+        assignments = {str(did): [name, pid] for did, name, pid in db.execute(
+            "SELECT source_id,name,preset_id FROM anki_package_decks WHERE package=?", (package,))}
+        # The stable source-name link survives local renames. Independently
+        # verify that each local deck points back to its own source deck.
+        active = {name: did for name, did in db.execute(
+            "SELECT l.source_name,a.source_id FROM anki_deck_preset_sources a "
+            "JOIN anki_source_decks l ON l.deck_id=a.deck_id WHERE a.package=?", (package,))}
+        return {"settings": presets, "assignments": assignments, "active": active}
+
+
 def stored_model(path, package):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
@@ -193,16 +229,22 @@ def snapshot(package):
             media_folder=str(root / "collection.media"), media_db=str(root / "collection.media.db2"),
         )
         if generation == "collection.anki21b":
-            source = original_rows(path)
+            original = path
         else:
             # Even restore (before Collection opens) upgrades schema-11 models
             # to protobuf. Take the legacy JSON from the original ZIP member.
             legacy = root / "original.sqlite"
             with ZipFile(package) as archive, archive.open(generation) as member, legacy.open("wb") as target:
                 shutil.copyfileobj(member, target)
-            source = original_rows(legacy)
+            original = legacy
+        source = original_rows(original)
+        settings = original_presets(original)
         with closing(Collection(str(path))) as col:
             records = collect_reference(col)
+            assignments = {str(d["id"]): [d["name"], int(d["conf"]) if "conf" in d else None]
+                           for d in col.decks.all()}
+            records["deck_options"] = {"settings": settings, "assignments": assignments,
+                                       "active": {name: int(did) for did, (name, _) in assignments.items()}}
             source["models"] = {str(m["id"]): model_projection(m) for m in col.models.all()}
         source["links"] = {sig: sig[5:].rsplit(":", 1)[0] for sig in records["faces"]}
     return {
@@ -305,8 +347,9 @@ def main():
     capture = commands.add_parser("snapshot", help="write Anki's reference snapshot to stdout")
     capture.add_argument("package", type=Path)
     capture.add_argument("--summary", action="store_true", help="emit counts and per-section digests")
-    for name in ("compare", "compare-library", "compare-source", "compare-scheduling"):
+    for name in ("compare", "compare-library", "compare-source", "compare-scheduling", "compare-presets"):
         compare = commands.add_parser(name, help=(
+            "compare preset settings and deck assignments" if name == "compare-presets" else
             "compare full snapshots" if name == "compare" else
             "compare stored original notes, models and links" if name == "compare-source" else
             "compare scheduling, effective due dates, review counts and logs" if name == "compare-scheduling" else
@@ -327,6 +370,11 @@ def main():
     if args.command == "compare-source":
         actual = stored_model(args.actual, expected["package"])
         expected = expected["source"]
+    elif args.command == "compare-presets":
+        if "deck_options" not in expected:
+            parser.error("Regenerate the Anki snapshot to check deck presets.")
+        actual = stored_deck_options(args.actual, expected["package"])
+        expected = expected["deck_options"]
     elif args.command == "compare-scheduling":
         if "progress" not in expected:
             parser.error("Regenerate the Anki snapshot to check effective due dates and review counts.")

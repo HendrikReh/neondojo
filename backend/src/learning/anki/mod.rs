@@ -5,6 +5,7 @@ pub(super) mod auto_sync;
 pub(super) mod collection_file;
 pub(super) mod connect;
 mod deck_export;
+mod deck_options;
 pub mod flashcards;
 pub(super) mod import;
 mod native_package;

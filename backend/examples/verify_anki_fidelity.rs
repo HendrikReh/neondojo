@@ -212,11 +212,12 @@ async fn main() -> Result<()> {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),
         [flag, package, reference] if flag == "--playback" => (package, reference, "playback"),
+        [flag, package, reference] if flag == "--presets" => (package, reference, "presets"),
         [flag, package, reference] if flag == "--scheduling" => (package, reference, "scheduling"),
         [flag, package, reference] if flag == "--rendered" => (package, reference, "render"),
         [flag, package, reference] if flag == "--stored-model" => (package, reference, "source"),
         _ => anyhow::bail!(
-            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling] PACKAGE REFERENCE.json"
+            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling|--presets] PACKAGE REFERENCE.json"
         ),
     };
     compare_notes(Path::new(package), Path::new(reference))?;
@@ -245,10 +246,10 @@ async fn main() -> Result<()> {
         .import_anki_package_with_progress(path, progress)
         .await
         .context("importing reference package through BackendFacade")?;
-    if mode == "scheduling" {
+    if matches!(mode, "scheduling" | "presets") {
         runtime
             .facade()
-            .import_anki_package_with_progress(path, true)
+            .import_anki_package_with_progress(path, progress)
             .await?;
     }
     if matches!(mode, "render" | "playback" | "all") {
@@ -257,10 +258,16 @@ async fn main() -> Result<()> {
     runtime.shutdown().await?;
     let checker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/anki_fidelity.py");
     let checks: &[&str] = match mode {
-        "scheduling" => &["compare-scheduling"],
+        "presets" => &["compare-presets"],
+        "scheduling" => &["compare-scheduling", "compare-presets"],
         "source" | "render" => &["compare-source"],
         "playback" => &["compare-source", "compare-library"],
-        _ => &["compare-source", "compare-library", "compare-scheduling"],
+        _ => &[
+            "compare-source",
+            "compare-library",
+            "compare-scheduling",
+            "compare-presets",
+        ],
     };
     for check in checks {
         let status = Command::new("python3")

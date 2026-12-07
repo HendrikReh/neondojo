@@ -85,7 +85,7 @@ pub const APPLICATION_ID: i32 = 0x4e44_4a32;
 
 pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
-    steps: &[version_1, version_2, version_3],
+    steps: &[version_1, version_2, version_3, version_4],
     functions: functions::register,
     // Version 1 is frozen. Only the new Anki schema is under development.
     latest_unreleased: true,
@@ -145,6 +145,11 @@ fn version_2(tx: &Transaction<'_>) -> Result<()> {
 
 fn version_3(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("schema_v3.sql"))?;
+    Ok(())
+}
+
+fn version_4(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v4.sql"))?;
     Ok(())
 }
 

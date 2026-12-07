@@ -23,7 +23,7 @@ except PackageNotFoundError:
 
 def make_packages(root):
     """Export original study material using the pinned Anki reference implementation."""
-    from anki.collection import Collection, ExportAnkiPackageOptions
+    from anki.collection import Collection
     from anki.lang import set_lang
 
     set_lang("en")
@@ -51,14 +51,50 @@ def make_packages(root):
         mask["Occlusion"] = "{{c1::image-occlusion:rect:left=.1:top=.1:width=.4:height=.4}}"
         mask["Header"] = "Find the covered point"
         col.add_note(mask, deck)
-        for legacy, name in [(True, "v2.apkg"), (False, "modern.apkg")]:
-            col.export_anki_package(
-                out_path=str(root / name), limit=None,
-                options=ExportAnkiPackageOptions(
-                    with_scheduling=True, with_deck_configs=True, with_media=True, legacy=legacy,
-                ),
-            )
-        col.export_collection_package(str(root / "modern.colpkg"), include_media=True, legacy=False)
+        export_reference_packages(root, col)
+
+
+def make_preset_packages(root):
+    from anki.collection import Collection
+    from anki.lang import set_lang
+
+    set_lang("en")
+    with closing(Collection(str(root / "collection.anki2"))) as col:
+        deck = col.decks.id("Study::Generated")
+        shared = col.decks.add_config("Shared")
+        shared["new"].update(perDay=37, delays=[0.5, 6, 43])
+        shared["rev"]["perDay"] = 321
+        shared["lapse"]["delays"] = [5, 21]
+        shared["autoplay"] = False
+        shared["desiredRetention"] = 0.93
+        shared["extensionOption"] = {"intervals": [2, 9]}
+        col.decks.update_config(shared)
+        for did in [deck, col.decks.id("Study")]:
+            col.decks.set_config_id_for_deck_dict(col.decks.get(did), shared["id"])
+        slow = col.decks.add_config("Slow")
+        slow["new"]["perDay"] = 3
+        col.decks.update_config(slow)
+        empty = col.decks.id("Empty")
+        col.decks.set_config_id_for_deck_dict(col.decks.get(empty), slow["id"])
+        col.decks.add_config("Unused")
+        col.decks.new_filtered("Preview")
+        note = col.new_note(col.models.by_name("Basic"))
+        note["Front"], note["Back"] = "Cube value", "Two"
+        col.add_note(note, deck)
+        export_reference_packages(root, col)
+
+
+def export_reference_packages(root, col):
+    from anki.collection import ExportAnkiPackageOptions
+
+    for legacy, name in [(True, "v2.apkg"), (False, "modern.apkg")]:
+        col.export_anki_package(
+            out_path=str(root / name), limit=None,
+            options=ExportAnkiPackageOptions(
+                with_scheduling=True, with_deck_configs=True, with_media=True, legacy=legacy,
+            ),
+        )
+    col.export_collection_package(str(root / "modern.colpkg"), include_media=True, legacy=False)
 
     # Old schema-11 packages contain just collection.anki2 and a JSON media map.
     with ZipFile(root / "v2.apkg") as source, ZipFile(root / "v1.apkg", "w") as legacy:
@@ -68,13 +104,12 @@ def make_packages(root):
                 legacy.writestr(dest, source.read(name))
 
 
-def check_native_notes(package, reference, *, rendered=False, playback=False, scheduling=False):
+def check_native_import(package, reference, mode="--notes-only"):
     executable = os.environ.get("NEONDOJO_ANKI_FIDELITY")
     if executable:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reference.json"
             path.write_text(json.dumps(reference), encoding="utf-8")
-            mode = "--scheduling" if scheduling else "--playback" if playback else "--rendered" if rendered else "--notes-only"
             subprocess.run([executable, mode, package, path], check=True,
                            env={**os.environ, "NEONDOJO_ANKI_PYTHON": str(path.parent / "no-anki")})
 
@@ -126,7 +161,7 @@ class ReferenceTests(unittest.TestCase):
             ):
                 with self.subTest(package=name):
                     data = snapshot(root / name)
-                    check_native_notes(root / name, data)
+                    check_native_import(root / name, data)
                     self.assertEqual(data["generation"], generation)
                     self.assertEqual(len(data["notes"]), 2)
                     self.assertEqual(len(data["cards"]), 3)
@@ -137,6 +172,38 @@ class ReferenceTests(unittest.TestCase):
                     self.assertEqual(len(set(f["front"] for f in data["faces"].values())), 3)
                     self.assertTrue(any(row["queue"] == 2 and row["reps"] == 1 and row["flags"] == 3
                                         for row in data["cards"].values()))
+
+    @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
+    def test_import_preset_settings_and_deck_assignments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_preset_packages(root)
+            for name in ("v1.apkg", "v2.apkg", "modern.apkg", "modern.colpkg"):
+                with self.subTest(package=name):
+                    data = snapshot(root / name)
+                    check_native_import(root / name, data, "--presets")
+                    options = data["deck_options"]
+                    by_name = {v[0]: (int(pid), v[3]) for pid, v in options["settings"].items()}
+                    shared, settings = by_name["Shared"]
+                    self.assertEqual(dict(options["assignments"].values())["Study::Generated"], shared)
+                    if data["generation"].endswith("b"):
+                        self.assertEqual((settings["new_per_day"], settings["reviews_per_day"], settings["learn_steps"],
+                                          settings["relearn_steps"], settings["disable_autoplay"]),
+                                         (37, 321, [0.5, 6, 43], [5, 21], True))
+                        self.assertAlmostEqual(settings["desired_retention"], 0.93, places=5)
+                        self.assertEqual(json.loads(bytes(settings["other"]))["extensionOption"], {"intervals": [2, 9]})
+                    else:
+                        self.assertEqual((settings["new"]["perDay"], settings["rev"]["perDay"], settings["new"]["delays"],
+                                          settings["lapse"]["delays"], settings["autoplay"]),
+                                         (37, 321, [0.5, 6, 43], [5, 21], False))
+                        self.assertAlmostEqual(settings["desiredRetention"], 0.93, places=5)
+                        self.assertEqual(settings["extensionOption"], {"intervals": [2, 9]})
+                    if name.endswith(".colpkg"):
+                        self.assertIn("Unused", by_name)
+                        assigned = dict(options["assignments"].values())
+                        self.assertEqual(assigned["Empty"], by_name["Slow"][0])
+                        self.assertEqual(assigned["Study"], shared)
+                        self.assertIsNone(assigned["Preview"])
 
     @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
     def test_import_scheduling_and_full_review_log(self):
@@ -192,7 +259,7 @@ class ReferenceTests(unittest.TestCase):
                     reference = snapshot(root / name)
                     self.assertEqual(len(reference["revlog"]), 5)
                     self.assertEqual(sorted(c["reps"] for c in reference["cards"].values()), [0, 1, 1, 3, 4, 5, 6, 8, 9, 11])
-                    check_native_notes(root / name, reference, scheduling=True)
+                    check_native_import(root / name, reference, "--scheduling")
 
     @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
     def test_typed_and_cloze_faces_after_desktop_import(self):
@@ -236,7 +303,7 @@ class ReferenceTests(unittest.TestCase):
                     for side in ("front", "back"):
                         self.assertNotEqual(reference["faces"][typed][side], reference["reviewer"][typed][side])
                     self.assertTrue(reference["source"]["legacy" if legacy else "configs"])
-                    check_native_notes(package, reference, rendered=True)
+                    check_native_import(package, reference, "--rendered")
 
     @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
     def test_webkit_plays_ankis_side_specific_audio(self):
@@ -280,7 +347,7 @@ class ReferenceTests(unittest.TestCase):
                               for face in reference["faces"].values()}
                     wav, mp3 = "roll one.wav", "cube & take.mp3"
                     self.assertEqual(queues, {((wav, wav), (mp3, wav, wav)), ((wav,), ()), ((), (mp3,)), ((wav,), (mp3, wav))})
-                    check_native_notes(package, reference, playback=True)
+                    check_native_import(package, reference, "--playback")
 
     def test_local_reference_corpus(self):
         baseline = json.loads((ROOT / "tests/fixtures/anki-reference.json").read_text())
@@ -293,5 +360,5 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual(ANKI_VERSION, "25.9.4", "use the pinned Anki reference interpreter")
                 reference = snapshot(package)
                 self.assertEqual(summary(reference), expected)
-                check_native_notes(package, reference, rendered=True)
-                check_native_notes(package, reference, scheduling=True)
+                check_native_import(package, reference, "--rendered")
+                check_native_import(package, reference, "--scheduling")

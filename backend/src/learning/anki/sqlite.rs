@@ -332,7 +332,7 @@ fn render_card(
 pub(super) async fn save_rendered_package(
     library: &Store,
     rendered: RenderedPackage,
-    source: super::source_model::SourceModel,
+    mut source: super::source_model::SourceModel,
 ) -> anyhow::Result<Vec<(String, usize)>> {
     library
         .write_with(crate::sqlite_store::Priority::Background, move |tx| {
@@ -341,12 +341,16 @@ pub(super) async fn save_rendered_package(
             if let Some(scheduling) = &source.scheduling {
                 scheduling.save(tx, &rendered.package)?;
             }
+            let options = source.deck_options.take();
             drop(source);
             let now = Micros(tx.now());
             let mut decks = BTreeMap::new();
             for (name, expected) in &rendered.decks {
                 let id = source_deck(tx, name, now)?;
                 decks.insert(name.clone(), (id, *expected, false));
+            }
+            if let Some(options) = options {
+                options.save(tx, &rendered.package)?;
             }
             for (name, content_type, bytes) in &rendered.media {
                 tx.execute(

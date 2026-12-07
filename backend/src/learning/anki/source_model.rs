@@ -39,6 +39,7 @@ struct Config {
 }
 
 pub(super) struct SourceModel {
+    pub(super) deck_options: Option<super::deck_options::DeckOptions>,
     pub(super) scheduling: Option<super::scheduling::PackageScheduling>,
     models: BTreeMap<i64, String>,
     configs: Vec<Config>,
@@ -91,6 +92,7 @@ impl SourceModel {
             });
         }
         Ok(Self {
+            deck_options: None,
             scheduling: None,
             models,
             configs,
@@ -155,7 +157,7 @@ impl SourceModel {
 // Bound the total source payload and the number of short records before
 // copying values out of the untrusted database. A small database file does
 // not by itself bound the memory occupied by millions of decoded records.
-fn charge_row(remaining: &mut u64, row: &Row<'_>) -> Result<()> {
+pub(super) fn charge_row(remaining: &mut u64, row: &Row<'_>) -> Result<()> {
     let mut bytes = std::mem::size_of::<Note>() as u64;
     for column in 0..row.as_ref().column_count() {
         if let ValueRef::Text(value) | ValueRef::Blob(value) = row.get_ref(column)? {
@@ -168,7 +170,7 @@ fn charge_row(remaining: &mut u64, row: &Row<'_>) -> Result<()> {
     Ok(())
 }
 
-fn require_table(db: &Connection, name: &str) -> Result<()> {
+pub(super) fn require_table(db: &Connection, name: &str) -> Result<()> {
     ensure!(
         crate::untrusted_sqlite::is_regular_table(db, name)?,
         "Expected a standard Anki {name} table"
