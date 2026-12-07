@@ -76,6 +76,10 @@ pub(super) const TABLES: &[Table] = &[
         CARD
     ),
     table!("anki_source_packages", "package", "package", PACKAGE),
+    table!("anki_package_tags","package,name,usn,collapsed,config","package,name",
+        "EXISTS (SELECT 1 FROM anki_notes n JOIN links l USING(package,guid) WHERE n.package=anki_package_tags.package AND
+        (instr(' '||trim(replace(replace(replace(n.tags,char(9),' '),char(10),' '),char(13),' '))||' ',' '||anki_package_tags.name||' ')>0 OR
+         instr(' '||trim(replace(replace(replace(n.tags,char(9),' '),char(10),' '),char(13),' '))||' ',' '||anki_package_tags.name||'::')>0))"),
     table!(
         "anki_note_types",
         "package,source_id,definition",
@@ -214,8 +218,71 @@ pub(super) const TABLES: &[Table] = &[
 ];
 
 pub(super) const APP_ID: i64 = 0x4e444b31;
+// These constraints describe the package itself. Validate its references
+// before merging, even when the recipient already has rows with matching IDs.
+fn constraints(name: &str) -> &'static str {
+    match name {
+        "learning_cards" => ",UNIQUE(signature)",
+        "deck_cards" => {
+            ",FOREIGN KEY(deck_id) REFERENCES decks(id),FOREIGN KEY(card_id) REFERENCES learning_cards(id)"
+        }
+        "anki_card_faces"
+        | "learning_card_game_plans"
+        | "anki_local_card_schedules"
+        | "anki_received_reviews" => ",FOREIGN KEY(card_id) REFERENCES learning_cards(id)",
+        "anki_note_types"
+        | "anki_package_tags"
+        | "anki_deck_presets"
+        | "anki_scheduler_collections"
+        | "anki_package_decks"
+        | "anki_collection_timing" => {
+            ",FOREIGN KEY(package) REFERENCES anki_source_packages(package)"
+        }
+        "anki_note_type_configs" => {
+            ",FOREIGN KEY(package,model_id) REFERENCES anki_note_types(package,source_id)"
+        }
+        "anki_notes" => {
+            ",UNIQUE(package,source_id),FOREIGN KEY(package,model_id) REFERENCES anki_note_types(package,source_id)"
+        }
+        "anki_card_notes" => {
+            ",FOREIGN KEY(card_id) REFERENCES learning_cards(id),FOREIGN KEY(package,guid) REFERENCES anki_notes(package,guid)"
+        }
+        "anki_source_decks" => ",UNIQUE(deck_id),FOREIGN KEY(deck_id) REFERENCES decks(id)",
+        "anki_deck_preset_sources" => {
+            ",FOREIGN KEY(deck_id) REFERENCES decks(id),FOREIGN KEY(package,source_id) REFERENCES anki_package_decks(package,source_id)"
+        }
+        "anki_card_homes" => {
+            ",FOREIGN KEY(card_id) REFERENCES learning_cards(id),FOREIGN KEY(package,source_id) REFERENCES anki_package_decks(package,source_id)"
+        }
+        "anki_card_schedules" => {
+            ",UNIQUE(package,nid,ord),FOREIGN KEY(package,nid) REFERENCES anki_notes(package,source_id),FOREIGN KEY(package) REFERENCES anki_collection_timing(package)"
+        }
+        "anki_package_revlog" => {
+            ",FOREIGN KEY(package,cid) REFERENCES anki_card_schedules(package,id)"
+        }
+        "anki_imported_progress" => {
+            ",FOREIGN KEY(card_id) REFERENCES learning_cards(id),FOREIGN KEY(package,source_id) REFERENCES anki_card_schedules(package,id)"
+        }
+        "review_sessions" => {
+            ",UNIQUE(id,card_id),FOREIGN KEY(card_id) REFERENCES learning_cards(id)"
+        }
+        "card_reviews" => {
+            ",UNIQUE(session_id),FOREIGN KEY(card_id) REFERENCES learning_cards(id),FOREIGN KEY(session_id,card_id) REFERENCES review_sessions(id,card_id)"
+        }
+        "anki_deck_answers" | "anki_review_exports" => {
+            ",FOREIGN KEY(card_id,request_id) REFERENCES card_reviews(card_id,request_id)"
+        }
+        _ => "",
+    }
+}
 pub(super) fn schema(db: &Connection) -> Result<()> {
+    define_schema(db, true, true)
+}
+fn define_schema(db: &Connection, tags: bool, foreign_keys: bool) -> Result<()> {
     for t in TABLES {
+        if t.name == "anki_package_tags" && !tags {
+            continue;
+        }
         let cols = t
             .fields
             .split(',')
@@ -223,8 +290,14 @@ pub(super) fn schema(db: &Connection) -> Result<()> {
             .collect::<Vec<_>>()
             .join(",");
         db.execute_batch(&format!(
-            "CREATE TABLE {} ({cols},PRIMARY KEY({})) STRICT",
-            t.name, t.key
+            "CREATE TABLE {} ({cols},PRIMARY KEY({}){}) STRICT",
+            t.name,
+            t.key,
+            if foreign_keys {
+                constraints(t.name)
+            } else {
+                ""
+            }
         ))?;
     }
     db.execute_batch("CREATE TABLE media_files(package TEXT,name TEXT,content_type TEXT,sha256 TEXT,PRIMARY KEY(package,name)) STRICT")?;
@@ -240,19 +313,63 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
         "Unexpected .ndeck SQLite format"
     );
     let clean = Connection::open_in_memory()?;
-    schema(&clean)?;
+    let tags = crate::untrusted_sqlite::is_regular_table(db, "anki_package_tags")?;
+    define_schema(&clean, tags, true)?;
     fn definitions(c: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         c.prepare(
-            "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+            "SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect()
     }
+    let actual = definitions(db)?;
+    if definitions(&clean)? == actual {
+        return Ok(());
+    }
+    let legacy = Connection::open_in_memory()?;
+    define_schema(&legacy, false, false)?;
     ensure!(
-        definitions(&clean)? == definitions(db)?,
+        !tags && definitions(&legacy)? == actual,
         "Unexpected .ndeck SQLite schema"
     );
+    // Early v1 files omit the tag directory and foreign-key declarations.
+    // Check their rows against our own schema before letting a target library
+    // with an overlapping ID satisfy a missing reference.
+    for table in TABLES.iter().filter(|t| t.name != "anki_package_tags") {
+        let keys = clean
+            .prepare(
+                r#"SELECT id,"table","from","to" FROM pragma_foreign_key_list(?1) ORDER BY id,seq"#,
+            )?
+            .query_map([table.name], |r| {
+                Ok((
+                    r.get::<_, usize>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for fk in keys.chunk_by(|a, b| a.0 == b.0) {
+            let comparisons = fk
+                .iter()
+                .map(|(_, _, from, to)| format!("p.{to}=c.{from}"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let sql = format!(
+                "SELECT EXISTS(SELECT 1 FROM {} c WHERE NOT EXISTS(SELECT 1 FROM {} p WHERE {comparisons}))",
+                table.name, fk[0].1
+            );
+            ensure!(
+                !db.query_row(&sql, [], |r| r.get::<_, bool>(0))?,
+                "Deck package has missing related records"
+            );
+        }
+    }
     Ok(())
+}
+
+pub(super) fn present(db: &Connection, t: &Table) -> Result<bool> {
+    Ok(t.name != "anki_package_tags" || crate::untrusted_sqlite::is_regular_table(db, t.name)?)
 }
 
 pub(super) fn scoped_sql(t: &Table) -> String {
@@ -313,4 +430,24 @@ pub(super) fn insert(db: &Connection, t: &Table, r: &[Value]) -> Result<()> {
     db.prepare_cached(&insert_sql(t))?
         .execute(params_from_iter(r))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn early_version_one_without_tag_directory_still_checks_foreign_keys() -> Result<()> {
+        let early = Connection::open_in_memory()?;
+        define_schema(&early, false, false)?;
+        validate_schema(&early)?;
+        early.execute(
+            "INSERT INTO deck_cards VALUES(zeroblob(16),zeroblob(16))",
+            [],
+        )?;
+        assert!(validate_schema(&early).is_err());
+        let current = Connection::open_in_memory()?;
+        define_schema(&current, false, true)?;
+        validate_schema(&current)?;
+        Ok(())
+    }
 }

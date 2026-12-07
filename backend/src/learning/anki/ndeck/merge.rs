@@ -103,11 +103,43 @@ fn content(db: &Connection, r: &mut [Value]) -> Result<()> {
             "Invalid Anki card signature"
         ),
         CardPayload::Decision(c) => {
-            super::super::import::validate_decision(&c)?;
-            ensure!(
-                text(r, 1)? == card_writes::card_signature(&c) || text(r, 1)?.starts_with("anki:"),
-                "Invalid decision signature"
-            );
+            let signature = text(r, 1)?;
+            if c.source.kind == "xg2anki" {
+                // Recognition retains the deck author's best action. These cards
+                // have no locally measured equities or engine depth yet.
+                let best = c
+                    .solution
+                    .decision
+                    .as_ref()
+                    .map(|d| d.best.as_str())
+                    .unwrap_or_default();
+                let valid = match c.kind.as_str() {
+                    "checker" => {
+                        crate::practice::validate_checker_context(&c.position).is_ok()
+                            && crate::move_assessments::after_play(&c.position, best).is_some()
+                    }
+                    "cube_offer" => {
+                        crate::practice::cube_context(&c.position, false).is_ok()
+                            && matches!(best, "double" | "no double")
+                    }
+                    "cube_response" => {
+                        crate::practice::cube_context(&c.position, true).is_ok()
+                            && matches!(best, "take" | "drop")
+                    }
+                    _ => false,
+                };
+                ensure!(
+                    valid && c.solution.engine == "XG2Anki" && signature.starts_with("anki:"),
+                    "Invalid recognized Anki decision"
+                );
+            } else {
+                super::super::import::validate_decision(&c)?;
+                ensure!(
+                    signature.strip_prefix("legacy:").unwrap_or(signature)
+                        == card_writes::card_signature(&c),
+                    "Invalid decision signature"
+                );
+            }
             let found=db.query_row("SELECT EXISTS(SELECT 1 FROM matches WHERE id=?1) AND (?2 IS NULL OR EXISTS(SELECT 1 FROM positions WHERE id=?2 AND match_uuid=?1 AND position_id=?3))",params![Id(c.source.match_id),c.source.position_id.map(Id),c.position.position_id],|r|r.get::<_,bool>(0))?;
             if !found && !c.source.match_id.is_nil() {
                 let mut value = payload;
@@ -163,7 +195,7 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
     let mut ids = Identities::default();
     let progress = progress && pkg.manifest.progress;
     for t in TABLES {
-        if t.progress && !progress {
+        if (t.progress && !progress) || !tables::present(&pkg.db, t)? {
             continue;
         }
         tables::rows(
@@ -189,7 +221,11 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
                     let i = col(t, "card_id");
                     let source = uuid(&r, i)?;
                     let id = mapped(&ids.cards, source)?;
-                    if t.progress && ids.keep_progress.contains(&id) {
+                    if matches!(
+                        t.name,
+                        "anki_local_card_schedules" | "anki_imported_progress"
+                    ) && ids.keep_progress.contains(&id)
+                    {
                         return Ok(());
                     }
                     put_id(&mut r, i, id);
@@ -211,6 +247,17 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
                     t.key
                 );
                 let inserted = db.prepare_cached(&sql)?.execute(params_from_iter(&r))?;
+                if inserted > 0 && matches!(t.name, "card_reviews" | "anki_received_reviews") {
+                    let id = uuid(&r, 0)?;
+                    if ids.keep_progress.contains(&id) {
+                        let sql = if t.name == "card_reviews" {
+                            "UPDATE learning_cards SET review_count=review_count+1, version=version+1 WHERE id=?"
+                        } else {
+                            "UPDATE learning_cards SET anki_review_count=anki_review_count+1, version=version+1 WHERE id=?"
+                        };
+                        db.execute(sql, [Id(id)])?;
+                    }
+                }
                 if t.name == "deck_cards" && inserted > 0 {
                     let id = uuid(&r, 0)?;
                     if ids.existing_decks.contains(&id) {

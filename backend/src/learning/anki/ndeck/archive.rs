@@ -99,6 +99,10 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
     dbfile.flush()?;
     let db = crate::untrusted_sqlite::open(dbfile.path())?;
     tables::validate_schema(&db)?;
+    ensure!(
+        !db.prepare("PRAGMA foreign_key_check")?.exists([])?,
+        "Deck package has missing related records"
+    );
     let records = db
         .prepare("SELECT package,name,content_type,sha256 FROM media_files")?
         .query_map([], |r| {
@@ -148,6 +152,9 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
     ensure!(names == expected, "Unexpected deck package member");
     // All relationships on the input side are restricted to the selected deck.
     for t in TABLES {
+        if !tables::present(&db, t)? {
+            continue;
+        }
         let n = db.query_row(&format!("SELECT count(*) FROM {}", t.name), [], |r| {
             r.get::<_, usize>(0)
         })?;
@@ -248,6 +255,7 @@ pub(super) fn build(db: &Connection, deck: Uuid, progress: bool, all_media: bool
     let mut out = Connection::open(file.path())?;
     tables::schema(&out)?;
     let tx = out.transaction()?;
+    tx.pragma_update(None, "defer_foreign_keys", true)?;
     for t in TABLES {
         if t.progress && !progress {
             continue;
@@ -328,6 +336,10 @@ pub(super) fn build(db: &Connection, deck: Uuid, progress: bool, all_media: bool
     zip.start_file("deck.sqlite", options)?;
     std::io::copy(&mut file.reopen()?, &mut zip)?;
     let mut result = zip.finish()?;
+    ensure!(
+        result.metadata()?.len() <= MAX_ARCHIVE,
+        "Compressed deck package exceeds 512 MiB"
+    );
     result.seek(SeekFrom::Start(0))?;
     Ok(result)
 }
