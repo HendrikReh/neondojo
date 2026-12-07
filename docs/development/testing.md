@@ -127,6 +127,35 @@ cargo test --locked -p neondojo --lib decision_library::
 cargo test --locked -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
 ```
 
+#### Study browser and queue query plans
+
+Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.
+
+```sh
+cargo test --locked -p neondojo --lib study_query_plans -- --ignored --nocapture
+```
+
+A local Apple M4 Pro run with the pinned SQLite 3.51.3 and the debug Rust profile gave these measurements. Elapsed time varies with host load.
+
+| Operation | Median | VM instructions | Rows returned |
+|---|---:|---:|---:|
+| All cards, cursor page | 0.14 ms | 877 | 51 |
+| Selected deck, total | 0.45 ms | 3,888 | 1 |
+| Selected deck, cursor page | 0.18 ms | 1,033 | 51 |
+| Selected deck, literal search page | 3.93 ms | 68,150 | 7 |
+| All cards, literal search total | 371 ms | 3,996,045 | 1 |
+| Selected deck, hierarchical topic page | 0.87 ms | 7,743 | 34 |
+| Selected deck, source annotation page | 1.35 ms | 5,442 | 51 |
+| Selected deck, question sort, page 10 | 2.30 ms | 21,438 | 51 |
+| All deck picker totals and due counts | 130 ms | 1,370,412 | 64 |
+| Native daily introductions | 0.63 ms | 8,098 | 1 |
+| All-card study overview | 1,223 ms | 8,858,760 | 1 |
+| Selected deck queue | 29.5 ms | 186,866 | 1 |
+
+A cursor page seeks the card primary key, or `(deck_id, card_id)` for a selected deck. The SQL result includes one extra row to establish whether another page exists. Question sorting uses a temporary sort over the selected candidates. A collection-wide literal substring total examines every card. The date-leading index restricts daily introductions to recent reviews, and the per-card history index checks for earlier activity. On the same data the previous selected-deck total took 241,563 VM instructions, the previous selected-deck literal text page took 7,495,911, and daily introductions took 928,761.
+
+The overview counts each card once across shared memberships and applies native and imported budgets in SQL. In two interleaved comparisons on the same connection, the median overview time changed from 618 to 533 ms and from 742 to 538 ms. The selected-deck queue also counts waiting reviews in each affected card's original home deck, because those reviews can reduce its new-card allowance.
+
 ### NeonGammon checker rollout reference
 
 These historical measurements compare two checker plays against the published [NeonGammon #54 reference intervals](https://github.com/HendrikReh/neongammon/issues/54).

@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 /// A deck with its card and due counts at `?1`, the time due cards are
 /// counted at: `decks.rs` counts `due_at <= now()`.
-const DECK: &str = "SELECT d.id, d.name, d.version, d.created_at,
+pub(in crate::learning) const DECK: &str = "SELECT d.id, d.name, d.version, d.created_at,
         (SELECT count(*) FROM deck_cards dc WHERE dc.deck_id = d.id),
         (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
             WHERE dc.deck_id = d.id AND c.study_due_at <= ?1)

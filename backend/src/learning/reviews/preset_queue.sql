@@ -3,8 +3,7 @@
 WITH scope AS (
     SELECT card_id FROM deck_cards WHERE deck_id=?1
     UNION ALL
-    SELECT id FROM learning_cards c WHERE ?1 IS NULL
-      AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=c.id)
+    SELECT DISTINCT card_id FROM deck_cards WHERE ?1 IS NULL
 ), cards AS MATERIALIZED (
     SELECT c.id,c.version,c.study_due_at AS due,c.study_is_new AS is_new,
            h.package,h.source_id,
@@ -26,6 +25,11 @@ WITH scope AS (
            p.review_today_date,p.review_today_count,
            date(?2/1000000,'unixepoch','localtime',printf('-%d hours',p.rollover)) AS today
     FROM homes JOIN anki_home_presets p ON (p.home_package,p.home_id)=(homes.package,homes.source_id)
+), overview_reviews AS (
+    SELECT d.name AS home_name,count(*) AS waiting FROM cards c
+    JOIN anki_package_decks d ON (d.package,d.source_id)=(c.package,c.source_id)
+    WHERE ?1 IS NULL AND c.due<=?2 AND c.kind=2
+    GROUP BY d.name
 ), budget AS MATERIALIZED (
     SELECT p.home_name,p.home_package,p.home_id,p.new_minimum,p.ignore_review_limit,
            max(0,iif(p.new_override_date=p.today,p.new_override_limit,p.new_limit) - iif(p.new_today_date=p.today,p.new_today_count,0) -
@@ -35,7 +39,9 @@ WITH scope AS (
              iif(p.ignore_review_limit,0,iif(p.new_today_date=p.today,p.new_today_count,0)) -
              (SELECT count(*) FROM anki_deck_answers a WHERE a.home_name=p.home_name AND a.study_date=p.today
               AND (a.kind=2 OR (a.kind=0 AND NOT p.ignore_review_limit)))) AS review_left,
-           (SELECT count(*) FROM anki_package_decks orig JOIN anki_card_homes h
+           CASE WHEN ?1 IS NULL THEN coalesce((
+               SELECT waiting FROM overview_reviews r WHERE r.home_name=p.home_name),0)
+           ELSE (SELECT count(*) FROM anki_package_decks orig JOIN anki_card_homes h
               ON (h.package,h.source_id)=(orig.package,orig.source_id)
             JOIN study_card_availability c ON c.id=h.card_id
             LEFT JOIN anki_local_card_schedules s ON s.card_id=c.id
@@ -43,7 +49,7 @@ WITH scope AS (
             LEFT JOIN anki_card_schedules i ON (i.package,i.id)=(a.package,a.source_id)
             WHERE orig.name=p.home_name AND c.study_due_at<=?2 AND NOT c.study_is_new
               AND coalesce(s.kind,CASE WHEN c.review_count=0 THEN i.type END,2)=2
-              AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=c.id)) AS reviews_waiting
+              AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=c.id)) END AS reviews_waiting
     FROM policies p
 ), ordered AS (
     SELECT c.*,b.home_name,b.new_left,b.review_left,b.new_minimum,b.ignore_review_limit,b.reviews_waiting,

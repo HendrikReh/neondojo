@@ -188,7 +188,7 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         upgraded
             .read(move |db| -> Result<()> {
                 let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-                assert_eq!(version, 6);
+                assert_eq!(version as usize, super::SCHEMA.steps.len());
                 let row = db.query_row(
                     "SELECT c.review_count, f.front, f.back, n.tags, l.audio
                  FROM learning_cards c JOIN anki_card_faces f ON c.id = f.card_id

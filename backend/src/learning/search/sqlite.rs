@@ -33,6 +33,9 @@ macro_rules! payload_id {
     };
 }
 
+// All six ways to reach a source annotation require one of these two identities.
+const HAS_NOTE_SOURCE: &str = "(c.payload ->> '$.source.match_id' IS NOT NULL OR c.payload ->> '$.source.position_id' IS NOT NULL)";
+
 /// Match notes from the card’s match, position, game and move.
 pub(in crate::learning) const NOTE_SCOPE: &str = concat!(
     "(a.match_uuid = ",
@@ -70,12 +73,13 @@ pub(in crate::learning) fn filters(
     deck: Option<Uuid>,
     now: DateTime<Utc>,
 ) {
-    sql.push(" WHERE true");
     if let Some(id) = deck {
         let id = sql.bind(uuid(id));
         sql.push(&format!(
-            " AND EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id AND dc.deck_id = {id})"
+            " JOIN deck_cards chosen ON chosen.card_id = c.id WHERE chosen.deck_id = {id}"
         ));
+    } else {
+        sql.push(" WHERE true");
     }
     if q.without_deck == Some(true) {
         sql.push(" AND NOT EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)");
@@ -128,7 +132,7 @@ pub(in crate::learning) fn filters(
     if let Some(comment) = &q.comment {
         let pattern = sql.bind(literal_pattern(comment));
         sql.push(&format!(
-            " AND EXISTS (SELECT 1 FROM annotations a WHERE {NOTE_SCOPE}
+            " AND {HAS_NOTE_SOURCE} AND EXISTS (SELECT 1 FROM annotations a WHERE {NOTE_SCOPE}
                  AND nd_lower(a.comment) LIKE {pattern} ESCAPE '\\')"
         ));
     }
@@ -136,8 +140,8 @@ pub(in crate::learning) fn filters(
         let tag = sql.bind(tag.clone());
         sql.push(&format!(
             " AND (EXISTS (SELECT 1 FROM json_each(c.tags) t WHERE t.value = {tag})
-                 OR EXISTS (SELECT 1 FROM annotations a WHERE {NOTE_SCOPE}
-                     AND EXISTS (SELECT 1 FROM json_each(a.tags) t WHERE t.value = {tag})))"
+                 OR ({HAS_NOTE_SOURCE} AND EXISTS (SELECT 1 FROM annotations a WHERE {NOTE_SCOPE}
+                     AND EXISTS (SELECT 1 FROM json_each(a.tags) t WHERE t.value = {tag}))))"
         ));
     }
     if let Some(text) = &q.q {
@@ -150,10 +154,11 @@ pub(in crate::learning) fn filters(
                      || coalesce(c.payload ->> '$.position.gnubg_match_id', '') || ' '
                      || coalesce((SELECT group_concat(t.value, ' ') FROM json_each(c.tags) t), ''))
                      LIKE {pattern} ESCAPE '\\'
-                 OR EXISTS (SELECT 1 FROM annotations a WHERE {NOTE_SCOPE}
-                     AND a.search_text LIKE {pattern} ESCAPE '\\')
-                 OR EXISTS (SELECT 1 FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
-                     WHERE dc.card_id = c.id AND nd_lower(d.name) LIKE {pattern} ESCAPE '\\'))"
+                 OR ({HAS_NOTE_SOURCE} AND EXISTS (SELECT 1 FROM annotations a WHERE {NOTE_SCOPE}
+                     AND a.search_text LIKE {pattern} ESCAPE '\\'))
+                 OR EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id
+                     AND dc.deck_id IN (SELECT d.id FROM decks d
+                          WHERE nd_lower(d.name) LIKE {pattern} ESCAPE '\\')))"
         ));
     }
 }
@@ -233,6 +238,48 @@ fn sort_key(sort: CardTableSort) -> String {
     }
 }
 
+fn page_queries(
+    q: &CardQuery,
+    deck: Option<Uuid>,
+    now: DateTime<Utc>,
+    limit: i64,
+    offset: Option<i64>,
+    sort: Option<(CardTableSort, bool)>,
+) -> (Sql, Sql) {
+    let mut count = Sql::default();
+    count.push("SELECT count(*) FROM learning_cards c");
+    filters(&mut count, q, deck, now);
+    let mut sql = Sql::default();
+    sql.push(&format!("SELECT {CARD} FROM learning_cards c"));
+    filters(&mut sql, q, deck, now);
+    // With a selected deck its membership index supplies both the cursor and order.
+    let id_key = if deck.is_some() {
+        "chosen.card_id"
+    } else {
+        "c.id"
+    };
+    if let Some(after) = q.after {
+        let after = sql.bind(uuid(after));
+        sql.push(&format!(" AND {id_key} > {after}"));
+    }
+    sql.push(" ORDER BY ");
+    if let Some((sort, descending)) = sort {
+        sql.push(&sort_key(sort));
+        sql.push(if descending {
+            " DESC NULLS LAST, "
+        } else {
+            " ASC NULLS LAST, "
+        });
+    }
+    let limit_value = sql.bind(limit + 1);
+    sql.push(&format!("{id_key} LIMIT {limit_value}"));
+    if let Some(offset) = offset {
+        let offset = sql.bind(offset);
+        sql.push(&format!(" OFFSET {offset}"));
+    }
+    (count, sql)
+}
+
 pub(super) async fn page(
     library: &Store,
     q: CardQuery,
@@ -247,36 +294,12 @@ pub(super) async fn page(
                 require_deck(db, id)?;
             }
             let now = Utc::now();
-            let mut count = Sql::default();
-            count.push("SELECT count(*) FROM learning_cards c");
-            filters(&mut count, &q, deck, now);
+            let (count, sql) = page_queries(&q, deck, now, limit, offset, sort);
             let total: i64 = db.query_row(
                 &count.text,
                 rusqlite::params_from_iter(&count.params),
                 |row| row.get(0),
             )?;
-            let mut sql = Sql::default();
-            sql.push(&format!("SELECT {CARD} FROM learning_cards c"));
-            filters(&mut sql, &q, deck, now);
-            if let Some(after) = q.after {
-                let after = sql.bind(uuid(after));
-                sql.push(&format!(" AND c.id > {after}"));
-            }
-            sql.push(" ORDER BY ");
-            if let Some((sort, descending)) = sort {
-                sql.push(&sort_key(sort));
-                sql.push(if descending {
-                    " DESC NULLS LAST, "
-                } else {
-                    " ASC NULLS LAST, "
-                });
-            }
-            let limit_value = sql.bind(limit + 1);
-            sql.push(&format!("c.id LIMIT {limit_value}"));
-            if let Some(offset) = offset {
-                let offset = sql.bind(offset);
-                sql.push(&format!(" OFFSET {offset}"));
-            }
             let mut rows = db
                 .prepare(&sql.text)?
                 .query_map(rusqlite::params_from_iter(&sql.params), card_row)?
@@ -400,3 +423,7 @@ pub(in crate::learning) fn answer(db: &Connection, row: &CardRow) -> ApiResult<C
     notes.push((row.tags.clone(), String::new()));
     Ok(crate::learning::content::answer(content, notes))
 }
+
+#[cfg(test)]
+#[path = "measurements.rs"]
+mod measurements;
