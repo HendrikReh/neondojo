@@ -356,6 +356,23 @@ impl StudyWorkspace {
             cx,
         );
         let fsrs = FsrsReviewState::new(fsrs_board, cx);
+        cx.subscribe(
+            &fsrs.anki_face_view,
+            |this, _, event: &crate::anki_webview::AnkiShowAnswer, cx| {
+                let study = this.fsrs.read(cx);
+                if this.visible
+                    && this.active_tab == StudyTab::Flashcards
+                    && study.show_original
+                    && study.can_answer()
+                    && study.current_card().is_some_and(|c| {
+                        c.id == event.0 && c.source.as_ref().is_some_and(|s| s.xg2anki.is_some())
+                    })
+                {
+                    this.reveal_fsrs_card(cx);
+                }
+            },
+        )
+        .detach();
         let practice_round = PracticeRoundState::new(round_board, window, cx);
         let reports = StudyReportsState::new(report_board);
         let mistakes = RecurringMistakesState::new(window, cx);

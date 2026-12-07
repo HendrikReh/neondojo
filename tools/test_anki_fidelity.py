@@ -474,6 +474,8 @@ class ReferenceTests(unittest.TestCase):
     def test_local_reference_corpus(self):
         baseline = json.loads((ROOT / "tests/fixtures/anki-reference.json").read_text())
         folder = Path(os.environ.get("NEONDOJO_ANKI_CORPUS", ROOT / "assets/anki decks"))
+        templates = set()
+        recognized_packages = 0
         for name, expected in baseline.items():
             with self.subTest(package=name):
                 package = folder / name
@@ -482,5 +484,14 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual(ANKI_VERSION, "25.9.4", "use the pinned Anki reference interpreter")
                 reference = snapshot(package)
                 self.assertEqual(summary(reference), expected)
+                if reference["xg2anki"]:
+                    recognized_packages += 1
+                    model = next(m for m in reference["source"]["models"].values()
+                                 if m["name"] == "Backgammon Position")
+                    templates.add((model["css"], tuple(model["templates"][0][3:5])))
                 check_native_import(package, reference, "--rendered")
                 check_native_import(package, reference, "--scheduling")
+        # One parameter matrix covers the eight packages only while the original
+        # CSS and executable front/back templates actually match.
+        self.assertEqual(recognized_packages, 8)
+        self.assertEqual(len(templates), 1)

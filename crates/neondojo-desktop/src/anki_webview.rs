@@ -12,6 +12,8 @@
 //! macOS `NSWindow` is present, [`AnkiCardFaceView`] degrades gracefully to a
 //! testable GPUI fallback container with zero AppKit/WebKit initialization.
 
+mod xg2anki;
+
 use crate::app_context::DesktopAppContext;
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, RgbHex};
@@ -229,7 +231,11 @@ struct CardFaceDocument {
     policy: String,
 }
 
-fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFaceDocument {
+fn prepare_anki_face(
+    parts: &AnkiCardFaceParts,
+    palette: NeonPalette,
+    review_state: &str,
+) -> CardFaceDocument {
     let (base_tag, base_uri) = if is_valid_package_hash(&parts.package) {
         let base = format!("{ANKI_SCHEME}://media/{}/", parts.package);
         (
@@ -263,11 +269,15 @@ fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFac
     } else {
         ""
     };
+    let reviewer = if parts.xg2anki {
+        xg2anki::document_body(review_state, &parts.reviewer_body()).into()
+    } else {
+        parts.reviewer_body()
+    };
     let html = format!(
-        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}{occlusion}</head><body class="card card{} mac{night_classes}">{}</body></html>"#,
+        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}{occlusion}</head><body class="card card{} mac{night_classes}">{reviewer}</body></html>"#,
         parts.style_text(),
         parts.template_number,
-        parts.reviewer_body()
     );
     CardFaceDocument { html, policy }
 }
@@ -330,6 +340,7 @@ mod macos {
         tokio: Handle,
         palette: Arc<Mutex<NeonPalette>>,
         active_tasks: Arc<Mutex<HashMap<usize, Arc<AtomicBool>>>>,
+        review_state: super::xg2anki::FaceState,
     }
 
     /// Raw task pointer wrapper kept alive until the main-thread callback consumes it.
@@ -499,6 +510,7 @@ mod macos {
                     active_tasks: Arc::clone(&ivars.active_tasks),
                 };
 
+                let review_state = ivars.review_state.clone();
                 let facade = ivars.facade.clone();
                 let palette = Arc::clone(&ivars.palette);
                 let tokio_handle = ivars.tokio.clone();
@@ -512,7 +524,12 @@ mod macos {
                                         .lock()
                                         .map(|guard| *guard)
                                         .unwrap_or_else(|err| *err.into_inner());
-                                    let doc = prepare_anki_face(&parts, active_palette);
+                                    let state = if parts.xg2anki {
+                                        review_state.for_face(card_id, side, &parts.package)
+                                    } else {
+                                        String::new()
+                                    };
+                                    let doc = prepare_anki_face(&parts, active_palette, &state);
                                     SchemeFetchOutcome::Ok {
                                         content_range: None,
                                         status: 200,
@@ -591,12 +608,14 @@ mod macos {
             facade: BackendFacade,
             tokio: Handle,
             palette: Arc<Mutex<NeonPalette>>,
+            review_state: super::xg2anki::FaceState,
         ) -> Retained<Self> {
             let this = mtm.alloc::<Self>().set_ivars(SchemeHandlerIvars {
                 facade,
                 tokio,
                 palette,
                 active_tasks: Arc::new(Mutex::new(HashMap::new())),
+                review_state,
             });
             unsafe { msg_send![super(this), init] }
         }
@@ -733,6 +752,7 @@ mod macos {
         _ui_delegate: Retained<NeondojoAnkiUiDelegate>,
         palette: Arc<Mutex<NeonPalette>>,
         loaded_url: Option<String>,
+        navigation_generation: std::rc::Rc<std::cell::Cell<u64>>,
         torn_down: bool,
     }
 
@@ -746,6 +766,8 @@ mod macos {
             facade: BackendFacade,
             tokio: Handle,
             palette: NeonPalette,
+            reveal: tokio::sync::mpsc::Sender<uuid::Uuid>,
+            review_state: super::xg2anki::FaceState,
             window: &mut Window,
             cx: &mut App,
         ) -> Option<Self> {
@@ -756,12 +778,18 @@ mod macos {
             let mtm = MainThreadMarker::new()?;
 
             let shared_palette = Arc::new(Mutex::new(palette));
-            let handler =
-                NeondojoAnkiSchemeHandler::new(mtm, facade, tokio, Arc::clone(&shared_palette));
+            let handler = NeondojoAnkiSchemeHandler::new(
+                mtm,
+                facade,
+                tokio,
+                Arc::clone(&shared_palette),
+                review_state,
+            );
             let nav_delegate = NeondojoAnkiNavigationDelegate::new(mtm);
             let ui_delegate = NeondojoAnkiUiDelegate::new(mtm);
 
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            super::xg2anki::install_reveal_handler(mtm, &config, reveal);
             let data_store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
             let scheme = NSString::from_str(ANKI_SCHEME);
             let handler_proto = ProtocolObject::from_ref(&*handler);
@@ -797,6 +825,7 @@ mod macos {
                 _ui_delegate: ui_delegate,
                 palette: shared_palette,
                 loaded_url: None,
+                navigation_generation: Default::default(),
                 torn_down: false,
             })
         }
@@ -809,11 +838,28 @@ mod macos {
             if self.loaded_url.as_deref() == Some(url_str) {
                 return;
             }
-            let ns_str = NSString::from_str(url_str);
-            if let Some(url) = NSURL::URLWithString(&ns_str) {
-                let req = NSURLRequest::requestWithURL(&url);
-                let _ = unsafe { self.web_view.loadRequest(&req) };
-                self.loaded_url = Some(url_str.to_string());
+            let Some(url) = NSURL::URLWithString(&NSString::from_str(url_str)) else {
+                return;
+            };
+            let request = NSURLRequest::requestWithURL(&url);
+            let previous = self.loaded_url.replace(url_str.to_owned());
+            let generation = self.navigation_generation.get().wrapping_add(1);
+            self.navigation_generation.set(generation);
+            if let Some(card_id) = super::xg2anki::front_to_back(previous.as_deref(), url_str)
+                && self._handler.ivars().review_state.has_front(card_id)
+            {
+                // Capture only the current card's named display values before replacing its DOM.
+                super::xg2anki::load_answer(
+                    &self.web_view,
+                    request,
+                    card_id,
+                    self._handler.ivars().review_state.clone(),
+                    self.navigation_generation.clone(),
+                    generation,
+                );
+            } else {
+                self._handler.ivars().review_state.clear();
+                let _ = unsafe { self.web_view.loadRequest(&request) };
             }
         }
 
@@ -841,6 +887,13 @@ mod macos {
             if self.torn_down {
                 return;
             }
+            self.navigation_generation
+                .set(self.navigation_generation.get().wrapping_add(1));
+            super::xg2anki::save_display_settings(
+                &self.web_view,
+                self.loaded_url.as_deref(),
+                self._handler.ivars().review_state.clone(),
+            );
             self._handler.cancel_all_tasks();
             let cleanup_js = NSString::from_str(
                 "(function(){try{document.querySelectorAll('audio,video').forEach(function(m){m.pause();m.src='';});window.scrollTo(0,0);if(document.body){document.body.innerHTML='';}}catch(_){}})();",
@@ -956,16 +1009,43 @@ pub struct AnkiCardFaceView {
     visible: bool,
     palette: NeonPalette,
     native_host: Option<Box<dyn AnkiWebViewHost>>,
+    reveal: tokio::sync::mpsc::Sender<Uuid>,
+    review_state: xg2anki::FaceState,
 }
+
+pub struct AnkiShowAnswer(pub Uuid);
+impl gpui_kit::EventEmitter<AnkiShowAnswer> for AnkiCardFaceView {}
 
 impl AnkiCardFaceView {
     pub fn new(request: Option<AnkiCardFaceRequest>, cx: &mut Context<Self>) -> Self {
         let palette = NeonTheme::current_palette(cx);
+        let (reveal, mut commands) = tokio::sync::mpsc::channel::<Uuid>(1);
+        cx.spawn(async move |entity, cx| {
+            while let Some(card) = commands.recv().await {
+                if entity
+                    .update(cx, |view, cx| {
+                        if view.visible
+                            && view.request.as_ref().is_some_and(|r| {
+                                r.card_id == card && r.side_enum() == Some(AnkiCardSide::Front)
+                            })
+                        {
+                            cx.emit(AnkiShowAnswer(card));
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             request,
             visible: true,
             palette,
             native_host: None,
+            reveal,
+            review_state: Default::default(),
         }
     }
 
@@ -1046,9 +1126,16 @@ impl AnkiCardFaceView {
                 .try_global::<crate::tokio_bridge::TokioBridge>()
                 .map(|_| crate::tokio_bridge::TokioBridge::handle(cx));
             if let (Some(facade), Some(tokio)) = (facade, tokio) {
-                self.native_host =
-                    macos::NativeAnkiWebViewHost::try_new(facade, tokio, palette, window, cx)
-                        .map(|host| Box::new(host) as Box<dyn AnkiWebViewHost>);
+                self.native_host = macos::NativeAnkiWebViewHost::try_new(
+                    facade,
+                    tokio,
+                    palette,
+                    self.reveal.clone(),
+                    self.review_state.clone(),
+                    window,
+                    cx,
+                )
+                .map(|host| Box::new(host) as Box<dyn AnkiWebViewHost>);
             }
         }
 
@@ -1363,6 +1450,7 @@ mod tests {
         use crate::theme::{NeonPaletteId, ResolvedMode};
 
         let parts = AnkiCardFaceParts {
+            xg2anki: false,
             audio: None,
             package: VALID_PKG.to_string(),
             css: r#".card::after { content: "<body>"; }"#.to_owned(),
@@ -1373,7 +1461,7 @@ mod tests {
         };
 
         let club_light = NeonPalette::resolve(NeonPaletteId::Club, ResolvedMode::Light);
-        let light = prepare_anki_face(&parts, club_light);
+        let light = prepare_anki_face(&parts, club_light, "{}");
         let policy = light.policy;
         assert!(policy.contains(&format!("base-uri neondojo-anki://media/{VALID_PKG}/;")));
         assert!(!policy.contains("base-uri 'none'"));
@@ -1393,7 +1481,7 @@ mod tests {
         assert!(!light.contains("nightMode"));
 
         let paper_dark = NeonPalette::resolve(NeonPaletteId::Paper, ResolvedMode::Dark);
-        let dark = prepare_anki_face(&parts, paper_dark).html;
+        let dark = prepare_anki_face(&parts, paper_dark, "{}").html;
         assert!(dark.contains(&format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
@@ -1413,7 +1501,7 @@ mod tests {
             content: "<p>Hello</p>".into(),
             ..parts
         };
-        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark);
+        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark, "{}");
         assert!(!fragment_doc.html.contains("<base "));
         assert!(fragment_doc.policy.contains(ANKI_CARD_CSP));
         assert!(fragment_doc.policy.contains("base-uri 'none';"));

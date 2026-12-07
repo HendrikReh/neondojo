@@ -33,6 +33,9 @@ objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 objc2-web-kit = { version = "0.3", features = [
     "WKFrameInfo",
+    "WKScriptMessage",
+    "WKScriptMessageHandler",
+    "WKUserContentController",
     "WKNavigationAction",
     "WKNavigationDelegate",
     "WKOpenPanelParameters",

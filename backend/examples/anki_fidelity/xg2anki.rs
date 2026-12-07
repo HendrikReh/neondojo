@@ -162,3 +162,36 @@ pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
     restored.shutdown().await?;
     Ok(())
 }
+
+/// Export ephemeral reviewer input for the two-browser corpus comparison.
+pub(super) async fn display_faces(
+    package: &std::path::Path,
+    output: &std::path::Path,
+) -> Result<()> {
+    use neondojo::{learning::Side, runtime::CoreConfig};
+    let temp = tempfile::tempdir()?;
+    let library = temp.path().join("library.sqlite");
+    let runtime = CoreRuntime::start(CoreConfig::on_library(library.clone())).await?;
+    let facade = runtime.facade();
+    facade.import_anki_package_from_path(package).await?;
+    let db = rusqlite::Connection::open(library)?;
+    let mut statement = db.prepare(
+        "SELECT c.id,n.guid FROM learning_cards c JOIN anki_card_notes n ON c.id=n.card_id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut faces = std::collections::BTreeMap::new();
+    for (bytes, guid) in rows {
+        let card = Uuid::from_slice(&bytes)?;
+        let front = facade.get_anki_card_face_parts(card, Side::Front).await?;
+        let back = facade.get_anki_card_face_parts(card, Side::Back).await?;
+        ensure!(front.xg2anki && back.xg2anki);
+        faces.insert(guid, serde_json::json!({"front":front.reviewer_body(), "back":back.reviewer_body(), "css":front.style_text()}));
+    }
+    serde_json::to_writer(std::fs::File::create(output)?, &faces)?;
+    runtime.shutdown().await?;
+    Ok(())
+}

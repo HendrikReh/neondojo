@@ -213,6 +213,11 @@ async fn compare_rendering(
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [flag, package, output] = args.as_slice()
+        && flag == "--xg2anki-display"
+    {
+        return xg2anki::display_faces(Path::new(package), Path::new(output)).await;
+    }
     let (package, reference, mode) = match args.as_slice() {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),

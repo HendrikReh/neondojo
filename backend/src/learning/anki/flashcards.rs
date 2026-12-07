@@ -214,6 +214,7 @@ impl Side {
 /// Imported template fields for one card side. The transport supplies the document shell.
 #[derive(Debug)]
 pub struct AnkiCardFaceParts {
+    pub xg2anki: bool,
     pub audio: Option<super::audio::FaceAudio>,
     pub package: String,
     pub css: String,
@@ -789,6 +790,7 @@ mod tests {
 
         let hostile = "body{} </style><script>alert(1)</script></STYLE></StYlE >";
         let html = AnkiCardFaceParts {
+            xg2anki: false,
             audio: None,
             package: "a".repeat(64),
             css: hostile.into(),

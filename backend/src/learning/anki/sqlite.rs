@@ -134,12 +134,14 @@ pub(super) async fn card_face(
         .read(move |db| {
             let face = db
                 .query_row(
-                    "SELECT f.package, f.css, CASE WHEN ?2 THEN f.back ELSE f.front END, f.template_number, l.audio
-                     FROM anki_card_faces f LEFT JOIN anki_card_notes l USING(card_id)
+                    "SELECT f.package, f.css, CASE WHEN ?2 THEN f.back ELSE f.front END, f.template_number, l.audio,
+                            json_type(c.payload,'$.source.xg2anki') IS 'object'
+                     FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id LEFT JOIN anki_card_notes l USING(card_id)
                      WHERE f.card_id = ?1",
                     params![Id(card), side == Side::Back],
                     |row| {
                         Ok(AnkiCardFaceParts {
+                            xg2anki: row.get(5)?,
                             audio: row.get::<_, Option<Json<CardAudio>>>(4)?
                                 .and_then(|Json(clips)| FaceAudio::for_side(clips, side)),
                             package: row.get(0)?,
