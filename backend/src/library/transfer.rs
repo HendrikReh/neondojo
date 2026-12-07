@@ -20,7 +20,10 @@ use rusqlite::{
     types::{Value, ValueRef},
 };
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
+use sqlx_core::{
+    error::Error as PgError, query::query, query_as::query_as, query_scalar::query_scalar, row::Row,
+};
+use sqlx_postgres::{PgConnection, PgPool, PgPoolOptions, PgRow};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -127,7 +130,7 @@ pub async fn transfer_url_with(
     let pool = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(TransferError::Cancelled.into()),
-        pool = sqlx::postgres::PgPoolOptions::new()
+        pool = PgPoolOptions::new()
             .max_connections(2)
             .acquire_timeout(Duration::from_secs(10))
             .connect(database_url) => pool.context("Could not connect to PostgreSQL")?,
@@ -442,7 +445,7 @@ fn plan(source: &[SourceColumn], target: &Target) -> Result<Vec<TablePlan>> {
 }
 
 async fn source_columns(source: &mut PgConnection) -> Result<Vec<SourceColumn>> {
-    let rows = sqlx::query(
+    let rows = query(
         "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod),
                 a.attnotnull, a.attgenerated = 's',
                 pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname)
@@ -511,12 +514,11 @@ fn target_schema(target: &Connection) -> Result<Target> {
 async fn source_migration(source: &mut PgConnection) -> Result<i64> {
     // Migration 0120 is the final PostgreSQL schema supported by this importer.
     let expected = 120;
-    let (applied, failed): (Option<i64>, i64) = sqlx::query_as(
-        "SELECT max(version), count(*) FILTER (WHERE NOT success) FROM _sqlx_migrations",
-    )
-    .fetch_one(source)
-    .await
-    .context("The source is not a NeonDojo PostgreSQL library")?;
+    let (applied, failed): (Option<i64>, i64) =
+        query_as("SELECT max(version), count(*) FILTER (WHERE NOT success) FROM _sqlx_migrations")
+            .fetch_one(source)
+            .await
+            .context("The source is not a NeonDojo PostgreSQL library")?;
     if failed != 0 {
         return Err(TransferError::UnfinishedMigration.into());
     }
@@ -645,7 +647,7 @@ fn copy_table(
 ) -> Result<Sums> {
     let mut insert = target.prepare(&table.insert_sql())?;
     let select = table.select_sql();
-    let mut rows = sqlx::query(&select).fetch(source);
+    let mut rows = query(&select).fetch(source);
     let mut sums = Sums::default();
     let mut stored = Vec::new();
     let mut generated = Vec::new();
@@ -660,7 +662,7 @@ fn copy_table(
                         None => break,
                     }
                 }
-                Ok::<_, sqlx::Error>(batch)
+                Ok::<_, PgError>(batch)
             })
             .with_context(|| format!("Reading {} from PostgreSQL", table.name))?;
         for row in &batch {
@@ -717,7 +719,7 @@ fn carry_sequences(
         for sequence in &table.sequences {
             let (last, called): (i64, bool) = runtime
                 .block_on(
-                    sqlx::query_as(&format!(
+                    query_as(&format!(
                         "SELECT last_value, is_called FROM {}",
                         sequence.source
                     ))
@@ -806,8 +808,7 @@ fn run(
         .block_on(source.begin())
         .context("Connecting to PostgreSQL")?;
     runtime.block_on(
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *snapshot),
+        query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *snapshot),
     )?;
     let source_migration = runtime.block_on(source_migration(&mut snapshot))?;
     let tables = plan(
@@ -848,7 +849,7 @@ fn run(
         let sums = copy_table(runtime, &mut snapshot, &target, table, cancel)?;
         target.execute_batch("COMMIT")?;
         let counted: i64 = runtime.block_on(
-            sqlx::query_scalar(&format!("SELECT count(*) FROM public.\"{}\"", table.name))
+            query_scalar(&format!("SELECT count(*) FROM public.\"{}\"", table.name))
                 .fetch_one(&mut *snapshot),
         )?;
         ensure!(

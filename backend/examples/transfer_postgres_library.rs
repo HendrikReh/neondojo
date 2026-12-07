@@ -9,8 +9,7 @@
 //! PostgreSQL is only read. The destination must not exist; it appears once
 //! every table has been copied and reconciled.
 use anyhow::{Context, Result, ensure};
-use neondojo::{library::transfer::transfer, sqlite_store};
-use sqlx::postgres::PgPoolOptions;
+use neondojo::library::transfer::{CancellationToken, TransferProgress, transfer_url_with};
 use std::path::PathBuf;
 
 #[tokio::main]
@@ -20,28 +19,28 @@ async fn main() -> Result<()> {
     let destination = PathBuf::from(&args[0]);
     let source = std::env::var("DATABASE_URL")
         .context("Set DATABASE_URL to the PostgreSQL library to transfer")?;
-    sqlite_store::ensure_supported_sqlite()?;
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&source)
-        .await
-        .context("Connecting to PostgreSQL")?;
-
     println!(
         "{:<34} {:>10}  {:>8}  content hash",
         "table", "rows", "seconds"
     );
-    let report = transfer(&pool, &destination, |table| {
-        println!(
-            "{:<34} {:>10}  {:>8.2}  {}",
-            table.name,
-            table.rows,
-            table.copy_time.as_secs_f64(),
-            table.content_hash
-        );
-    })
+    let report = transfer_url_with(
+        &source,
+        &destination,
+        |progress| {
+            let TransferProgress::Copied { table, .. } = progress else {
+                return;
+            };
+            println!(
+                "{:<34} {:>10}  {:>8.2}  {}",
+                table.name,
+                table.rows,
+                table.copy_time.as_secs_f64(),
+                table.content_hash
+            );
+        },
+        CancellationToken::new(),
+    )
     .await?;
-    pool.close().await;
 
     let rows: u64 = report.tables.iter().map(|table| table.rows).sum();
     println!();
@@ -58,7 +57,7 @@ async fn main() -> Result<()> {
         report.copy_time.as_secs_f64(),
         report.verify_time.as_secs_f64(),
         report.file_bytes as f64 / (1024.0 * 1024.0),
-        sqlite_store::sqlite_version()
+        neondojo::sqlite_store::sqlite_version()
     );
     println!("{}", destination.display());
     Ok(())
