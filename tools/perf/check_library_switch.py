@@ -6,9 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from compare_decision_review import ROOT, require, run
-from compare_large_match_library import events
-from compare_library_restore import sqlite_manifest
+from recovery_checks import ROOT, events, require, run, sqlite_manifest
 from check_interrupted_restore import (
     digest,
     library_selection,

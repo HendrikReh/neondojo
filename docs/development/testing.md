@@ -2,34 +2,18 @@
 
 ## Verification
 
-Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). NeonDojo is [moving its storage from PostgreSQL to embedded SQLite](architecture.md#storage-migration), and the store decides what a Rust test needs. [SQLite tests](#sqlite-tests) create temporary library files and run without a database server. Every area that has not been ported keeps its PostgreSQL tests, so start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
+Run the default tests from the repository root. Storage tests create temporary SQLite libraries. The packaged runtime uses the pinned SQLite build.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
-cargo test -p neondojo --lib decision_library::  # standalone SQLite library, no database server
-./tools/build_local_desktop.sh --locked  # release macOS GPUI NeonDojo.app bundle
-./tools/build_local_desktop.sh --standalone-sqlite --locked  # NeonDojo Standalone.app with SQLite 3.51.3
-python3 -m unittest discover -s tools -p 'test_*.py'
+tools/with_standalone_sqlite.sh cargo test --locked --workspace
+tools/build_local_desktop.sh --locked
 ```
-
-After changing an API contract, [regenerate the OpenAPI document with Cargo](api.md#api-reference).
-
-All integration tests in [`backend/tests/`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests) link into one test binary, `integration`. Each file is a module of [`backend/tests/integration.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/integration.rs), and Cargo's automatic test discovery is off, so add a `mod` line there for a new test file; the test `every_test_file_is_a_module` fails until you do. Select a file's tests by its module path:
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration position_browser::
-```
-
-The filter matches substrings, so `play::` also selects `neongammon_play::` and `settings::` also selects `neongammon_settings::`. Exclude those with `--skip neongammon_play::` or `--skip neongammon_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon](../neongammon-native.md#engine-behavior).
-
-[cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
 ### Local verification
 
-Run verification on the Apple Silicon Mac used to build and run NeonDojo. Use a PostgreSQL maintenance database with a role that has `CREATEDB`. The default is the local Compose service on port 54329. Set `NEONDOJO_TEST_DATABASE_URL` to use a separate test server.
+Run verification on the Apple Silicon Mac used to build and run NeonDojo.
 
 ```sh
 tools/verify_local.sh
@@ -39,9 +23,9 @@ tools/verify_local.sh --in-place
 
 By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build outputs under `target/` and reuses the handbook builder’s ignored `.cache/` directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
 
-The default checks cover formatting, workspace Clippy with warnings denied, workspace Rust tests against PostgreSQL, the checked-in OpenAPI document, and Python tool tests. The script prints the tested commit, Rust toolchain, and elapsed time. Run the opt-in engine and corpus tests that apply to the change separately.
+The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.
 
-`--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
+ `--standalone` also builds the signed decision reviewer and runs its SQLite integration and GPUI checks.
 
 `--neongammon` runs NeonGammon on the pinned 5.0.0 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 5.0.0 wheel](../neongammon-native.md#parity-with-the-500-wheel)
 
@@ -67,7 +51,7 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
-A successful run includes the `--standalone`, `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
+A successful run includes the `--standalone`, `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the main SQLite app and standalone decision reviewer, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
 cd "/path/to/printed-release-directory"

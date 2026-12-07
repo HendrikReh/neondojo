@@ -14,9 +14,7 @@ import tempfile
 import time
 from uuid import UUID, uuid4
 
-from compare_decision_review import ROOT, require, run
-from compare_large_match_library import events
-from compare_library_restore import sqlite_manifest
+from recovery_checks import ROOT, events, require, run, sqlite_manifest
 
 PHASES = ("copying", "staged", "before-publish", "after-publish", "synced")
 PUBLISHED = {"after-publish", "synced"}
