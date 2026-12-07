@@ -2,12 +2,12 @@
 
 ## Verification
 
-Run the default tests from the repository root. Storage tests create temporary SQLite libraries. The packaged runtime uses the pinned SQLite build.
+Run the default tests from the repository root. Storage tests create temporary SQLite libraries. Cargo builds SQLite 3.51.3 through the pinned `rusqlite` 0.39.0 dependency for development, tests and both packaged apps.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-tools/with_standalone_sqlite.sh cargo test --locked --workspace
+cargo test --locked --workspace
 tools/build_local_desktop.sh --locked
 ```
 
@@ -25,7 +25,7 @@ By default, the script tests the committed `HEAD` in the reusable `target/worktr
 
 The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.
 
- `--standalone` also builds the signed decision reviewer and runs its SQLite integration and GPUI checks.
+`--standalone` also builds the signed decision reviewer and runs its SQLite integration and GPUI checks.
 
 `--neongammon` runs NeonGammon on the pinned 5.0.0 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 5.0.0 wheel](../neongammon-native.md#parity-with-the-500-wheel)
 
@@ -81,7 +81,7 @@ local-data/docs-venv/bin/zensical build --clean --strict
 local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
-The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all 35 screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all published screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 #### Publish to GitHub Pages
 
@@ -104,52 +104,32 @@ When GitHub Actions is disabled, `tools/publish_docs.sh` temporarily enables it 
 | --- | --- | --- |
 | Nothing external | Runs | No attribute |
 | A SQLite library file | Runs; the test creates the file in a temporary directory | No attribute; `#[test]`, `#[tokio::test]` or `#[gpui_kit::test]` |
-| Legacy PostgreSQL contract | Opt in with `--features postgres-reference` and a dedicated test database | `#[sqlx::test]` |
 | GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets | Skipped | `#[ignore = "requires …"]` naming the resource |
 
-Name the required external resource in an ignored test’s reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. Pure checks of OpenAPI or of fixed reference data need no database; use `#[test]` and `api::ApiDoc::openapi()` for them. Shared HTTP helpers for the integration tests are in [`backend/tests/support/mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/support/mod.rs); a test module uses them with `use crate::support;`.
+Name the required external resource in an ignored test’s reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. The SQLite facade integration tests use temporary libraries managed by [their test harness](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/native/main.rs).
 
 ### SQLite tests
 
-Tests of SQLite storage are unit tests next to the code. Each one creates its library in a `tempfile` directory, so the tests need neither `DATABASE_URL` nor a server and leave the user's library alone. Write them as `#[test]` or `#[tokio::test]`. Only a parity test, which also runs the scenario on PostgreSQL, is a `#[sqlx::test]`.
+Run storage unit tests and the typed facade integration tests directly with Cargo.
 
 ```sh
-cargo test -p neondojo --lib decision_library::
+cargo test --locked -p neondojo --lib sqlite_store::
+cargo test --locked -p neondojo --lib library::
+cargo test --locked -p neondojo --test library_facade
 ```
 
-The command runs the tests of the [standalone library](architecture.md#standalone-sqlite-library) in `backend/src/decision_library/sqlite.rs` and `sqlite/backup.rs`. They cover import and duplicate imports, paging and search, notes and saved positions across a restart, match deletion, schema upgrades of existing libraries, the reader pool and WAL checkpoints, the library lock, and backup, restore and switching between library generations. The [main-app store](architecture.md#main-app-sqlite-store) has its tests in the same form: `cargo test -p neondojo --lib sqlite_store::` for the store and `cargo test -p neondojo --lib library::` for the main library, its lock and its schema. The second filter also selects `decision_library::` and the PostgreSQL transfer tests under `library::transfer::`, which need the [PostgreSQL test server](#postgresql-test-server).
+The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, backup and restore, and import from Standalone. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
-**SQLite version.** A plain Cargo command links the SQLite 3.46.0 bundled with `rusqlite`. Both desktop bundles ship SQLite 3.51.3. Main-library startup, File menu operations, and Standalone refuse older versions before writing. Storage tests can explicitly allow the older bundled version in temporary libraries. [`tools/with_standalone_sqlite.sh`](https://github.com/HendrikReh/neondojo/blob/main/tools/with_standalone_sqlite.sh) runs a command with the pinned 3.51.3 archive linked instead. `tools/verify_local.sh --standalone` uses it for the library suite and for the live reviewer test in `neondojo-desktop`, which imports an XG fixture into a temporary library, navigates, saves and reopens it without opening a window. To run the two suites on their own:
+To test the [Standalone reviewer](architecture.md#standalone-sqlite-library), run its library and GPUI cases. They import into temporary files, check duplicates, paging and search, reopen notes and saved positions, and exercise backup, restore and library generations.
 
 ```sh
-./tools/with_standalone_sqlite.sh cargo test --locked --release --target-dir target/local-desktop \
-  -p neondojo --lib decision_library::sqlite -- --test-threads=1
-./tools/with_standalone_sqlite.sh cargo test --locked --release --features standalone-sqlite \
-  --target-dir target/local-desktop -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
+cargo test --locked -p neondojo --lib decision_library::
+cargo test --locked -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
 ```
-
-Run the server-free facade integration tests to exercise the main desktop contracts, including games, dice, import warnings, match export and position paging.
-
-```sh
-tools/with_standalone_sqlite.sh cargo test --locked -p neondojo --test library_facade
-```
-
-### PostgreSQL test server
-
-The `postgres-reference` feature enables historical comparison cases and tests of the one-way transfer. Use a disposable PostgreSQL server with a maintenance role that can create databases. Set `DATABASE_URL` only for the test process and point it at its maintenance database. The default workspace checks run on SQLite.
-
-### PostgreSQL and GNUbg integration tests
-
-The retired service's [reference scenarios and query-plan measurements](https://github.com/HendrikReh/neondojo/blob/01418171/docs/development/testing.md#postgresql-and-gnubg-integration-tests) are recorded at the final pre-cutover revision. Runtime changes should be exercised through the SQLite facade.
 
 ### NeonGammon checker rollout reference
 
-The test needs the NeonGammon assets, which a checkout finds automatically. It runs both checker comparisons through the local job worker on NeonGammon and checks the equity gaps against the published 3.2.2 reference intervals. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --features postgres-reference --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
-```
+These historical measurements compare two checker plays against the published [NeonGammon #54 reference intervals](https://github.com/HendrikReh/neongammon/issues/54).
 
 The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. The values were recorded with the retired Python engine, NeonGammon 4.0.0. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
 
@@ -214,13 +194,6 @@ cargo test --release -p neondojo-tachiai --test rollout
 
 The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs bit for bit: every candidate, count, mean, match winning chance and variance, at 1–3 ply, with and without truncation, variance reduction and the cube, cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.
 
-The job path, from the request to the saved lines, runs through the local worker with the installed weights:
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --features postgres-reference --test integration position_rollouts::tachiai_rolls_out -- --ignored
-```
-
 ### GNUbg executable verification
 
 On macOS, point `GNUBG_BIN` at a native GNUbg binary with its evaluation weights available. This opt-in benchmark measures the executable identity check on its own and the complete version and 1-ply position probe with and without a saved engine version.
@@ -241,21 +214,13 @@ The pinned path launches the executable it verified and resolves the configured 
 
 ### Optional local import corpus
 
-The corpus test reads `games/xg`, `games/mat`, and `games/bgf` by default. Set `NEONDOJO_GAMES_DIR` to use a different parent directory. It sends the files through the multipart API in its own SQLx test database and skips when the local files are absent.
+The MAT corpus test normalizes each file under `games/mat` with GNUbg and parses the resulting SGF. Set `NEONDOJO_GAMES_DIR` to the parent of another `mat` directory and `GNUBG_BIN` to select the executable. The test skips if the directory is absent.
 
 ```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-NEONDOJO_CORPUS_REPORT=/tmp/neondojo-import-results.json \
-  cargo test -p neondojo --features postgres-reference --test integration import_corpus:: -- --ignored --nocapture
+cargo test --locked -p neondojo --test library_facade mat_corpus:: -- --ignored --nocapture
 ```
 
-The `mat_corpus` tests replay each file in `games/mat` through GNUbg and check that it normalizes to strictly replayable SGF. They need GNUbg but no database.
-
-```sh
-cargo test -p neondojo --test library_facade mat_corpus:: -- --ignored --nocapture
-```
-
-The November 8, 2026 rerun imported 33 of 42 files and rejected nine XG tournament transcripts. On November 20, 2026, after the importer started resolving their irregularities, 41 of 41 local XG files imported. The earlier 37-of-37 result used a different corpus with 17 distinct contents and 20 recognized duplicates. The corpus test requires every supplied file to pass. See the [import corpus report](../import-corpus-results.md).
+Use the main app’s folder import with a disposable SQLite library to exercise a mixed-format corpus. The [historical import reports](../import-corpus-results.md) record the file counts, duplicates and import failures observed with earlier builds.
 
 ### User guide screenshots
 
@@ -265,12 +230,11 @@ Capture the native window at a consistent size. Crop to the relevant controls, c
 
 ### Native play tests
 
-With PostgreSQL running and `DATABASE_URL` set as described under [Verification](#verification), run the native integration suite. SQLx creates isolated test databases. The tests cover complete matches, both colors, saved engine settings, forced passes including rolls on which both players dance, cube offers and responses, gammons and backgammons, Crawford and post-Crawford games, SGF replay, concurrent actions, and failure recovery.
+Run the play-session scenario on a temporary SQLite library. The second test exercises opening rolls, moves, pause, resume, forfeit and review with GNUbg.
 
 ```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-GNUBG_BIN=/absolute/path/to/gnubg \
-  cargo test -p neondojo --features postgres-reference --test integration play:: -- --ignored --skip neongammon_play::
+cargo test --locked -p neondojo --lib play_sessions_sqlite_facade_scenario
+GNUBG_BIN=/absolute/path/to/gnubg cargo test --locked -p neondojo --lib play_with_gnubg_on_a_library -- --ignored
 ```
 
 ### Engine Duel process reuse

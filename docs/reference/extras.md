@@ -63,5 +63,3 @@ New duels retain NeonGammon's checker evaluations from play, including up to fiv
 ## Database backup
 
 With a main SQLite library open, **Export backup** saves a `.neondojo-sqlite` snapshot. Choose a main-library snapshot under **Restore backup** to replace the current library. To add decisions from a NeonDojo Standalone library or its snapshot, use **Import NeonDojo Standalone library** in this workspace. The Standalone import adds records to the current library.
-
-For a legacy `.neondojo-backup` archive, restore it using the matching PostgreSQL edition first. Then use **File → Library File… → Transfer from PostgreSQL…** to make a verified SQLite library.

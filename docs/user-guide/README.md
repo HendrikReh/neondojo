@@ -697,22 +697,21 @@ Details: [Engine duels](../reference/extras.md#engine-duels)
 
 ### Database backup
 
-![Database backup with Export backup and Restore backup](images/extras-backup.webp)
-
-- Choose **Export backup** and a location for the `.neondojo-backup` file. It holds the library, including the original match files, saved analyses, notes, profiles, and study history.
-- On the destination Mac, **Choose backup file** opens a preview. Select **Review database replacement** to compare the two libraries. **Replace database** overwrites the destination library. Export it first if you want to keep a copy. The destination keeps its local engine installations and opening-book paths.
+- Choose **Export backup** and a location for the `.neondojo-sqlite` snapshot. It holds the library, including the original match files, saved analyses, notes, profiles, and study history.
+- On the destination Mac, **Choose backup file** opens a preview. Select **Review database replacement** to compare the two libraries. **Replace database** makes the restored snapshot the active library. Export it first if you want to keep a copy. The destination keeps its local engine installations and opening-book paths.
+- To add a Standalone library or snapshot, choose **Import NeonDojo Standalone library**. Its decisions are added to the open main library.
 
 ```mermaid
 sequenceDiagram
   participant U as You
   participant B as NeonDojo
   U->>B: Choose backup file
-  B->>B: Check the archive and compare its schema
+  B->>B: Check the SQLite snapshot and its schema
   B-->>U: Preview: creation time, matches, positions, flashcards
   U->>B: Review database replacement
   B-->>U: Compare backup counts with current counts (Difference column)
   U->>B: Replace database
-  B->>B: Check again and restore in one transaction
+  B->>B: Validate and activate the restored library generation
   B-->>U: Success, then reload NeonDojo
 ```
 
@@ -882,7 +881,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | *Apply* reports a conflict | Another window saved newer settings. Note the changes you want to keep, choose **Load latest and discard draft**, then edit the current settings and apply again. |
 | A benchmark is running and other work waits | This is intended. Engine work resumes when the benchmark finishes or is cancelled. |
 
-For installation and library transfer details, see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). Detailed behavior is described in the [reference](../index.md#feature-reference).
+For installation and library selection, see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). Detailed behavior is described in the [reference](../index.md#feature-reference).
 
 ---
 

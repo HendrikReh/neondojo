@@ -2,7 +2,7 @@
 
 **NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 5.0.0 (tag `v5.0.0`, commit `4433ebe4`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
-Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. Settings and configuration profiles that chose it now choose NeonGammon, and PostgreSQL migration `0113_retire_python_neongammon.sql` deletes the work saved on it. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
+Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. The retiring release updated the engine selection of existing settings and profiles. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
 ## What it offers
 
@@ -158,15 +158,11 @@ cargo test --release -p neondojo --lib native_matches_the_recorded_reference_mat
 
 ## Tests with the assets
 
-The ignored NeonGammon tests need only the assets, which a checkout finds automatically (see [Bundled assets](#bundled-assets)); set `NEONDOJO_NEONGAMMON_ASSETS` to use another directory. The regular Rust unit tests need no assets. Tests with a database run only against an isolated PostgreSQL test server, see [PostgreSQL and GNUbg integration tests](development/testing.md#postgresql-and-gnubg-integration-tests); SQLx creates its own test databases there. Play tests also need GNUbg with embedded Python.
+Set `NEONDOJO_NEONGAMMON_ASSETS` to override the asset directory discovered in the checkout. The native integration suite exercises checker, cube and match analysis. [Bundled assets](#bundled-assets)
 
 ```sh
 tools/verify_local.sh --neongammon
-cargo test -p neondojo --test integration neongammon:: -- --ignored --test-threads=1
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration neongammon_settings:: -- --ignored --test-threads=1
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration neongammon_play:: -- --ignored --test-threads=1
+cargo test --locked --release -p neondojo --test library_facade neongammon:: -- --ignored --test-threads=1
 ```
 
 In addition to the default checks, `tools/verify_local.sh --neongammon` verifies the pinned wheel's SHA-256 and extracts its assets under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present), unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It then runs `neongammon::native_checker_cube_and_match_analysis` and `native_matches_the_recorded_wheel`. [Local verification](development/testing.md#local-verification)
@@ -175,13 +171,13 @@ In addition to the default checks, `tools/verify_local.sh --neongammon` verifies
 
 On December 5, 2026, NeonDojo retired the Python engine `bgsage`. NeonGammon gives the same results as the 4.1.0 wheel and is as fast or faster at every depth, so it replaces the wheel for all work. The **Settings → Engines** card for its Python path, the `/api/engines/bgsage` endpoint, the installation probe, the release manifest and the rule that ran one NeonGammon analysis at a time were removed. API requests and configuration profiles that name `bgsage` are rejected.
 
-PostgreSQL migration `0113_retire_python_neongammon.sql` runs `retire_bgsage()`:
+The retiring release applied migration `0113_retire_python_neongammon.sql`.
 
-- It deletes the work saved on the Python engine: analysis jobs with their results, benchmark runs, engine duels with their archived matches, play sessions and cached score-practice profiles. The library match of an unfinished bot session and the archived matches of a duel are deleted too, unless they hold saved positions.
-- It keeps finished bot matches in the library, learning cards and their review history.
-- It changes settings and configuration profiles that chose `bgsage` to `neongammon` and drops the `engine_installations` table, which held the Python path.
+- It deleted the work saved on the Python engine, including analysis jobs with their results, benchmark runs, engine duels with their archived matches, play sessions and cached score-practice profiles. The library match of an unfinished bot session and the archived matches of a duel were also deleted unless they held saved positions.
+- It kept finished bot matches in the library, learning cards and their review history.
+- It changed settings and configuration profiles that chose `bgsage` to `neongammon` and dropped the `engine_installations` table, which held the Python path.
 
-Restoring a database backup made before the migration runs `retire_bgsage()` after loading, so older archives arrive in the same state.
+The backup restore code in that release also applied `retire_bgsage()` after loading an older archive.
 
 ## History of the Python engine
 

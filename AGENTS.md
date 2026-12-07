@@ -41,21 +41,21 @@ Keep refactors focused. Preserve observable behavior, file formats, and errors u
 
 ## Storage and user data
 
-The desktop runs on the main SQLite library. The legacy PostgreSQL connection supplies the source for one-way transfers.
+The desktop runs on the main SQLite library. Standalone uses a separate SQLite format.
 
 - Put new schema and queries in the SQLite library that owns the workflow. Preserve released schema versions and test migration from an existing file.
 - Preserve structured conflicts, stable pagination, Position and Match IDs, checker and cube perspective, incomplete analyses, engine snapshots and one FSRS schedule per card.
 - Keep imports and job transitions transactional and idempotent under concurrency. Verify backup, restore and recovery against SQLite library generations.
-- **Large lists.** Filter, sort, and paginate in the storage layer with a stable order. Avoid loading entire libraries or issuing one query per row. For search and index changes, run `EXPLAIN QUERY PLAN` (SQLite) or `EXPLAIN (ANALYZE, BUFFERS)` (PostgreSQL) on representative test data. Report dataset size and selectivity, and identify whether timings measure database execution, API latency, or the UI.
+- **Large lists.** Filter, sort, and paginate in the storage layer with a stable order. Avoid loading entire libraries or issuing one query per row. For search and index changes, run SQLite’s `EXPLAIN QUERY PLAN` on representative test data. Report dataset size and selectivity, and identify whether timings measure database execution, API latency, or the UI.
 
 ## Verification and handoff
 
-Run focused checks first, then the server-free workspace checks. Library tests use temporary SQLite files. An explicit legacy transfer or reference comparison needs a dedicated PostgreSQL source.
+Run focused checks first, then the server-free workspace checks. Library tests use temporary SQLite files.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-tools/with_standalone_sqlite.sh cargo test --workspace
+cargo test --locked --workspace
 ```
 
 - **Native UI.** Build with `tools/build_local_desktop.sh --locked` and verify the affected workspace in the packaged app. Use a disposable SQLite library for tests. Keep `strip = "none"` in the workspace profiles and build overrides.

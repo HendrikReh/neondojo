@@ -1,8 +1,8 @@
 # Import check of the local file corpus
 
-This page collects the dated results of the optional corpus test `all_local_game_files_import_atomically_and_deduplicate` ([`backend/tests/import_corpus.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/import_corpus.rs)). Each run imports all files from `games/xg`, `games/mat`, and `games/bgf` through the actual multipart REST handler into a separate SQLx test database. The personal match database is not used for this. The test requires every supplied file to be imported.
+These historical results come from the all-format corpus test in the retired HTTP service. It imported the files under `games/xg`, `games/mat`, and `games/bgf` into an isolated test database and recorded errors and duplicates. [Original test](https://github.com/HendrikReh/neondojo/blob/ca3e1ef7/backend/tests/import_corpus.rs)
 
-Latest run: November 20, 2026. The two older sections from November 8, 2026 describe earlier corpora and import rules and are kept as history. [Rerun](#rerun) describes the test command.
+The November 20, 2026 run followed two November 8 runs with different corpora and import rules. For current checks, see [Testing a local corpus](#testing-a-local-corpus).
 
 ## November 20, 2026 check: tournament transcripts
 
@@ -76,12 +76,6 @@ Fixed: valid XG interim states without a match conclusion, MAT resignation lines
 | `xg/Hendrik-Intermediate 7 point match 26-10-2026.xg` | 201 | 227 | no |
 | `xg/Hendrik-XG Roller+ 5 point match 24-10-2026.xg` | 201 | 222 | no |
 
-## Rerun
+## Testing a local corpus
 
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-NEONDOJO_CORPUS_REPORT=/tmp/neondojo-import-results.json \
-  cargo test -p neondojo --features postgres-reference --test integration import_corpus:: -- --ignored --nocapture
-```
-
-`DATABASE_URL` points to a maintenance database on a PostgreSQL server with a `CREATEDB` role; SQLx creates its own test database there and removes it again (see [Optional local import corpus](development/testing.md#optional-local-import-corpus)). The test requires GNUbg; if it is not on the `PATH`, set `GNUBG_BIN`. `NEONDOJO_CORPUS_REPORT` writes the per-file report as JSON. `NEONDOJO_GAMES_DIR` can specify a different root folder with the three format subfolders (`xg`, `mat`, and `bgf`, scanned for `.xg`, `.mat`, and `.bgf` files). The local game files remain unversioned. If one of the subfolders `xg`, `mat`, or `bgf` is missing, the optional corpus test skips its run; the portable format and rule tests run independently of it. A separate MAT-only corpus test (`mat_corpus::local_mat_corpus_normalizes_to_strictly_replayable_sgf` in [`backend/tests/native/mat_corpus.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/native/mat_corpus.rs)) checks `games/mat` through GNUbg without requiring PostgreSQL.
+Create a disposable main SQLite library with **File → Library File… → New Library…**, then import the corpus using the match library’s folder importer. For a reproducible parser check on MAT files, run the [native MAT corpus test](development/testing.md#optional-local-import-corpus).

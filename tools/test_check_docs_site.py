@@ -86,17 +86,19 @@ class PublishedGuideTests(unittest.TestCase):
         for diagnostic in diagnostics:
             self.assertIn(diagnostic, result.stderr)
 
-    def test_accepts_all_35_matching_webp_images(self):
+    def test_accepts_all_matching_webp_images(self):
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Verified all 35 published user guide screenshots", result.stdout)
+        self.assertIn(
+            f"Verified all {len(self.images)} published user guide screenshots", result.stdout
+        )
 
     def test_rejects_missing_image_reference(self):
         references = [name for name in self.images if name != self.screenshot]
         result = self.run_checker(references=references)
         self.assert_rejected(result, f"{self.screenshot}: missing screenshot reference")
 
-    def test_rejects_duplicate_reference_even_with_35_images_in_html(self):
+    def test_rejects_duplicate_reference_even_with_expected_image_count(self):
         references = [name for name in self.images if name != self.screenshot]
         references.append(self.other_screenshot)
         result = self.run_checker(references=references)

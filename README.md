@@ -13,7 +13,7 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 
 > **Name & architecture.** “Neon” is a nod to Arm’s Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in-process and is NeonDojo’s only user interface; the former React browser client has been removed ([maintenance decision](docs/reviews/gpui-client-retirement.md)).
 >
-> **Library storage.** NeonDojo keeps matches, analyses and study history in a local SQLite library. The desktop can transfer an existing PostgreSQL library into a new file and verify its contents before switching.
+> **Library storage.** NeonDojo keeps matches, analyses and study history in a local SQLite library. Both desktop apps use SQLite 3.51.3, bundled by the pinned `rusqlite` 0.39.0 dependency.
 
 [Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [Configuration](#configuration) · [User guide](docs/user-guide/README.md) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
 
@@ -31,9 +31,9 @@ Run the following commands from the repository root on an Apple Silicon Mac.
 
 ### Library storage
 
-The main app uses a SQLite file under `~/Library/Application Support/NeonDojo/` by default. **File → Library File…** shows the current library and lets you create or open another file.
+The main app uses `~/Library/Application Support/NeonDojo/library.sqlite3` by default. **File → Library File…** shows the current library and lets you create or open another file.
 
-For an existing PostgreSQL installation, close other clients that can write to the library, keep the old server available and choose **Transfer from PostgreSQL…**. Choose a new destination. The transfer compares every table’s row count and content hash and checks foreign keys before opening the copy. Keep the old database available for recovery until you have checked your matches and study history. Subsequent edits are saved in the selected SQLite library.
+If NeonDojo finds existing bootstrap settings without a selected file, it asks you to open or create a library. To bring in a Standalone library, use **Extras → Database backup → Import NeonDojo Standalone library**.
 
 ### Native macOS desktop app (GPUI)
 
@@ -44,7 +44,7 @@ Build the release `.app` bundle and launch it:
 open target/local-desktop/NeonDojo.app
 ```
 
-When rebuilding while an older `NeonDojo.app` from that path is open, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) to quit the running instance cleanly before replacing the bundle and relaunching; overwriting a running macOS `.app` bundle invalidates its code signature and breaks Accessibility window managers such as Raycast for the old process. For rapid development launches from the checkout, run `tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop`.
+When rebuilding while an older `NeonDojo.app` from that path is open, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) to quit the running instance cleanly before replacing the bundle and relaunching; overwriting a running macOS `.app` bundle invalidates its code signature and breaks Accessibility window managers such as Raycast for the old process. For rapid development launches from the checkout, run `cargo run --locked -p neondojo-desktop`.
 
 After launching:
 
@@ -53,7 +53,7 @@ After launching:
 
 ### Standalone SQLite decision review
 
-**NeonDojo Standalone** is the first desktop surface on embedded SQLite. It reviews imported XG matches from a single library file and needs neither PostgreSQL nor Docker. Build and open it with:
+**NeonDojo Standalone** reviews imported XG matches in its own SQLite library. Build and open it with the following commands.
 
 ```sh
 ./tools/build_local_desktop.sh --standalone-sqlite --locked
@@ -62,7 +62,7 @@ open "target/local-desktop/NeonDojo Standalone.app"
 
 The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. Pass `--sqlite-library /path/to/library.sqlite3` to the executable to open another file.
 
-- **Single-file and folder XG import:** Choose **Import XG…** (for example with the included [WC2014.xg](backend/tests/fixtures/WC2014.xg)) or **Import XG folder…** to import a directory tree recursively, skipping hidden files and reporting duplicates, failures, and unsupported files. [SQLite and PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md) · [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
+- **Single-file and folder XG import:** Choose **Import XG…** (for example with the included [WC2014.xg](backend/tests/fixtures/WC2014.xg)) or **Import XG folder…** to import a directory tree recursively, skipping hidden files and reporting duplicates, failures, and unsupported files. [Import catalog measurements](docs/reviews/sqlite-gpui-import-catalogs.md) · [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
 - **Checker & cube review with notes:** Step through checker plays (or jump with **Last** to game 10, ply 65 in WC2014) and cube actions (**Next cube** / **Previous cube**), inspect imported analyses, and save notes. Relaunching reopens the most recently saved note and its board. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
 - **Match decision list:** Open **Decisions** to browse checker plays and cube decisions in game order, filter by type, player, or **All errors**, and inspect **No double** pre-roll boards with dice hidden. [WC2014 decision list comparison](docs/reviews/sqlite-gpui-decision-list.md)
 - **Cross-library error search & practice:** Open **Error search** to rank one player’s imported checker and cube mistakes across the library by equity loss, then choose **Practice results** to replay the current page against imported XG evaluations and review daily accuracy in **Practice history**. [Library-wide error search comparison](docs/reviews/sqlite-gpui-error-search.md) · [WC2014 practice comparison](docs/reviews/sqlite-gpui-practice-results.md)
@@ -108,7 +108,6 @@ The native app reads bootstrap settings and `~/Library/Application Support/NeonD
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo` | Legacy PostgreSQL source for a one-way library transfer |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until saved in Settings (the native app also checks standard macOS binary directories) |
 | `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory from which optional TachiAI reads its `v6_192_nf` networks and Bebop bearoff database |
 | `NEONDOJO_PURETD_HOME` | unset (`local-data/puretd` or sibling `puretd/local-exports`) | Directory holding PureTD's exported BGNV weights and `bg_bearoff_c.bin` bearoff tables |
@@ -131,8 +130,8 @@ Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local veri
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmarks, engine duels, and database backup |
 | | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
 | Developers | [API reference](docs/development/api.md) | In-process desktop backend and archived REST contract |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, legacy transfer and GNUbg integration tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
-| | [Architecture and data](docs/development/architecture.md) | Repository layout, PostgreSQL-to-SQLite migration, SQLite stores, PostgreSQL schema baseline, match/position storage, and private demo data |
+| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite library and GNUbg tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
+| | [Architecture and data](docs/development/architecture.md) | Repository layout, SQLite library selection, stores and schemas, match/position storage, and private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md), and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens, and Lucide action icons |
 | | [NeonGammon](docs/neongammon-native.md) | The built-in NeonGammon engine, its bundled assets, verification, measurements, and the history of the retired Python engine |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Comparing engines under an equal CPU budget |
