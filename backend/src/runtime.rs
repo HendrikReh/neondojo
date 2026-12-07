@@ -260,6 +260,7 @@ mod tests {
     /// The worker of a runtime on a library claims a submitted rollout and
     /// runs it to the end with NeonGammon (native).
     #[tokio::test]
+    #[ignore = "requires the pinned NeonGammon assets"]
     async fn a_library_worker_runs_a_rollout() {
         use crate::position_rollouts::{CreateRolloutRequest, RolloutSubject};
         // The rollout runs on the process-wide NeonGammon worker.
@@ -326,6 +327,7 @@ mod tests {
     /// jobs: with a run and a job queued when the runtime starts, the job
     /// starts only once the run has finished.
     #[tokio::test]
+    #[ignore = "requires the pinned NeonGammon assets"]
     async fn a_library_worker_runs_a_benchmark_before_analysis_jobs() {
         use crate::sqlite_store::codec::{Id, Micros};
         // The benchmark runs on the process-wide NeonGammon worker.

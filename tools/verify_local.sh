@@ -171,6 +171,9 @@ check_neongammon() {
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
     ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --lib -- \
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
+  env NEONDOJO_NEONGAMMON_ASSETS="$assets" RUST_MIN_STACK=16777216 \
+    ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --lib \
+    runtime::tests::a_library_worker_runs_ -- --ignored --test-threads=1
 }
 
 # The workspace tests run TachiAI's oracle tests too, but those skip without
