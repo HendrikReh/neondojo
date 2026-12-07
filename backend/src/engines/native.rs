@@ -154,8 +154,8 @@ fn cube_context(ctx: &context::Context) -> Result<CubeContext> {
         owner: ctx.cube_owner,
         match_info: MatchInfo::new(ctx.away1, ctx.away2, ctx.is_crawford)?,
         jacoby: ctx.jacoby,
-        beaver: false,
-        max_cube_value: 0,
+        beaver: ctx.beaver,
+        max_cube_value: ctx.max_cube_value,
     })
 }
 

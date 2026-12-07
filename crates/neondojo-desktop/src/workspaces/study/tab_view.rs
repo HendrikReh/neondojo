@@ -222,6 +222,19 @@ impl Render for StudyTabView {
                 };
                 if self.fsrs.read(cx).active {
                     let cb = FsrsReviewCallbacks {
+                        on_toggle_original: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |_, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.fsrs.update(cx, |s, cx| {
+                                        s.show_original = !s.show_original;
+                                        s.sync_visuals(cx);
+                                    });
+                                    w.sync_anki_webview_visibility(cx);
+                                    cx.notify();
+                                })
+                            }
+                        }),
                         on_back: Rc::new({
                             let ws = ws_entity.clone();
                             move |_, cx| {

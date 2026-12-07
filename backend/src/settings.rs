@@ -375,6 +375,19 @@ pub(crate) async fn snapshot_for_practice(
     ))
 }
 
+/// Native XG2Anki answers carry beaver and cube-cap rules outside the Match ID.
+pub(crate) async fn snapshot_for_xg2anki(
+    state: &AppState,
+) -> anyhow::Result<(i32, EngineSnapshot)> {
+    let settings = load(state).await?;
+    let engine = EngineId::NeonGammonNative;
+    let plies = settings.analysis_plies.min(engine.practice_max_plies());
+    Ok((
+        plies,
+        analysis_snapshot(state, &settings, Some(engine.id()), plies).await?,
+    ))
+}
+
 async fn analysis_snapshot(
     state: &AppState,
     settings: &AppSettings,

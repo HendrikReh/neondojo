@@ -38,6 +38,8 @@ fn default_context() -> Context {
         player: 0,
         dice: [0, 0],
         pending_double: false,
+        beaver: false,
+        max_cube_value: 0,
     }
 }
 
@@ -58,6 +60,8 @@ fn parse_context(value: &Value) -> Context {
         player: 0,
         dice: [0, 0],
         pending_double: false,
+        beaver: false,
+        max_cube_value: 0,
     }
 }
 

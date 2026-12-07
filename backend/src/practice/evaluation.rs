@@ -660,6 +660,60 @@ pub(crate) async fn evaluate(
     evaluate_fresh(state, position, checked, None, thresholds).await
 }
 
+/// The deck supplies one categorical best action and no numerical equities.
+/// Match equivalent checker plays by their legal after-board. Any alternative
+/// is graded independently, including the local engine's own best action.
+pub(crate) async fn evaluate_xg2anki(
+    state: &AppState,
+    kind: &str,
+    position: &Position,
+    rules: &crate::learning::Xg2AnkiContext,
+    best: &str,
+    answer: &PracticeAnswer,
+) -> ApiResult<PracticeEvaluation> {
+    let checked = validate(kind, position, answer)?;
+    let agrees = match &checked {
+        CheckedAnswer::Checker { board } => after_play(position, best).as_ref() == Some(board),
+        CheckedAnswer::Cube { answer, .. } => answer.notation() == best,
+        CheckedAnswer::ForcedPass => return Ok(PracticeEvaluation::forced_pass()),
+    };
+    if agrees {
+        return Ok(PracticeEvaluation {
+            verdict: PracticeVerdict::Best,
+            chosen: best.into(),
+            best: best.into(),
+            chosen_equity: None,
+            best_equity: None,
+            equity_loss: 0.0,
+            cube_evaluation: None,
+            provenance: PracticeProvenance {
+                kind: PracticeProvenanceKind::Stored,
+                engine: Some("XG2Anki".into()),
+                plies: None,
+            },
+        });
+    }
+    let thresholds = practice_thresholds(state).await?;
+    let (plies, snapshot) = crate::settings::snapshot_for_xg2anki(state).await?;
+    with_practice_engine(state, Some((plies, snapshot)), |engine, plies| async move {
+        let AnalysisEngine::NeonGammon(native) = engine else {
+            anyhow::bail!("Expected native NeonGammon")
+        };
+        let engine =
+            AnalysisEngine::NeonGammon(native.with_cube_rules(rules.beaver, rules.max_cube_value));
+        match checked {
+            CheckedAnswer::Checker { board } => {
+                fresh_checker(engine, plies, position, &board, thresholds).await
+            }
+            CheckedAnswer::Cube { context, answer } => {
+                fresh_cube(engine, plies, context, answer, thresholds).await
+            }
+            CheckedAnswer::ForcedPass => Ok(PracticeEvaluation::forced_pass()),
+        }
+    })
+    .await
+}
+
 /// Grade an answer with a fresh evaluation by the practice engine, for
 /// exercises without a saved solution.
 pub(crate) async fn evaluate_now(

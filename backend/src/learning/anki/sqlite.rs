@@ -53,7 +53,7 @@ pub(super) async fn export_cards(library: &Store, id: Uuid) -> ApiResult<ExportS
             let anki: bool = db.query_row(
                 "SELECT EXISTS (SELECT 1 FROM learning_cards c
                      JOIN deck_cards dc ON dc.card_id = c.id
-                     WHERE dc.deck_id = ?1 AND c.payload ->> 'kind' = 'anki')",
+                     WHERE dc.deck_id = ?1 AND (c.payload ->> 'kind' = 'anki' OR EXISTS (SELECT 1 FROM anki_card_faces f WHERE f.card_id=c.id)))",
                 [Id(id)],
                 |row| row.get(0),
             )?;
@@ -235,7 +235,7 @@ fn save_card(
     let Id(id) = tx.query_row(
         "INSERT INTO learning_cards (id, signature, payload, tags, due_at, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)
-         ON CONFLICT (signature) DO UPDATE SET payload = excluded.payload
+         ON CONFLICT (signature) DO UPDATE SET signature = excluded.signature
          RETURNING id",
         params![
             Id(candidate),
@@ -276,10 +276,11 @@ fn save_card(
             ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,source_id=excluded.source_id,source_card_id=excluded.source_card_id",
             params![Id(id),package,home,cid])?;
     }
-    if id != candidate && updated > 0 {
+    if id != candidate {
         tx.execute(
-            "UPDATE learning_cards SET version = version + 1, updated_at = ?2 WHERE id = ?1",
-            params![Id(id), now],
+            "UPDATE learning_cards SET version = version + 1, updated_at = ?2, payload=?3
+             WHERE id = ?1 AND (payload != ?3 OR ?4)",
+            params![Id(id), now, Json(&card.payload), updated > 0],
         )?;
     }
     Ok(tx.execute(
@@ -326,6 +327,9 @@ fn render_card(
         front,
         back,
     })?;
+    if let Some(decision) = super::xg2anki::recognize(model, &fields, &tags) {
+        prepared.payload = serde_json::to_value(decision)?;
+    }
     if !audio.is_empty() {
         prepared.audio = Some(serde_json::to_string(&audio)?);
     }

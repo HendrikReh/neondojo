@@ -38,6 +38,8 @@ pub(crate) struct Context {
     pub player: i32,
     pub dice: [i32; 2],
     pub pending_double: bool,
+    pub beaver: bool,
+    pub max_cube_value: i32,
 }
 
 impl Context {
@@ -96,6 +98,8 @@ impl Context {
             player,
             dice,
             pending_double: id.get(Field::DOUBLED) == 1,
+            beaver: false,
+            max_cube_value: 0,
         })
     }
 

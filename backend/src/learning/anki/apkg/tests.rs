@@ -36,6 +36,7 @@ fn black_exports_number_points_from_the_movers_perspective() {
         players: ["White".into(), "Black".into()],
         prompt: String::new(),
         source: CardSource {
+            xg2anki: None,
             kind: "match".into(),
             job_id: Some(id),
             analysis_id: None,
@@ -118,6 +119,7 @@ fn native_package_has_stable_notes_safe_html_and_self_contained_boards() {
         players: ["<script>x</script>".into(), "Bob & Co".into()],
         prompt: "What is the best checker play?".into(),
         source: CardSource {
+            xg2anki: None,
             kind: "analysis".into(),
             job_id: Some(id),
             analysis_id: None,
@@ -318,6 +320,7 @@ fn checker_card(
         players: ["White".into(), "Black".into()],
         prompt: String::new(),
         source: CardSource {
+            xg2anki: None,
             kind: "analysis".into(),
             job_id: Some(id),
             analysis_id: None,

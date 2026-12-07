@@ -48,3 +48,5 @@ fn valid_media_name(name: &str) -> bool {
         && name != ".."
         && !name.chars().any(char::is_control)
 }
+
+pub(super) mod xg2anki;

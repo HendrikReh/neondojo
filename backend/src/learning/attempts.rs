@@ -68,6 +68,23 @@ pub(super) async fn evaluate_card(
     card: &CardContent,
     answer: &PracticeAnswer,
 ) -> ApiResult<PracticeEvaluation> {
+    if let Some(context) = &card.source.xg2anki {
+        let best = card
+            .solution
+            .decision
+            .as_ref()
+            .map(|d| d.best.as_str())
+            .unwrap_or_default();
+        return evaluation::evaluate_xg2anki(
+            state,
+            &card.kind,
+            &card.position,
+            context,
+            best,
+            answer,
+        )
+        .await;
+    }
     evaluation::evaluate(
         state,
         &card.kind,

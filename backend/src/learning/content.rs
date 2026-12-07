@@ -294,6 +294,7 @@ pub(super) fn cards_of_rows(
                         .map(|d| d.played.clone())
                         .unwrap_or_else(|| position.notation.clone()),
                     source: CardSource {
+                        xg2anki: None,
                         kind,
                         job_id: Some(job_id),
                         analysis_id: row.analysis_id,
@@ -342,6 +343,7 @@ fn imported_card(
         prompt: prompt(kind).into(),
         played: projected.decision.played.clone(),
         source: CardSource {
+            xg2anki: None,
             kind: "imported".into(),
             job_id: None,
             analysis_id: Some(format!("imported:{}", event.match_uuid)),
@@ -605,6 +607,7 @@ pub(super) fn match_card(
         prompt: prompt(kind).into(),
         players,
         source: CardSource {
+            xg2anki: None,
             kind: "match".into(),
             job_id: Some(job_id),
             analysis_id: Some(format!("job:{job_id}")),

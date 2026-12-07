@@ -21,6 +21,7 @@ pub(crate) use anki::flashcards::{
 pub(crate) use anki::import::import_deck_apkg_from_path;
 pub use anki::review_sync::SyncResult;
 pub(crate) use anki::review_sync::sync_deck_service as sync_deck_with_anki_service;
+pub use anki::xg2anki::Xg2AnkiContext;
 #[cfg(test)]
 pub(crate) use anki::{
     auto_sync::testing as anki_auto_sync, review_sync::testing as anki_review_sync,
@@ -305,6 +306,9 @@ pub struct AddDecisionsResult {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CardSource {
+    /// Rules and original position identifier of an XG2Anki decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xg2anki: Option<Xg2AnkiContext>,
     pub kind: String,
     pub job_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,6 +328,7 @@ impl CardSource {
         content.position.id = Uuid::nil();
         content.position.match_uuid = Uuid::nil();
         content.source = Self {
+            xg2anki: None,
             kind: "anki".into(),
             job_id: None,
             analysis_id: None,

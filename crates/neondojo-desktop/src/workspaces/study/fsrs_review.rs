@@ -9,7 +9,7 @@
 //!   for the same `(session_id, rating)` reuse the same UUID, while changing
 //!   rating or advancing to a new card mints a fresh UUID.
 //! - `409 Conflict` reloads the current card cleanly.
-//! - Scoped [`AnkiCardFaceView`] is rendered ONLY when `card.kind == "anki"`.
+//! - A package card can display its original face in the scoped Anki web view.
 
 use super::common::{
     ALL_GAME_PLANS, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction, UiCallback,
@@ -103,6 +103,7 @@ impl FsrsIdempotencyTracker {
 
 /// Complete state machine for an active FSRS study session inside a deck.
 pub struct FsrsReviewState {
+    pub show_original: bool,
     pub active: bool,
     pub deck_id: Option<Uuid>,
     pub deck_name: String,
@@ -128,6 +129,7 @@ impl FsrsReviewState {
         let anki_face_view = cx.new(|cx| AnkiCardFaceView::new(None, cx));
         Self {
             active: false,
+            show_original: false,
             deck_id: None,
             deck_name: String::new(),
             loading: false,
@@ -179,9 +181,12 @@ impl FsrsReviewState {
         self.active && !self.busy && !self.loading && self.effective_revealed().is_some()
     }
 
-    /// True when the current card is a third-party Anki HTML/JS card.
+    /// Whether this review currently displays an original package face.
     pub fn is_anki_card(&self) -> bool {
-        self.current_card().is_some_and(|card| card.kind == "anki")
+        self.current_card().is_some_and(|card| {
+            card.kind == "anki"
+                || (self.show_original && card.source.as_ref().is_some_and(|s| s.xg2anki.is_some()))
+        })
     }
 
     /// Builds a [`PracticeAnswer`] from the user's current interactive selection, if complete.
@@ -212,6 +217,7 @@ impl FsrsReviewState {
         cx: &mut App,
     ) {
         self.idempotency.reset();
+        self.show_original = false;
         self.revealed = None;
         self.selected_cube_offer = None;
         self.selected_cube_response = None;
@@ -286,7 +292,7 @@ impl FsrsReviewState {
     }
 
     /// Synchronizes `BoardView` (interactive state or Your Move vs Best Play arrows)
-    /// and strictly scoped `AnkiCardFaceView` (`card.kind == "anki"` only!).
+    /// and the original face when selected.
     pub fn sync_visuals(&self, cx: &mut App) {
         let Some(card) = self.current_card() else {
             self.anki_face_view
@@ -296,8 +302,7 @@ impl FsrsReviewState {
 
         let is_revealed = self.effective_revealed().is_some();
 
-        // Strictly mount AnkiCardFaceView ONLY for third-party HTML/JS Anki cards.
-        if card.kind == "anki" {
+        if self.is_anki_card() {
             let side = if is_revealed {
                 AnkiCardSide::Back
             } else {
@@ -441,6 +446,7 @@ pub(crate) fn render_study_board_splitter(
 
 /// Callbacks wired from `StudyWorkspace` into `render_fsrs_review`.
 pub struct FsrsReviewCallbacks {
+    pub on_toggle_original: UiAction,
     pub on_back: UiAction,
     pub on_reveal: UiAction,
     pub on_check_answer: UiAction,
@@ -620,7 +626,7 @@ pub fn render_fsrs_review(
         _ => card.prompt.as_str(),
     };
 
-    // Left column: resizable BoardView (native cards) OR AnkiCardFaceView (ONLY when kind == "anki")
+    // The original package face can be viewed without changing review state.
     let board_width =
         clamp_study_board_width_for_viewport(resize.board_width, resize.viewport_width);
     let board_h = study_board_height_px(board_width as f32);
@@ -631,7 +637,55 @@ pub fn render_fsrs_review(
         .gap(px(10.0))
         .w(px(board_width as f32))
         .flex_shrink_0();
-    if card.kind == "anki" {
+    if let Some(context) = card.source.as_ref().and_then(|s| s.xg2anki.as_ref()) {
+        let on_toggle = cb.on_toggle_original;
+        left_col = left_col.child(
+            ActionButton::new("fsrs-toggle-original")
+                .icon(ActionIconName::View)
+                .label(I18n::t(
+                    locale,
+                    "learning",
+                    if state.show_original {
+                        "nativeBoard"
+                    } else {
+                        "originalAnkiFace"
+                    },
+                ))
+                .palette(palette)
+                .on_click(move |_, w, cx| on_toggle(w, cx)),
+        );
+        let mut rules = format!(
+            "{} {}",
+            I18n::t(locale, "learning", "maximumCube"),
+            context.max_cube_value
+        );
+        if let Some(pos) = &card.position
+            && let Some(id) = neondojo_rules::backgammon::ids::MatchId::decode(&pos.gnubg_match_id)
+        {
+            use neondojo_rules::backgammon::ids::Field;
+            if id.get(Field::LENGTH) == 0 {
+                for key in [
+                    if id.get(Field::NO_JACOBY) == 0 {
+                        "withJacoby"
+                    } else {
+                        "withoutJacoby"
+                    },
+                    if context.beaver {
+                        "withBeavers"
+                    } else {
+                        "withoutBeavers"
+                    },
+                ] {
+                    rules.push_str(" · ");
+                    rules.push_str(I18n::t(locale, "learning", key));
+                }
+            } else if id.get(Field::CRAWFORD) != 0 {
+                rules.push_str(" · Crawford");
+            }
+        }
+        left_col = left_col.child(div().text_meta().text_color(palette.muted).child(rules));
+    }
+    if state.is_anki_card() {
         left_col = left_col.child(state.anki_face_view.clone());
     } else {
         left_col = left_col.child(
@@ -702,7 +756,11 @@ pub fn render_fsrs_review(
 
     if revealed.is_none() {
         // Answer interaction controls (distinct from FSRS rating!)
-        match card.kind.as_str() {
+        match if state.is_anki_card() {
+            "anki"
+        } else {
+            card.kind.as_str()
+        } {
             "checker" => {
                 let can_undo = state
                     .checker
@@ -819,12 +877,15 @@ pub fn render_fsrs_review(
                         .p(px(10.0))
                         .rounded(px(8.0))
                         .bg(palette.surface_alt)
-                        .child(
-                            div()
-                                .text_label()
-                                .text_color(palette.muted)
-                                .child(I18n::t(locale, "learning", "best")),
-                        )
+                        .child(div().text_label().text_color(palette.muted).child(I18n::t(
+                            locale,
+                            "learning",
+                            if card.source.as_ref().is_some_and(|s| s.xg2anki.is_some()) {
+                                "importedBestAction"
+                            } else {
+                                "best"
+                            },
+                        )))
                         .child(
                             div()
                                 .text_subject()
@@ -1053,6 +1114,17 @@ pub fn render_practice_evaluation_card(
             I18n::t(locale, "learning", "best"),
             localize_decision(locale, &eval.best),
         )))
+        .when_some(eval.provenance.engine.as_ref(), |this, engine| {
+            let source = if let Some(plies) = eval.provenance.plies {
+                format!(
+                    "{engine} · {}",
+                    neondojo_i18n::format_ply(locale, plies.max(0) as u32)
+                )
+            } else {
+                engine.clone()
+            };
+            this.child(div().text_meta().child(source))
+        })
 }
 
 // ── Non-FSRS Card Practice Round & Transfer Practice ─────────────────────────
