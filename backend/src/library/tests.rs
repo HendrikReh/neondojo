@@ -55,7 +55,7 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
         })
         .await?;
     // 63 PostgreSQL tables, counters and sixteen native Anki tables.
-    assert_eq!(tables.len(), 80);
+    assert_eq!(tables.len(), 81);
     assert_eq!(
         collections,
         [
@@ -150,7 +150,7 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         upgraded
             .read(move |db| -> Result<()> {
                 let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-                assert_eq!(version, 5);
+                assert_eq!(version, 6);
                 let row = db.query_row(
                     "SELECT c.review_count, f.front, f.back, n.tags, l.audio
                  FROM learning_cards c JOIN anki_card_faces f ON c.id = f.card_id

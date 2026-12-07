@@ -246,7 +246,7 @@ class ReferenceTests(unittest.TestCase):
             ):
                 with self.subTest(package=name):
                     data = snapshot(root / name)
-                    check_native_import(root / name, data)
+                    check_native_import(root / name, data, "--rendered")
                     self.assertEqual(data["generation"], generation)
                     self.assertEqual(len(data["notes"]), 2)
                     self.assertEqual(len(data["cards"]), 3)

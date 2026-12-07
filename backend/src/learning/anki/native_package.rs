@@ -180,7 +180,8 @@ fn package_media(path: &Path) -> Result<Media> {
         remaining -= bytes.len() as u64;
         let content_type = match super::audio::mime(&bytes) {
             Some(mime) => mime,
-            None => media_type(&name, &bytes)?,
+            // Keep opaque attachments as bytes even when WebKit has no viewer for them.
+            None => media_type(&name, &bytes).unwrap_or("application/octet-stream"),
         };
         media.push((name, content_type, bytes));
     }

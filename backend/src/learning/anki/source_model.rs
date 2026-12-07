@@ -34,7 +34,15 @@ struct Config {
     bytes: Vec<u8>,
 }
 
+#[derive(Default)]
+struct Tag {
+    usn: Option<i64>,
+    collapsed: Option<bool>,
+    config: Option<Vec<u8>>,
+}
+
 pub(super) struct SourceModel {
+    tags: BTreeMap<String, Tag>,
     pub(super) deck_options: Option<super::deck_options::DeckOptions>,
     pub(super) scheduling: Option<super::scheduling::PackageScheduling>,
     models: BTreeMap<i64, String>,
@@ -78,7 +86,38 @@ impl SourceModel {
                 fields: row.get(10)?,
             });
         }
+        let sql = if version == 11 {
+            "SELECT key,value,NULL,NULL FROM col,json_each(col.tags)"
+        } else {
+            require_table(db, "tags")?;
+            "SELECT tag,usn,collapsed,config FROM tags"
+        };
+        let mut stmt = db.prepare(sql)?;
+        let mut rows = stmt.query([])?;
+        let mut tags = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            charge_row(&mut remaining, row)?;
+            tags.insert(
+                row.get(0)?,
+                Tag {
+                    usn: row.get(1)?,
+                    collapsed: row.get(2)?,
+                    config: row.get(3)?,
+                },
+            );
+        }
+        for note in &notes {
+            for name in note.tags.split_ascii_whitespace() {
+                if !tags.contains_key(name) {
+                    remaining = remaining
+                        .checked_sub((name.len() + std::mem::size_of::<Tag>()) as u64)
+                        .context("Anki tag directory exceeds the package limit")?;
+                    tags.insert(name.to_owned(), Tag::default());
+                }
+            }
+        }
         Ok(Self {
+            tags,
             deck_options: None,
             scheduling: None,
             models,
@@ -90,11 +129,18 @@ impl SourceModel {
     pub(super) fn save(&self, tx: &crate::sqlite_store::WriteTx<'_>, package: &str) -> Result<()> {
         // A content hash names an immutable snapshot. The first import writes
         // every row in this same transaction, including unused note types.
-        if tx.execute(
+        let inserted = tx.execute(
             "INSERT INTO anki_source_packages(package) VALUES(?1) ON CONFLICT DO NOTHING",
             [package],
-        )? == 0
-        {
+        )?;
+        let mut tag_row = tx.prepare(
+            "INSERT INTO anki_package_tags(package,name,usn,collapsed,config)
+            VALUES(?1,?2,?3,?4,?5) ON CONFLICT DO NOTHING",
+        )?;
+        for (name, tag) in &self.tags {
+            tag_row.execute(params![package, name, tag.usn, tag.collapsed, tag.config])?;
+        }
+        if inserted == 0 {
             return Ok(());
         }
         let mut model_row = tx.prepare(
@@ -361,8 +407,8 @@ mod tests {
 
     fn source(value: &str) -> Result<SourceModel> {
         let db = Connection::open_in_memory()?;
-        db.execute_batch(r#"CREATE TABLE col(ver, models);
-            INSERT INTO col VALUES(11,'{"10":{"id":10,"name":"Custom","css":".card{}","flds":[],"tmpls":[],"extra":"kept"}}');
+        db.execute_batch(r#"CREATE TABLE col(ver, models, tags);
+            INSERT INTO col VALUES(11,'{"10":{"id":10,"name":"Custom","css":".card{}","flds":[],"tmpls":[],"extra":"kept"}}','{}');
             CREATE TABLE notes(id,guid,mid,mod,usn,csum,flags,sfld,data,tags,flds);"#)?;
         db.execute(
             "INSERT INTO notes VALUES(1,'word',10,3,-1,42,0,17,'metadata',' Mixed::CASE,A ',?1)",

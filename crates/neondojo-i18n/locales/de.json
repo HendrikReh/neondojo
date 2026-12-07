@@ -683,6 +683,7 @@
     "ankiImportWithProgress": "Anki-Paket mit Lernfortschritt importieren",
     "externalAnkiImport": "Anki-Paket importieren",
     "ankiImporting": "Importiere {current} von {total} · {file}",
+    "ankiImportCounts": "{file} · {notes} Notizen · {fields} Felder ({field_values} Werte) · {note_types} Notiztypen · {templates} Vorlagen · {cards} Karten · {decks} Stapel · {tags} Tags · {media} Mediendateien",
     "ankiPackagesImported": "Importierte Pakete {count} von {total}",
     "ankiImportFailed": "Import von {file} fehlgeschlagen · {error}",
     "sendAnki": "An Anki senden",

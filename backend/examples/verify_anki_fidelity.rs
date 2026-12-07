@@ -245,11 +245,21 @@ async fn main() -> Result<()> {
         );
     }
     let progress = matches!(mode, "all" | "scheduling" | "review");
-    runtime
+    let report = runtime
         .facade()
-        .import_anki_package_with_progress(path, progress)
+        .import_anki_package_report(path, progress)
         .await
         .context("importing reference package through BackendFacade")?;
+    let reference_data: serde_json::Value =
+        serde_json::from_reader(std::fs::File::open(reference)?)?;
+    let expected = reference_data["counts"]
+        .as_object()
+        .context("missing import counts")?;
+    ensure!(
+        serde_json::to_value(&report.counts)? == serde_json::Value::Object(expected.clone()),
+        "import counts differ: {:?} vs {expected:?}",
+        report.counts
+    );
     if mode == "review" {
         review::compare(&runtime, &library, Path::new(reference)).await?;
         runtime.shutdown().await?;

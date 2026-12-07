@@ -254,8 +254,17 @@ fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFac
     } else {
         ""
     };
+    let occlusion = if parts.content.contains("anki.imageOcclusion.setup") {
+        concat!(
+            "<script>",
+            include_str!("anki_image_occlusion.js"),
+            "</script>"
+        )
+    } else {
+        ""
+    };
     let html = format!(
-        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}</head><body class="card card{} mac{night_classes}">{}</body></html>"#,
+        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}{occlusion}</head><body class="card card{} mac{night_classes}">{}</body></html>"#,
         parts.style_text(),
         parts.template_number,
         parts.reviewer_body()

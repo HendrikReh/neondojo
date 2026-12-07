@@ -78,6 +78,11 @@ pub(super) fn with_notes_table_limit<R: Read + Seek, T>(
     );
     file.flush()?;
     let db = crate::untrusted_sqlite::open(file.path())?;
+    // Modern Anki stores the entire tag directory in a WITHOUT ROWID index with
+    // this collation. SQLite requires it even for a sequential scan.
+    db.create_collation("unicase", |a, b| {
+        unicase::UniCase::new(a).cmp(&unicase::UniCase::new(b))
+    })?;
     ensure!(
         crate::untrusted_sqlite::is_regular_table(&db, "notes")?,
         "Expected a standard notes table"

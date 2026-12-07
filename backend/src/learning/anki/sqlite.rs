@@ -7,7 +7,10 @@
 //! `COLLATE "C"` order PostgreSQL exports in.
 
 use super::audio::{CardAudio, FaceAudio};
-use super::flashcards::{AnkiCardFaceParts, AnkiMediaBlob, PreparedCard, RenderedPackage, Side};
+use super::flashcards::{
+    AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, ImportedAnkiDeck,
+    PreparedCard, RenderedPackage, Side,
+};
 use crate::{
     api::{ApiError, ApiResult},
     learning::{
@@ -351,7 +354,7 @@ pub(super) async fn save_rendered_package(
     library: &Store,
     rendered: RenderedPackage,
     source: Option<super::source_model::SourceModel>,
-) -> anyhow::Result<Vec<(String, usize)>> {
+) -> anyhow::Result<AnkiImportReport> {
     library
         .write_with(crate::sqlite_store::Priority::Background, move |tx| {
             let has_source = source.is_some();
@@ -419,9 +422,25 @@ pub(super) async fn save_rendered_package(
                 if added {
                     bump_decks(tx, &[id]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
                 }
-                imported.push((name, seen));
+                imported.push(ImportedAnkiDeck {name, cards:seen});
             }
-            Ok(imported)
+            let counts = tx.query_row(
+                "SELECT (SELECT count(*) FROM anki_notes WHERE package=?1),
+                 (SELECT coalesce(sum(length(CAST(fields AS BLOB)) -
+                    length(CAST(replace(fields,char(31),'') AS BLOB)) + 1),0) FROM anki_notes WHERE package=?1),
+                 count(*), coalesce(sum(json_array_length(definition,'$.flds')),0),
+                 coalesce(sum(json_array_length(definition,'$.tmpls')),0),
+                 (SELECT count(*) FROM anki_package_tags WHERE package=?1),
+                 (SELECT count(*) FROM anki_media WHERE package=?1)
+                 FROM anki_note_types WHERE package=?1",
+                [&rendered.package],
+                |r| Ok(AnkiImportCounts {
+                    notes:r.get(0)?,field_values:r.get(1)?,note_types:r.get(2)?,fields:r.get(3)?,
+                    templates:r.get(4)?,tags:r.get(5)?,media:r.get(6)?,
+                    cards:imported.iter().map(|d|d.cards).sum(),decks:imported.len(),
+                })
+            )?;
+            Ok(AnkiImportReport {decks:imported,counts})
         })
         .await
 }

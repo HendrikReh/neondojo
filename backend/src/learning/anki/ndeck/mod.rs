@@ -14,9 +14,7 @@ pub(crate) async fn export(
     all_media: bool,
     path: &Path,
 ) -> Result<PathBuf, DomainError> {
-    let library = state
-        .library()
-        .ok_or_else(|| DomainError::unavailable("Open a SQLite library to export a deck"))?;
+    let library = state.library();
     if path
         .extension()
         .and_then(|s| s.to_str())
@@ -42,9 +40,7 @@ pub(crate) async fn import(
     path: &Path,
     progress: bool,
 ) -> Result<Uuid, DomainError> {
-    let library = state
-        .library()
-        .ok_or_else(|| DomainError::unavailable("Open a SQLite library to import a deck"))?;
+    let library = state.library();
     let _permit = state
         .anki_limits
         .package_import

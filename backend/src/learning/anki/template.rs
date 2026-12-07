@@ -242,6 +242,52 @@ fn escape(text: &str) -> String {
 
 static CLOZE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\{\{c(\d+)::(.*?)\}\}").unwrap());
+fn cloze_attribute(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            '&' => "&amp;".into(),
+            '<' => "&lt;".into(),
+            '>' => "&gt;".into(),
+            '"' => "&quot;".into(),
+            c if !c.is_ascii_alphanumeric() && (c as u32) <= 255 => format!("&#x{:X};", c as u32),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+fn occlusion(shape: &str, ordinal: &str, active: bool, side: Side) -> Result<String> {
+    let class = match (ordinal, active, side) {
+        ("0", _, _) | (_, true, Side::Front) => "cloze",
+        (_, true, Side::Back) => "cloze-highlight",
+        _ => "cloze-inactive",
+    };
+    let mut html = format!(r#"<div class="{class}" data-ordinal="{ordinal}" "#);
+    let mut parts = shape.split(':');
+    if let Some(kind @ ("rect" | "ellipse" | "polygon" | "text")) = parts.next() {
+        append(&mut html, &format!(r#"data-shape="{kind}" "#))?;
+    }
+    for pair in parts {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let key = match key {
+            "oi" => "occludeInactive",
+            "fs" => "font-size",
+            "left" | "top" | "width" | "height" | "rx" | "ry" | "angle" | "points" | "text"
+            | "scale" | "fill" => key,
+            _ => continue,
+        };
+        let value = if key == "text" {
+            cloze_attribute(value)
+        } else {
+            escape(value)
+        };
+        append(&mut html, &format!(r#"data-{key}="{value}" "#))?;
+    }
+    append(&mut html, "></div>")?;
+    Ok(html)
+}
+
 fn cloze(text: &str, number: i32, side: Side) -> Result<String> {
     let mut out = String::new();
     let mut end = 0;
@@ -250,25 +296,11 @@ fn cloze(text: &str, number: i32, side: Side) -> Result<String> {
         append(&mut out, &text[end..m.start()])?;
         ensure!(!c[2].contains("{{c"), "Nested Anki clozes are unsupported");
         let (answer, hint) = c[2].split_once("::").unwrap_or((&c[2], "..."));
-        ensure!(
-            !answer.starts_with("image-occlusion:"),
-            "Anki image occlusion is unsupported"
-        );
         let active = c[1].parse::<i32>()? == number;
-        let html = if active && side == Side::Front {
-            let encoded = answer
-                .chars()
-                .map(|ch| match ch {
-                    '&' => "&amp;".into(),
-                    '<' => "&lt;".into(),
-                    '>' => "&gt;".into(),
-                    '"' => "&quot;".into(),
-                    c if !c.is_ascii_alphanumeric() && (c as u32) <= 255 => {
-                        format!("&#x{:X};", c as u32)
-                    }
-                    c => c.to_string(),
-                })
-                .collect::<String>();
+        let html = if let Some(shape) = answer.strip_prefix("image-occlusion:") {
+            occlusion(shape, &c[1], active, side)?
+        } else if active && side == Side::Front {
+            let encoded = cloze_attribute(answer);
             format!(
                 r#"<span class="cloze" data-cloze="{encoded}" data-ordinal="{}">[{hint}]</span>"#,
                 &c[1]

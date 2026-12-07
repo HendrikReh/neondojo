@@ -1669,7 +1669,8 @@ impl StudyWorkspace {
             }
             let total = paths.len();
             let mut succeeded = 0usize;
-            let mut last_error: Option<String> = None;
+            let mut errors = Vec::new();
+            let mut reports = Vec::new();
 
             for (idx, path) in paths.into_iter().enumerate() {
                 let file_name = path
@@ -1698,23 +1699,39 @@ impl StudyWorkspace {
                 let step = cx.update(|cx| {
                     TokioBridge::write(cx, move || async move {
                         if let Some(did) = deck_id {
-                            f.import_deck_apkg_from_path(did, &p)
-                                .await
-                                .map(|r| (r.added as usize, 1usize))
+                            f.import_deck_apkg_from_path(did, &p).await.map(|_| None)
                         } else {
-                            f.import_anki_package_with_progress(&p, with_progress)
+                            f.import_anki_package_report(&p, with_progress)
                                 .await
-                                .map(|decks| {
-                                    let cards: usize = decks.iter().map(|d| d.cards).sum();
-                                    (cards, decks.len())
-                                })
+                                .map(|r| Some(r.counts))
                         }
                     })
                 });
                 match step.await {
-                    Ok(Ok(_)) => succeeded += 1,
+                    Ok(Ok(counts)) => {
+                        succeeded += 1;
+                        if let Some(c) = counts {
+                            reports.push(I18n::format(
+                                locale,
+                                "card-practice",
+                                "ankiImportCounts",
+                                &[
+                                    ("file", Param::from(file_name.as_str())),
+                                    ("notes", Param::from(c.notes as i64)),
+                                    ("fields", Param::from(c.fields as i64)),
+                                    ("field_values", Param::from(c.field_values as i64)),
+                                    ("note_types", Param::from(c.note_types as i64)),
+                                    ("templates", Param::from(c.templates as i64)),
+                                    ("cards", Param::from(c.cards as i64)),
+                                    ("decks", Param::from(c.decks as i64)),
+                                    ("tags", Param::from(c.tags as i64)),
+                                    ("media", Param::from(c.media as i64)),
+                                ],
+                            ));
+                        }
+                    }
                     Ok(Err(err)) => {
-                        last_error = Some(I18n::format(
+                        errors.push(I18n::format(
                             locale,
                             "card-practice",
                             "ankiImportFailed",
@@ -1727,7 +1744,7 @@ impl StudyWorkspace {
                             ],
                         ));
                     }
-                    Err(err) => last_error = Some(err.to_string()),
+                    Err(err) => errors.push(format!("{file_name}: {err}")),
                 }
             }
 
@@ -1742,7 +1759,14 @@ impl StudyWorkspace {
                         ("total", Param::from(total as i64)),
                     ],
                 ));
-                ws.flashcards.as_mut(cx).transfer_error = last_error;
+                if !reports.is_empty()
+                    && let Some(status) = &mut ws.flashcards.as_mut(cx).transfer_status
+                {
+                    status.push('\n');
+                    status.push_str(&reports.join("\n"));
+                }
+                ws.flashcards.as_mut(cx).transfer_error =
+                    (!errors.is_empty()).then(|| errors.join("\n"));
                 ws.load_decks_and_cards(cx);
                 ws.load_overview(cx);
                 cx.notify();

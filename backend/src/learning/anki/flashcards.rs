@@ -46,6 +46,25 @@ pub struct ImportedAnkiDeck {
     pub cards: usize,
 }
 
+#[derive(Debug, Serialize)]
+pub struct AnkiImportReport {
+    pub decks: Vec<ImportedAnkiDeck>,
+    pub counts: AnkiImportCounts,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct AnkiImportCounts {
+    pub notes: usize,
+    pub fields: usize,
+    pub field_values: usize,
+    pub note_types: usize,
+    pub templates: usize,
+    pub cards: usize,
+    pub decks: usize,
+    pub tags: usize,
+    pub media: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct AnkiMediaBlob {
     pub content_type: String,
@@ -58,7 +77,7 @@ async fn import_package_file_inner(
     package: std::path::PathBuf,
     permit: tokio::sync::OwnedSemaphorePermit,
     with_progress: bool,
-) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
+) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
     let inspected = package.clone();
     let (directory, inspection, _permit) =
         tokio::task::spawn_blocking(move || (directory, inspect_archive(&inspected), permit))
@@ -80,32 +99,24 @@ async fn import_package_file_inner(
     let (rendered, source) = result.map_err(|e| {
         crate::domain_error::DomainError::invalid(format!("Cannot import this Anki package: {e:#}"))
     })?;
-    import_result(super::sqlite::save_rendered_package(library, rendered, Some(source)).await)
-}
-
-fn import_result(
-    result: Result<Vec<(String, usize)>>,
-) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
-    let decks = result.map_err(|error| {
-        if error.is::<rusqlite::Error>() {
-            crate::domain_error::DomainError::from(error)
-        } else {
-            crate::domain_error::DomainError::invalid(format!(
-                "Cannot import this Anki package: {error}"
-            ))
-        }
-    })?;
-    Ok(decks
-        .into_iter()
-        .map(|(name, cards)| ImportedAnkiDeck { name, cards })
-        .collect())
+    super::sqlite::save_rendered_package(library, rendered, Some(source))
+        .await
+        .map_err(|error| {
+            if error.is::<rusqlite::Error>() {
+                crate::domain_error::DomainError::from(error)
+            } else {
+                crate::domain_error::DomainError::invalid(format!(
+                    "Cannot import this Anki package: {error}"
+                ))
+            }
+        })
 }
 
 pub(crate) async fn import_anki_package_from_path(
     state: &AppState,
     path: &FilePath,
     with_progress: bool,
-) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
+) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
     let metadata = tokio::fs::metadata(path).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             crate::domain_error::DomainError::missing()
@@ -321,6 +332,13 @@ pub(super) fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
             b'P',
             ..,
         ] => "image/webp",
+        _ if name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+            && std::str::from_utf8(bytes).is_ok_and(|s| s.contains("<svg")) =>
+        {
+            "image/svg+xml"
+        }
         _ => anyhow::bail!("Unsupported media in {name}"),
     };
     Ok(media_type)
@@ -582,7 +600,12 @@ pub async fn import_rendered_into_library(
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
     let package = read_rendered_package(directory).await?;
-    super::sqlite::save_rendered_package(library, package, None).await
+    Ok(super::sqlite::save_rendered_package(library, package, None)
+        .await?
+        .decks
+        .into_iter()
+        .map(|d| (d.name, d.cards))
+        .collect())
 }
 
 #[cfg(test)]

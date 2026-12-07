@@ -331,6 +331,15 @@ def snapshot(package, review_scenarios=()):
     return {
         "format": 3, "source": source, "anki": version("anki"), "package": file_hash(package),
         "generation": generation, **records,
+        "counts": {
+            "notes": len(records["notes"]), "cards": len(records["cards"]),
+            "decks": len(records["decks"]), "media": len(records["media"]),
+            "note_types": len(source["models"]),
+            "fields": sum(len(m["fields"]) for m in source["models"].values()),
+            "templates": sum(len(m["templates"]) for m in source["models"].values()),
+            "field_values": sum(len(n["fields"]) for n in records["notes"].values()),
+            "tags": len(set(records["tags"]).union(t for n in records["notes"].values() for t in n["tags"])),
+        },
     }
 
 
@@ -340,7 +349,7 @@ def summary(reference):
         "creation_time": reference["creation_time"],
         **{key: len(reference[key]) for key in ("notes", "cards", "media")},
         "sections": {key: json_hash(value) for key, value in reference.items()
-                     if isinstance(value, (dict, list)) and key != "progress"},
+                     if isinstance(value, (dict, list)) and key not in ("progress", "counts")},
     }
 
 
