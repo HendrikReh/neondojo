@@ -678,8 +678,13 @@ mod tests {
             template_number: 1,
         };
         let document = face.reviewer_body_with_play_label("Abspielen </script>");
-        assert!(document.contains(r#""play_label":"Abspielen </script>""#));
-        assert!(document.contains(r#""question":["clip.wav"]"#));
+        let (_, script) = document
+            .split_once(r#"<script type="application/json">"#)
+            .unwrap();
+        let (payload, _) = script.split_once("</script>").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(settings["play_label"], "Abspielen </script>");
+        assert_eq!(settings["question"][0], "clip.wav");
     }
 
     #[tokio::test]

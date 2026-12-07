@@ -1079,7 +1079,6 @@
     "newToday": "{count} of them today",
     "filterDecks": "Filter decks",
     "dailyLimitReached": "New cards for today are done. Raise the daily limit in the Study overview for more.",
-    "export": "Download Anki deck",
     "exporting": "Creating export …",
     "loading": "Loading flashcards …",
     "noDue": "No cards are due in this deck right now.",

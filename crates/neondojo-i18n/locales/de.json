@@ -1079,7 +1079,6 @@
     "newToday": "davon heute {count}",
     "filterDecks": "Decks filtern",
     "dailyLimitReached": "Die neuen Karten für heute sind geschafft. Für mehr erhöhe das Tageslimit in der Übersicht unter Lernen.",
-    "export": "Anki-Deck herunterladen",
     "exporting": "Export wird erstellt …",
     "loading": "Lernkarten werden geladen …",
     "noDue": "Für dieses Deck sind gerade keine Karten fällig.",
