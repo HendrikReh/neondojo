@@ -705,7 +705,11 @@ mod tests {
     use super::*;
     use sqlx::PgPool;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn running_version_recognizes_rules_aliases_and_rejects_unrelated_missing_paths(
         pool: PgPool,
     ) {

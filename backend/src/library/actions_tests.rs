@@ -873,7 +873,11 @@ fn covered(name: &str, rows: &[Value]) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn library_actions_match_postgres(pool: PgPool) {
     assert_eq!(SOURCES.len(), 8);
     let seeded = seed(&pool).await;

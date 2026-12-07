@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::call;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets"]
 async fn native_analysis_is_independent_of_play_and_limits_depths(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
@@ -50,7 +50,7 @@ async fn native_analysis_is_independent_of_play_and_limits_depths(pool: PgPool) 
     assert_eq!(call(app, "PUT", "/api/settings", invalid).await.0, 422);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(pool: PgPool) {
     use uuid::Uuid;
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
@@ -120,7 +120,7 @@ async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(poo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets"]
 async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
@@ -224,7 +224,7 @@ async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
     assert!(run["average_turn_ms"].as_f64().unwrap() > 0.0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg and the NeonGammon assets"]
 async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool: PgPool) {
     use neondojo::{import, jobs, store};
@@ -325,7 +325,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL; builds synthetic provider-selectivity fixture"]
 async fn provider_lookup_uses_index_with_many_other_engine_results(pool: PgPool) {
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
@@ -372,7 +372,7 @@ async fn provider_lookup_uses_index_with_many_other_engine_results(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg and the NeonGammon assets"]
 async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
@@ -484,7 +484,7 @@ async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool)
     assert_eq!(status, "completed");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets"]
 async fn api_rejects_neongammon_submissions_above_25_away_with_422(pool: PgPool) {
     let source = concat!(
@@ -553,7 +553,7 @@ async fn api_rejects_neongammon_submissions_above_25_away_with_422(pool: PgPool)
     assert_eq!(status, 202, "{accepted_game}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn submissions_reject_the_retired_python_engine_with_422(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
     let imported = neondojo::store::import_match(
@@ -600,7 +600,7 @@ async fn submissions_reject_the_retired_python_engine_with_422(pool: PgPool) {
     assert_eq!(status, 404, "the installation routes are gone");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn engine_catalog_lists_the_engines_during_a_benchmark(pool: PgPool) {
     // A running benchmark keeps the catalog from checking engines again.
     sqlx::query(

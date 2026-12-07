@@ -600,7 +600,11 @@ async fn assessment_jobs(facade: &BackendFacade, t: &mut Transcript) {
     assessments(facade, t, "completed").await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn reports_and_assessments_match_postgres(pool: PgPool) {
     seed_reports(&pool).await;
     parity::compare_transferred(

@@ -13,7 +13,7 @@ fn app(pool: &PgPool) -> axum::Router {
     ))
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn search_results_manage_card_memberships_and_delete_only_confirmed_cards(pool: PgPool) {
     let positions = positions(&pool).await;
     let app = app(&pool);
@@ -267,7 +267,7 @@ async fn review(app: &axum::Router, card: &Value) {
     assert_eq!(status, 200, "{reviewed}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn rename_is_versioned_and_preserves_identity_memberships_and_reviews(pool: PgPool) {
     let positions = positions(&pool).await;
     let app = app(&pool);
@@ -343,7 +343,7 @@ async fn rename_is_versioned_and_preserves_identity_memberships_and_reviews(pool
     assert_eq!(listed(&app, &deck["id"]).await, renamed);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn mutations_validate_strict_names_versions_and_json_errors(pool: PgPool) {
     let app = app(&pool);
     let deck = create(&app, "Practice").await;
@@ -447,7 +447,7 @@ async fn mutations_validate_strict_names_versions_and_json_errors(pool: PgPool) 
     assert_eq!(valid["version"], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deletion_retains_shared_and_sole_cards_reviews_saved_positions_and_readd_history(
     pool: PgPool,
 ) {
@@ -532,7 +532,7 @@ async fn deletion_retains_shared_and_sole_cards_reviews_saved_positions_and_read
     assert_eq!(memberships, 3);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn membership_batches_advance_versions_only_for_new_memberships(pool: PgPool) {
     let positions = positions(&pool).await;
     let app = app(&pool);
@@ -581,7 +581,7 @@ async fn membership_batches_advance_versions_only_for_new_memberships(pool: PgPo
     assert!(negative.is_err(), "database must reject negative versions");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn concurrent_mutations_have_one_winner_and_memberships_serialize(pool: PgPool) {
     let positions = positions(&pool).await;
     let app = app(&pool);
@@ -616,7 +616,7 @@ async fn concurrent_mutations_have_one_winner_and_memberships_serialize(pool: Pg
     assert_eq!(listed(&app, &deck["id"]).await["version"], 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn dialogs_wait_for_in_flight_memberships_and_then_reject_their_stale_version(pool: PgPool) {
     use std::time::Duration;
 
@@ -696,7 +696,7 @@ async fn dialogs_wait_for_in_flight_memberships_and_then_reject_their_stale_vers
     assert_eq!(current["card_count"], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn rejected_membership_batches_rollback_cards_memberships_and_versions(pool: PgPool) {
     let positions = positions(&pool).await;
     let app = app(&pool);
@@ -761,7 +761,7 @@ fn openapi_describes_required_versions_and_mutation_errors() {
     assert_eq!(expected["required"], true);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cards_move_and_duplicates_can_be_resolved_without_changing_keeper_progress(pool: PgPool) {
     let pos = positions(&pool).await;
     let app = app(&pool);
@@ -895,7 +895,7 @@ async fn cards_move_and_duplicates_can_be_resolved_without_changing_keeper_progr
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cubeful_and_nocube_cards_are_not_grouped_as_duplicates_and_nocube_duplicates_resolve(
     pool: PgPool,
 ) {

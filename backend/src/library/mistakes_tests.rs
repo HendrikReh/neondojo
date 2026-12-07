@@ -1079,7 +1079,11 @@ async fn search_uses_index(library: &parity::OnLibrary, player: String, events: 
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn recurring_mistakes_match_postgres(pool: PgPool) {
     let (library, found, player, events) = compare(pool).await;
     covered(&found);

@@ -90,7 +90,7 @@ async fn analysis_snapshot(pool: &PgPool, match_id: uuid::Uuid) -> serde_json::V
     .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn round_trips_duel_game_checkpoints(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let id = uuid::Uuid::new_v4();
@@ -127,7 +127,7 @@ async fn round_trips_duel_game_checkpoints(pool: PgPool) {
     assert_eq!(restored, state);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let (source_id, source_number) = insert_match(&pool, "source-ä.sgf").await;
@@ -578,7 +578,7 @@ fn rewrite_entry(archive: &Bytes, changed_entry: &str, replacement: &[u8]) -> Ve
     output.finish().unwrap().into_inner()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn invalid_rows_roll_back_the_target_after_the_restore_starts(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     insert_match(&pool, "source.sgf").await;
@@ -619,7 +619,7 @@ async fn invalid_rows_roll_back_the_target_after_the_restore_starts(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn restores_anki_review_history(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let card = uuid::Uuid::new_v4();
@@ -701,7 +701,7 @@ async fn restores_anki_review_history(pool: PgPool) {
     assert_eq!(restored, (1, 1, 100, "hard".into(), 200, "good".into()));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn restored_deck_requires_new_opt_in_for_automatic_anki_sync(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let deck: uuid::Uuid = sqlx::query_scalar(
@@ -863,7 +863,7 @@ async fn drain_job_notifications(listener: &mut sqlx::postgres::PgListener) -> V
     payloads
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn restore_copies_history_without_derived_triggers_or_notifications(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let mut running = None;
@@ -1041,7 +1041,7 @@ async fn restore_copies_history_without_derived_triggers_or_notifications(pool: 
     assert_eq!(revision_tokens(&pool).await, tokens);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn rollout_backup_round_trips_completed_evidence(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let (id, _) = insert_match(&pool, "rollout-backup").await;
@@ -1066,7 +1066,7 @@ async fn rollout_backup_round_trips_completed_evidence(pool: PgPool) {
     assert_eq!(restored, evidence);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: PgPool) {
     let app = router(AppState::new(
         pool.clone(),
@@ -1127,7 +1127,7 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn repair_legacy_retained_checker_labels_preserves_empty_candidates_array(pool: PgPool) {
     let (match_id, _) = insert_match(&pool, "empty-candidates.sgf").await;
     sqlx::query(

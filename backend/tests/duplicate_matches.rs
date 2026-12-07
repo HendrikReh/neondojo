@@ -62,7 +62,7 @@ async fn database(pool: &PgPool, name: &str) -> Uuid {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn duplicates_group_the_same_played_record_across_formats_and_databases(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),
@@ -149,7 +149,7 @@ async fn duplicates_group_the_same_played_record_across_formats_and_databases(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn duplicates_ignore_paused_matches_and_saved_position_context(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),
@@ -180,7 +180,7 @@ async fn duplicates_ignore_paused_matches_and_saved_position_context(pool: PgPoo
     assert_eq!(status, 404, "saved-position context is no library database");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn one_different_position_or_match_length_is_no_duplicate(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),
@@ -222,7 +222,7 @@ async fn stored_and_computed(pool: &PgPool, id: &str) -> (Option<Vec<u8>>, Optio
     .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn stored_fingerprint_follows_every_write_to_positions(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),

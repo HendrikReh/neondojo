@@ -3,7 +3,7 @@ use profile_support::{activate, call, create, initialized};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn legacy_workspace_references_do_not_block_profile_activation(pool: PgPool) {
     let (app, initial) = initialized(&pool, true).await;
@@ -44,7 +44,7 @@ async fn legacy_workspace_references_do_not_block_profile_activation(pool: PgPoo
     assert_eq!(availability["issues"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn profiles_create_switch_save_rename_and_delete_with_exact_snapshots(pool: PgPool) {
     let (app, initial) = initialized(&pool, true).await;
@@ -120,7 +120,7 @@ async fn profiles_create_switch_save_rename_and_delete_with_exact_snapshots(pool
     assert_eq!(profiles.as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn normalized_names_and_profile_revisions_are_enforced(pool: PgPool) {
     let (app, state) = initialized(&pool, true).await;
@@ -134,7 +134,7 @@ async fn normalized_names_and_profile_revisions_are_enforced(pool: PgPool) {
     assert_eq!(code, 409, "{error}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn failed_target_validation_rolls_back_source_save_and_all_projections(pool: PgPool) {
     let (app, initial) = initialized(&pool, true).await;
@@ -201,7 +201,7 @@ async fn failed_target_validation_rolls_back_source_save_and_all_projections(poo
     assert_eq!(settings_before, settings_after);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn profile_activation_preserves_queued_and_recovered_job_snapshots(pool: PgPool) {
     let (app, initial) = initialized(&pool, true).await;
@@ -270,7 +270,7 @@ async fn profile_activation_preserves_queued_and_recovered_job_snapshots(pool: P
     assert_eq!(before, after);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn overwriting_an_inactive_profile_does_not_activate_it(pool: PgPool) {
     let (app, initial) = initialized(&pool, true).await;
@@ -302,7 +302,7 @@ async fn overwriting_an_inactive_profile_does_not_activate_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn saving_non_engine_preferences_does_not_require_an_available_engine(pool: PgPool) {
     let (app, state) = initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();

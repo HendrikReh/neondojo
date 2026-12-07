@@ -103,7 +103,7 @@ fn transfer_scope() -> Value {
     json!({"player":"Alice", "game_plan":"pure_race", "kind":"cube_response"})
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn transfer_balances_unseen_cube_responses_and_records_first_pass(pool: PgPool) {
     transfer_sources(&pool).await;
     let router = app(&pool);
@@ -142,7 +142,7 @@ async fn transfer_balances_unseen_cube_responses_and_records_first_pass(pool: Pg
     assert!(history[0]["mean_loss"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn concurrent_transfer_starts_never_pick_the_same_unseen_positions(pool: PgPool) {
     transfer_sources(&pool).await;
     let router = app(&pool);
@@ -179,7 +179,7 @@ async fn concurrent_transfer_starts_never_pick_the_same_unseen_positions(pool: P
     assert_eq!(seen, 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn a_waiting_transfer_start_leaves_its_seen_list_open_to_vacuum(pool: PgPool) {
     transfer_sources(&pool).await;
     let router = app(&pool);
@@ -206,7 +206,7 @@ async fn a_waiting_transfer_start_leaves_its_seen_list_open_to_vacuum(pool: PgPo
     assert_eq!(status, 201, "{body}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn database_player_choices_include_matches_without_analysis(pool: PgPool) {
     source(&pool).await;
     let database = Uuid::new_v4();
@@ -248,7 +248,7 @@ async fn database_player_choices_include_matches_without_analysis(pool: PgPool) 
     assert_eq!(result["groups"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn mistake_rates_count_correct_and_subthreshold_decisions_with_the_same_best_action(
     pool: PgPool,
 ) {
@@ -318,7 +318,7 @@ async fn mistake_rates_count_correct_and_subthreshold_decisions_with_the_same_be
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn active_practice_scores_all_three_decisions_without_writing_learning_state(pool: PgPool) {
     let id = source(&pool).await;
     let saved = job(&pool, id, 1, Some(1), &game1(0.125)).await;
@@ -368,7 +368,7 @@ async fn active_practice_scores_all_three_decisions_without_writing_learning_sta
     let writes: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM learning_cards) + (SELECT count(*) FROM review_sessions) + (SELECT count(*) FROM card_reviews)").fetch_one(&pool).await.unwrap();
     assert_eq!(writes, 0);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn selects_persisted_game_before_filters_without_mixing_other_game_sources(pool: PgPool) {
     let id = source(&pool).await;
     let deep = job(&pool, id, 4, Some(1), &game1(0.1)).await;
@@ -478,7 +478,7 @@ async fn selects_persisted_game_before_filters_without_mixing_other_game_sources
         404
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn excludes_uncheckpointed_stale_incomplete_and_competition_sources(pool: PgPool) {
     let id = source(&pool).await;
     let j = job(&pool, id, 3, None, &game1(0.2)).await;
@@ -556,7 +556,7 @@ async fn excludes_uncheckpointed_stale_incomplete_and_competition_sources(pool: 
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn no_double_is_preroll_and_malformed_or_forced_evaluations_are_excluded(pool: PgPool) {
     use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
     let sgf = "(;GM[6]PW[ Alice ]PB[Bob]MI[length:7]AE[a:y]AW[f]AB[s]PL[W];W[31fccb])";
@@ -623,7 +623,7 @@ async fn no_double_is_preroll_and_malformed_or_forced_evaluations_are_excluded(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn missed_double_practice_mixes_correct_rolls_and_keeps_answers_hidden(pool: PgPool) {
     let sgf = concat!(
         "(;GM[6]PW[Alice]PB[Bob]MI[length:7];W[31hefe])",
@@ -743,7 +743,7 @@ async fn missed_double_practice_mixes_correct_rolls_and_keeps_answers_hidden(poo
     assert_eq!(empty["items"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn take_and_pass_rounds_mix_both_best_actions_and_score_the_responder(pool: PgPool) {
     let mut sgf = "(;GM[6]PW[Alice]PB[Bob]MI[length:9];W[31hefe])".to_owned();
     let mut decisions = Vec::new();
@@ -860,7 +860,7 @@ async fn take_and_pass_rounds_mix_both_best_actions_and_score_the_responder(pool
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn occurrence_counts_are_complete_but_practice_is_distinct_and_limited_to_twenty(
     pool: PgPool,
 ) {
@@ -929,7 +929,7 @@ async fn occurrence_counts_are_complete_but_practice_is_distinct_and_limited_to_
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn player_choices_and_selected_player_do_not_scan_unrelated_large_sources(pool: PgPool) {
     let id = source(&pool).await;
     job(&pool, id, 1, None, &game1(0.2)).await;
@@ -979,7 +979,7 @@ async fn player_choices_and_selected_player_do_not_scan_unrelated_large_sources(
     assert_eq!(error["code"], "index_preparing");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn equal_depth_ties_use_timestamp_then_uuid_and_invalid_winner_never_falls_back(
     pool: PgPool,
 ) {
@@ -1046,7 +1046,7 @@ async fn equal_depth_ties_use_timestamp_then_uuid_and_invalid_winner_never_falls
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn database_and_exact_names_scope_native_sources_without_opponent_leaks(pool: PgPool) {
     let id = source(&pool).await;
     job(&pool, id, 1, None, &game1(0.2)).await;
@@ -1143,7 +1143,7 @@ async fn database_and_exact_names_scope_native_sources_without_opponent_leaks(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn native_source_bytes_are_counted_once_per_match_and_keep_every_game(pool: PgPool) {
     let sgf = (0..3)
         .map(|score| format!("(;GM[6]PW[Alice]PB[Bob]MI[length:7][ws:{score}];W[31hefe])"))
@@ -1205,7 +1205,7 @@ async fn native_source_bytes_are_counted_once_per_match_and_keep_every_game(pool
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn card_suggestions_span_games_and_save_only_selected_decisions(pool: PgPool) {
     let match_id = source(&pool).await;
     let history_sgf = SOURCE.replace("Bob", "Carol");
@@ -1315,7 +1315,7 @@ async fn card_suggestions_span_games_and_save_only_selected_decisions(pool: PgPo
     assert_eq!(call(&router, "POST", &url, body).await.0, 409);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_search_filters_by_type_score_cube_and_loss_with_stable_pages(pool: PgPool) {
     let id = source(&pool).await;
     // Game 1 of the 7-point match starts at 0-0 with a centered cube.
@@ -1465,7 +1465,7 @@ async fn index_entries(pool: &PgPool, matches: &[Uuid]) -> Vec<(String, String)>
     entries
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_index_follows_saved_decisions(pool: PgPool) {
     let analyzed = source(&pool).await;
     let sgf = "(;GM[6]PW[Alice]PB[Carol]MI[length:5];W[31hefe])";
@@ -1570,7 +1570,7 @@ async fn decision_index_follows_saved_decisions(pool: PgPool) {
     assert_eq!(search_player("alicia").await["total"], 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn aliases_of_one_profile_count_as_one_player(pool: PgPool) {
     let mut jobs = Vec::new();
     for (file, white, loss) in [("bot.sgf", "Alice", 0.12), ("online.sgf", "Alicia", 0.2)] {
@@ -1666,7 +1666,7 @@ async fn aliases_of_one_profile_count_as_one_player(pool: PgPool) {
     assert!(jobs.iter().any(|job| job.to_string() == asked));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn independent_only_leaves_out_matches_played_with_learning_aids(pool: PgPool) {
     let mut jobs = Vec::new();
     for (file, loss) in [("coach.sgf", 0.2), ("alone.sgf", 0.12)] {
@@ -1722,7 +1722,7 @@ async fn independent_only_leaves_out_matches_played_with_learning_aids(pool: PgP
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_search_follows_new_imports_reanalyses_legacy_catalogs_and_databases(
     pool: PgPool,
 ) {
@@ -1802,7 +1802,7 @@ async fn decision_search_follows_new_imports_reanalyses_legacy_catalogs_and_data
     assert_eq!(search(String::new()).await["total"], 3);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_search_pages_cover_the_total_once_and_bound_the_offset(pool: PgPool) {
     let id = source(&pool).await;
     // Equal losses leave only the decision position to order the results.
@@ -1856,7 +1856,7 @@ async fn decision_search_pages_cover_the_total_once_and_bound_the_offset(pool: P
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_search_hits_become_cards_in_one_request(pool: PgPool) {
     let match_id = source(&pool).await;
     let mut decisions = game1(0.12);
@@ -1951,7 +1951,7 @@ async fn decision_search_hits_become_cards_in_one_request(pool: PgPool) {
     assert_eq!(status, 404);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_batch_reuses_one_native_replay_and_preserves_game_errors(pool: PgPool) {
     let match_id = source(&pool).await;
     let mut decisions = game1(0.12);
@@ -2015,7 +2015,7 @@ async fn decision_batch_reuses_one_native_replay_and_preserves_game_errors(pool:
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets(pool: PgPool) {
     use neondojo::{api, engine::Engine, play};
     use std::time::Duration;

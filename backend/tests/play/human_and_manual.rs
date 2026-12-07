@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn human_vs_human_with_manual_dice_archives_to_unsorted_and_catalogs_both_players(
     pool: PgPool,
@@ -213,7 +213,7 @@ async fn human_vs_human_with_manual_dice_archives_to_unsorted_and_catalogs_both_
     assert!(sgf.contains("PB[Bob]"), "{sgf}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn human_vs_bot_with_manual_dice_pauses_for_bot_roll_and_plays_entered_dice(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -314,7 +314,7 @@ async fn human_vs_bot_with_manual_dice_pauses_for_bot_roll_and_plays_entered_dic
     assert_eq!(bot_dice, vec![2, 4]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn human_vs_human_manual_dice_multi_step_take_back_rewinds_session_and_library(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -673,7 +673,7 @@ async fn human_vs_human_manual_dice_multi_step_take_back_rewinds_session_and_lib
     assert_eq!(result_state, "ongoing");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn human_vs_bot_manual_dice_take_back_undoes_bot_roll_and_auto_bot_rejects_it(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));

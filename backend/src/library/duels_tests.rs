@@ -1076,7 +1076,11 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn engine_duels_match_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, scenario).await;
 }
@@ -1306,7 +1310,7 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires native GNUbg in GNUBG_BIN"]
 async fn duels_with_gnubg_match_postgres(pool: PgPool) {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());

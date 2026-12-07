@@ -126,7 +126,7 @@ fn report(name: &str, plan: &Value) -> String {
     )
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires a large synthetic dataset"]
 async fn saved_position_browse_plans_on_a_large_library(pool: sqlx::PgPool) {
     let dataset = DATASET.replace(

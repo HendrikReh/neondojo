@@ -8,7 +8,7 @@ use sqlx::{
 use std::collections::{HashMap, HashSet};
 
 /// The embedded migrations: the baseline followed by later changes.
-pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+pub static MIGRATOR: Migrator = sqlx::migrate!("./tests/fixtures/postgres/migrations");
 
 /// Applies pending PostgreSQL migrations.
 pub fn run(

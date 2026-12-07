@@ -11,7 +11,7 @@
 //! row is copied. The same comparison is the schema parity test.
 
 use super::SCHEMA;
-use crate::{schema_migrations::MIGRATOR, sqlite_store::codec::Board};
+use crate::sqlite_store::codec::Board;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
@@ -509,11 +509,8 @@ fn target_schema(target: &Connection) -> Result<Target> {
 /// The source must be at the migration this build knows: an older schema
 /// would be missing columns, a newer one could carry data this build drops.
 async fn source_migration(source: &mut PgConnection) -> Result<i64> {
-    let expected = MIGRATOR
-        .iter()
-        .map(|migration| migration.version)
-        .max()
-        .context("This build embeds no PostgreSQL migrations")?;
+    // Migration 0120 is the final PostgreSQL schema supported by this importer.
+    let expected = 120;
     let (applied, failed): (Option<i64>, i64) = sqlx::query_as(
         "SELECT max(version), count(*) FILTER (WHERE NOT success) FROM _sqlx_migrations",
     )

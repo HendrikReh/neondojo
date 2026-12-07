@@ -2,9 +2,9 @@ use neondojo::import::{ogxm_to_sgf, parse_sgf};
 
 #[test]
 fn archive_match_agrees_with_independent_gnubg_replay() {
-    let sgf = ogxm_to_sgf(include_bytes!("fixtures/hedgehog-cdf.ogxm")).unwrap();
+    let sgf = ogxm_to_sgf(include_bytes!("../fixtures/hedgehog-cdf.ogxm")).unwrap();
     let actual = parse_sgf(&sgf).unwrap();
-    let oracle = parse_sgf(include_str!("fixtures/hedgehog-cdf.gnubg.sgf")).unwrap();
+    let oracle = parse_sgf(include_str!("../fixtures/hedgehog-cdf.gnubg.sgf")).unwrap();
     assert_eq!(actual.players, oracle.players);
     assert_eq!(actual.match_length, 9);
     assert_eq!(actual.games.len(), 5);
@@ -28,7 +28,7 @@ fn archive_match_agrees_with_independent_gnubg_replay() {
 
 #[test]
 fn corrupt_archive_score_and_unknown_critical_sections_are_rejected() {
-    let original = include_bytes!("fixtures/hedgehog-cdf.ogxm");
+    let original = include_bytes!("../fixtures/hedgehog-cdf.ogxm");
     let mut bad_score = original.to_vec();
     let names_end = bad_score
         .windows("Guilaume Gallé".len())
@@ -49,7 +49,7 @@ fn corrupt_archive_score_and_unknown_critical_sections_are_rejected() {
 
 #[test]
 fn analyzed_archive_match_preserves_overshoot_bearoff_candidates() {
-    let sgf = ogxm_to_sgf(include_bytes!("fixtures/hedgehog-cdf-analyzed.ogxm")).unwrap();
+    let sgf = ogxm_to_sgf(include_bytes!("../fixtures/hedgehog-cdf-analyzed.ogxm")).unwrap();
     let imported = parse_sgf(&sgf).unwrap();
     assert_eq!(imported.positions.len(), 266);
     // Counts independently read with the HedgeHog reference codec.

@@ -51,7 +51,7 @@ async fn get(pool: &PgPool, id: Uuid, version: i64, expected: u16) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_history_snapshots_are_versioned_and_read_only(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe];B[double];W[take];B[42qusu])";
     let (id, session) = checkpoint(
@@ -121,13 +121,13 @@ async fn play_history_snapshots_are_versioned_and_read_only(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_history_empty_pending_match_has_no_events(pool: PgPool) {
     let (id, _) = checkpoint(&pool, "", json!([])).await;
     assert_eq!(get(&pool, id, 7, 200).await["items"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_history_preserves_hits_passes_black_setup_and_game_boundaries(pool: PgPool) {
     // Native SETBOARD export says White despite a Black first action. It must
     // be normalized only for parsing, leaving the saved checkpoint untouched.
@@ -174,7 +174,7 @@ async fn play_history_preserves_hits_passes_black_setup_and_game_boundaries(pool
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_history_drop_keeps_game_board_cube_value_and_start_scores(pool: PgPool) {
     let (id, _) = checkpoint(&pool,
         "(;GM[6]FF[4]MI[length:5][ws:2][bs:1]RE[W+2];CV[2]CO[w];W[double];B[drop])",
@@ -190,7 +190,7 @@ async fn play_history_drop_keeps_game_board_cube_value_and_start_scores(pool: Pg
     assert_eq!(bits(&drop["after"]["gnubg_match_id"], 51, 15), 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_history_rejects_mismatched_saved_records_and_unknown_sessions(pool: PgPool) {
     get(&pool, Uuid::new_v4(), 7, 404).await;
     for history in [
@@ -205,7 +205,7 @@ async fn play_history_rejects_mismatched_saved_records_and_unknown_sessions(pool
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_history_winning_bearoff_keeps_exact_final_board_without_next_roll(pool: PgPool) {
     for (player, setup, action, remaining_sign) in [
         (0, "AW[a]AB[s][s][s]", "W[61az]", -1),

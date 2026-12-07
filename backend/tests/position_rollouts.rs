@@ -44,7 +44,7 @@ async fn fixture(pool: &PgPool, match_length: u32) -> (AppState, Uuid, Uuid, Uui
     )
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before_engine_probe(
     pool: PgPool,
 ) {
@@ -66,7 +66,7 @@ async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before
     assert!(detail["error"].as_str().unwrap().contains("distinct"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets"]
 async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube_response(
     pool: PgPool,
@@ -194,7 +194,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(count, 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and a BGBlitz install"]
 async fn tachiai_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPool) {
     let (state, _, position, response) = fixture(&pool, 5).await;
@@ -298,7 +298,7 @@ async fn tachiai_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn puretd_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPool) {
     let (state, _, position, response) = fixture(&pool, 5).await;
     let app = api::router(state.clone());
@@ -426,7 +426,7 @@ async fn puretd_rolls_out_plays_on_the_same_dice_and_a_cube_response(pool: PgPoo
     assert_eq!(code, 422, "{detail}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn competition_restricts_target_submission_history_progress_and_cancellation(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,engine_config,engine_snapshot,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued','gnubg:rollout','{\"engine_id\":\"gnubg\",\"gnubg_path\":\"gnubg\",\"engine_version\":null}',$2) RETURNING id")
@@ -465,7 +465,7 @@ async fn competition_restricts_target_submission_history_progress_and_cancellati
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn history_filters_the_requested_subject_before_limiting_a_shared_occurrence(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let checker_move: Uuid =
@@ -510,7 +510,7 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
 /// End-to-end reference for neongammon#54. New jobs use NeonGammon
 /// 4.1.0 and NeonDojo's independent dice streams, so compare equity gaps with the published 3.2.2
 /// reference intervals rather than requiring identical Monte Carlo estimates.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets and full 20,736-trial rollouts"]
 async fn checker_comparison_issue_54(pool: PgPool) {
     let sgf = include_str!("fixtures/rollout-54.sgf");
@@ -604,7 +604,7 @@ async fn checker_comparison_issue_54(pool: PgPool) {
     assert_eq!(history["jobs"].as_array().unwrap().len(), 4);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_attachments(
     pool: PgPool,
 ) {
@@ -827,7 +827,7 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_legacy_xg_money_match_with_unreadable_source_preserves_unknown_rules(
     pool: PgPool,
 ) {
@@ -880,7 +880,7 @@ async fn deleting_legacy_xg_money_match_with_unreadable_source_preserves_unknown
     assert_eq!(body["error"], "Original source rules are unavailable");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let initial_rev: i64 = sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
@@ -938,7 +938,7 @@ async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPo
     assert!(ids.contains(&queued_job.to_string()), "{ids:?}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn open_watch_job_events_stream_terminates_when_restore_begins(pool: PgPool) {
     use axum::{
         body::{Body, to_bytes},

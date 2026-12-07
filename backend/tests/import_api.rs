@@ -22,7 +22,7 @@ fn upload(filename: &str, bytes: &[u8]) -> Request<Body> {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bgf_import_persists_cube_rules_and_gates_standard_evaluation(pool: PgPool) {
     let state = AppState::new(pool.clone(), Engine::new("unused".into()));
     let app = api::router(state.clone());
@@ -76,7 +76,7 @@ async fn bgf_import_persists_cube_rules_and_gates_standard_evaluation(pool: PgPo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn import_uses_unsorted_unless_a_database_is_selected(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let original = b"(;GM[6]PW[Alice]PB[Bob]MI[length:7];W[31hefe])";
@@ -123,7 +123,7 @@ fn transcript_scores(text: &str) -> Vec<[i32; 2]> {
         .collect()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and local GNUbg"]
 async fn txt_match_transcripts_import_as_mat(pool: PgPool) {
     let app = api::router(AppState::new(
@@ -248,7 +248,7 @@ async fn get_json<T: serde::de::DeserializeOwned>(app: &axum::Router, uri: Strin
     serde_json::from_slice(&data).unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and local GNUbg"]
 async fn mat_errors_end_their_game_and_stay_with_the_match(pool: PgPool) {
     let app = api::router(AppState::new(
@@ -411,7 +411,7 @@ async fn mat_errors_end_their_game_and_stay_with_the_match(pool: PgPool) {
     assert_eq!(stored, result.warnings);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and local GNUbg"]
 async fn all_four_formats_are_atomic_and_engine_failures_are_persisted(pool: PgPool) {
     let state = AppState::new(
@@ -552,7 +552,7 @@ async fn all_four_formats_are_atomic_and_engine_failures_are_persisted(pool: PgP
     assert_eq!(replacement.status, "queued");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn ogxm_import_preserves_the_source_and_rejects_truncation(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let original = include_bytes!("fixtures/hedgehog-cdf.ogxm");
@@ -592,7 +592,7 @@ async fn ogxm_import_preserves_the_source_and_rejects_truncation(pool: PgPool) {
     assert_eq!(duplicate.r#match.id, id);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn ogxm_import_keeps_checker_and_cube_analysis_in_source_units(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let original = include_bytes!("fixtures/hedgehog-analysis.ogxm");

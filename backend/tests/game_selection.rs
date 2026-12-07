@@ -43,7 +43,7 @@ async fn setup(pool: &PgPool) -> (api::AppState, axum::Router, uuid::Uuid) {
     (state.clone(), api::router(state), imported.r#match.id)
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn game_catalog_preserves_all_games_and_queries_stay_inside_selected_game(pool: PgPool) {
     let (_, app, id) = setup(&pool).await;
     let catalog_count: i64 =
@@ -172,7 +172,7 @@ async fn game_catalog_preserves_all_games_and_queries_stay_inside_selected_game(
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn selected_game_analysis_is_isolated_deduplicated_and_recoverable(pool: PgPool) {
     let (state, app, id) = setup(&pool).await;
@@ -436,7 +436,7 @@ async fn selected_game_analysis_is_isolated_deduplicated_and_recoverable(pool: P
     assert_eq!(progress.data["progress"], 100);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_remains_readable_when_source_result_projection_is_unavailable(pool: PgPool) {
     let (_, app, id) = setup(&pool).await;
     let endpoint = format!("/api/matches/{id}/games");

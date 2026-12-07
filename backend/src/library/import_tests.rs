@@ -206,7 +206,11 @@ async fn collections_and_imports_on_a_library() {
     parity::on_library(MISSING_GNUBG, |state| state, collections_and_imports).await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn collections_and_imports_match_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, collections_and_imports).await;
 }
@@ -668,13 +672,17 @@ async fn imports_store_the_same_rows(pool: PgPool, gnubg: &str, sources: &[&str]
     library.close().await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn imports_store_the_same_rows_as_postgres(pool: PgPool) {
     imports_store_the_same_rows(pool, MISSING_GNUBG, &SOURCES).await;
 }
 
 /// Jellyfish and other `.mat` exports convert through GNUbg.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg"]
 async fn mat_imports_store_the_same_rows_as_postgres(pool: PgPool) {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());
@@ -682,7 +690,11 @@ async fn mat_imports_store_the_same_rows_as_postgres(pool: PgPool) {
 }
 
 /// The source platform rule against PostgreSQL's own trigger function.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn the_player_platform_matches_postgres(pool: PgPool) {
     sqlx::query(
         "CREATE TABLE sources (n integer, place text, tournament text,
@@ -739,7 +751,11 @@ async fn the_player_platform_matches_postgres(pool: PgPool) {
 
 /// Which play sessions keep their match out of review, against PostgreSQL's
 /// expression for the same session states.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn active_competitions_match_postgres(pool: PgPool) {
     let states = [
         json!({"phase": "playing", "match_length": 5}),

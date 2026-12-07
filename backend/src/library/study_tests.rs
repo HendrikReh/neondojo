@@ -1553,7 +1553,11 @@ fn covered(name: &str, rows: &[Value]) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn card_search_and_reviews_match_postgres(pool: PgPool) {
     seed(&pool).await;
     seed_positions(&pool).await;

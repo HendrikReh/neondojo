@@ -56,7 +56,7 @@ async fn matches(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn paths_outside_the_api_share_the_local_access_guard(pool: PgPool) {
     let app = support::app(&pool, "/missing/gnubg");
 
@@ -81,7 +81,7 @@ async fn paths_outside_the_api_share_the_local_access_guard(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn foreign_hosts_are_refused_on_every_route(pool: PgPool) {
     let app = support::app(&pool, "/missing/gnubg");
     let multipart_type = format!("multipart/form-data; boundary={BOUNDARY}");
@@ -128,7 +128,7 @@ async fn foreign_hosts_are_refused_on_every_route(pool: PgPool) {
     assert_eq!(matches(&pool).await, 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cross_site_state_changes_are_refused(pool: PgPool) {
     let app = support::app(&pool, "/missing/gnubg");
     let multipart_type = format!("multipart/form-data; boundary={BOUNDARY}");
@@ -172,7 +172,7 @@ async fn cross_site_state_changes_are_refused(pool: PgPool) {
     assert_eq!(benchmark_runs(&pool).await, 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn local_and_headerless_clients_are_served(pool: PgPool) {
     let app = support::app(&pool, "/missing/gnubg");
     let multipart_type = format!("multipart/form-data; boundary={BOUNDARY}");
@@ -216,7 +216,7 @@ async fn local_and_headerless_clients_are_served(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_benchmarks_require_a_json_body_type(pool: PgPool) {
     let app = support::app(&pool, "/missing/gnubg");
     // Without a JSON Content-Type, a browser could send this without a CORS

@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn bot_sessions_are_library_matches_from_creation(pool: PgPool) {
     let _ = tracing_subscriber::fmt()
@@ -63,7 +63,7 @@ async fn bot_sessions_are_library_matches_from_creation(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -336,7 +336,7 @@ async fn bot_library_preserves_identity_management_and_detaches_deleted_matches(
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn bot_library_rejects_rewriting_existing_decisions_atomically(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -378,7 +378,7 @@ async fn bot_library_rejects_rewriting_existing_decisions_atomically(pool: PgPoo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn bot_analysis_submission_uses_game_catalog_after_waiting_for_source_lock(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -431,7 +431,7 @@ async fn bot_analysis_submission_uses_game_catalog_after_waiting_for_source_lock
     assert_eq!(revision, 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_play_history_snapshots_follow_checkpoint_and_survive_library_deletion(
     pool: PgPool,
@@ -515,7 +515,7 @@ async fn native_play_history_snapshots_follow_checkpoint_and_survive_library_del
     assert_eq!(checkpoint, unchanged);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn advancing_live_play_match_cancels_running_analysis_job_immediately(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;

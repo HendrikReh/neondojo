@@ -18,6 +18,7 @@ mod historical_schema;
 pub mod import;
 pub mod jobs;
 mod json_errors;
+#[cfg(any(test, feature = "postgres-reference"))]
 mod local_origin;
 pub mod match_analysis;
 pub mod model;
@@ -82,6 +83,8 @@ mod engine_process;
 pub mod review_decisions;
 
 pub mod runtime;
+#[cfg(any(test, feature = "postgres-reference"))]
+#[path = "../tests/fixtures/postgres/reference_migrations.rs"]
 pub mod schema_migrations;
 
 pub mod analysis_catalog;

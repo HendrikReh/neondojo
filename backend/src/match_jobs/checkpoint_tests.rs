@@ -53,7 +53,11 @@ fn summary(game: &AnalyzedGame) -> MatchAnalysisSummary {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<()> {
     let id = import_source(&pool, "(;GM[6]MI[length:7];W[31hefe])").await?;
     let (mut job, token) = running_job(&pool, id, 1).await?;
@@ -92,7 +96,11 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn checkpoints_batch_rows_and_roll_back_together(pool: PgPool) -> Result<()> {
     let match_id = import_source(
         &pool,
@@ -263,7 +271,7 @@ async fn checkpoints_batch_rows_and_roll_back_together(pool: PgPool) -> Result<(
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg and pg_stat_statements preloaded on isolated PostgreSQL"]
 async fn benchmark_game_checkpoint(pool: PgPool) -> Result<()> {
     let sgf = include_str!("../../tests/fixtures/WC2014.gnubg.sgf");
@@ -344,7 +352,7 @@ async fn benchmark_game_checkpoint(pool: PgPool) -> Result<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets and PostgreSQL"]
 async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Result<()> {
     use crate::{engines::NeonGammonEngine, settings::EngineSnapshot};
@@ -431,7 +439,11 @@ async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Res
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn four_successive_game_checkpoints_and_lease_expirations_complete(
     pool: PgPool,
 ) -> Result<()> {

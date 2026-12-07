@@ -54,7 +54,7 @@ fn app_with_openai_key(pool: PgPool, key: &str) -> axum::Router {
     api::router(state(pool).with_openai_key(key))
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn existing_reports_are_paginated_beyond_100_sessions_and_read_without_engine(pool: PgPool) {
     let router = app(pool.clone());
     let mut ids = Vec::new();
@@ -126,7 +126,7 @@ async fn existing_reports_are_paginated_beyond_100_sessions_and_read_without_eng
     assert_eq!(version, 3);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn validates_archive_queries_and_handles_empty_missing_and_legacy_reports(pool: PgPool) {
     let router = app(pool.clone());
     assert_eq!(
@@ -165,7 +165,7 @@ async fn validates_archive_queries_and_handles_empty_missing_and_legacy_reports(
     assert!(schema["paths"]["/api/study/reports/{id}"].is_object());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn reports_name_the_engine_the_session_was_played_against(pool: PgPool) {
     let gnubg = Uuid::new_v4();
     insert(&pool, &snapshot(gnubg), 0).await;
@@ -194,7 +194,7 @@ async fn reports_name_the_engine_the_session_was_played_against(pool: PgPool) {
     assert_eq!(gnubg["name"], "Archive learner · GNUbg");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn reports_remain_accessible_after_their_library_match_is_deleted(pool: PgPool) {
     let id = Uuid::new_v4();
     let match_id = Uuid::new_v4();
@@ -227,7 +227,7 @@ async fn reports_remain_accessible_after_their_library_match_is_deleted(pool: Pg
     assert!(report["library_match_id"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn match_metadata_exposes_only_its_existing_finished_report(pool: PgPool) {
     let router = app(pool.clone());
     for (index, phase, review, available) in [
@@ -272,7 +272,7 @@ async fn match_metadata_exposes_only_its_existing_finished_report(pool: PgPool) 
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn money_report_groups_page_complete_sessions_with_authoritative_totals(pool: PgPool) {
     let session_a = Uuid::new_v4();
     let session_b = Uuid::new_v4();
@@ -369,7 +369,7 @@ async fn money_report_groups_page_complete_sessions_with_authoritative_totals(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn assessment_start_is_versioned_deduplicated_and_language_scoped(pool: PgPool) {
     // No assessment worker runs here, so nothing calls the provider.
     let connected = state(pool.clone());

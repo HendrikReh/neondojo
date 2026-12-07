@@ -746,7 +746,11 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn retained_xg_point_and_money_saved_positions_preserve_rollout_rules(
         pool: sqlx::PgPool,
     ) {

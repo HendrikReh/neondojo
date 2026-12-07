@@ -11,7 +11,7 @@ struct ReferenceFixture {
 }
 
 fn reference_fixtures() -> Vec<ReferenceFixture> {
-    serde_json::from_str(include_str!("fixtures/game_plan_reference.json")).unwrap()
+    serde_json::from_str(include_str!("../fixtures/game_plan_reference.json")).unwrap()
 }
 
 #[test]

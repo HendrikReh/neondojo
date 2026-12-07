@@ -871,7 +871,11 @@ pub(crate) struct BackupDoc;
 mod tests {
     use super::TABLES;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn restore_refuses_at_once_while_unstoppable_work_runs(pool: sqlx::PgPool) {
         use super::BackgroundWork;
         use crate::api::AppState;
@@ -966,7 +970,7 @@ mod tests {
 
     #[test]
     fn every_migrated_table_has_an_explicit_backup_policy() {
-        let migrator = sqlx::migrate!("./migrations");
+        let migrator = sqlx::migrate!("./tests/fixtures/postgres/migrations");
         let table_name =
             regex::Regex::new(r"(?im)^CREATE TABLE (?:public\.)?([a-z_]+)\s*\(").unwrap();
         let actual = migrator

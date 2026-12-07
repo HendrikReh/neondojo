@@ -812,12 +812,20 @@ async fn host_settings_on_a_library() {
     parity::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn configuration_matches_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, configuration_scenario).await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn profiles_match_postgres(pool: PgPool) {
     parity::compare(
         pool,
@@ -828,7 +836,11 @@ async fn profiles_match_postgres(pool: PgPool) {
     .await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn host_settings_match_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, host_settings_scenario).await;
 }
@@ -861,7 +873,7 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
     assert!(availability.valid, "{:?}", availability.issues);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg"]
 async fn profiles_with_engine_checks_match_postgres(pool: PgPool) {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());

@@ -96,7 +96,7 @@ async fn get(pool: &PgPool, uri: &str) -> Value {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     serde_json::from_slice(&body).unwrap()
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn stored_import_game_results_are_projected_without_reimport(pool: PgPool) {
     let source = include_str!("fixtures/game-results-match.sgf");
     let imported = parse_sgf(source).unwrap();
@@ -129,7 +129,7 @@ async fn stored_import_game_results_are_projected_without_reimport(pool: PgPool)
     assert_eq!(games[5]["result"]["reason"], "gammon");
     assert_eq!(games[5]["result"]["scores_after"], json!([6, 7]));
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn legacy_play_results_project_at_final_event_without_mutating_checkpoint(pool: PgPool) {
     let source = "(;GM[6]MI[length:7][ws:2][bs:1]CV[2]CO[b];W[31hefe];B[double];W[drop])\n(;GM[6]MI[length:7][ws:2][bs:3];B[31qtst])";
     let id = Uuid::new_v4();

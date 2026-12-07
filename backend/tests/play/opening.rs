@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn explicit_opening_stages_pause_before_roll_and_before_checker_play(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -176,7 +176,7 @@ async fn explicit_opening_stages_pause_before_roll_and_before_checker_play(pool:
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn concurrent_opening_actions_are_fenced_and_native_failure_preserves_pending(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -264,7 +264,7 @@ async fn concurrent_opening_actions_are_fenced_and_native_failure_preserves_pend
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn legacy_sessions_without_opening_metadata_keep_their_active_native_turn(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));

@@ -49,7 +49,7 @@ async fn imported(pool: &PgPool) -> Uuid {
     .id
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn rollout_inspector_requires_an_xg_source(pool: PgPool) {
     let match_id = imported(&pool).await;
     let id: Uuid =
@@ -69,7 +69,7 @@ async fn rollout_inspector_requires_an_xg_source(pool: PgPool) {
     assert!(error["error"].as_str().unwrap().contains("XG"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn existing_xg_match_and_copy_resolve_the_original_rollout_slots(pool: PgPool) {
     let original = include_bytes!("fixtures/xg-rollout.xg");
     let sgf = import::xg_to_sgf(original).unwrap();
@@ -191,7 +191,7 @@ async fn existing_xg_match_and_copy_resolve_the_original_rollout_slots(pool: PgP
         0
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the publisher's Session 1 archive in XG_ROLLOUT_SESSION1"]
 async fn full_xg_archive_reopens_separate_decisions_from_one_original(pool: PgPool) {
     let original = std::fs::read(std::env::var("XG_ROLLOUT_SESSION1").unwrap()).unwrap();
@@ -228,7 +228,7 @@ async fn full_xg_archive_reopens_separate_decisions_from_one_original(pool: PgPo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn source_analysis_is_persisted_exactly_and_copied_independently(pool: PgPool) {
     let id = imported(&pool).await;
     let (status, summary) = call(
@@ -321,7 +321,7 @@ async fn source_analysis_is_persisted_exactly_and_copied_independently(pool: PgP
         copied
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn engine_reanalysis_does_not_overwrite_imported_analysis(pool: PgPool) {
     let id = imported(&pool).await;
@@ -340,7 +340,7 @@ async fn engine_reanalysis_does_not_overwrite_imported_analysis(pool: PgPool) {
     let after:Vec<Value>=sqlx::query_scalar("SELECT data FROM imported_analyses WHERE match_uuid=$1 ORDER BY game_no,source_move_no,kind").bind(id).fetch_all(&pool).await.unwrap();
     assert_eq!(before, after);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn xg_import_keeps_source_move_mapping(pool: PgPool) {
     let bytes = include_bytes!("fixtures/WC2014.xg");
     let sgf = import::xg_to_sgf(bytes).unwrap();
@@ -398,7 +398,7 @@ async fn xg_import_keeps_source_move_mapping(pool: PgPool) {
     .await;
     assert_eq!(summary, again);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn source_statistics_do_not_claim_decision_analysis(pool: PgPool) {
     let sgf = "(;FF[4]GM[6]AP[GNU Backgammon:1.05.002]GS[M:0 0 0 0];W[31hefe])";
     let parsed = import::parse_sgf(sgf).unwrap();
@@ -421,7 +421,7 @@ async fn source_statistics_do_not_claim_decision_analysis(pool: PgPool) {
     assert_eq!(summary["record_count"], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bgf_native_numeric_strings_are_numbers_in_the_api_and_strings_in_raw(pool: PgPool) {
     let fixture = include_bytes!("fixtures/tutorial.bgf");
     let newline = fixture.iter().position(|b| *b == b'\n').unwrap();
@@ -471,7 +471,7 @@ async fn bgf_native_numeric_strings_are_numbers_in_the_api_and_strings_in_raw(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn library_distinguishes_imported_analysis_from_native_job_status_and_pr(pool: PgPool) {
     async fn item(pool: &PgPool, id: Uuid) -> Value {
         let (status, page) = call(pool, "GET", "/api/library/matches", None).await;

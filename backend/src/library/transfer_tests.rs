@@ -59,7 +59,11 @@ fn sequence(mut state: u64) -> impl FnMut() -> u64 {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn the_sqlite_schema_matches_the_postgresql_catalog(pool: PgPool) -> Result<()> {
     let fixture = fixture();
     library::open(fixture.path.clone()).await?.close().await?;
@@ -114,7 +118,11 @@ async fn the_sqlite_schema_matches_the_postgresql_catalog(pool: PgPool) -> Resul
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn the_schema_functions_match_their_postgresql_originals(pool: PgPool) -> Result<()> {
     let mut next = sequence(0x9e37_79b9_7f4a_7c15);
 
@@ -213,7 +221,11 @@ async fn the_schema_functions_match_their_postgresql_originals(pool: PgPool) -> 
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_new_library_starts_with_the_rows_of_a_new_postgresql_database(
     pool: PgPool,
 ) -> Result<()> {
@@ -295,7 +307,11 @@ async fn seed(pool: &PgPool) -> Result<Uuid> {
     Ok(match_uuid)
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) -> Result<()> {
     let match_uuid = seed(&pool).await?;
     let fixture = fixture();
@@ -503,7 +519,11 @@ async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) ->
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_schema_difference_stops_the_transfer_before_it_writes(pool: PgPool) -> Result<()> {
     sqlx::query("ALTER TABLE decks ADD COLUMN color text, DROP COLUMN version")
         .execute(&pool)
@@ -527,7 +547,11 @@ async fn a_schema_difference_stops_the_transfer_before_it_writes(pool: PgPool) -
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_library_from_another_migration_is_not_transferred(pool: PgPool) -> Result<()> {
     sqlx::query(
         "DELETE FROM _sqlx_migrations
@@ -551,7 +575,11 @@ async fn a_library_from_another_migration_is_not_transferred(pool: PgPool) -> Re
 
 /// Progress names every copied table in order, then the verification; a
 /// transfer cancelled before it starts or between tables leaves no file.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_transfer_reports_its_progress_and_stops_when_cancelled(pool: PgPool) -> Result<()> {
     use std::sync::{Arc, Mutex};
 
@@ -617,7 +645,11 @@ async fn a_transfer_reports_its_progress_and_stops_when_cancelled(pool: PgPool) 
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn competing_transfers_preserve_existing_siblings_and_publish_once(
     pool: PgPool,
 ) -> Result<()> {

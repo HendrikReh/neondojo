@@ -9,7 +9,7 @@ fn app(pool: &PgPool) -> axum::Router {
     support::app(pool, "/unavailable")
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_index_tracks_in_place_imported_changes(pool: PgPool) {
     let (_, ids) = imported(&pool).await;
     let router = app(&pool);
@@ -77,7 +77,7 @@ async fn checkpoint(pool: &PgPool, id: Uuid, game: i32) {
     sqlx::query("INSERT INTO analysis_selections(match_id,analysis_id) VALUES($1,$2) ON CONFLICT(match_id) DO UPDATE SET analysis_id=EXCLUDED.analysis_id").bind(id).bind(format!("job:{job}")).execute(pool).await.unwrap();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imports_are_eligible_private_and_reveal_preserves_metadata(pool: PgPool) {
     let (_, ids) = imported(&pool).await;
     let router = app(&pool);
@@ -146,7 +146,7 @@ async fn imports_are_eligible_private_and_reveal_preserves_metadata(pool: PgPool
         assert_eq!(n, 0);
     }
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn selected_native_checkpoint_stales_all_imported_references_without_cross_game_fallback(
     pool: PgPool,
 ) {
@@ -199,7 +199,7 @@ async fn selected_native_checkpoint_stales_all_imported_references_without_cross
         json!([])
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_reference_validation_and_visibility(pool: PgPool) {
     let (id, ids) = imported(&pool).await;
     let router = app(&pool);
@@ -263,7 +263,7 @@ async fn imported_reference_validation_and_visibility(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn real_binary_xg_import_supplies_mistakes_without_engine_jobs(pool: PgPool) {
     let original = include_bytes!("fixtures/WC2014.xg");
     let sgf = import::xg_to_sgf(original).unwrap();
@@ -298,7 +298,7 @@ async fn real_binary_xg_import_supplies_mistakes_without_engine_jobs(pool: PgPoo
         .unwrap();
     assert_eq!(jobs, 0);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cataloged_imports_use_source_events_without_fetching_large_analysis_artifacts(
     pool: PgPool,
 ) {
@@ -331,7 +331,7 @@ async fn cataloged_imports_use_source_events_without_fetching_large_analysis_art
     assert_eq!(status, 200, "{groups}");
     assert_eq!(groups["analyzed_decisions"], 2, "{groups}");
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn unknown_units_and_source_identity_mismatches_are_not_counted(pool: PgPool) {
     let (_, ids) = imported(&pool).await;
     let router = app(&pool);
@@ -356,7 +356,7 @@ async fn unknown_units_and_source_identity_mismatches_are_not_counted(pool: PgPo
     assert_eq!(groups["analyzed_decisions"], 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn foreign_position_ownership_and_best_candidate_method_are_preserved(pool: PgPool) {
     let (_, ids) = imported(&pool).await;
     let router = app(&pool);
@@ -394,7 +394,7 @@ async fn foreign_position_ownership_and_best_candidate_method_are_preserved(pool
     assert_eq!(answer["method"], "rollout");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_decision_hits_become_cards_with_their_imported_solution(pool: PgPool) {
     let (_, ids) = imported(&pool).await;
     prepare_decision_index(&pool).await;
@@ -441,7 +441,7 @@ async fn imported_decision_hits_become_cards_with_their_imported_solution(pool: 
     assert_eq!(again["total"], 2, "{again}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_match_cards_add_for_the_whole_match_and_one_player(pool: PgPool) {
     let (match_id, _) = imported(&pool).await;
     let router = app(&pool);
@@ -467,7 +467,7 @@ async fn imported_match_cards_add_for_the_whole_match_and_one_player(pool: PgPoo
     assert!(!players.is_empty());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_batch_reads_only_requested_primary_imports(pool: PgPool) {
     let (_, ids) = imported(&pool).await;
     // A secondary evaluation for the requested move must stay secondary even
@@ -517,7 +517,7 @@ async fn decision_batch_reads_only_requested_primary_imports(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn decision_gets_report_a_stale_index_on_read_only_connections(pool: PgPool) {
     imported(&pool).await;
     let reader = sqlx::postgres::PgPoolOptions::new()
@@ -554,7 +554,7 @@ async fn decision_gets_report_a_stale_index_on_read_only_connections(pool: PgPoo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn nocube_sgf_builds_decision_index_without_cube_decisions(pool: PgPool) {
     let sgf = "(;FF[4]GM[6]CA[UTF-8]AP[GNU Backgammon:1.08.003]MI[length:0][game:0][ws:0][bs:0]PW[Alice]PB[Bob]RU[NoCube];W[31hefe];B[42qusu])";
     let parsed = neondojo::import::parse_sgf(sgf).unwrap();

@@ -54,7 +54,7 @@ async fn place(pool: &PgPool, session: &Value, sgf: &str, native_id: &str) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn settings_accept_tachiai_at_its_playing_depths(pool: PgPool) {
     sqlx::query("INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,'/opt/gnubg')")
         .execute(&pool)
@@ -81,7 +81,7 @@ async fn settings_accept_tachiai_at_its_playing_depths(pool: PgPool) {
     assert_eq!(accepted, [true, true, false, false, false, false]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL, GNUbg Python and a BGBlitz install"]
 async fn tachiai_bot_plays_a_match_from_both_colours(pool: PgPool) {
     let app = setup(&pool).await;
@@ -166,7 +166,7 @@ async fn tachiai_bot_plays_a_match_from_both_colours(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL, GNUbg Python and a BGBlitz install"]
 async fn tachiai_drops_a_hopeless_double_and_accepts_resignations(pool: PgPool) {
     let app = setup(&pool).await;
@@ -205,7 +205,7 @@ async fn tachiai_drops_a_hopeless_double_and_accepts_resignations(pool: PgPool) 
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL, GNUbg Python and a BGBlitz install"]
 async fn tachiai_declines_a_resignation_worth_less_than_playing_on(pool: PgPool) {
     let app = setup(&pool).await;

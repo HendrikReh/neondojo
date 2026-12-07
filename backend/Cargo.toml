@@ -5,6 +5,10 @@ edition = "2024"
 # All integration tests link into one binary; see tests/integration.rs.
 autotests = false
 
+[features]
+# Historical parity tests replay the outgoing PostgreSQL store and HTTP contract.
+postgres-reference = []
+
 [dependencies]
 anyhow = "1"
 async-stream = "0.3"
@@ -54,3 +58,8 @@ tokio = { version = "1", features = ["test-util"] }
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+required-features = ["postgres-reference"]
+
+[[test]]
+name = "library_facade"
+path = "tests/native/main.rs"

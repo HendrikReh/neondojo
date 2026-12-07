@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn coach_commits_checker_feedback_and_restores_it_after_reload(pool: PgPool) {
     let (app, profile) = profile_support::initialized(&pool, true).await;
@@ -148,7 +148,7 @@ async fn coach_commits_checker_feedback_and_restores_it_after_reload(pool: PgPoo
     assert_eq!(metadata["play_assisted"], true);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn routine_no_double_rolls_without_acknowledgment(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -195,7 +195,7 @@ async fn routine_no_double_rolls_without_acknowledgment(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn feedback_cube_responses_preserve_native_units_for_both_colors(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -257,7 +257,7 @@ async fn feedback_cube_responses_preserve_native_units_for_both_colors(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn tutor_warns_neutrally_retries_first_attempt_and_native_failure_preserves_pending(
     pool: PgPool,
@@ -393,7 +393,7 @@ async fn tutor_warns_neutrally_retries_first_attempt_and_native_failure_preserve
     assert_eq!(decision["retry_count"], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn training_manual_hint_records_assistance_and_auto_training_reveals_full_feedback(
     pool: PgPool,
@@ -467,7 +467,7 @@ async fn training_manual_hint_records_assistance_and_auto_training_reveals_full_
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn live_tutor_threshold_rechecks_pending_warning_without_playing_or_changing_defaults(
     pool: PgPool,

@@ -293,7 +293,11 @@ mod tests {
 
     /// The migrations' views keep their own copy of the rule, because an applied
     /// migration cannot change.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn rust_sql_and_views_agree_for_every_session_state(pool: sqlx::PgPool) {
         let id = analyzed_match(&pool).await;
         sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES($1,'{}','','','',$2)")

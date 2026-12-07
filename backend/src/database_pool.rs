@@ -70,6 +70,10 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn begin_read_snapshot_opens_repeatable_read_only_transaction(db: PgPool) {
         let mut tx = begin_read_snapshot(&db).await.unwrap();
         let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
@@ -86,6 +90,10 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn cancelled_begin_cannot_leak_a_transaction_to_the_next_borrower(db: PgPool) {
         let pool = options()
             .max_connections(1)

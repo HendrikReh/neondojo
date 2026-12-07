@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::call;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn fresh_database_has_seeded_standard_configuration(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),
@@ -26,7 +26,7 @@ async fn fresh_database_has_seeded_standard_configuration(pool: PgPool) {
     assert_eq!(count, 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL and native GNUbg"]
 async fn play_uses_default_thresholds_when_configuration_cannot_be_loaded(pool: PgPool) {
     let (app, _) = profile_support::initialized(&pool, true).await;
@@ -50,7 +50,7 @@ async fn play_uses_default_thresholds_when_configuration_cannot_be_loaded(pool: 
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn updates_are_durable_dirty_and_compare_and_swap_without_requiring_an_engine(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
@@ -70,7 +70,7 @@ async fn updates_are_durable_dirty_and_compare_and_swap_without_requiring_an_eng
     assert_eq!(restored["dirty"], false);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn stale_concurrent_writes_cannot_mix_projection_values(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut a = state["current_configuration"].clone();
@@ -110,7 +110,7 @@ async fn stale_concurrent_writes_cannot_mix_projection_values(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn invalid_configuration_is_rejected_before_any_projection_changes(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
@@ -129,7 +129,7 @@ async fn invalid_configuration_is_rejected_before_any_projection_changes(pool: P
     assert_eq!(state, current);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn legacy_settings_and_book_writes_update_current_only(pool: PgPool) {
     let (app, initial) = profile_support::initialized(&pool, true).await;
@@ -169,7 +169,7 @@ async fn legacy_settings_and_book_writes_update_current_only(pool: PgPool) {
     assert_eq!(state["active_profile"], initial["active_profile"]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn repeating_a_book_save_preserves_the_open_profile_draft(pool: PgPool) {
     let (app, initial) = profile_support::initialized(&pool, false).await;
     let (_, book) = call(app.clone(), "GET", "/api/opening-book", Value::Null).await;
@@ -205,7 +205,7 @@ async fn repeating_a_book_save_preserves_the_open_profile_draft(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires native GNUbg to verify PUT /api/settings"]
 async fn host_settings_keep_the_profile_revision_until_a_profile_field_changes(pool: PgPool) {
     let (app, initial) = profile_support::initialized(&pool, true).await;
@@ -239,7 +239,7 @@ async fn host_settings_keep_the_profile_revision_until_a_profile_field_changes(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn a_failure_in_the_second_projection_rolls_back_the_first(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let (_, settings_before) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
@@ -261,7 +261,7 @@ async fn a_failure_in_the_second_projection_rolls_back_the_first(pool: PgPool) {
     assert_eq!(settings_after, settings_before);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn current_availability_reports_outages_without_changing_configuration(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let (code, availability) = call(
@@ -280,7 +280,7 @@ async fn current_availability_reports_outages_without_changing_configuration(poo
     assert_eq!(state, after);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn occurrence_sort_choices_are_persisted_in_configuration(pool: PgPool) {
     let (app, mut state) = profile_support::initialized(&pool, false).await;
     for sort in ["occurrence_database", "occurrence_game", "occurrence_move"] {
@@ -299,7 +299,7 @@ async fn occurrence_sort_choices_are_persisted_in_configuration(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn position_column_choices_persist_without_changing_widths(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
@@ -338,7 +338,7 @@ async fn position_column_choices_persist_without_changing_widths(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn legacy_deck_references_do_not_block_configuration_updates(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let deck = uuid::Uuid::new_v4();
@@ -389,7 +389,7 @@ async fn legacy_deck_references_do_not_block_configuration_updates(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn occurrence_widths_roundtrip_without_changing_column_visibility_or_order(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
@@ -428,7 +428,7 @@ async fn occurrence_widths_roundtrip_without_changing_column_visibility_or_order
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn money_game_target_is_a_valid_persisted_play_preference(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
@@ -458,7 +458,7 @@ async fn money_game_target_is_a_valid_persisted_play_preference(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn changing_only_the_play_engine_verifies_its_installation(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
@@ -505,7 +505,7 @@ async fn changing_only_the_play_engine_verifies_its_installation(pool: PgPool) {
 }
 
 /// Applying settings and saving them into a profile check the same resources.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn every_engine_and_book_change_is_verified_on_both_save_paths(pool: PgPool) {
     let (app, _) = profile_support::initialized(&pool, false).await;
     // The saved configuration keeps its engine while the installation is missing.

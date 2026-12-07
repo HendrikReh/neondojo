@@ -45,7 +45,11 @@ async fn bookmark(pool: PgPool, position: Uuid, method: &str) -> u16 {
         .as_u16()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn waiting_bookmark_reads_saves_and_new_position_jobs_follow_the_retained_owner(
     pool: PgPool,
 ) {
@@ -115,7 +119,11 @@ async fn waiting_bookmark_reads_saves_and_new_position_jobs_follow_the_retained_
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn waiting_bookmark_removal_only_removes_membership_from_the_retained_position(pool: PgPool) {
     let (source, position) = source(&pool).await;
     let mut deletion = pool.begin().await.unwrap();
@@ -159,7 +167,11 @@ async fn waiting_bookmark_removal_only_removes_membership_from_the_retained_posi
     assert_eq!(count, 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn concurrent_first_game_note_is_preserved_before_the_old_game_cascades(pool: PgPool) {
     let (source, position) = source(&pool).await;
     let game: Uuid =
@@ -215,7 +227,11 @@ async fn concurrent_first_game_note_is_preserved_before_the_old_game_cascades(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn saved_sources_lists_each_match_with_saved_positions_once_in_id_order(pool: PgPool) {
     let mut imported = Vec::new();
     for player in ["Ann", "Ben", "Cid", "Dee"] {

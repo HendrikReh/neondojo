@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn money_game_opens_plays_doubles_and_finishes_with_a_saved_report(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -125,7 +125,7 @@ async fn money_game_opens_plays_doubles_and_finishes_with_a_saved_report(pool: P
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn money_game_coach_evaluates_and_commits_decisions_without_ending_early(pool: PgPool) {
     let app = api::router(AppState::new(pool, engine()));
@@ -179,7 +179,7 @@ async fn money_game_coach_evaluates_and_commits_decisions_without_ending_early(p
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn money_series_preserves_scores_and_distinct_game_reports_with_original_history(
     pool: PgPool,
@@ -365,7 +365,7 @@ async fn money_series_preserves_scores_and_distinct_game_reports_with_original_h
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn money_next_game_preserves_checkpoint_on_report_failure_and_migrates_legacy_report(
     pool: PgPool,
@@ -521,7 +521,7 @@ async fn money_next_game_preserves_checkpoint_on_report_failure_and_migrates_leg
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn money_end_session_keeps_final_score_sgf_and_all_game_reports(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));

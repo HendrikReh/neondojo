@@ -11,7 +11,7 @@ use crate::{
 };
 use uuid::Uuid;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL, GNUbg Python and the NeonGammon assets"]
 async fn mixed_duels_retain_checker_evaluations_for_both_sides(pool: sqlx::PgPool) {
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
@@ -673,7 +673,7 @@ fn saved_configuration_selects_a_validated_duel_unit() {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL and local GNUbg with embedded Python"]
 async fn cubeless_money_series_stores_blocks_and_points_per_game(pool: sqlx::PgPool) {
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
@@ -847,7 +847,11 @@ async fn cubeless_money_series_stores_blocks_and_points_per_game(pool: sqlx::PgP
     assert_eq!(after_delete["items"], library["items"]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn resume_requeues_the_same_series_and_preserves_committed_results(pool: sqlx::PgPool) {
     let router = crate::api::router(crate::api::AppState::new(
         pool.clone(),
@@ -925,7 +929,7 @@ async fn resume_requeues_the_same_series_and_preserves_committed_results(pool: s
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL and local GNUbg with embedded Python"]
 async fn series_api_persists_results_recovers_expired_claim_and_cancels(pool: sqlx::PgPool) {
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
@@ -1162,7 +1166,11 @@ async fn mixed_duel_preserves_legal_moves_for_retained_seed() {
     .unwrap();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn library_match_finds_moved_entries_and_restores_deleted_ones(pool: sqlx::PgPool) {
     let router = crate::api::router(crate::api::AppState::new(
         pool.clone(),

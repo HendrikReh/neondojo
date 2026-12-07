@@ -361,7 +361,11 @@ pub(crate) async fn confirm_game(
 mod tests {
     use super::*;
     use sqlx::PgPool;
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn timing_writes_are_fenced_and_retry_preserves_confirmed_work(pool: PgPool) {
         let sgf = "(;GM[6]FF[4]MI[length:7][ws:0][bs:0];W[31hefe])";
         let imported = store::import_match(
@@ -492,7 +496,11 @@ mod tests {
         tx.rollback().await.unwrap();
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn failed_samples_are_skipped_until_the_lease_is_lost(pool: PgPool) {
         use std::time::{Duration, Instant};
         let sgf = "(;GM[6]FF[4]MI[length:7][ws:0][bs:0];W[31hefe])";

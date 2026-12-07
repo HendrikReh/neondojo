@@ -54,7 +54,7 @@ async fn read(app: &axum::Router, id: Uuid) -> (u16, Value) {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&body).unwrap())
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn legacy_job_read_is_unknown_and_read_only(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     sqlx::query("UPDATE jobs SET status='running' WHERE id=$1")
@@ -81,7 +81,7 @@ async fn legacy_job_read_is_unknown_and_read_only(pool: PgPool) {
         assert_eq!(count, 0, "GET must not mutate {table}");
     }
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn remaining_uses_move_weighted_observed_rate_and_active_elapsed(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let token = Uuid::new_v4();
@@ -130,7 +130,7 @@ async fn remaining_uses_move_weighted_observed_rate_and_active_elapsed(pool: PgP
         assert_eq!(value["current_game_elapsed_ms"], 0.0);
     }
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn benchmark_zero_move_sections_and_stale_attempt_are_safe(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let token = Uuid::new_v4();
@@ -162,7 +162,7 @@ async fn benchmark_zero_move_sections_and_stale_attempt_are_safe(pool: PgPool) {
     let (_, missing) = read(&app, Uuid::new_v4()).await;
     assert!(missing["error"].is_object() || missing["error"].is_string());
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn native_game_commits_timing_with_checkpoint(pool: PgPool) {
     crate::support::keep_finished_job_progress(&pool).await;
@@ -195,7 +195,7 @@ async fn native_game_commits_timing_with_checkpoint(pool: PgPool) {
     let events = store::events(&pool, id, 0).await.unwrap();
     assert!(events.iter().filter(|e| e.event == "progress").count() >= 3);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn timing_endpoint_honors_source_and_competition_guards(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let job = store::get_job(&pool, id).await.unwrap().unwrap();
@@ -213,7 +213,7 @@ async fn timing_endpoint_honors_source_and_competition_guards(pool: PgPool) {
     assert_eq!(read(&app, id).await.0, 422);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn timing_calibration_uses_saved_job_installation_and_plies(pool: PgPool) {
     let (_, old_id) = setup(&pool).await;
@@ -287,7 +287,7 @@ async fn timing_calibration_uses_saved_job_installation_and_plies(pool: PgPool) 
         "job must not launch calibration"
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn wall_clock_corrections_cannot_change_persisted_active_elapsed(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let token = Uuid::new_v4();

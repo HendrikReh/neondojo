@@ -74,7 +74,11 @@ async fn status(pool: &PgPool, id: Uuid) -> (String, Option<String>, Option<Uuid
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn stopped_worker_leaves_queued_jobs_unclaimed(pool: PgPool) {
     let state = AppState::new(pool.clone(), crate::engine::Engine::new("/unused".into()));
     let id = queued_position_job(&pool, state.engine.binary()).await;
@@ -87,7 +91,11 @@ async fn stopped_worker_leaves_queued_jobs_unclaimed(pool: PgPool) {
     assert!(event_names(&pool, id).await.is_empty());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn cancelling_a_queued_job_records_it_once(pool: PgPool) {
     let state = AppState::new(pool.clone(), crate::engine::Engine::new("/unused".into()));
     let id = queued_position_job(&pool, state.engine.binary()).await;
@@ -115,7 +123,11 @@ async fn cancelling_a_queued_job_records_it_once(pool: PgPool) {
     assert!(claim(&state).await.unwrap().is_none());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn cancelling_between_claim_and_registration_never_starts_the_engine(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
@@ -146,7 +158,11 @@ async fn cancelling_between_claim_and_registration_never_starts_the_engine(pool:
     assert!(state.running_jobs.lock().jobs.is_empty());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn cancelling_a_running_job_stops_its_engine_process(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
@@ -173,7 +189,11 @@ async fn cancelling_a_running_job_stops_its_engine_process(pool: PgPool) {
     assert!(state.running_jobs.lock().jobs.is_empty());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn interrupting_running_jobs_records_the_restore_and_stops_the_engine(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());
@@ -239,7 +259,11 @@ fn a_job_registering_during_a_drain_is_stopped_until_the_drain_ends() {
     assert!(!after.stop.token.is_cancelled());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn restore_stops_a_job_claimed_while_it_starts_draining(pool: PgPool) {
     use axum::{
         body::{Body, to_bytes},
@@ -327,7 +351,11 @@ async fn restore_stops_a_job_claimed_while_it_starts_draining(pool: PgPool) {
     assert!(state.backup.try_job().is_some());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn restore_stops_a_running_analysis_instead_of_reporting_busy(pool: PgPool) {
     use axum::{
         body::{Body, to_bytes},
@@ -442,7 +470,11 @@ async fn terminated(pid: i32) {
     .expect("the engine process must be terminated");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn heartbeat_does_not_deadlock_a_checkpoint_holding_the_job_lock(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
@@ -511,7 +543,11 @@ fn renewals_are_retried_only_while_the_next_attempt_fits_into_the_lease() {
     assert!(!transient(&sqlx::Error::PoolClosed));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn heartbeat_retries_a_busy_pool_but_stops_after_lease_loss(pool: PgPool) {
     let id = queued_position_job(&pool, "/unused").await;
     let token = Uuid::new_v4();
@@ -572,7 +608,11 @@ async fn event_names(pool: &PgPool, id: Uuid) -> Vec<String> {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn finishing_a_job_prunes_only_its_progress_events(pool: PgPool) {
     let state = AppState::new(pool.clone(), crate::engine::Engine::new("/unused".into()));
     let cancelled = queued_position_job(&pool, state.engine.binary()).await;
@@ -627,7 +667,11 @@ async fn finishing_a_job_prunes_only_its_progress_events(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn shutdown_releases_owned_leases_without_touching_other_workers(pool: PgPool) {
     let engine = SleepingEngine::new();
     let state = AppState::new(pool.clone(), engine.engine());

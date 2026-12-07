@@ -1,6 +1,10 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn successful_retry_resolves_only_the_selected_error(pool: PgPool) {
     let deck = Uuid::new_v4();
     let target = Uuid::new_v4();
@@ -71,7 +75,11 @@ async fn successful_retry_resolves_only_the_selected_error(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn retry_open_errors_resolves_the_deck_only_after_success(pool: PgPool) {
     let deck = Uuid::new_v4();
     let other = Uuid::new_v4();
@@ -150,7 +158,11 @@ async fn retry_open_errors_resolves_the_deck_only_after_success(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn failed_run_keeps_confirmed_counts_and_retry_only_records_new_transfers(pool: PgPool) {
     let deck = Uuid::new_v4();
     sqlx::query("INSERT INTO decks(id,name) VALUES($1,'Linked')")
@@ -220,7 +232,11 @@ async fn failed_run_keeps_confirmed_counts_and_retry_only_records_new_transfers(
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn overview_keeps_transfer_totals_visible_when_connection_pauses(pool: PgPool) {
     let deck = Uuid::new_v4();
     sqlx::query("INSERT INTO decks(id,name) VALUES($1,'Linked')")
@@ -259,7 +275,11 @@ async fn overview_keeps_transfer_totals_visible_when_connection_pauses(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn automatic_claims_are_collection_scoped_and_exclusive(pool: PgPool) {
     let deck = Uuid::new_v4();
     let link = Uuid::new_v4();

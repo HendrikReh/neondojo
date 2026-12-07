@@ -55,7 +55,7 @@ async fn database(pool: &PgPool, name: &str) -> Uuid {
     assert_eq!(status, 201, "{v}");
     Uuid::parse_str(v["id"].as_str().unwrap()).unwrap()
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn default_database_and_optimistic_update(pool: PgPool) {
     let (status, list) = request(&pool, "GET", "/api/databases", None).await;
     assert_eq!(status, 200, "{list}");
@@ -120,7 +120,7 @@ async fn default_database_and_optimistic_update(pool: PgPool) {
         409
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bot_matches_is_provisioned_and_protected_before_play(pool: PgPool) {
     let (_, databases) = request(&pool, "GET", "/api/databases", None).await;
     let bot = databases
@@ -185,7 +185,7 @@ async fn bot_matches_is_provisioned_and_protected_before_play(pool: PgPool) {
     assert_eq!(bot["match_count"], 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn clearing_unsorted_preserves_the_system_database_and_other_matches(pool: PgPool) {
     let (_, databases) = request(&pool, "GET", "/api/databases", None).await;
     let system = &databases[0];
@@ -249,7 +249,7 @@ async fn clearing_unsorted_preserves_the_system_database_and_other_matches(pool:
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn editor_lifecycle_states_round_trip_with_independent_scores(pool: PgPool) {
     let id = target(&pool, "Edit status").await;
     let uri = format!("/api/matches/{id}/metadata");
@@ -277,7 +277,7 @@ async fn editor_lifecycle_states_round_trip_with_independent_scores(pool: PgPool
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn filters_metadata_and_scope_bound_cursor(pool: PgPool) {
     let a = target(&pool, "A").await;
     let b = target(&pool, "B").await;
@@ -332,7 +332,7 @@ async fn filters_metadata_and_scope_bound_cursor(pool: PgPool) {
         422
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn copy_is_independent_and_move_skips_target_duplicate(pool: PgPool) {
     let id = target(&pool, "Copy").await;
     let db = database(&pool, "Copies").await;
@@ -404,7 +404,7 @@ async fn copy_is_independent_and_move_skips_target_duplicate(pool: PgPool) {
         .unwrap();
     assert_eq!(tags, vec!["new tag"]);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn library_action_errors_return_localizable_reasons(pool: PgPool) {
     let id = target(&pool, "Localized errors").await;
     let tags: Vec<_> = (1..=31).map(|n| format!("tag{n}")).collect();
@@ -439,7 +439,7 @@ async fn library_action_errors_return_localizable_reasons(pool: PgPool) {
     assert_eq!(item["error_code"], "paused_match");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deletion_guards_active_jobs_and_nonempty_database(pool: PgPool) {
     let id = target(&pool, "Busy").await;
     let db = database(&pool, "Busy database").await;
@@ -500,7 +500,7 @@ async fn deletion_guards_active_jobs_and_nonempty_database(pool: PgPool) {
         404
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn active_job_guard_covers_match_and_position_jobs(pool: PgPool) {
     let idle = target(&pool, "Idle").await;
     let by_match = target(&pool, "Match job").await;
@@ -648,7 +648,7 @@ fn source_metadata_uses_explicit_sgf_context_and_rejects_guesses() {
     assert!(m.white_score.is_none());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deep_copy_preserves_all_completed_analyses_and_remaps_selection(pool: PgPool) {
     let id = target(&pool, "Deep").await;
     let db = database(&pool, "Deep copies").await;
@@ -724,7 +724,7 @@ async fn deep_copy_preserves_all_completed_analyses_and_remaps_selection(pool: P
     let selected_config:String=sqlx::query_scalar("SELECT j.engine_config FROM analysis_selections s JOIN jobs j ON s.analysis_id='job:'||j.id::text WHERE s.match_id=$1").bind(copied).fetch_one(&pool).await.unwrap();
     assert_eq!(selected_config, "old");
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn exports_preserve_bytes_and_reject_missing_or_oversized_selection(pool: PgPool) {
     let a = target(&pool, "One").await;
     let b = target(&pool, "Two").await;
@@ -782,7 +782,7 @@ async fn exports_preserve_bytes_and_reject_missing_or_oversized_selection(pool: 
         422
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn xg_export_writes_the_played_line_with_edited_library_details(pool: PgPool) {
     let original = include_bytes!("fixtures/WC2014.xg");
     let sgf = neondojo::import::xg_to_sgf(original).unwrap();
@@ -848,7 +848,7 @@ async fn xg_export_writes_the_played_line_with_edited_library_details(pool: PgPo
         "{error}"
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imports_deduplicate_within_each_database(pool: PgPool) {
     let source = include_str!("fixtures/analysis-game1.sgf");
     let imported = neondojo::import::parse_sgf(source).unwrap();
@@ -902,7 +902,7 @@ async fn imports_deduplicate_within_each_database(pool: PgPool) {
     assert!(page["items"][0]["white_pr"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn exact_position_occurrences_can_be_scoped_to_a_database(pool: PgPool) {
     let a = target(&pool, "Scoped A").await;
     let b = target(&pool, "Scoped B").await;
@@ -934,7 +934,7 @@ async fn exact_position_occurrences_can_be_scoped_to_a_database(pool: PgPool) {
     assert!(all.items.iter().any(|p| p.match_uuid == a));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_cursor_values_are_validation_errors(pool: PgPool) {
     use base64::Engine as _;
     target(&pool, "Cursor A").await;
@@ -968,7 +968,7 @@ async fn malformed_cursor_values_are_validation_errors(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn every_sort_cursor_roundtrips_with_nulls_last(pool: PgPool) {
     let a = target(&pool, "Sort A").await;
     target(&pool, "Sort B").await;
@@ -1058,7 +1058,7 @@ fn native_result(white: f64, black: f64) -> Value {
     assert!(neondojo::match_analysis::match_performance_rating(&json).is_some());
     json
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn latest_completed_missing_native_statistics_suppresses_older_pr(pool: PgPool) {
     let id = target(&pool, "No stale PR").await;
     for (n, result) in [
@@ -1077,7 +1077,7 @@ async fn latest_completed_missing_native_statistics_suppresses_older_pr(pool: Pg
     assert!(page["items"][0]["pr_method"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn position_submission_respects_match_deletion_lock(pool: PgPool) {
     let id = target(&pool, "Deletion race").await;
     let position: Uuid = sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1")
@@ -1124,7 +1124,7 @@ async fn position_submission_respects_match_deletion_lock(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn exact_position_cursor_cannot_cross_database_filter(pool: PgPool) {
     let id = target(&pool, "Cursor source").await;
     let db = database(&pool, "Other database").await;
@@ -1143,7 +1143,7 @@ async fn exact_position_cursor_cannot_cross_database_filter(pool: PgPool) {
     assert_eq!(status, 422, "{body}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn scoped_game_analysis_has_partial_status_and_never_whole_match_pr(pool: PgPool) {
     let id = target(&pool, "Scoped analysis status").await;
     let scoped = Uuid::new_v4();
@@ -1204,7 +1204,7 @@ async fn scoped_game_analysis_has_partial_status_and_never_whole_match_pr(pool: 
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn actual_result_filters_require_completed_known_scores(pool: PgPool) {
     let white_win = target(&pool, "White wins").await;
     let ongoing = target(&pool, "Ongoing white lead").await;
@@ -1253,7 +1253,7 @@ async fn actual_result_filters_require_completed_known_scores(pool: PgPool) {
         request(&pool, "GET", "/api/library/matches?result=ongoing", None).await;
     assert_eq!(ongoing_page["items"][0]["id"], ongoing.to_string());
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn round_filter_is_literal_case_insensitive_and_combines_with_scope(pool: PgPool) {
     let db = database(&pool, "Round search").await;
     let matching = target(&pool, "Round match").await;
@@ -1309,7 +1309,7 @@ async fn round_filter_is_literal_case_insensitive_and_combines_with_scope(pool: 
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn library_text_search_includes_round_metadata(pool: PgPool) {
     let matching = target(&pool, "Neutral A").await;
     target(&pool, "Neutral B").await;
@@ -1332,7 +1332,7 @@ async fn library_text_search_includes_round_metadata(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn library_round_filter_is_bound_to_cursor_scope(pool: PgPool) {
     for name in ["First", "Second"] {
         let id = target(&pool, name).await;
@@ -1362,7 +1362,7 @@ async fn library_round_filter_is_bound_to_cursor_scope(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn library_round_filter_rejects_overlong_text(pool: PgPool) {
     let (status, body) = request(
         &pool,
@@ -1374,7 +1374,7 @@ async fn library_round_filter_rejects_overlong_text(pool: PgPool) {
     assert_eq!(status, 422, "{body}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bgf_import_stores_match_context(pool: PgPool) {
     let (header, payload) = include_str!("fixtures/tutorial.bgf")
         .split_once('\n')
@@ -1415,7 +1415,7 @@ async fn bgf_import_stores_match_context(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn new_native_import_stores_final_result_in_the_library(pool: PgPool) {
     let bytes = include_bytes!("fixtures/WC2014.xg");
     let sgf = neondojo::import::xg_to_sgf(bytes).unwrap();
@@ -1435,7 +1435,7 @@ async fn new_native_import_stores_final_result_in_the_library(pool: PgPool) {
     assert_eq!(page["items"][0]["result_state"], "completed");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn copying_a_stale_import_selection_does_not_promote_its_revision(pool: PgPool) {
     let source = target(&pool, "Stale selection").await;
     let destination = database(&pool, "Stale selection copy").await;
@@ -1475,7 +1475,7 @@ async fn copying_a_stale_import_selection_does_not_promote_its_revision(pool: Pg
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn engine_duels_pr_exclusion_holds_on_move_and_copy(pool: PgPool) {
     let engine_duels = Uuid::from_u128(5);
     let destination = database(&pool, "Human library").await;
@@ -1552,7 +1552,7 @@ async fn engine_duels_pr_exclusion_holds_on_move_and_copy(pool: PgPool) {
     assert_eq!(restored_count, 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn a_failed_batch_action_reports_committed_matches_and_skips_the_rest(pool: PgPool) {
     let first = target(&pool, "First").await;
     let broken = target(&pool, "Broken").await;

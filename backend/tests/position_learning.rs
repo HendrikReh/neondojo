@@ -73,7 +73,7 @@ async fn alias(pool: &PgPool, position: Uuid) -> Uuid {
     id
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_reports_each_input_and_maps_repeated_identities_without_fake_answers(pool: PgPool) {
     let positions = positions(&pool, SOURCE).await;
     let analyzed = &positions[0];
@@ -160,7 +160,7 @@ async fn bulk_reports_each_input_and_maps_repeated_identities_without_fake_answe
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_strictly_validates_bounded_requests_and_missing_decks(pool: PgPool) {
     let app = app(&pool);
     let deck = create_deck(&app).await;
@@ -200,7 +200,7 @@ async fn bulk_strictly_validates_bounded_requests_and_missing_decks(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_preserves_fsrs_history_and_only_versions_changed_native_payloads(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     native_analysis(&pool, position.id, 1, "first native answer").await;
@@ -303,7 +303,7 @@ async fn bulk_preserves_fsrs_history_and_only_versions_changed_native_payloads(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_keeps_dice_score_and_cube_contexts_as_distinct_questions(pool: PgPool) {
     let mut selected = Vec::new();
     for source in [
@@ -351,7 +351,7 @@ async fn bulk_keeps_dice_score_and_cube_contexts_as_distinct_questions(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_reuses_one_selected_match_solution_without_individual_override(pool: PgPool) {
     let positions = positions(&pool, SOURCE).await;
     let match_job = Uuid::new_v4();
@@ -402,7 +402,7 @@ async fn bulk_reuses_one_selected_match_solution_without_individual_override(poo
     assert_eq!(second["solution"]["decision"]["best"], "native match best");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_rejects_unprojectable_imported_analysis_and_empty_native_candidates(pool: PgPool) {
     let source = include_str!("fixtures/analysis-game1.sgf");
     let position = positions(&pool, source).await.remove(0);
@@ -445,7 +445,7 @@ async fn bulk_rejects_unprojectable_imported_analysis_and_empty_native_candidate
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_deck_limit_rolls_back_memberships_and_shared_payload_refreshes(pool: PgPool) {
     let positions = independent_positions(&pool).await;
     for position in &positions {
@@ -500,7 +500,7 @@ async fn bulk_deck_limit_rolls_back_memberships_and_shared_payload_refreshes(poo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_propagates_unexpected_database_errors_and_rolls_back_valid_writes(pool: PgPool) {
     let positions = independent_positions(&pool).await;
     native_analysis(&pool, positions[0].id, 1, "valid native answer").await;
@@ -533,7 +533,7 @@ async fn bulk_propagates_unexpected_database_errors_and_rolls_back_valid_writes(
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_and_legacy_imports_share_stable_lock_order_and_card_identity(pool: PgPool) {
     let positions = independent_positions(&pool).await;
     for position in &positions {
@@ -591,7 +591,7 @@ async fn bulk_and_legacy_imports_share_stable_lock_order_and_card_identity(pool:
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_requires_a_usable_selected_native_match_solution_and_accepts_forced_moves(
     pool: PgPool,
 ) {
@@ -671,7 +671,7 @@ async fn bulk_requires_a_usable_selected_native_match_solution_and_accepts_force
     assert!(solution["decision"]["best_equity"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_does_not_fall_back_from_the_selected_individual_hint_with_an_empty_answer(
     pool: PgPool,
 ) {
@@ -704,7 +704,7 @@ async fn bulk_does_not_fall_back_from_the_selected_individual_hint_with_an_empty
     assert_eq!(source, selected);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_cards_use_explicit_selection_without_engine_or_depth_override(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let selected = native_analysis(&pool, position.id, 1, "selected shallow answer").await;
@@ -743,7 +743,7 @@ async fn catalog_cards_use_explicit_selection_without_engine_or_depth_override(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_cards_keep_imported_provenance_and_reject_other_position_scope(pool: PgPool) {
     let position = positions(&pool, include_str!("fixtures/analysis-game1.sgf"))
         .await
@@ -788,7 +788,7 @@ async fn catalog_cards_keep_imported_provenance_and_reject_other_position_scope(
     assert_eq!(status, 422);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_imported_readiness_filters_match_card_creation(pool: PgPool) {
     let position = positions(&pool, include_str!("fixtures/analysis-game1.sgf"))
         .await
@@ -885,7 +885,7 @@ async fn catalog_imported_readiness_filters_match_card_creation(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_batch_cards_reject_unavailable_selected_decisions(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let job = Uuid::new_v4();
@@ -916,7 +916,7 @@ async fn catalog_batch_cards_reject_unavailable_selected_decisions(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_consumers_keep_neongammon_checkpoint_provenance_without_job_summary(pool: PgPool) {
     let position = positions(&pool, SOURCE).await.remove(0);
     let job = Uuid::new_v4();

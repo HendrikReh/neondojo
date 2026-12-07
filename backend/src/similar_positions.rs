@@ -569,7 +569,11 @@ mod tests {
         .unwrap()
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn sql_pip_counts_equal_the_profile_bound(pool: sqlx::PgPool) {
         let boards = boards(500);
         let ids = insert_boards(&pool, &boards).await;
@@ -592,7 +596,11 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn banded_search_returns_the_complete_scan_result(pool: sqlx::PgPool) {
         let boards = boards(3000);
         let ids = insert_boards(&pool, &boards).await;
@@ -638,7 +646,11 @@ mod tests {
         board[18] = -1;
         assert_eq!(distance(&origin, &profile(&board, 0).unwrap()), 4);
     }
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn ranks_real_positions_and_filters_their_source_and_context(pool: sqlx::PgPool) {
         use crate::backgammon::ids::{match_id, position_id};
         use axum::{
@@ -747,7 +759,7 @@ mod tests {
         assert_eq!(hits(&body), [(2, 0), (3, 0), (4, 0), (5, 1)]);
         assert_eq!(read(9, "").await.0, 422);
     }
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
     #[ignore = "requires PostgreSQL and GNUbg"]
     async fn practice_scores_a_non_best_legal_move_at_the_configured_depth(pool: sqlx::PgPool) {
         use axum::{

@@ -80,7 +80,7 @@ async fn ordered(pool: &PgPool, sort: &str, direction: &str, limit: usize) -> Ve
     ids
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn numeric_ids_are_persistent_and_independent_of_uuid_and_row_order(pool: PgPool) {
     let mut ids = Vec::new();
     for n in (1..=12).rev() {
@@ -164,7 +164,7 @@ async fn numeric_ids_are_persistent_and_independent_of_uuid_and_row_order(pool: 
     assert_eq!((&rows[0].2, &rows[0].3), (&rows[1].2, &rows[1].3));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn new_sort_fields_use_visible_values_ties_and_nulls_last_on_every_page(pool: PgPool) {
     let mut ids = Vec::new();
     for n in 1..=5 {
@@ -252,7 +252,7 @@ async fn new_sort_fields_use_visible_values_ties_and_nulls_last_on_every_page(po
     assert_eq!(ordered(&pool, "result", "asc", 1).await, ids);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn analysis_sort_uses_selected_results_and_keeps_unavailable_results_last(pool: PgPool) {
     let mut ids = Vec::new();
     for n in 1..=7 {
@@ -345,7 +345,7 @@ fn altered_cursor(cursor: &str, field: &str, value: Value) -> String {
     URL_SAFE_NO_PAD.encode(serde_json::to_vec(&value_cursor).unwrap())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn full_unicode_annotations_use_compact_scope_bound_anchor_cursors(pool: PgPool) {
     let a = target(&pool, 1).await;
     let b = target(&pool, 2).await;
@@ -439,7 +439,7 @@ async fn full_unicode_annotations_use_compact_scope_bound_anchor_cursors(pool: P
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn numeric_cursor_validation_rejects_bad_bigints_and_score_arrays(pool: PgPool) {
     target(&pool, 1).await;
     target(&pool, 2).await;
@@ -481,7 +481,7 @@ async fn numeric_cursor_validation_rejects_bad_bigints_and_score_arrays(pool: Pg
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn score_sort_compares_each_side_numerically_before_the_uuid_tie_breaker(pool: PgPool) {
     let low_white = target(&pool, 4).await;
     let low_black = target(&pool, 3).await;

@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn saved_configuration_concurrent_actions_and_native_failure_are_atomic(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -86,7 +86,7 @@ async fn saved_configuration_concurrent_actions_and_native_failure_are_atomic(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn match_choices_override_name_and_strength_without_changing_settings(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -136,7 +136,7 @@ async fn match_choices_override_name_and_strength_without_changing_settings(pool
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn creation_pins_actual_executable_profile_name_direction_and_sgf_names(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));

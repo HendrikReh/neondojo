@@ -376,7 +376,11 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn persist_session_runs_normalize_and_replay_outside_db_transaction(
         pool: sqlx::PgPool,
     ) -> anyhow::Result<()> {

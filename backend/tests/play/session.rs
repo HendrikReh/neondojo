@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn play_create_resume_actions_and_atomic_failures(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -77,7 +77,7 @@ async fn play_create_resume_actions_and_atomic_failures(pool: PgPool) {
     assert!(schema["paths"]["/api/play/sessions"].is_object());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_gammon_backgammon_crawford_and_match_completion(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -190,7 +190,7 @@ async fn native_gammon_backgammon_crawford_and_match_completion(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_cube_take_drop_bot_response_and_forced_pass(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -292,7 +292,7 @@ async fn native_cube_take_drop_bot_response_and_forced_pass(pool: PgPool) {
     assert_eq!(next["position"]["board"][25], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn roll_where_both_players_dance_returns_to_the_same_native_state(pool: PgPool) {
     // Both players have a checker on the bar and enter only with a 1: White
@@ -363,7 +363,7 @@ async fn roll_where_both_players_dance_returns_to_the_same_native_state(pool: Pg
     assert_eq!(double_dances, 2, "no two rolls made both players dance");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn whole_native_match_reaches_scored_terminal_and_exports_no_pending_move(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -446,7 +446,7 @@ async fn whole_native_match_reaches_scored_terminal_and_exports_no_pending_move(
     assert!(sgf.contains("RE["));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_bot_offers_cube_and_post_crawford_restores_cube_access(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -547,7 +547,7 @@ async fn native_bot_offers_cube_and_post_crawford_restores_cube_access(pool: PgP
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn bot_resignation_is_declined_before_checkpoint_and_match_can_finish(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -596,7 +596,7 @@ async fn bot_resignation_is_declined_before_checkpoint_and_match_can_finish(pool
     assert_eq!(finished["winner"], 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn pausing_and_resuming_preserves_the_checkpoint_and_library_identity(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -727,7 +727,7 @@ async fn pausing_and_resuming_preserves_the_checkpoint_and_library_identity(pool
     assert_eq!(&row["database_id"], default);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_bodies_and_queries_return_the_json_error_body(pool: PgPool) {
     let app = api::router(AppState::new(pool, Engine::new("/unavailable".into())));
     // Rejected by the extractor before any handler or engine work runs.

@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_resign_levels_score_and_continue_current_game(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -142,7 +142,7 @@ async fn resignation_database_checkpoint(pool: &PgPool) -> Value {
         .fetch_one(pool).await.unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_resign_decline_and_validation_leave_database_unchanged(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -239,7 +239,7 @@ async fn native_resign_decline_and_validation_leave_database_unchanged(pool: PgP
     assert_eq!(resignation_database_checkpoint(&pool).await, before);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_resign_cannot_bypass_explicit_learning_checkpoint(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -331,7 +331,7 @@ async fn native_resign_cannot_bypass_explicit_learning_checkpoint(pool: PgPool) 
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_resign_black_human_has_white_winner_and_resumable_history(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -390,7 +390,7 @@ async fn native_resign_black_human_has_white_winner_and_resumable_history(pool: 
     assert_eq!(continued["game_no"], 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn native_match_forfeit_archives_a_loss_and_fences_competing_actions(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));

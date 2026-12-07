@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn completed_competition_review_is_persisted_and_uses_native_statistics(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -113,7 +113,7 @@ async fn completed_competition_review_is_persisted_and_uses_native_statistics(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn competition_position_analysis_and_existing_job_reads_are_blocked_until_complete(
     pool: PgPool,

@@ -72,7 +72,11 @@ async fn an_unreachable_database_requeues_instead_of_failing_the_source() {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_missing_report_still_fails_the_job(pool: PgPool) {
     assert!(matches!(
         load_source(&pool, &claimed(Uuid::new_v4())).await,
@@ -80,7 +84,11 @@ async fn a_missing_report_still_fails_the_job(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn requeue_releases_only_the_current_claim(pool: PgPool) {
     let token = Uuid::new_v4();
     let id = running_job(&pool, token, false).await;
@@ -93,7 +101,11 @@ async fn requeue_releases_only_the_current_claim(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_paid_result_waits_out_a_busy_pool(pool: PgPool) {
     let token = Uuid::new_v4();
     let id = running_job(&pool, token, false).await;
@@ -121,7 +133,11 @@ async fn a_paid_result_waits_out_a_busy_pool(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_result_after_the_lease_is_saved_until_another_worker_acts(pool: PgPool) {
     let token = Uuid::new_v4();
     let late = running_job(&pool, token, true).await;

@@ -82,7 +82,7 @@ async fn save(
     .await
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn played_move_catalog_is_stable_and_snapshots_precede_actions(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let page = catalog(app.clone(), id, 1).await;
@@ -176,7 +176,7 @@ async fn played_move_catalog_is_stable_and_snapshots_precede_actions(pool: PgPoo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn game_and_cube_notes_are_independent_searchable_and_versioned(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let page = catalog(app.clone(), id, 1).await;
@@ -241,7 +241,7 @@ async fn game_and_cube_notes_are_independent_searchable_and_versioned(pool: PgPo
     assert_eq!(tags, json!(["cube"]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn checker_move_notes_use_the_existing_position_annotation(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let page = catalog(app.clone(), id, 1).await;
@@ -293,7 +293,7 @@ async fn checker_move_notes_use_the_existing_position_annotation(pool: PgPool) {
     assert_eq!(match_note["version"], 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn all_note_scopes_respect_database_search_and_tag_filters(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let default_db: Uuid = sqlx::query_scalar("SELECT database_id FROM matches WHERE id=$1")
@@ -406,7 +406,7 @@ async fn all_note_scopes_respect_database_search_and_tag_filters(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_match_cascades_game_and_move_notes(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     let page = catalog(app.clone(), id, 1).await;
@@ -450,7 +450,7 @@ async fn deleting_match_cascades_game_and_move_notes(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn native_result_resignation_is_a_commentable_terminal_source_event(pool: PgPool) {
     // GNUbg stores accepted resignations in RE, and synthesizes MOVE_RESIGN
     // after restoring the played checker/cube nodes.

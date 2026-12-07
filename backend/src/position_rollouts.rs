@@ -466,7 +466,11 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn resubmission_deduplicates_active_rollouts_and_preserves_checkpoints(
         pool: sqlx::PgPool,
     ) {

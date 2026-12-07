@@ -737,7 +737,7 @@ async fn read_review(
 mod tests {
     use super::*;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
     #[ignore = "requires PostgreSQL; measures a real XG match in an isolated database"]
     async fn explain_real_xg_review_page(pool: sqlx::PgPool) {
         let bytes = include_bytes!("../tests/fixtures/WC2014.xg");

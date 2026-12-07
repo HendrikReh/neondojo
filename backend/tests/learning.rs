@@ -9,7 +9,7 @@ use uuid::Uuid;
 static ANKI_CONNECT_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static EXPORT_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_retry_open_errors_requires_open_history_for_this_deck(pool: PgPool) {
     let deck: Uuid = sqlx::query_scalar(
         "INSERT INTO decks(id,name) VALUES(gen_random_uuid(),'Linked') RETURNING id",
@@ -37,7 +37,7 @@ async fn anki_retry_open_errors_requires_open_history_for_this_deck(pool: PgPool
     assert_eq!(status, 409);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_retry_rejects_unknown_or_foreign_history_entries(pool: PgPool) {
     let deck = Uuid::new_v4();
     let other = Uuid::new_v4();
@@ -87,7 +87,7 @@ async fn anki_retry_rejects_unknown_or_foreign_history_entries(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_sync_history_is_scoped_and_bounded(pool: PgPool) {
     let deck = Uuid::new_v4();
     let other = Uuid::new_v4();
@@ -142,7 +142,7 @@ async fn anki_sync_history_is_scoped_and_bounded(pool: PgPool) {
     assert_eq!(call(app, "GET", &path(other), Value::Null).await.0, 404);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_overview_pause_and_resume_keep_the_link_and_counts(pool: PgPool) {
     let deck = Uuid::new_v4();
     let link = Uuid::new_v4();
@@ -187,7 +187,7 @@ async fn anki_overview_pause_and_resume_keep_the_link_and_counts(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_sync_overview_counts_open_errors_per_linked_deck(pool: PgPool) {
     let linked = Uuid::new_v4();
     let other = Uuid::new_v4();
@@ -249,7 +249,7 @@ async fn anki_sync_overview_counts_open_errors_per_linked_deck(pool: PgPool) {
     assert_eq!(refreshed[0]["open_errors"], 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_auto_sync_is_opt_in_and_can_be_disabled_offline(pool: PgPool) {
     let _anki_guard = ANKI_CONNECT_TESTS.lock().await;
     let app = api::router(api::AppState::new(pool, Engine::new("unused".into())));
@@ -277,7 +277,7 @@ async fn anki_auto_sync_is_opt_in_and_can_be_disabled_offline(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_review_sync_rejects_missing_decks_without_contacting_anki(pool: PgPool) {
     let _anki_guard = ANKI_CONNECT_TESTS.lock().await;
     let app = api::router(api::AppState::new(pool, Engine::new("unused".into())));
@@ -292,7 +292,7 @@ async fn anki_review_sync_rejects_missing_decks_without_contacting_anki(pool: Pg
     assert_eq!(call(app, "POST", &path, json!({})).await.0, 422);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn send_to_anki_validates_the_selected_deck_before_connecting(pool: PgPool) {
     let _anki_guard = ANKI_CONNECT_TESTS.lock().await;
     let app = api::router(api::AppState::new(pool, Engine::new("unused".into())));
@@ -309,7 +309,7 @@ async fn send_to_anki_validates_the_selected_deck_before_connecting(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn external_anki_upload_rejects_a_non_package(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
@@ -329,7 +329,7 @@ async fn external_anki_upload_rejects_a_non_package(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn learning_summary_counts_unique_due_cards(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
@@ -510,7 +510,7 @@ async fn learning_summary_counts_unique_due_cards(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn practice_verdicts_follow_the_configured_error_threshold(pool: PgPool) {
     let (app, profile) = crate::profile_support::initialized(&pool, false).await;
     let (_, deck) = call(
@@ -586,7 +586,7 @@ async fn practice_verdicts_follow_the_configured_error_threshold(pool: PgPool) {
     assert_eq!(verdicts, [json!("error"), json!("playable")]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn active_attempts_are_resumable_and_share_the_existing_review_transaction(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
@@ -747,7 +747,7 @@ async fn active_attempts_are_resumable_and_share_the_existing_review_transaction
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn filtered_practice_retries_errors_and_marked_cards_without_reviews(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
@@ -893,7 +893,7 @@ async fn filtered_practice_retries_errors_and_marked_cards_without_reviews(pool:
     assert_eq!(pips["correct"], json!([true, true]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn card_game_plan_filter_is_applied_before_practice_selection(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
@@ -978,7 +978,7 @@ async fn call(app: axum::Router, method: &str, uri: &str, body: Value) -> (u16, 
     )
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn cards_share_identity_and_preserve_atomic_fsrs_reviews(pool: PgPool) {
     let engine = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
@@ -1192,7 +1192,7 @@ async fn cards_share_identity_and_preserve_atomic_fsrs_reviews(pool: PgPool) {
     assert_eq!(reviews, 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn match_cards_include_cube_offers_responses_and_recover_original_boards(pool: PgPool) {
     let sgf = "(;GM[6]PW[Alice]PB[Bob]MI[length:7][ws:0][bs:0];W[31hefe];B[42qusu])\n(;GM[6]MI[length:7][ws:1][bs:0]AE[a:y]AW[e]AB[s]PL[B]CV[2]CO[b];B[double];W[take];B[31svvw])\n(;GM[6]MI[length:7][ws:1][bs:0]AE[a:y]AW[e]AB[s]PL[B]CV[2]CO[b];B[double];W[drop])";
@@ -1349,7 +1349,7 @@ async fn match_cards_include_cube_offers_responses_and_recover_original_boards(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_learning_payloads_use_json_error_contract(pool: PgPool) {
     let app = api::router(api::AppState::new(pool, Engine::new("gnubg".into())));
     for (path, body) in [
@@ -1378,7 +1378,7 @@ async fn malformed_learning_payloads_use_json_error_contract(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn deck_size_limit_rolls_back_addition_and_bounds_exports(pool: PgPool) {
     let sgf = "(;GM[6];W[31hefe])";
@@ -1484,7 +1484,7 @@ fn package_notes(bytes: &[u8]) -> Vec<(String, i64, String, String)> {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn anki_exports_update_monotonically_for_annotations_and_locales(pool: PgPool) {
     let _export_guard = EXPORT_TESTS.lock().await;
@@ -1622,7 +1622,7 @@ async fn anki_exports_update_monotonically_for_annotations_and_locales(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn blocked_export_reads_current_content_after_acquiring_all_card_locks(pool: PgPool) {
     let _export_guard = EXPORT_TESTS.lock().await;
@@ -1741,7 +1741,7 @@ async fn blocked_export_reads_current_content_after_acquiring_all_card_locks(poo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_anki_cards_can_be_revealed_and_rated_without_a_board(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
@@ -1836,7 +1836,7 @@ async fn seed_card_topics(pool: &PgPool, count: i32) {
     .unwrap();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn card_topic_limit_holds_for_concurrent_saves(pool: PgPool) {
     seed_card_topics(&pool, 199).await;
     let app = api::router(api::AppState::new(
@@ -1882,7 +1882,7 @@ async fn card_topic_limit_holds_for_concurrent_saves(pool: PgPool) {
     assert_eq!(count, 200);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn card_topic_delete_does_not_wait_for_a_pending_save(pool: PgPool) {
     seed_card_topics(&pool, 1).await;
     let seeded: Uuid = sqlx::query_scalar("SELECT id FROM card_topics")
@@ -1929,7 +1929,7 @@ async fn card_topic_delete_does_not_wait_for_a_pending_save(pool: PgPool) {
     assert_eq!(status, 201, "{body}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn nocube_statistics_and_cards_follow_source_rules(pool: PgPool) {
     let sgf = "(;GM[6]MI[length:0]RU[NoCube];W[31hefe];B[42qusu])";
@@ -2087,7 +2087,7 @@ async fn nocube_statistics_and_cards_follow_source_rules(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn anki_package_import_counts_deck_memberships_and_preserves_existing_payload(pool: PgPool) {
     let sgf = "(;GM[6]PW[Alice]PB[Bob];W[31hefe])";
     let imported = store::import_match(

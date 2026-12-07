@@ -111,7 +111,7 @@ async fn rejected(app: &Router, method: &str, uri: &str, content_type: &str, bod
     status
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_ids_return_the_json_error_body(pool: PgPool) {
     let app = support::app(&pool, "/unavailable");
     let mut checked = 0;
@@ -147,7 +147,7 @@ async fn malformed_ids_return_the_json_error_body(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_bodies_return_the_json_error_body(pool: PgPool) {
     let app = support::app(&pool, "/unavailable");
     let (mut json, mut multipart) = (0, 0);
@@ -178,7 +178,7 @@ async fn malformed_bodies_return_the_json_error_body(pool: PgPool) {
     assert_eq!(multipart, 3);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_queries_return_the_json_error_body(pool: PgPool) {
     let app = support::app(&pool, "/unavailable");
     let mut checked = 0;
@@ -226,7 +226,7 @@ fn parameters_are_documented_where_they_are_sent() {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn unknown_paths_and_methods_return_the_json_error_body(pool: PgPool) {
     let app = support::app(&pool, "/unavailable");
     for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {

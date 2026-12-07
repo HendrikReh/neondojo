@@ -56,7 +56,7 @@ async fn first_checker_decision(app: &axum::Router, mut session: Value) -> Value
     session
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg with embedded Python and the NeonGammon assets"]
 async fn sage_full_game_both_colors_restores_pinned_engines_and_has_no_gnubg_pr(pool: PgPool) {
     let app = setup(&pool).await;
@@ -204,7 +204,7 @@ async fn sage_full_game_both_colors_restores_pinned_engines_and_has_no_gnubg_pr(
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg with embedded Python and the NeonGammon assets"]
 async fn sage_explicit_cube_drop_and_resignation_preserve_native_checkpoint(pool: PgPool) {
     let app = setup(&pool).await;
@@ -254,7 +254,7 @@ async fn sage_explicit_cube_drop_and_resignation_preserve_native_checkpoint(pool
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg with embedded Python and the NeonGammon assets"]
 async fn sage_declined_resignation_leaves_exact_saved_state_unchanged(pool: PgPool) {
     let app = setup(&pool).await;
@@ -299,7 +299,7 @@ async fn sage_declined_resignation_leaves_exact_saved_state_unchanged(pool: PgPo
     assert_eq!(after, before);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg with embedded Python and the NeonGammon assets"]
 async fn bot_and_hint_engines_are_independent_in_both_directions(pool: PgPool) {
     let app = setup(&pool).await;
@@ -354,7 +354,7 @@ async fn bot_and_hint_engines_are_independent_in_both_directions(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires GNUbg with embedded Python and the NeonGammon assets, run serially"]
 async fn benchmark_hint_and_practice_finish_while_a_verified_batch_owns_general(pool: PgPool) {
     use neondojo::{engines::NeonGammonEngine, import, store};
@@ -454,7 +454,7 @@ async fn benchmark_hint_and_practice_finish_while_a_verified_batch_owns_general(
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires the NeonGammon assets"]
 async fn session_pins_each_distinct_neongammon_profile(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
@@ -502,7 +502,7 @@ async fn session_pins_each_distinct_neongammon_profile(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn sessions_reject_the_retired_python_engine(pool: PgPool) {
     let app = api::router(AppState::new(pool, Engine::new("gnubg".into())));
     let (status, session) = call(

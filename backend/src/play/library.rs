@@ -486,7 +486,11 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn sync_inserts_positions_in_batched_statements(pool: sqlx::PgPool) {
         use super::*;
         use serde_json::json;

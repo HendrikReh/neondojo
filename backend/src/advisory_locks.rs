@@ -93,6 +93,10 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn anki_package_import_keeps_its_hashed_key(pool: sqlx::PgPool) {
         let key: i64 = sqlx::query_scalar("SELECT hashtextextended('neondojo-anki-import', 0)")
             .fetch_one(&pool)
@@ -102,6 +106,10 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn xact_lock_holds_the_key_until_the_transaction_ends(pool: sqlx::PgPool) {
         let mut holder = pool.begin().await.unwrap();
         xact_lock(&mut holder, POSITION_FILTER_LIMIT).await.unwrap();

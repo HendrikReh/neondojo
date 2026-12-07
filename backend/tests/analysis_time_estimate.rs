@@ -61,7 +61,7 @@ fn endpoint(id: Uuid, query: &str) -> String {
     format!("/api/matches/{id}/analysis/estimate?{query}")
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn estimates_whole_match_and_single_game_without_starting_work(pool: PgPool) {
     let (app, id) = setup(&pool).await;
@@ -113,7 +113,7 @@ async fn estimates_whole_match_and_single_game_without_starting_work(pool: PgPoo
     let (_, schema) = call(&app, "GET", "/api/openapi.json", Value::Null).await;
     assert!(schema["paths"]["/api/matches/{id}/analysis/estimate"].is_object());
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn missing_calibration_is_optional_and_does_not_create_metadata(pool: PgPool) {
     let (app, id) = setup(&pool).await;
@@ -139,7 +139,7 @@ async fn missing_calibration_is_optional_and_does_not_create_metadata(pool: PgPo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn estimates_explicit_gnubg_depth_with_neongammon_as_default(pool: PgPool) {
     let (app, id) = setup(&pool).await;
@@ -179,7 +179,7 @@ async fn estimates_explicit_gnubg_depth_with_neongammon_as_default(pool: PgPool)
     let (_, settings) = call(&app, "GET", "/api/settings", Value::Null).await;
     assert_eq!(settings["analysis_engine"], "neongammon");
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn newest_finished_matching_measurement_wins_and_legacy_protocols_are_ignored(pool: PgPool) {
     let (app, id) = setup(&pool).await;
@@ -202,7 +202,7 @@ async fn newest_finished_matching_measurement_wins_and_legacy_protocols_are_igno
     let (_, other) = call(&app, "GET", &endpoint(id, "plies=5"), Value::Null).await;
     assert_eq!(other["unavailable_reason"], "no_matching_benchmark");
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn incompatible_snapshots_never_replace_a_valid_older_basis(pool: PgPool) {
     let (app, id) = setup(&pool).await;
@@ -240,7 +240,7 @@ async fn incompatible_snapshots_never_replace_a_valid_older_basis(pool: PgPool) 
         );
     }
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn unavailable_engine_and_zero_moves_do_not_return_zero_seconds(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,analysis_engine,play_engine) VALUES(true,'/missing/gnubg','gnubg','gnubg') ON CONFLICT(singleton) DO UPDATE SET gnubg_path='/missing/gnubg',analysis_engine='gnubg',play_engine='gnubg'").execute(&pool).await.unwrap();
@@ -270,7 +270,7 @@ async fn unavailable_engine_and_zero_moves_do_not_return_zero_seconds(pool: PgPo
     assert_eq!(estimate["unavailable_reason"], "no_checker_moves");
     assert!(estimate["estimated_ms"].is_null());
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn validates_scope_and_honors_removed_sources(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     for query in [
@@ -314,7 +314,7 @@ async fn validates_scope_and_honors_removed_sources(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn active_competition_source_cannot_be_used_for_an_estimate(pool: PgPool) {
     let (app, id) = setup(&pool).await;
     sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES($1,$2,'/missing','source','native',$3)")

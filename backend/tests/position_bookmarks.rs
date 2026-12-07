@@ -66,7 +66,7 @@ async fn imported_source(pool: &PgPool, source: &str) -> (Uuid, Vec<Position>) {
     (id, positions)
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bulk_removal_clears_only_selected_bookmarks_and_keeps_source_positions(pool: PgPool) {
     let (first_match, first) = imported(&pool).await;
     let source = SOURCE.replace("Mochy", "Another player");
@@ -104,7 +104,7 @@ async fn bulk_removal_clears_only_selected_bookmarks_and_keeps_source_positions(
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bookmark_save_is_explicit_idempotent_and_persists_after_reopening(pool: PgPool) {
     let (_, positions) = imported(&pool).await;
     let id = positions[0].id;
@@ -128,7 +128,7 @@ async fn bookmark_save_is_explicit_idempotent_and_persists_after_reopening(pool:
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn simultaneous_saves_retain_one_original_timestamp(pool: PgPool) {
     let (_, positions) = imported(&pool).await;
     let path = bookmark(positions[0].id);
@@ -138,7 +138,7 @@ async fn simultaneous_saves_retain_one_original_timestamp(pool: PgPool) {
     assert_eq!(request(&pool, "GET", &path).await, one);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn removal_is_idempotent_and_retains_source_notes_analysis_and_learning_card(pool: PgPool) {
     let (match_id, positions) = imported(&pool).await;
     let id = positions[0].id;
@@ -184,7 +184,7 @@ async fn removal_is_idempotent_and_retains_source_notes_analysis_and_learning_ca
     assert_eq!(payload["position_id"], id.to_string());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn identical_checker_boards_in_opposite_colors_are_saved_as_exact_occurrences(pool: PgPool) {
     let (_, positions) = imported(&pool).await;
     assert_eq!(positions.len(), 2);
@@ -205,7 +205,7 @@ async fn identical_checker_boards_in_opposite_colors_are_saved_as_exact_occurren
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn unknown_and_invalid_position_ids_do_not_create_membership(pool: PgPool) {
     for method in ["GET", "PUT", "DELETE"] {
         assert_eq!(
@@ -218,7 +218,7 @@ async fn unknown_and_invalid_position_ids_do_not_create_membership(pool: PgPool)
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_the_source_removes_only_its_saved_occurrences(pool: PgPool) {
     let (match_id, positions) = imported(&pool).await;
     for position in &positions {
@@ -239,7 +239,7 @@ async fn deleting_the_source_removes_only_its_saved_occurrences(pool: PgPool) {
     assert_eq!(count, 0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bookmark_operations_wait_for_source_deletion_and_then_return_not_found(pool: PgPool) {
     let (match_id, positions) = imported(&pool).await;
     let id = positions[0].id;
@@ -320,7 +320,7 @@ async fn browser(pool: &PgPool, fields: Value, after: Option<&str>, limit: usize
     request(pool, "GET", &uri).await
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_positions_notes_analysis_and_cards_never_implicitly_enter_the_collection(
     pool: PgPool,
 ) {
@@ -362,7 +362,7 @@ async fn imported_positions_notes_analysis_and_cards_never_implicitly_enter_the_
     assert_eq!(source["items"].as_array().unwrap().len(), 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn every_browser_sort_and_direction_lists_only_explicit_saved_occurrences(pool: PgPool) {
     let (_, positions) = imported(&pool).await;
     let id = positions[1].id;
@@ -403,7 +403,7 @@ async fn every_browser_sort_and_direction_lists_only_explicit_saved_occurrences(
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn all_browser_cursor_forms_reject_removed_and_unsaved_anchors(pool: PgPool) {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     let (_, positions) = imported(&pool).await;

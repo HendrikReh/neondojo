@@ -1,6 +1,6 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn changing_play_modes_is_durable_atomic_and_never_advances_native_state(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -114,7 +114,7 @@ async fn changing_play_modes_is_durable_atomic_and_never_advances_native_state(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn mode_switch_preserves_tutor_attempts_reveal_and_competition_retry_choice(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -248,7 +248,7 @@ async fn mode_switch_preserves_tutor_attempts_reveal_and_competition_retry_choic
     assert_eq!(call(app, "GET", &uri, Value::Null).await.1, committed);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn completed_mixed_mode_review_keeps_competition_play_and_original_learning_choice(
     pool: PgPool,
@@ -414,7 +414,7 @@ async fn completed_mixed_mode_review_keeps_competition_play_and_original_learnin
     assert_eq!(review["assisted"], true);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn mode_responses_report_actual_live_library_link_after_copy_and_deletion(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));

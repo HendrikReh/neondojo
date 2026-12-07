@@ -488,7 +488,11 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn every_write_changes_the_configuration_and_its_projection(pool: PgPool) {
         initialize_base(&pool).await;
         for (config, through_settings) in [
@@ -511,7 +515,11 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn unchanged_book_repairs_projections_without_revising_the_profile(pool: PgPool) {
         initialize_base(&pool).await;
         sqlx::query("UPDATE app_settings SET player_name='Drifted'")
@@ -529,7 +537,11 @@ mod tests {
     }
 
     /// A changed table value cannot outlive the next write.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn a_write_repairs_a_projection_that_drifted(pool: PgPool) {
         initialize_base(&pool).await;
         sqlx::query("UPDATE app_settings SET player_name='Drifted',play_plies=3")

@@ -8,7 +8,7 @@ fn app(pool: &PgPool) -> axum::Router {
     support::app(pool, "/unavailable")
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn duplicate_import_records_use_one_primary_decision_in_every_projection(pool: PgPool) {
     let (id, ids) = imported(&pool).await;
     sqlx::query("INSERT INTO imported_analyses(id,match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) SELECT $2,match_uuid,position_uuid,50,game_no,source_move_no,kind,jsonb_set(data,'{candidates,1,equity}','0.16') FROM imported_analyses WHERE id=$1")
@@ -68,7 +68,7 @@ async fn duplicate_import_records_use_one_primary_decision_in_every_projection(p
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_catalog_statistics_preserve_unknown_depth_and_do_not_invent_pr(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let (status, data) = call(
@@ -104,7 +104,7 @@ async fn imported_catalog_statistics_preserve_unknown_depth_and_do_not_invent_pr
     assert!(partial["error_breakdown"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_selection_is_shared_by_review_and_marks_without_source_fallback(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let job = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
@@ -180,7 +180,7 @@ async fn catalog_selection_is_shared_by_review_and_marks_without_source_fallback
     assert_eq!(explicit_import["items"][0]["equity_loss"], 0.2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn paginated_imports_have_provenance_filtering_and_scope_bound_cursors(pool: PgPool) {
     let (id, ids) = imported(&pool).await;
     let router = app(&pool);
@@ -260,7 +260,7 @@ async fn paginated_imports_have_provenance_filtering_and_scope_bound_cursors(poo
         );
     }
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn pending_and_empty_jobs_do_not_fall_back_to_imports(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
@@ -289,7 +289,7 @@ async fn pending_and_empty_jobs_do_not_fall_back_to_imports(pool: PgPool) {
     .await;
     assert_eq!(imported["items"].as_array().unwrap().len(), 2);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_sgf_checker_analysis_remains_reviewable_without_jobs(pool: PgPool) {
     let source = include_str!("fixtures/analysis-game1.sgf");
     let id = store::import_match(
@@ -321,7 +321,7 @@ async fn imported_sgf_checker_analysis_remains_reviewable_without_jobs(pool: PgP
             .all(|r| r["source"] == "imported")
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn native_checkpoints_preserve_values_without_imported_fallback(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let job = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
@@ -370,7 +370,7 @@ async fn native_checkpoints_preserve_values_without_imported_fallback(pool: PgPo
         "mismatched native perspective is unavailable"
     );
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn native_cube_checkpoints_recover_exact_source_context(pool: PgPool) {
     let sgf = "(;GM[6]PW[Alice]PB[Bob]MI[length:7];W[31hefe];B[double];W[take];B[42qusu])";
     let id = store::import_match(
@@ -445,7 +445,7 @@ async fn native_cube_checkpoints_recover_exact_source_context(pool: PgPool) {
     assert_eq!(rows[1]["cube_evaluation"]["double_take"], -1.2);
     assert_eq!(rows[1]["cube_evaluation"]["double_pass"], -1.0);
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_cube_uses_validated_actor_loss_and_source_event(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     sqlx::query("INSERT INTO imported_analyses(match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) SELECT match_uuid,position_uuid,2,game_no,source_move_no,'cube',(data - 'gnubg_match_id') || $2 FROM imported_analyses WHERE match_uuid=$1 AND game_no=1")
@@ -471,7 +471,7 @@ async fn imported_cube_uses_validated_actor_loss_and_source_event(pool: PgPool) 
     let (_, unknown) = call(&app(&pool), "GET", &uri, Value::Null).await;
     assert_eq!(unknown["items"], json!([]));
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cursor_rejects_changed_selection_and_foreign_jobs(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let router = app(&pool);
@@ -507,7 +507,7 @@ async fn cursor_rejects_changed_selection_and_foreign_jobs(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn native_forced_and_unavailable_rows_keep_status_and_never_become_errors(pool: PgPool) {
     let source = include_str!("fixtures/analysis-game1.sgf");
     let id = store::import_match(
@@ -558,7 +558,7 @@ async fn native_forced_and_unavailable_rows_keep_status_and_never_become_errors(
     .await;
     assert_eq!(errors["items"], json!([]));
 }
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn sgf_decimal_threshold_errors_are_not_lost_to_float_subtraction(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     sqlx::query("UPDATE matches SET format='sgf' WHERE id=$1")
@@ -624,7 +624,7 @@ async fn assert_numbered_pages_match_cursor(app: &axum::Router, base: &str) -> u
     expected.len()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn numbered_pages_follow_the_cursor_order_for_every_filter(pool: PgPool) {
     let bytes = include_bytes!("fixtures/WC2014.xg");
     let sgf = import::xg_to_sgf(bytes).unwrap();
@@ -699,7 +699,7 @@ async fn numbered_pages_follow_the_cursor_order_for_every_filter(pool: PgPool) {
     assert_eq!(reused, built);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn review_query_plans_use_the_current_page_parameters(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let session = sqlx::postgres::PgPoolOptions::new()
@@ -729,7 +729,7 @@ async fn review_query_plans_use_the_current_page_parameters(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn numbered_pages_follow_native_checkpoints_and_in_place_updates(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     let job = store::create_match_job(&pool, id, 2, 2, &crate::support::gnubg_snapshot())
@@ -790,7 +790,7 @@ async fn numbered_pages_follow_native_checkpoints_and_in_place_updates(pool: PgP
     assert_eq!(assert_numbered_pages_match_cursor(&app, &base).await, 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_nocube_gnubg_checker_rows_cover_the_game(pool: PgPool) {
     // The played candidates from GNUbg 1.08.003's cubeless 0-ply export of
     // the two-checker SGF. Its "0" evaluation flags have no cubeful C suffix.
@@ -822,7 +822,7 @@ async fn imported_nocube_gnubg_checker_rows_cover_the_game(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn review_hit_sets_fingerprint_tracks_0089_revisions_and_game_cube_enabled(pool: PgPool) {
     let (id, _) = imported(&pool).await;
     sqlx::query("INSERT INTO imported_analyses(match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) SELECT match_uuid,position_uuid,2,game_no,source_move_no,'cube',(data - 'gnubg_match_id') || $2 FROM imported_analyses WHERE match_uuid=$1 AND game_no=1")

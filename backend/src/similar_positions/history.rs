@@ -209,7 +209,11 @@ mod tests {
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn saves_rounds_once_and_pages_through_equal_completion_times(pool: sqlx::PgPool) {
         let app = crate::api::router(AppState::new(
             pool,

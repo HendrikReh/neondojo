@@ -113,7 +113,7 @@ async fn hint(pool: &PgPool, position: Uuid, with_played: bool) -> Uuid {
     id
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_result_reuses_saved_analysis_independently_of_calculation_profile(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     sqlx::query("UPDATE app_settings SET analysis_engine='neongammon', analysis_plies=2")
@@ -158,7 +158,7 @@ async fn catalog_result_reuses_saved_analysis_independently_of_calculation_profi
     assert_eq!(get(&app, &path).await, (200, Value::Null));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_assessments_match_replayed_actual_moves_and_never_cross_games(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0], 1, 0.16, "cubeful").await;
@@ -179,7 +179,7 @@ async fn imported_assessments_match_replayed_actual_moves_and_never_cross_games(
     assert_eq!(game2["items"][0]["severity"], "blunder");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn selected_native_checkpoint_wins_and_recomputes_documented_thresholds(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0], 1, 0.2, "cubeful").await;
@@ -223,7 +223,7 @@ async fn selected_native_checkpoint_wins_and_recomputes_documented_thresholds(po
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn absent_invalid_or_incomparable_equities_remain_unknown(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0], 1, 0.2, "mwc").await;
@@ -245,7 +245,7 @@ async fn absent_invalid_or_incomparable_equities_remain_unknown(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn invalid_best_answer_or_mismatched_actual_move_is_unknown(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
@@ -277,7 +277,7 @@ async fn invalid_best_answer_or_mismatched_actual_move_is_unknown(pool: PgPool) 
     assert_eq!(data["items"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn a_forced_label_on_a_playable_position_cannot_imply_zero_loss(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let job = store::create_match_job(&pool, id, 1, 2, &crate::support::gnubg_snapshot())
@@ -293,7 +293,7 @@ async fn a_forced_label_on_a_playable_position_cannot_imply_zero_loss(pool: PgPo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn genuine_forced_native_decision_has_explicit_zero_loss(pool: PgPool) {
     let source = include_str!("fixtures/analysis-game1.sgf");
     let id = import_source(&pool, source).await;
@@ -321,7 +321,7 @@ async fn genuine_forced_native_decision_has_explicit_zero_loss(pool: PgPool) {
     assert_eq!(assessment["equity_loss"], 0.0);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn individual_hint_requires_explicit_choice_and_actual_play(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0], 1, 0.16, "cubeful").await;
@@ -343,7 +343,7 @@ async fn individual_hint_requires_explicit_choice_and_actual_play(pool: PgPool) 
     assert_eq!(imported["items"][0]["equity_loss"], 0.16);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn actual_gnubg_game_results_assess_every_saved_checker_decision(pool: PgPool) {
     let id = import_source(&pool, include_str!("fixtures/analysis-game1.sgf")).await;
@@ -383,7 +383,7 @@ async fn actual_gnubg_game_results_assess_every_saved_checker_decision(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn automatic_selection_respects_scope_and_explicit_selection_never_borrows(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let job =
@@ -430,7 +430,7 @@ async fn automatic_selection_respects_scope_and_explicit_selection_never_borrows
     assert_eq!(still["items"][0]["job_id"], job.id.to_string());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn invalid_game_job_identity_and_scope_are_rejected(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let job =

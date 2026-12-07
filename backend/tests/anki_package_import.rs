@@ -2,7 +2,7 @@ use neondojo::learning::anki_flashcards::import_rendered_package;
 use sqlx::PgPool;
 use std::io::Write;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn oversized_rendered_card_rolls_back_the_package(pool: PgPool) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
@@ -67,7 +67,7 @@ async fn oversized_rendered_card_rolls_back_the_package(pool: PgPool) {
     assert_eq!(images, vec![("old.gif".into(), b"GIF89a-old".to_vec())]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_faces_share_media_and_preserve_http_documents(pool: PgPool) {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
@@ -139,7 +139,7 @@ async fn imported_faces_share_media_and_preserve_http_documents(pool: PgPool) {
     assert_eq!(media.bytes, image);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn oversized_manifests_and_too_many_decks_are_refused_before_writing(pool: PgPool) {
     let count_decks = || {
         sqlx::query_scalar::<_, i64>(

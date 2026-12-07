@@ -16,7 +16,11 @@ use uuid::Uuid;
 // Run both profile workers through begin_batch and then stall GNUbg inside
 // the opening request. This leaves the GNUbg child and both NeonGammon
 // workers owned by the game.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn lost_lease_reaps_all_duel_children_before_any_checkpoint(pool: PgPool) {
     let directory = tempfile::tempdir().unwrap();
     let executable = directory.path().join("engine");
@@ -185,7 +189,11 @@ elif '-t' in sys.argv:
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
     let directory = tempfile::tempdir().unwrap();
     let marker = directory.path().join("executed");

@@ -81,7 +81,7 @@ async fn fixture(pool: &PgPool, count: u128) -> (axum::Router, Uuid, Uuid, Uuid)
     )
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn desktop_card_sort_orders_questions_and_tags_before_pagination(pool: PgPool) {
     use neondojo::learning::{CardQuery, CardTableSort};
     let (_, deck, _, _) = fixture(&pool, 3).await;
@@ -138,7 +138,7 @@ async fn desktop_card_sort_orders_questions_and_tags_before_pagination(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn search_filters_before_pagination_and_shares_one_row_across_decks(pool: PgPool) {
     let (app, a, b, position) = fixture(&pool, 61).await;
     let (status, first) = call(&app, "/api/cards?limit=50").await;
@@ -216,7 +216,7 @@ async fn search_filters_before_pagination_and_shares_one_row_across_decks(pool: 
     assert_eq!(count, 30);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn search_validates_filters_and_reads_fresh_notes_in_each_scope(pool: PgPool) {
     let (app, a, b, position) = fixture(&pool, 2).await;
     for query in [
@@ -284,7 +284,7 @@ async fn search_validates_filters_and_reads_fresh_notes_in_each_scope(pool: PgPo
     assert_eq!(unassigned["items"][0]["browse"]["decks"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cards_and_saved_notes_remain_searchable_after_source_match_deletion(pool: PgPool) {
     let (app, _, _, position) = fixture(&pool, 2).await;
     sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
@@ -354,7 +354,7 @@ async fn cards_and_saved_notes_remain_searchable_after_source_match_deletion(poo
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cube_notes_use_actual_events_after_virtual_no_double_decisions(pool: PgPool) {
     let (app, _, _, position) = fixture(&pool, 2).await;
     let match_id: Uuid = sqlx::query_scalar("SELECT match_uuid FROM positions WHERE id=$1")

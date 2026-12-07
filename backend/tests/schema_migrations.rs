@@ -228,7 +228,7 @@ async fn retiring_the_python_neongammon_removes_its_work(pool: PgPool) {
     assert_eq!(installations, None);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn rename_neongammon_native_label_normalizes_saved_records(pool: PgPool) {
     let run_id = uuid::Uuid::new_v4();
     let job_id = uuid::Uuid::new_v4();

@@ -22,7 +22,7 @@ async fn call(app: axum::Router, method: &str, uri: &str, body: Value) -> (u16, 
     (status, serde_json::from_slice(&data).unwrap())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn explicit_match_analysis_engine_leaves_the_saved_provider_intact(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
@@ -74,7 +74,7 @@ async fn explicit_match_analysis_engine_leaves_the_saved_provider_intact(pool: P
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn match_analysis_history_includes_both_providers_for_the_current_full_match(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
@@ -184,7 +184,7 @@ async fn match_analysis_history_includes_both_providers_for_the_current_full_mat
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL and native GNUbg"]
 async fn gnubg_game_jobs_evaluate_all_fourteen_opening_candidates_at_depth(pool: PgPool) {
     let engine = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
@@ -263,7 +263,7 @@ async fn gnubg_game_jobs_evaluate_all_fourteen_opening_candidates_at_depth(pool:
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn full_match_analysis_is_persisted_paginated_and_replayable(pool: PgPool) {
     let engine = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
@@ -414,7 +414,7 @@ async fn full_match_analysis_is_persisted_paginated_and_replayable(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn engine_failure_is_visible_and_empty_job_results_remain_readable(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
     let parsed = import::parse_sgf(sgf).unwrap();
@@ -444,7 +444,7 @@ async fn engine_failure_is_visible_and_empty_job_results_remain_readable(pool: P
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn heartbeat_renews_lease_during_a_long_game(pool: PgPool) {
     use std::{os::unix::fs::PermissionsExt, time::Duration};
     let temp = tempfile::tempdir().unwrap();

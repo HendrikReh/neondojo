@@ -437,7 +437,11 @@ mod tests {
             .unwrap()
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn watch_retries_pool_timeouts_then_renews_and_stops_on_token_loss(pool: PgPool) {
         let worker = single_connection(&pool, Duration::from_millis(200)).await;
         let held = worker.acquire().await.unwrap();
@@ -492,7 +496,11 @@ mod tests {
         assert_still_running(&pool, id).await;
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn watch_stops_at_expiry_even_while_waiting_for_a_connection(pool: PgPool) {
         let worker = single_connection(&pool, Duration::from_secs(10)).await;
         let held = worker.acquire().await.unwrap();
@@ -533,7 +541,11 @@ mod tests {
             .unwrap()
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn startup_recovery_leaves_another_backends_live_run_alone(pool: PgPool) {
         // Only one run can be running at a time; age the same row step by step.
         let (id, _) = running(&pool, LEASE).await;
@@ -557,7 +569,11 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn release_fails_only_the_stopping_workers_run(pool: PgPool) {
         let (id, token) = running(&pool, LEASE).await;
         assert_eq!(release(&pool, Uuid::new_v4()).await.unwrap(), None);
@@ -571,7 +587,11 @@ mod tests {
         assert_eq!(release(&pool, token).await.unwrap(), None);
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn renewal_and_finalization_behind_a_row_lock_recheck_expiry(pool: PgPool) {
         let (id, token) = running(&pool, Duration::from_secs(1)).await;
         let mut blocker = pool.begin().await.unwrap();

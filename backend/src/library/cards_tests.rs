@@ -1320,7 +1320,11 @@ fn number_ids(rows: &mut [Value], kept: &std::collections::HashSet<String>) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn decks_and_card_writes_match_postgres(pool: PgPool) {
     seed(&pool).await;
     let saved = seed_positions(&pool).await;

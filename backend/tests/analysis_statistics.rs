@@ -61,7 +61,7 @@ async fn decision(
         .bind(job.id).bind(game).bind(number).bind(player).bind(kind).bind(loss).bind(data).fetch_one(pool).await.unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn statistics_use_checkpoint_coverage_and_preserve_authoritative_summary(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
     let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
@@ -134,7 +134,7 @@ async fn statistics_use_checkpoint_coverage_and_preserve_authoritative_summary(p
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn statistics_scope_empty_checkpoint_missing_and_wrong_kind(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
     let job = store::create_match_job_scoped(
@@ -199,7 +199,7 @@ async fn statistics_scope_empty_checkpoint_missing_and_wrong_kind(pool: PgPool) 
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn native_statistics_are_persisted_per_game_without_averaging_pr(pool: PgPool) {
     let (state, app, match_id) = setup(&pool).await;
@@ -263,7 +263,7 @@ async fn native_statistics_are_persisted_per_game_without_averaging_pr(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn severity_filters_intersect_and_cursor_is_bound_to_severity(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
     let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())
@@ -388,7 +388,7 @@ fn breakdown(checker: [i32; 4], cube: [i32; 4], player: i32) -> Value {
     json!({"player":player,"checker":{"doubtful":checker[0],"bad":checker[1],"blunder":checker[2],"very_bad":checker[3]},"cube":{"doubtful":cube[0],"bad":cube[1],"blunder":cube[2],"very_bad":cube[3]}})
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn typed_errors_use_all_checkpointed_games_and_preserve_legacy_json(pool: PgPool) {
     let (_, _, match_id) = setup(&pool).await;
     let (app, profile) = profile_support::initialized(&pool, false).await;
@@ -568,7 +568,7 @@ async fn typed_errors_use_all_checkpointed_games_and_preserve_legacy_json(pool: 
     assert_eq!(inconsistent["summary"], saved);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cube_only_checkpoint_needs_declared_durable_coverage(pool: PgPool) {
     let (_, app, match_id) = setup(&pool).await;
     let job = store::create_match_job_scoped(
@@ -622,7 +622,7 @@ async fn cube_only_checkpoint_needs_declared_durable_coverage(pool: PgPool) {
     assert_eq!(after["summary"], saved);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn statistics_review_guard_works_with_a_single_connection_pool(pool: PgPool) {
     let (_, _, match_id) = setup(&pool).await;
     let job = store::create_match_job(&pool, match_id, 1, 3, &crate::support::gnubg_snapshot())

@@ -1293,7 +1293,11 @@ where
     parity::require_same(&found, &expected);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn practice_rounds_and_exercises_match_postgres(pool: PgPool) {
     seed(&pool).await;
     seed_positions(&pool).await;
@@ -1364,7 +1368,11 @@ async fn practice_rounds_and_exercises_match_postgres(pool: PgPool) {
     .await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn transfer_rounds_match_postgres(pool: PgPool) {
     seed(&pool).await;
     seed_catalog(&pool).await;

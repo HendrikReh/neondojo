@@ -816,7 +816,11 @@ async fn backup_selector_refuses_corrupt_or_missing_generation() -> Result<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn backup_target_counts_and_restore_match_postgres(pool: sqlx::PgPool) {
     let app = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let pg_state = crate::api::AppState::new(

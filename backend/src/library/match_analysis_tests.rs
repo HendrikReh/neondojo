@@ -1414,7 +1414,11 @@ fn covered(found: &Transcript, at: &Seeded) {
     assert_eq!(benchmarked[6], 1260, "the benchmark's rate");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn match_analysis_matches_postgres(pool: PgPool) {
     let (library, _) = compare(pool, MISSING_GNUBG).await;
     library.close().await;
@@ -1423,7 +1427,7 @@ async fn match_analysis_matches_postgres(pool: PgPool) {
 /// [`match_analysis_matches_postgres`] with a real GNU Backgammon, so the
 /// whole-match jobs complete with their analyses. Opt-in: `GNUBG_BIN=<gnubg>
 /// cargo test -p neondojo --lib library::match_analysis_tests -- --ignored`
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "needs GNU Backgammon in GNUBG_BIN or on the path"]
 async fn match_analysis_with_gnubg_matches_postgres(pool: PgPool) {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());

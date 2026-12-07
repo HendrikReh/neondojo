@@ -61,7 +61,7 @@ async fn queued_job(pool: &PgPool) -> Job {
     .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn batch_job_status_returns_full_available_jobs_and_identifies_missing_ids(pool: PgPool) {
     let job = queued_job(&pool).await;
     let missing = Uuid::new_v4();
@@ -132,7 +132,7 @@ async fn assert_stream_ended(mut body: Body) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn job_events_end_after_a_watched_job_disappears(pool: PgPool) {
     let job = queued_job(&pool).await;
     let app = api::router(api::AppState::new(
@@ -149,7 +149,7 @@ async fn job_events_end_after_a_watched_job_disappears(pool: PgPool) {
     assert_stream_ended(body).await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn job_events_end_for_a_terminal_job_without_history(pool: PgPool) {
     let job = queued_job(&pool).await;
     let app = api::router(api::AppState::new(
@@ -172,7 +172,7 @@ async fn job_events_end_for_a_terminal_job_without_history(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn job_events_replay_committed_rows_across_pages_and_rechecks(pool: PgPool) {
     let job = queued_job(&pool).await;
     let request_pool = sqlx::postgres::PgPoolOptions::new()
@@ -273,7 +273,7 @@ async fn job_events_replay_committed_rows_across_pages_and_rechecks(pool: PgPool
     state.shutdown.cancel();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires pg_stat_statements preloaded on isolated PostgreSQL"]
 async fn benchmark_idle_job_event_streams(pool: PgPool) {
     sqlx::query("CREATE EXTENSION pg_stat_statements")
@@ -324,7 +324,7 @@ async fn benchmark_idle_job_event_streams(pool: PgPool) {
     assert_eq!(calls, (0, 0));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg; see docs/development/testing.md"]
 async fn imports_searches_analyzes_and_replays_sse(pool: PgPool) {
     let state = api::AppState::new(

@@ -121,7 +121,7 @@ async fn position_job(pool: &PgPool, position: Uuid, plies: i32) -> Job {
     store::get_job(pool, job.id).await.unwrap().unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn library_job_notifications_resolve_game_and_position_analysis_to_the_visible_match(
     pool: PgPool,
 ) {
@@ -177,7 +177,7 @@ async fn library_job_notifications_resolve_game_and_position_analysis_to_the_vis
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_a_saved_analysis_removes_only_that_result_and_clears_its_selection(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -228,7 +228,7 @@ async fn deleting_a_saved_analysis_removes_only_that_result_and_clears_its_selec
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_imported_analysis_does_not_modify_the_match_source_or_restore_removed_values(
     pool: PgPool,
 ) {
@@ -272,7 +272,7 @@ async fn deleting_imported_analysis_does_not_modify_the_match_source_or_restore_
     assert_eq!(sgf, source);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn catalog_preserves_history_and_selected_entry_across_pages(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -339,7 +339,7 @@ async fn catalog_preserves_history_and_selected_entry_across_pages(pool: PgPool)
     assert_eq!(incompatible.0, 422);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn automatic_selection_is_engine_independent_and_never_merges_scopes(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -383,7 +383,7 @@ async fn automatic_selection_is_engine_independent_and_never_merges_scopes(pool:
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn selection_requires_committed_current_results_and_keeps_stale_selection_explicit(
     pool: PgPool,
 ) {
@@ -433,7 +433,7 @@ async fn selection_requires_committed_current_results_and_keeps_stale_selection_
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn exact_position_results_preserve_candidates_units_and_source_revision(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -487,7 +487,7 @@ async fn exact_position_results_preserve_candidates_units_and_source_revision(po
     assert_eq!(saved[0]["id"], hint.id.to_string());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn cubeless_checker_results_use_the_job_and_game_checkpoint_provenance(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let position_job = position_job(&pool, p[0], 1).await;
@@ -529,7 +529,7 @@ async fn cubeless_checker_results_use_the_job_and_game_checkpoint_provenance(poo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn placeholders_and_empty_or_malformed_results_do_not_become_selections(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -579,7 +579,7 @@ async fn placeholders_and_empty_or_malformed_results_do_not_become_selections(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn all_catalog_reads_and_writes_honor_live_competition_visibility(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let hint = position_job(&pool, p[0], 2).await;
@@ -607,7 +607,7 @@ async fn all_catalog_reads_and_writes_honor_live_competition_visibility(pool: Pg
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn retained_native_occurrences_remain_automatically_readable_without_full_match_claim(
     pool: PgPool,
 ) {
@@ -624,7 +624,7 @@ async fn retained_native_occurrences_remain_automatically_readable_without_full_
     assert_eq!(result["analysis_id"], format!("job:{}", job.id));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn calculation_monitor_uses_explicit_engine_filter_only(pool: PgPool) {
     let (_, id, p) = setup(&pool).await;
     let legacy = match_job(&pool, id, p[0], None, "GNU Backgammon", 2, "completed").await;
@@ -660,7 +660,7 @@ async fn calculation_monitor_uses_explicit_engine_filter_only(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn explicit_imported_selection_is_bound_to_the_selected_source_revision(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -689,7 +689,7 @@ async fn explicit_imported_selection_is_bound_to_the_selected_source_revision(po
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn malformed_explicit_keys_leave_the_match_without_a_selected_analysis(pool: PgPool) {
     let (_app, id, positions) = setup(&pool).await;
     imported(&pool, id, positions[0]).await;
@@ -716,7 +716,7 @@ async fn malformed_explicit_keys_leave_the_match_without_a_selected_analysis(poo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn summary_only_source_evaluations_remain_visible_but_legacy_placeholders_do_not(
     pool: PgPool,
 ) {
@@ -753,7 +753,7 @@ async fn summary_only_source_evaluations_remain_visible_but_legacy_placeholders_
     assert_eq!(records[0]["evaluated"], false);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn imported_primary_is_stable_and_original_records_are_preserved(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0]).await;
@@ -799,7 +799,7 @@ async fn dice_job(pool: &PgPool, position: Uuid, plies: i32, status: &str) -> Jo
     store::get_job(pool, job.id).await.unwrap().unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deleting_dice_equity_removes_only_that_finished_dice_job(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     let older = dice_job(&pool, p[0], 1, "completed").await;
@@ -892,7 +892,7 @@ async fn deleting_dice_equity_removes_only_that_finished_dice_job(pool: PgPool) 
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn native_eligibility_needs_a_checkpointed_decision_and_selection_skips_the_counts(
     pool: PgPool,
 ) {
@@ -1014,7 +1014,7 @@ mod library_job_watcher {
         .unwrap_or_else(|_| panic!("Library stayed stale at {status} {progress}"));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
     async fn row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect(pool: PgPool) {
         let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
         let imported = store::import_match(

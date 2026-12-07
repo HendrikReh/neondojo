@@ -726,7 +726,11 @@ mod tests {
         (id, job)
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn slower_rebuilds_never_publish_an_older_fingerprint(pool: PgPool) {
         let parsed = crate::import::parse_sgf(SOURCE).unwrap();
         let id = crate::store::import_match(
@@ -767,7 +771,11 @@ mod tests {
         assert_eq!(entry(&pool, id).await, Some(published));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn in_place_decision_and_checkpoint_changes_invalidate_an_in_flight_rebuild(
         pool: PgPool,
     ) {
@@ -806,7 +814,11 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn temporary_selection_change_cannot_label_a_projection_with_the_previous_selection(
         pool: PgPool,
     ) {

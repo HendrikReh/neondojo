@@ -876,16 +876,22 @@ async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> 
     })
 }
 
+/// Import an already-rendered package into the open SQLite library.
+pub async fn import_rendered_into_library(
+    library: &crate::sqlite_store::Store,
+    directory: &FilePath,
+) -> Result<Vec<(String, usize)>> {
+    let package = read_rendered_package(directory).await?;
+    super::sqlite::save_rendered_package(library, package).await
+}
+
 /// [`import_rendered_package`] on the store `state` opens.
 pub(crate) async fn import_rendered(
     state: &AppState,
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
     match state.library() {
-        Some(library) => {
-            let package = read_rendered_package(directory).await?;
-            super::sqlite::save_rendered_package(library, package).await
-        }
+        Some(library) => import_rendered_into_library(library, directory).await,
         None => import_rendered_package(&state.pool, directory).await,
     }
 }

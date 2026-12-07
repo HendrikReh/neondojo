@@ -1052,7 +1052,11 @@ fn covered(steps: &[Value]) {
     assert!(of("total").iter().any(|total| total.as_i64() > Some(50)));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn players_match_postgres(pool: PgPool) {
     assert_eq!(SOURCES.len(), 8);
     seed(&pool).await;

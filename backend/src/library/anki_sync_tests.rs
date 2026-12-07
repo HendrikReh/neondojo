@@ -781,7 +781,11 @@ const TABLES: [(&str, &str, &str); 5] = [
     ),
 ];
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn anki_sync_matches_postgres(pool: PgPool) {
     seed(&pool).await;
     seed_positions(&pool).await;

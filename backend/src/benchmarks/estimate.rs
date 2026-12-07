@@ -422,7 +422,11 @@ mod tests {
     /// Opening a 4-ply worker runs a real evaluation that outlasts any
     /// interactive timeout, so the estimate names the profile a job would
     /// save without starting one.
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn neongammon_estimate_uses_the_profile_identity_without_starting_a_worker(
         pool: sqlx::PgPool,
     ) {

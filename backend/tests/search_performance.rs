@@ -59,7 +59,7 @@ async fn decision_search_plans(pool: &PgPool, query: &str) -> Vec<(&'static str,
     plans
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires a large synthetic dataset"]
 async fn decision_search_stays_index_bound_on_a_large_library(pool: PgPool) {
     sqlx::raw_sql(include_str!("fixtures/decision_search_library.sql"))
@@ -207,7 +207,7 @@ SELECT md5('active-position-'||n)::uuid,md5('position-'||n||'-1')::uuid,'analysi
 FROM generate_series(2001,2009,2) n;
 ";
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires a large synthetic dataset"]
 async fn duplicate_finder_and_active_job_checks_use_indexes_on_a_large_library(pool: PgPool) {
     sqlx::raw_sql(DUPLICATE_LIBRARY)
@@ -294,7 +294,7 @@ async fn duplicate_finder_and_active_job_checks_use_indexes_on_a_large_library(p
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "creates 50000 synthetic matches and 250000 positions in an isolated test database"]
 async fn search_uses_indexes_on_a_large_library(pool: PgPool) {
     sqlx::raw_sql("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf)

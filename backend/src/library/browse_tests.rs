@@ -783,7 +783,11 @@ fn metadata(m: &crate::databases::DatabaseMatch) -> MetadataWrite {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn browse_and_metadata_match_postgres(pool: PgPool) {
     let seeded = seed(&pool).await;
     parity::compare_transferred(
@@ -796,7 +800,11 @@ async fn browse_and_metadata_match_postgres(pool: PgPool) {
 }
 
 /// The views a library adds for the browse hold the rows PostgreSQL's hold.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn analysis_and_player_views_match_postgres(pool: PgPool) {
     seed(&pool).await;
     let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
@@ -1104,7 +1112,11 @@ async fn measure(facade: &BackendFacade, position_id: &str) {
 /// "Analyze unrated matches" takes every match of the player that can enter a
 /// performance rating, has none yet and has no whole-match analysis queued,
 /// running or completed, newest played first, on both stores.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn unrated_matches_follow_the_rating_rules(pool: PgPool) {
     let seeded = seed(&pool).await;
     // The running competition is finished; an assisted competition never rates.
@@ -1155,7 +1167,11 @@ async fn unrated_matches_follow_the_rating_rules(pool: PgPool) {
 /// TachiAI and PureTD do for a double with a dead cube, shows as partial and
 /// unrated on both stores. "Analyze unrated matches" still skips it, and a
 /// result that does not report its coverage stays completed.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn an_analysis_with_unevaluated_decisions_shows_as_partial(pool: PgPool) {
     seed(&pool).await;
     for statement in [

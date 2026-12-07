@@ -29,7 +29,7 @@ fn files(dir: &Path, extension: &str, output: &mut Vec<PathBuf>) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL, GNUbg and the optional local games/{xg,mat,bgf} corpus"]
 async fn all_local_game_files_import_atomically_and_deduplicate(pool: PgPool) {
     let root = std::env::var_os("NEONDOJO_GAMES_DIR")

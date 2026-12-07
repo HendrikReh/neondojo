@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 pub async fn migrate_through(pool: &PgPool, version: i64) {
-    let mut migrations = sqlx::migrate!("./migrations");
+    let mut migrations = sqlx::migrate!("./tests/fixtures/postgres/migrations");
     migrations
         .migrations
         .to_mut()

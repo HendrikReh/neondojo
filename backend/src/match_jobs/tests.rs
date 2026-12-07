@@ -1,7 +1,11 @@
 use super::*;
 use crate::{engine::Engine, import, jobs, store};
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn saved_snapshot_is_ready_while_waiting_for_the_engine_gate(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]MI[length:7][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
@@ -184,7 +188,7 @@ fn performance_rating_helper_requires_complete_consistent_evaluation() {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn scoped_checkpoint_recovery_keeps_source_game_and_completed_count_separate(pool: PgPool) {
     let engine = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
@@ -276,7 +280,7 @@ async fn scoped_checkpoint_recovery_keeps_source_game_and_completed_count_separa
     assert_eq!(games, [2]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn checkpoints_survive_restarts_and_reject_stale_workers(pool: PgPool) {
     let engine = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
@@ -407,7 +411,7 @@ async fn checkpoints_survive_restarts_and_reject_stale_workers(pool: PgPool) {
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn resumed_snapshot_rejects_a_new_version_without_mixing_checkpoint_results(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;

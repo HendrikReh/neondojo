@@ -849,7 +849,11 @@ async fn compare(pool: PgPool, gnubg: &str) {
     covered(&found, at);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn benchmarks_match_postgres(pool: PgPool) {
     compare(pool, GNUBG).await;
 }
@@ -858,7 +862,7 @@ async fn benchmarks_match_postgres(pool: PgPool) {
 /// analysis benchmark and a NeonGammon play benchmark under its rules
 /// complete too. Opt-in: `GNUBG_BIN=<gnubg> cargo test -p neondojo --lib
 /// library::benchmarks_tests -- --ignored`
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
 #[ignore = "needs GNU Backgammon in GNUBG_BIN or on the path"]
 async fn benchmarks_with_gnubg_match_postgres(pool: PgPool) {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());

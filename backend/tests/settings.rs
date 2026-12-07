@@ -62,7 +62,7 @@ async fn imported(pool: &PgPool) -> neondojo::model::ImportResponse {
     .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn missing_gnubg_keeps_play_and_engine_match_errors(pool: PgPool) {
     let app = api::router(AppState::new(
         pool,
@@ -96,7 +96,7 @@ async fn missing_gnubg_keeps_play_and_engine_match_errors(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),
@@ -154,7 +154,7 @@ async fn defaults_use_injected_engine_and_survive_new_app_states(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL and GNUbg with weights"]
 async fn explicit_position_engine_does_not_depend_on_the_saved_default(pool: PgPool) {
     let imported = imported(&pool).await;
@@ -185,7 +185,7 @@ async fn explicit_position_engine_does_not_depend_on_the_saved_default(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires isolated PostgreSQL and GNUbg with weights"]
 async fn thread_settings_are_validated_and_pinned_in_new_jobs(pool: PgPool) {
     let imported = imported(&pool).await;
@@ -288,7 +288,7 @@ async fn thread_settings_are_validated_and_pinned_in_new_jobs(pool: PgPool) {
     assert!(cleared["parallel_analysis_jobs"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn analysis_depth_applies_to_position_dice_game_and_match_jobs(pool: PgPool) {
     let imported = imported(&pool).await;
     let position = store::positions(&pool, Some(imported.r#match.id), None, None, 10)
@@ -332,7 +332,7 @@ async fn analysis_depth_applies_to_position_dice_game_and_match_jobs(pool: PgPoo
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn validates_installation_updates_atomically_and_rejects_stale_writes(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new(binary())));
@@ -415,7 +415,7 @@ async fn validates_installation_updates_atomically_and_rejects_stale_writes(pool
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn configured_relative_gnubg_path_is_shared_by_analysis_play_and_benchmark(pool: PgPool) {
     let app = api::router(AppState::new(
@@ -468,7 +468,7 @@ async fn configured_relative_gnubg_path_is_shared_by_analysis_play_and_benchmark
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg with embedded Python"]
 async fn play_latency_uses_the_saved_play_depth_and_installation(pool: PgPool) {
     let state = AppState::new(pool.clone(), Engine::new("/missing/backend-default".into()));
@@ -517,7 +517,7 @@ async fn play_latency_uses_the_saved_play_depth_and_installation(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn jobs_use_saved_defaults_snapshot_installations_and_deduplicate_by_configuration(
     pool: PgPool,
@@ -654,7 +654,7 @@ async fn jobs_use_saved_defaults_snapshot_installations_and_deduplicate_by_confi
     assert_eq!(done["attempts"], 2);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn mat_import_uses_current_saved_installation(pool: PgPool) {
     let app = api::router(AppState::new(pool, Engine::new("/missing/initial".into())));
@@ -694,7 +694,7 @@ fn fixture_engine(script: &str) -> (tempfile::TempDir, Engine) {
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg with weights"]
 async fn worker_runs_up_to_the_configured_number_of_analysis_jobs(pool: PgPool) {
     let evidence = tempfile::tempdir().unwrap();
@@ -777,14 +777,14 @@ async fn worker_runs_up_to_the_configured_number_of_analysis_jobs(pool: PgPool) 
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg with weights"]
 async fn four_ply_native_jobs_preserve_real_search_depth(pool: PgPool) {
     native_jobs_preserve_real_search_depth(pool, 4).await;
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg with weights"]
 async fn five_ply_native_jobs_preserve_real_search_depth(pool: PgPool) {
     native_jobs_preserve_real_search_depth(pool, 5).await;
@@ -917,7 +917,7 @@ async fn installation_check_rejects_an_executable_without_evaluation_data() {
     assert!(engine.check_installation().await.is_err());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn initial_jobs_capture_version_without_settings_reads_validating_the_engine(pool: PgPool) {
     let imported = imported(&pool).await;
@@ -964,7 +964,7 @@ async fn initial_jobs_capture_version_without_settings_reads_validating_the_engi
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn jobs_detect_an_engine_version_change_at_the_same_path(pool: PgPool) {
     let (temp, engine) = fixture_engine("#!/bin/sh\necho 'GNU Backgammon fixture-A'\n");
     let imported = imported(&pool).await;
@@ -1016,7 +1016,7 @@ fn versioned_fixture_engine(change_during_evaluation: bool) -> (tempfile::TempDi
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn queued_and_recovered_jobs_refuse_a_replaced_engine_version(pool: PgPool) {
     let (temp, engine) = versioned_fixture_engine(false);
     let imported = imported(&pool).await;
@@ -1100,7 +1100,7 @@ async fn snapshot_rejects_output_if_the_version_changes_during_evaluation() {
     assert!(error.contains("version changed"), "{error}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and local GNUbg"]
 async fn bearoff_direction_is_persisted_validated_and_defaulted(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new(binary())));
@@ -1125,7 +1125,7 @@ async fn bearoff_direction_is_persisted_validated_and_defaulted(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and native GNUbg"]
 async fn playing_mode_defaults_roundtrip_and_invalid_thresholds_are_atomic(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new(binary())));
@@ -1252,7 +1252,7 @@ fn count(launches: &[String], kind: &str) -> usize {
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn dice_job_evaluates_all_rolls_in_one_process_between_two_version_checks(pool: PgPool) {
     let (temp, engine) = counting_fixture_engine(None);
     let (done, launches) = run_dice_job(&pool, &temp, engine).await;
@@ -1274,7 +1274,7 @@ async fn dice_job_evaluates_all_rolls_in_one_process_between_two_version_checks(
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn dice_job_discards_all_rolls_when_the_version_changes_during_the_batch(pool: PgPool) {
     let (temp, engine) = counting_fixture_engine(Some(1));
     let (done, launches) = run_dice_job(&pool, &temp, engine).await;
@@ -1289,7 +1289,7 @@ async fn dice_job_discards_all_rolls_when_the_version_changes_during_the_batch(p
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn dice_job_fails_without_a_result_when_gnubg_skips_a_roll(pool: PgPool) {
     let (temp, engine) = fixture_engine(
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'GNU Backgammon fixture'; exit 0; fi\necho 'GNU Backgammon fixture'\ngrep '^set dice' commands.txt | head -n 20 | while read -r _ _ a b; do\n  echo \"The dice have been set to $a and $b.\"\n  echo '    1. Cubeful 0-ply    8/5 6/5                      Eq.: +0.219'\n  echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'\ndone\n",

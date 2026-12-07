@@ -1,6 +1,10 @@
 use super::*;
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn merges_both_histories_and_retries_without_double_counting(pool: PgPool) {
     let deck = Uuid::new_v4();
     let card = Uuid::new_v4();
@@ -109,7 +113,11 @@ async fn merges_both_histories_and_retries_without_double_counting(pool: PgPool)
     assert_eq!(persisted.difficulty, Some(5.0));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn unrated_card_takes_fsrs_memory_from_its_anki_reviews(pool: PgPool) {
     let deck = Uuid::new_v4();
     let card = Uuid::new_v4();

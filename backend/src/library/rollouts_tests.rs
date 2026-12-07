@@ -392,7 +392,11 @@ const EVENTS: (&str, &str) = (
      ORDER BY j.created_at, e.id",
 );
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn rollouts_match_postgres(pool: PgPool) {
     // The rollouts run on the process-wide NeonGammon worker.
     let workers = crate::engines::hold_workers().await;
@@ -445,7 +449,11 @@ async fn job_state(library: &parity::OnLibrary, id: Uuid) -> (String, i32, i64) 
 /// What `enqueue_rollout`'s PostgreSQL test checks, on a library: a job
 /// queued before the fingerprint left out the match revision is found
 /// again with its checkpoint, and a finished one is not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_library_keeps_earlier_rollouts_and_fences_their_checkpoints(pool: PgPool) {
     // Submissions probe the NeonGammon installation.
     let workers = crate::engines::hold_workers().await;

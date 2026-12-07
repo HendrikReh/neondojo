@@ -1274,7 +1274,11 @@ fn covered(found: &Transcript, at: &Seeded) {
     assert_eq!(renewed, 1, "{revisions}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn analysis_catalog_matches_postgres(pool: PgPool) {
     let (library, found, at) = compare(pool).await;
     covered(&found, &at);

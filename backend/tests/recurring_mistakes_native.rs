@@ -25,7 +25,7 @@ async fn call(app: &axum::Router, method: &str, uri: &str, body: Value) -> (u16,
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn real_native_analysis_flows_into_answer_hidden_checker_and_cube_practice(pool: PgPool) {
     // In the cube-only game, GNUbg recommends Take from the responder's position.

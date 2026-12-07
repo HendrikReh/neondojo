@@ -140,7 +140,11 @@ mod tests {
         assert!(local_day_start() <= Utc::now());
     }
 
-    #[sqlx::test(migrations = "./migrations")]
+    #[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+    #[cfg_attr(
+        not(feature = "postgres-reference"),
+        ignore = "requires the legacy PostgreSQL test server"
+    )]
     async fn allowance_excludes_cards_reviewed_in_anki_before_first_neondojo_review(
         pool: sqlx::PgPool,
     ) {

@@ -591,7 +591,11 @@ async fn positions(facade: &BackendFacade, t: &mut Transcript, seeded: &Seeded, 
     .ok();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn saved_position_browse_matches_postgres(pool: PgPool) {
     let seeded = seed(&pool).await;
     let ids = seed_positions(&pool).await;
@@ -608,7 +612,11 @@ async fn saved_position_browse_matches_postgres(pool: PgPool) {
 
 /// The browse of a library whose saved positions lack their game plans and
 /// projections equals the browse of the library they were taken from.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn a_library_fills_in_what_the_browse_reads(pool: PgPool) {
     seed(&pool).await;
     let _ids = seed_positions(&pool).await;

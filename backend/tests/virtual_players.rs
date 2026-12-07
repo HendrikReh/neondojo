@@ -171,7 +171,7 @@ async fn profile_id(app: &axum::Router, name: &str, platform: &str) -> (String, 
     panic!("no profile {name} on {platform}");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn virtual_profiles_group_members_reversibly_and_consolidate_results(pool: PgPool) {
     let galaxy = import(&pool, "leihande", "Carol", "BackgammonGalaxy", "galaxy").await;
     let open = import(&pool, "Dave", "leihande", "OpenGammon", "open").await;
@@ -409,7 +409,7 @@ async fn virtual_profiles_group_members_reversibly_and_consolidate_results(pool:
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn merging_a_member_keeps_its_matches_in_the_group(pool: PgPool) {
     import(&pool, "anna", "Bob", "BackgammonGalaxy", "one").await;
     import(&pool, "anna", "Bob", "OpenGammon", "two").await;
@@ -505,7 +505,7 @@ async fn merging_a_member_keeps_its_matches_in_the_group(pool: PgPool) {
     assert_eq!(other["match_count"], 3);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn bot_matches_are_real_players_that_a_virtual_profile_groups(pool: PgPool) {
     let online = import(&pool, "leihande", "Carol", "OpenGammon", "online").await;
     let competition = import(&pool, "GNUbg", "Hendrik", "", "competition").await;
@@ -702,7 +702,7 @@ async fn bot_matches_are_real_players_that_a_virtual_profile_groups(pool: PgPool
 
 #[sqlx::test(migrations = false)]
 async fn migration_catalogues_bot_matches_and_keeps_them_in_my_profile(pool: PgPool) {
-    let all = sqlx::migrate!("./migrations");
+    let all = sqlx::migrate!("./tests/fixtures/postgres/migrations");
     let before = sqlx::migrate::Migrator {
         migrations: std::borrow::Cow::Owned(
             all.iter().filter(|m| m.version < 85).cloned().collect(),
@@ -842,7 +842,7 @@ async fn lock_virtual_profiles(tx: &mut sqlx::PgConnection, ids: &[Uuid]) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn virtual_me_concurrent_choices_leave_exactly_one_profile(pool: PgPool) {
     let app = app(&pool);
     let first = virtual_profile(&app, "First").await;
@@ -869,7 +869,7 @@ async fn virtual_me_concurrent_choices_leave_exactly_one_profile(pool: PgPool) {
     assert_eq!(me["profile"]["id"], json!(chosen[0]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn virtual_me_choice_does_not_deadlock_with_a_rename_in_progress(pool: PgPool) {
     let app = app(&pool);
     let id = virtual_profile(&app, "Before").await;
@@ -895,7 +895,7 @@ async fn virtual_me_choice_does_not_deadlock_with_a_rename_in_progress(pool: PgP
     assert_eq!(body["profile"], json!({"id":id,"name":"After"}));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn virtual_profile_create_does_not_wait_for_a_pending_me_choice(pool: PgPool) {
     let app = app(&pool);
     let id = virtual_profile(&app, "Chosen").await;

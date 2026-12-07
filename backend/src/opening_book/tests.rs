@@ -442,7 +442,11 @@ async fn released_full_book_serves_real_scores_both_movers_and_cube() {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn settings_routes_preserve_cas_and_position_lookup(pool: sqlx::PgPool) {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
@@ -650,7 +654,11 @@ async fn xg_provider_and_automatic_keep_references_separate_from_candidates() {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::schema_migrations::MIGRATOR")]
+#[cfg_attr(
+    not(feature = "postgres-reference"),
+    ignore = "requires the legacy PostgreSQL test server"
+)]
 async fn source_money_rules_are_explicit_and_unknown_mat_rules_miss(pool: sqlx::PgPool) {
     let sgf = "(;GM[6]RU[Jacoby];W[31hefe])";
     let parsed = crate::import::parse_sgf(sgf).unwrap();

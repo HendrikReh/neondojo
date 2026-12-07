@@ -12,7 +12,7 @@ fn engine() -> Engine {
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn health_allows_gnubg_version_startup_past_300_ms(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
 
@@ -34,7 +34,7 @@ async fn health_allows_gnubg_version_startup_past_300_ms(pool: PgPool) {
     assert_eq!(health["gnubg"], "GNU Backgammon test version");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn interrupted_play_measurements_never_publish_partial_times(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());
@@ -127,7 +127,7 @@ async fn insert_run(pool: &PgPool, status: &str) -> uuid::Uuid {
     id
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn play_start_resumes_after_a_benchmark_lease_expires(pool: PgPool) {
     let app = api::router(AppState::new(
         pool.clone(),
@@ -149,7 +149,7 @@ async fn play_start_resumes_after_a_benchmark_lease_expires(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn deletes_only_finished_runs_from_the_history(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
     let mut kept = Vec::new();
@@ -196,7 +196,7 @@ async fn deletes_only_finished_runs_from_the_history(pool: PgPool) {
     assert_eq!(list["active"], true);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn runs_are_immutable_snapshots_and_cancellation_survives_reload(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
@@ -250,7 +250,7 @@ async fn runs_are_immutable_snapshots_and_cancellation_survives_reload(pool: PgP
     assert_eq!(saved["engine_path"], first[0]["engine_path"]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn rejects_invalid_depths_and_unavailable_engines_without_partial_runs(pool: PgPool) {
     let app = api::router(AppState::new(pool, Engine::new("/missing/gnubg".into())));
     for body in [
@@ -271,7 +271,7 @@ async fn rejects_invalid_depths_and_unavailable_engines_without_partial_runs(poo
     assert_eq!(list["runs"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn native_zero_ply_run_completes_all_games_and_moves(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());
@@ -304,7 +304,7 @@ async fn native_zero_ply_run_completes_all_games_and_moves(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn interrupted_runs_do_not_resume_and_queued_runs_keep_their_snapshots(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());
@@ -344,7 +344,7 @@ async fn interrupted_runs_do_not_resume_and_queued_runs_keep_their_snapshots(poo
     assert_eq!(queued["reference"], runs[1]["reference"]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn changed_engine_fails_without_a_partial_timing(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());
@@ -372,7 +372,7 @@ async fn changed_engine_fails_without_a_partial_timing(pool: PgPool) {
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn cancelling_running_measurement_kills_native_process_and_never_publishes_times(
     pool: PgPool,
@@ -381,7 +381,7 @@ async fn cancelling_running_measurement_kills_native_process_and_never_publishes
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL and GNUbg"]
 async fn cancelling_play_measurement_kills_native_process_and_never_publishes_times(pool: PgPool) {
     assert_cancellation_kills_native_process(pool, true).await;
@@ -505,7 +505,7 @@ os.execv(real,[real]+sys.argv[1:])
 }
 
 #[cfg(unix)]
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn stopping_the_worker_fails_its_benchmark_without_waiting_for_the_lease(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().unwrap();
@@ -564,7 +564,7 @@ async fn stopping_the_worker_fails_its_benchmark_without_waiting_for_the_lease(p
     assert!(list["runs"][0]["total_elapsed_ms"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn expired_worker_is_failed_without_resuming_or_publishing_partial_times(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());
     let app = api::router(state.clone());
@@ -604,7 +604,7 @@ async fn expired_worker_is_failed_without_resuming_or_publishing_partial_times(p
     assert!(list["runs"][0]["average_move_ms"].is_null());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 #[ignore = "requires PostgreSQL, GNUbg Python and a BGBlitz install"]
 async fn tachiai_runs_analysis_and_play_benchmarks_that_calibrate_estimates(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());

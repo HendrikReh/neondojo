@@ -24,7 +24,7 @@ async fn call(app: &axum::Router, method: &str, uri: &str, data: Value, status: 
     serde_json::from_slice(&body).unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn source_aliases_stay_separate_until_assigned_and_apply_to_future_imports(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     for (file, site, player) in [
@@ -169,7 +169,7 @@ async fn source_aliases_stay_separate_until_assigned_and_apply_to_future_imports
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn numbered_player_pages_preserve_search_order_and_total(pool: PgPool) {
     sqlx::query(
         "INSERT INTO player_profiles(source_name,first_name)
@@ -205,7 +205,7 @@ async fn numbered_player_pages_preserve_search_order_and_total(pool: PgPool) {
     assert_eq!(beyond["items"], json!([]));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn players_sort_by_name_or_counts_with_name_as_tie_break(pool: PgPool) {
     for (index, (white, black)) in [
         ("Anna", "Bob"),
@@ -277,7 +277,7 @@ async fn players_sort_by_name_or_counts_with_name_as_tie_break(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "neondojo::schema_migrations::MIGRATOR")]
 async fn ratings_weight_decisions_and_keep_analysis_profiles_separate(pool: PgPool) {
     use neondojo::model::{
         MatchAnalysisSummary, PerformanceRatingSummary, PlayerAnalysisSummary,
