@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Link the main workspace's SQLite C bindings to the exact native archive used by the soak.
+# Link the main workspace's SQLite C bindings to the pinned SQLite archive used by the packaged app.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 target="$root/target/local-desktop/standalone-engine"
 archive_dir=$(
-    cargo build --locked --release --manifest-path "$root/tools/perf/rust-writer/Cargo.toml" \
+    cargo build --locked --release --manifest-path "$root/tools/sqlite-native/Cargo.toml" \
         --target-dir "$target" -p libsqlite3-sys --message-format=json |
     python3 -c '
 import json, sys

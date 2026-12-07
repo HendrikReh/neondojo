@@ -131,7 +131,7 @@ Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local veri
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmarks, engine duels, and database backup |
 | | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
 | Developers | [API reference](docs/development/api.md) | In-process desktop backend and archived REST contract |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, PostgreSQL and GNUbg integration tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
+| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, legacy transfer and GNUbg integration tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, PostgreSQL-to-SQLite migration, SQLite stores, PostgreSQL schema baseline, match/position storage, and private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md), and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens, and Lucide action icons |
 | | [NeonGammon](docs/neongammon-native.md) | The built-in NeonGammon engine, its bundled assets, verification, measurements, and the history of the retired Python engine |
