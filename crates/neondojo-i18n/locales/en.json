@@ -211,7 +211,6 @@
     "retry": "Try again",
     "matchLoadFailed": "Couldn’t open the match",
     "matchMissing": "This match no longer exists, so Analysis closed it.",
-    "configurationError": "Settings could not be loaded.",
     "play": "Playing",
     "extras": "Extras",
     "learning": "Study",
