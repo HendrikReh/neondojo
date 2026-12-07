@@ -220,6 +220,7 @@ pub(super) fn restore(db: &WriteTx<'_>, pkg: Opened, progress: bool, now: i64) -
             t,
             pkg.manifest.deck,
             pkg.manifest.progress,
+            pkg.source_positions,
             |mut r| {
                 if !progress {
                     tables::reset_progress(t, &mut r, now);

@@ -142,7 +142,7 @@ pub(super) const TABLES: &[Table] = &[
     ),
     table!(
         "anki_card_homes",
-        "card_id,package,source_id,source_card_id",
+        "card_id,package,source_id,source_card_id,source_new_position",
         "card_id",
         CARD
     ),
@@ -285,15 +285,25 @@ fn constraints(name: &str) -> &'static str {
     }
 }
 pub(super) fn schema(db: &Connection) -> Result<()> {
-    define_schema(db, true, true, true)
+    define_schema(db, true, true, true, true)
 }
-fn define_schema(db: &Connection, tags: bool, foreign_keys: bool, projections: bool) -> Result<()> {
+fn define_schema(
+    db: &Connection,
+    tags: bool,
+    foreign_keys: bool,
+    projections: bool,
+    source_positions: bool,
+) -> Result<()> {
     for t in TABLES {
         if t.name == "anki_package_tags" && !tags || !projections && projection_table(t.name) {
             continue;
         }
-        let cols = t
-            .fields
+        let fields = if !source_positions && t.name == "anki_card_homes" {
+            "card_id,package,source_id,source_card_id"
+        } else {
+            t.fields
+        };
+        let cols = fields
             .split(',')
             .map(|c| format!("{c} ANY"))
             .collect::<Vec<_>>()
@@ -315,7 +325,7 @@ fn define_schema(db: &Connection, tags: bool, foreign_keys: bool, projections: b
     Ok(())
 }
 
-pub(super) fn validate_schema(db: &Connection) -> Result<()> {
+pub(super) fn validate_schema(db: &Connection) -> Result<bool> {
     ensure!(
         db.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0))? == APP_ID
             && db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 1,
@@ -324,7 +334,12 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
     let clean = Connection::open_in_memory()?;
     let tags = crate::untrusted_sqlite::is_regular_table(db, "anki_package_tags")?;
     let projections = crate::untrusted_sqlite::is_regular_table(db, "anki_merged_cards")?;
-    define_schema(&clean, tags, true, projections)?;
+    let source_positions = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('anki_card_homes') WHERE name='source_new_position')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    define_schema(&clean, tags, true, projections, source_positions)?;
     fn definitions(c: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         c.prepare(
             "SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name",
@@ -334,10 +349,10 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
     }
     let actual = definitions(db)?;
     if definitions(&clean)? == actual {
-        return Ok(());
+        return Ok(source_positions);
     }
     let legacy = Connection::open_in_memory()?;
-    define_schema(&legacy, false, false, false)?;
+    define_schema(&legacy, false, false, false, false)?;
     ensure!(
         !tags && definitions(&legacy)? == actual,
         "Unexpected .ndeck SQLite schema"
@@ -378,7 +393,7 @@ pub(super) fn validate_schema(db: &Connection) -> Result<()> {
             );
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 fn projection_table(name: &str) -> bool {
@@ -390,10 +405,15 @@ pub(super) fn present(db: &Connection, t: &Table) -> Result<bool> {
         || crate::untrusted_sqlite::is_regular_table(db, t.name)?)
 }
 
-pub(super) fn scoped_sql(t: &Table) -> String {
+pub(super) fn scoped_sql(t: &Table, source_positions: bool) -> String {
+    let fields = if !source_positions && t.name == "anki_card_homes" {
+        "card_id,package,source_id,source_card_id,NULL AS source_new_position"
+    } else {
+        t.fields
+    };
     format!(
-        "{CTE}SELECT {} FROM {} WHERE {} ORDER BY {}",
-        t.fields, t.name, t.scope, t.key
+        "{CTE}SELECT {fields} FROM {} WHERE {} ORDER BY {}",
+        t.name, t.scope, t.key
     )
 }
 pub(super) fn insert_sql(t: &Table) -> String {
@@ -405,9 +425,10 @@ pub(super) fn rows(
     t: &Table,
     id: Uuid,
     progress: bool,
+    source_positions: bool,
     mut visit: impl FnMut(Vec<Value>) -> Result<()>,
 ) -> Result<usize> {
-    let mut stmt = db.prepare(&scoped_sql(t))?;
+    let mut stmt = db.prepare(&scoped_sql(t, source_positions))?;
     let n = stmt.column_count();
     let mut rs = stmt.query(rusqlite::params![Id(id), progress])?;
     let mut count = 0;
@@ -456,16 +477,38 @@ mod tests {
     #[test]
     fn early_version_one_without_tag_directory_still_checks_foreign_keys() -> Result<()> {
         let early = Connection::open_in_memory()?;
-        define_schema(&early, false, false, false)?;
-        validate_schema(&early)?;
+        define_schema(&early, false, false, false, false)?;
+        assert!(!validate_schema(&early)?);
         early.execute(
             "INSERT INTO deck_cards VALUES(zeroblob(16),zeroblob(16))",
             [],
         )?;
         assert!(validate_schema(&early).is_err());
         let current = Connection::open_in_memory()?;
-        define_schema(&current, false, true, false)?;
-        validate_schema(&current)?;
+        define_schema(&current, false, true, false, false)?;
+        assert!(!validate_schema(&current)?);
+        let previous = Connection::open_in_memory()?;
+        define_schema(&previous, true, true, true, false)?;
+        assert!(!validate_schema(&previous)?);
+        let deck = Uuid::from_u128(1);
+        let card = Uuid::from_u128(2);
+        previous.pragma_update(None, "foreign_keys", false)?;
+        previous.execute("INSERT INTO deck_cards VALUES(?,?)", [Id(deck), Id(card)])?;
+        previous.execute(
+            "INSERT INTO anki_card_homes VALUES(?,'original',5,9)",
+            [Id(card)],
+        )?;
+        let homes = TABLES.iter().find(|t| t.name == "anki_card_homes").unwrap();
+        assert_eq!(
+            rows(&previous, homes, deck, false, false, |row| {
+                assert_eq!(row[4], Value::Null);
+                Ok(())
+            })?,
+            1
+        );
+        let updated = Connection::open_in_memory()?;
+        schema(&updated)?;
+        assert!(validate_schema(&updated)?);
         Ok(())
     }
 }

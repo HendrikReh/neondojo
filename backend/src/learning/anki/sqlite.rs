@@ -291,7 +291,7 @@ fn save_card(
     tx: &WriteTx<'_>,
     (package, media): (&str, &str),
     card: PreparedCard,
-    home_id: Option<(i64, i64)>,
+    source_card: Option<&super::native_package::SourceCard>,
     has_source: bool,
     deck: Option<Uuid>,
     now: Micros,
@@ -346,10 +346,14 @@ fn save_card(
             params![Id(id), package],
         )?;
     }
-    if let Some((home, cid)) = home_id {
-        tx.execute("INSERT INTO anki_card_homes (card_id,package,source_id,source_card_id) VALUES (?1,?2,?3,?4)
-            ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,source_id=excluded.source_id,source_card_id=excluded.source_card_id",
-            params![Id(id),package,home,cid])?;
+    if let Some(source) = source_card {
+        tx.execute(
+            "INSERT INTO anki_card_homes (card_id,package,source_id,source_card_id,source_new_position)
+             VALUES (?1,?2,?3,?4,?5) ON CONFLICT(card_id) DO UPDATE SET
+                 package=excluded.package,source_id=excluded.source_id,
+                 source_card_id=excluded.source_card_id,source_new_position=excluded.source_new_position",
+            params![Id(id), package, source.home_id, source.source_id, source.new_position],
+        )?;
     }
     if id != candidate {
         let changed = tx.execute(
@@ -498,7 +502,7 @@ fn publish_cards(
                 rendered.signature = signature;
                 rendered.template_number = card.number;
                 charge_card(&mut remaining, &rendered)?;
-                let home = has_options.then_some((card.home_id, card.source_id));
+                let home = has_options.then_some(&card);
                 let (id, joined) =
                     save_card(tx, (package, media), rendered, home, true, Some(*deck), now)?;
                 *added |= joined;

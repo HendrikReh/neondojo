@@ -20,6 +20,7 @@ pub(super) struct SourceCard {
     pub flags: i64,
     pub home_id: i64,
     pub source_id: i64,
+    pub new_position: Option<i64>,
 }
 
 pub(super) fn read(path: &Path, with_progress: bool) -> Result<(RenderedPackage, SourceModel)> {
@@ -70,7 +71,11 @@ fn card_records(
     let mut cards = Vec::new();
     let mut identities = HashSet::new();
     let mut ids = HashSet::new();
-    let mut stmt=db.prepare("SELECT c.did,n.guid,c.ord,c.flags,c.odid,c.id FROM cards c LEFT JOIN notes n ON n.id=c.nid ORDER BY c.id")?;
+    let mut stmt = db.prepare(
+        "SELECT c.did,n.guid,c.ord,c.flags,c.odid,c.id,
+            CASE WHEN c.type=0 THEN CASE WHEN c.odid=0 THEN c.due WHEN c.odue>0 THEN c.odue END END
+         FROM cards c LEFT JOIN notes n ON n.id=c.nid ORDER BY c.id",
+    )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let current_id = row.get::<_, i64>(0)?;
@@ -116,6 +121,7 @@ fn card_records(
             flags: row.get(3)?,
             home_id,
             source_id,
+            new_position: row.get::<_, Option<i64>>(6)?.filter(|&value| value >= 0),
         }));
     }
     ensure!(!decks.is_empty(), "No Anki decks");
@@ -210,7 +216,7 @@ mod tests {
                INSERT INTO col VALUES(11,0,'{}','{}',
                  '{"1":{"name":"Home"},"2":{"name":"Filtered","dyn":1}}');
                CREATE TABLE notes(id,guid);
-               CREATE TABLE cards(id,nid,did,ord,flags,odid);
+               CREATE TABLE cards(id,nid,did,ord,flags,odid,type DEFAULT 0,due DEFAULT 0,odue DEFAULT 0);
                INSERT INTO notes VALUES(10,'note'),(20,'other');"#,
         )?;
         let options = DeckOptions::read(&db)?;
@@ -266,7 +272,9 @@ mod tests {
     #[test]
     fn card_source_ids_and_guid_template_pairs_are_unique() -> Result<()> {
         let (db, options) = cards_db()?;
-        db.execute_batch("INSERT INTO cards VALUES(500,10,1,0,0,0),(501,10,2,0,0,0)")?;
+        db.execute_batch(
+            "INSERT INTO cards(id,nid,did,ord,flags,odid) VALUES(500,10,1,0,0,0),(501,10,2,0,0,0)",
+        )?;
         assert!(
             card_records(&db, &options, false)
                 .err()
@@ -288,7 +296,9 @@ mod tests {
     #[test]
     fn filtered_memberships_keep_progress_or_return_to_the_known_home() -> Result<()> {
         let (db, options) = cards_db()?;
-        db.execute_batch("INSERT INTO cards VALUES(500,10,2,0,0,1),(501,20,2,0,0,99)")?;
+        db.execute_batch(
+            "INSERT INTO cards(id,nid,did,ord,flags,odid) VALUES(500,10,2,0,0,1),(501,20,2,0,0,99)",
+        )?;
         for (progress, expected) in [
             (false, [(1, "Home"), (2, "Filtered")]),
             (true, [(1, "Filtered"), (2, "Filtered")]),
@@ -308,12 +318,32 @@ mod tests {
     }
 
     #[test]
+    fn source_new_positions_keep_the_home_queue_order() -> Result<()> {
+        let (db, options) = cards_db()?;
+        db.execute_batch(
+            "INSERT INTO cards VALUES(500,10,1,0,0,0,0,18,0),
+                                     (501,20,2,0,0,1,0,-100000,7),
+                                     (502,20,1,1,0,0,2,500,0);",
+        )?;
+        let (_, cards) = card_records(&db, &options, false)?;
+        let positions = cards
+            .iter()
+            .map(|card| match card {
+                PackageCard::Source(card) => card.new_position,
+                PackageCard::Prepared(_) => panic!("Expected an original Anki card"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(positions, [Some(18), Some(7), None]);
+        Ok(())
+    }
+
+    #[test]
     fn limit_counts_cards_per_destination_deck() -> Result<()> {
         let (db, options) = cards_db()?;
         db.execute_batch(
             "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1000)
-             INSERT INTO cards SELECT n,10,1,n,0,0 FROM seq;
-             INSERT INTO cards VALUES(1001,20,2,0,0,0);",
+             INSERT INTO cards(id,nid,did,ord,flags,odid) SELECT n,10,1,n,0,0 FROM seq;
+             INSERT INTO cards(id,nid,did,ord,flags,odid) VALUES(1001,20,2,0,0,0);",
         )?;
         let (decks, _) = card_records(&db, &options, false)?;
         assert_eq!((decks["Home"], decks["Filtered"]), (1000, 1));

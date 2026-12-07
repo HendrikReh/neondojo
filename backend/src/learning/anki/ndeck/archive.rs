@@ -35,6 +35,7 @@ pub(super) struct Opened {
     _file: NamedTempFile,
     pub manifest: Manifest,
     pub snapshot: [u8; 32],
+    pub source_positions: bool,
     pub media: Vec<(String, String, String, Vec<u8>)>,
 }
 
@@ -96,7 +97,7 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
     // The database includes the checksums of the validated media members.
     std::io::copy(&mut dbfile.reopen()?, &mut snapshot)?;
     let db = crate::untrusted_sqlite::open(dbfile.path())?;
-    tables::validate_schema(&db)?;
+    let source_positions = tables::validate_schema(&db)?;
     ensure!(
         !db.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "Deck package has missing related records"
@@ -163,7 +164,10 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
             t.name
         );
         let scoped = db.query_row(
-            &format!("SELECT count(*) FROM ({})", tables::scoped_sql(t)),
+            &format!(
+                "SELECT count(*) FROM ({})",
+                tables::scoped_sql(t, source_positions)
+            ),
             params![Id(manifest.deck), manifest.progress],
             |r| r.get::<_, usize>(0),
         )?;
@@ -182,6 +186,7 @@ pub(super) fn open(path: &Path) -> Result<Opened> {
         _file: dbfile,
         manifest,
         snapshot: snapshot.finalize().into(),
+        source_positions,
         media,
     })
 }
@@ -260,7 +265,7 @@ pub(super) fn build(db: &Connection, deck: Uuid, progress: bool, all_media: bool
         if t.progress && !progress {
             continue;
         }
-        tables::rows(db, t, deck, progress, |mut row| {
+        tables::rows(db, t, deck, progress, true, |mut row| {
             if !progress {
                 tables::reset_progress(t, &mut row, 0);
             }

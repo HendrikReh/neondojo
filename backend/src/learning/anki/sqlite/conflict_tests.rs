@@ -52,6 +52,7 @@ async fn import(
                     number: (i + 1) as i32,
                     deck: "Words".into(),
                     source_id: i as i64 + 1,
+                    new_position: None,
                     flags: 0,
                     home_id: 1,
                 })

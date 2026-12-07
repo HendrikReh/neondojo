@@ -103,7 +103,8 @@ fn seed(db: &Connection) -> Result<()> {
         params![Id(DECK), SOURCE],
     )?;
     db.execute(
-        "INSERT INTO anki_card_homes VALUES(?,?,8,30)",
+        "INSERT INTO anki_card_homes(card_id,package,source_id,source_card_id,source_new_position)
+         VALUES(?,?,8,30,17)",
         params![Id(CARD), SOURCE],
     )?;
     db.execute(
@@ -200,6 +201,14 @@ async fn selected_deck_round_trip_merges_media_notes_presets_and_both_histories(
                     "{tab}"
                 );
             }
+            assert_eq!(
+                db.query_row(
+                    "SELECT source_new_position FROM anki_card_homes WHERE card_id=?",
+                    [Id(CARD)],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                17
+            );
             let native: String = db.query_row(
                 "SELECT payload FROM learning_cards WHERE id=?",
                 [Id(NATIVE)],

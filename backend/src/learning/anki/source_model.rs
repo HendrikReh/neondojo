@@ -457,6 +457,7 @@ mod tests {
             p.cards = vec![PackageCard::Source(SourceCard {
                 home_id: 1,
                 source_id: 1,
+                new_position: None,
                 deck: "Words".into(),
                 guid: "word".into(),
                 number: 1,
