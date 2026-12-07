@@ -270,6 +270,7 @@ pub struct AnalysisWorkspace {
     match_load_task: Option<gpui_kit::Task<()>>,
     match_load_failure: Option<MatchLoadFailure>,
     game_load_task: Option<gpui_kit::Task<()>>,
+    assessment_load_task: Option<gpui_kit::Task<()>>,
     position_load_task: Option<gpui_kit::Task<()>>,
     comparison: comparison_load::ComparisonLoad,
     stats_load_task: Option<gpui_kit::Task<()>>,
@@ -479,6 +480,7 @@ impl AnalysisWorkspace {
             match_load_task: None,
             match_load_failure: None,
             game_load_task: None,
+            assessment_load_task: None,
             position_load_task: None,
             comparison: Default::default(),
             stats_load_task: None,
@@ -569,6 +571,7 @@ impl AnalysisWorkspace {
             self.match_load_task = None;
             self.match_load_failure = None;
             self.game_load_task = None;
+            self.assessment_load_task = None;
             self.game_navigation = None;
             self.loading_game = false;
             self.position_load_task = None;
@@ -658,6 +661,7 @@ impl AnalysisWorkspace {
         self.match_load_task = None;
         self.match_load_failure = None;
         self.game_load_task = None;
+        self.assessment_load_task = None;
         self.game_navigation = None;
         self.loading_game = false;
         self.position_load_task = None;
@@ -1348,15 +1352,14 @@ impl AnalysisWorkspace {
             self.loading_game = false;
             return;
         };
-        // A catalog/job refresh can restart an in-flight navigation read.
+        // A completed job can restart an in-flight navigation read.
         let (requested_position, requested_decision) = self
             .game_navigation
             .map(|nav| (nav.position, nav.decision))
             .unwrap_or((requested_position, requested_decision));
         self.loading_game = true;
-        let analysis_id = self.catalog_selected_id.clone();
+        self.load_game_assessments(match_id, game_no, cx);
 
-        let assessment_facade = facade.clone();
         let read = TokioBridge::read(cx, move || async move {
             let positions = async {
                 let mut all_positions = Vec::new();
@@ -1385,25 +1388,11 @@ impl AnalysisWorkspace {
             Ok::<_, neondojo::domain_error::DomainError>((positions?, moves.ok()))
         });
 
-        let assessments = TokioBridge::read(cx, move || async move {
-            assessment_facade
-                .get_move_assessments(
-                    match_id,
-                    MoveAssessmentQuery {
-                        game_no,
-                        analysis_id,
-                    },
-                )
-                .await
-        });
         self.game_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok((positions, catalog_moves))) = read.await else {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.game_epoch == epoch {
                         ws.loading_game = false;
-                        if ws.assessment_status == AssessmentStatus::Loading {
-                            ws.assessment_status = AssessmentStatus::Unavailable;
-                        }
                         cx.notify();
                     }
                 });
@@ -1423,10 +1412,6 @@ impl AnalysisWorkspace {
                     ws.current_game_id = None;
                     ws.source_moves.clear();
                 }
-
-                ws.assessments.clear();
-                ws.error_positions.clear();
-                ws.assessment_status = AssessmentStatus::Loading;
 
                 if let Some(dno) = requested_decision {
                     ws.select_cube_by_decision_no(dno, window, cx);
@@ -1458,6 +1443,31 @@ impl AnalysisWorkspace {
                 }
                 cx.notify();
             });
+        }));
+    }
+
+    /// The catalog controls the assessments. Navigation and assessment reads can finish independently.
+    fn load_game_assessments(&mut self, match_id: Uuid, game_no: i32, cx: &mut Context<Self>) {
+        self.assessment_load_task = None;
+        self.assessments.clear();
+        self.error_positions.clear();
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+        else {
+            self.assessment_status = AssessmentStatus::Unavailable;
+            return;
+        };
+        self.assessment_status = AssessmentStatus::Loading;
+        let epoch = self.game_epoch;
+        let query = MoveAssessmentQuery {
+            game_no,
+            analysis_id: self.catalog_selected_id.clone(),
+        };
+        let assessments = TokioBridge::read(cx, move || async move {
+            facade.get_move_assessments(match_id, query).await
+        });
+        self.assessment_load_task = Some(cx.spawn(async move |this, cx| {
             let result = assessments.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |ws, cx| {
                 if ws.apply_game_assessments(epoch, result) {
@@ -1870,14 +1880,7 @@ impl AnalysisWorkspace {
                         != ws.catalog_selected.as_ref().map(|entry| entry.id.as_str());
                 if selection_changed {
                     if let Some(game) = ws.current_game_no {
-                        ws.load_game_data(
-                            match_id,
-                            game,
-                            ws.active_checker_position_id(),
-                            None,
-                            window,
-                            cx,
-                        );
+                        ws.load_game_assessments(match_id, game, cx);
                     }
                     ws.load_cube_decisions(match_id, window, cx);
                     if ws.active_tab == AnalysisDetailTab::Statistics {

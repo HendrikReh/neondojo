@@ -4521,13 +4521,40 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
     cx.update(|cx| cx.background_executor().allow_parking());
     let dir = tempdir().unwrap();
     let handle = cx.update(|cx| TokioBridge::handle(cx));
-    let (rt, match_id) = handle.block_on(async {
+    let (rt, summary, game, position) = handle.block_on(async {
         let config = CoreConfig::on_library(dir.path().join("library.sqlite3")).allow_test_sqlite();
         let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");
         let imported = rt.facade().import_match_path(&path, None).await.unwrap();
-        (rt, imported.r#match.id)
+        let game = rt
+            .facade()
+            .get_move_catalog(imported.r#match.id, 1)
+            .await
+            .unwrap();
+        let marks = rt
+            .facade()
+            .get_move_assessments(
+                imported.r#match.id,
+                MoveAssessmentQuery {
+                    game_no: 1,
+                    analysis_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let position_id = marks
+            .items
+            .first()
+            .expect("evaluated checker move")
+            .position_id;
+        assert!(
+            game.items
+                .iter()
+                .any(|m| m.position_uuid == Some(position_id))
+        );
+        let position = rt.facade().get_position(position_id).await.unwrap();
+        (rt, imported.r#match, game, position)
     });
     let (window, workspace) = cx.update(|cx| {
         cx.update_global::<DesktopAppContext, _>(|ctx, _| {
@@ -4538,11 +4565,21 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
         })
         .unwrap()
     });
+    let match_id = summary.id;
+    let game_id = game.game_id;
+    let position_id = position.id;
+    let move_count = game.items.len();
     let fallback = format!("imported:{match_id}");
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             ws.match_id = Some(match_id);
+            ws.welcome_mode = false;
+            ws.match_summary = Some(summary);
             ws.current_game_no = Some(1);
+            ws.current_game_id = Some(game_id);
+            ws.positions = vec![position];
+            ws.source_moves = game.items;
+            ws.active_target = Some(ActiveBoardTarget::Checker { position_id });
             ws.cube_filter.errors_only = false;
             ws.catalog_initialized = true;
             let vanished = format!("job:{}", Uuid::new_v4());
@@ -4570,12 +4607,24 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
         }) {
             break;
         }
-        assert!(
-            Instant::now() < deadline,
-            "fallback catalog, checker and cube data did not agree"
-        );
+        if Instant::now() >= deadline {
+            workspace.read_with(cx, |ws, _| {
+                panic!(
+                    "wanted {fallback}, selected {:?}, assessments {}, cube rows {}",
+                    ws.catalog_selected.as_ref().map(|row| &row.id),
+                    ws.assessments.len(),
+                    ws.cube_decisions.len(),
+                )
+            });
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.current_game_id, Some(game_id));
+        assert_eq!(ws.source_moves.len(), move_count);
+        assert_eq!(ws.active_position().map(|p| p.id), Some(position_id));
+        assert!(ws.assessments.contains_key(&position_id));
+    });
     cx.update(|cx| {
         cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
     });
