@@ -206,7 +206,76 @@ def stored_model(path, package):
         return {"notes": notes, "legacy": legacy, "configs": configs, "models": models, "links": links}
 
 
-def snapshot(package):
+RATINGS = ("again", "hard", "good", "easy")
+
+
+def answer_intervals(col, states):
+    return [col.sched._interval_for_state(getattr(states, rating)) for rating in RATINGS]
+
+
+def interval_witnesses(col, cid, states):
+    """Observe Anki's card-ID-dependent fuzz without implementing its scheduler here."""
+    intervals = [{value} for value in answer_intervals(col, states)]
+    # Copies differ only in the ID used to seed Anki's interval fuzz. They live
+    # in the restored, disposable reference DB and never enter the study queue.
+    columns = [row[1] for row in col.db.all("PRAGMA table_info(cards)") if row[1] != "id"]
+    fields = ",".join(columns)
+    first = col.db.scalar("SELECT max(id)+1 FROM cards")
+    col.db.execute(f"""WITH RECURSIVE ids(id) AS (
+        SELECT ? UNION ALL SELECT id+1 FROM ids WHERE id<?)
+        INSERT INTO cards(id,{fields}) SELECT ids.id,{fields} FROM ids,cards WHERE cards.id=?""",
+        first, first + 127, cid)
+    try:
+        # Keep discrete observed values. Even a value inside the range must be
+        # rejected when it is absent (e.g. a fractional number of review days).
+        for clone in range(first, first + 128):
+            values = answer_intervals(col, col._backend.get_scheduling_states(clone))
+            for observed, value in zip(intervals, values):
+                observed.add(value)
+    finally:
+        col.db.execute("DELETE FROM cards WHERE id BETWEEN ? AND ?", first, first + 127)
+    return [sorted(values) for values in intervals]
+
+
+def review_trace(col, deck, ratings, repeat_step):
+    """Drive the same public Anki reviewer operations used by its desktop client."""
+    from anki.scheduler.v3 import CardAnswer
+
+    col.decks.select(col.decks.id_for_name(deck))
+    actions = []
+    previous = None
+    for rating in [*ratings, None]:
+        advance = previous is not None and repeat_step and rating is not None
+        if advance:
+            # Advance the disposable card's due timestamp to avoid waiting for
+            # each real-time step. Preserve its interval, memory, and step cursor.
+            if previous.queue != 1:
+                raise ValueError(f"{deck} expected an intraday step, got queue {previous.queue}")
+            previous.due = int(time.time()) - 1
+            col.update_card(previous)
+        queue = col.sched.get_queued_cards()
+        action = {"new": queue.new_count, "due": queue.learning_count + queue.review_count,
+                  "advance": advance, "rating": rating}
+        actions.append(action)
+        if bool(queue.cards) != (rating is not None):
+            raise ValueError(f"Unexpected Anki queue for {deck}: {action}")
+        if rating is None:
+            continue
+        entry = queue.cards[0]
+        card = col.get_card(entry.card.id)
+        card.start_timer()
+        action["intervals"] = interval_witnesses(col, card.id, entry.states)
+        answer = col.sched.build_answer(card=card, states=entry.states,
+                                        rating=getattr(CardAnswer, rating.upper()))
+        col.sched.answer_card(answer)
+        previous = col.get_card(card.id)
+        action["reps"] = previous.reps
+        if previous.memory_state:
+            action["memory"] = [previous.memory_state.stability, previous.memory_state.difficulty]
+    return {"deck": deck, "actions": actions}
+
+
+def snapshot(package, review_scenarios=()):
     # The optional reference interpreter is needed only to make a snapshot.
     from anki._backend import RustBackend
     from anki.collection import Collection
@@ -246,6 +315,18 @@ def snapshot(package):
             records["deck_options"] = {"settings": settings, "assignments": assignments,
                                        "active": {name: int(did) for did, (name, _) in assignments.items()}}
             source["models"] = {str(m["id"]): model_projection(m) for m in col.models.all()}
+            if review_scenarios:
+                records["fsrs_enabled"] = bool(col.get_config("fsrs"))
+                traces = [review_trace(col, *scenario) for scenario in review_scenarios]
+                records["review_traces"] = traces
+                cutoff = datetime.fromtimestamp(col._backend.sched_timing_today().next_day_at)
+                day_intervals = {seconds for trace in traces for action in trace["actions"]
+                                 for outcomes in action.get("intervals", []) for seconds in outcomes
+                                 if seconds >= 86400}
+                records["review_cutoffs"] = {
+                    seconds: int((cutoff + timedelta(days=seconds // 86400 - 1)).timestamp())
+                    for seconds in sorted(day_intervals)
+                }
         source["links"] = {sig: sig[5:].rsplit(":", 1)[0] for sig in records["faces"]}
     return {
         "format": 3, "source": source, "anki": version("anki"), "package": file_hash(package),

@@ -84,6 +84,61 @@ def make_preset_packages(root):
         export_reference_packages(root, col)
 
 
+REVIEW_SCENARIOS = [
+    ("New budget", ["easy", "easy"], False),
+    ("Review budget", ["good", "good"], False),
+    ("Mixed budget", ["good", "easy"], False),
+    ("Learning steps", ["hard", "good", "again", "good", "good", "good"], True),
+    ("Relearning steps", ["again", "good", "good"], True),
+]
+
+
+def make_review_packages(root, fsrs):
+    from anki.collection import Collection
+    from anki.lang import set_lang
+
+    set_lang("en")
+    with closing(Collection(str(root / "collection.anki2"))) as col:
+        col.set_config("fsrs", fsrs)
+        col.set_config("collapseTime", 0)
+        col.set_config("rollover", (time.localtime().tm_hour - 1) % 24)
+        preset = col.decks.add_config("Review experiment")
+        preset["new"].update(perDay=2, delays=[0.5, 6, 43], ints=[3, 8, 0], initialFactor=2100)
+        preset["rev"].update(perDay=5, ease4=1.6, ivlFct=1.25, hardFactor=1.1, maxIvl=29)
+        preset["lapse"].update(delays=[5, 21], minInt=2, mult=0.1)
+        preset["desiredRetention"] = 0.94
+        params = list(col._backend.get_deck_configs_for_update(1).defaults.config.fsrs_params_6)
+        params[:4] = [0.35, 1.8, 4.1, 13.2]
+        preset["fsrsParams6"] = params
+        preset["newMix"] = 1  # new cards after reviews
+        col.decks.update_config(preset)
+        limited = col.decks.add_config("Review budget", clone_from=preset)
+        limited["rev"]["perDay"] = 2
+        col.decks.update_config(limited)
+        last_review = int(time.time()) - 9 * 86400
+        for deck_name, _, _ in REVIEW_SCENARIOS:
+            did = col.decks.id(deck_name)
+            options = limited if deck_name in ("Review budget", "Mixed budget") else preset
+            col.decks.set_config_id_for_deck_dict(col.decks.get(did), options["id"])
+            for index in range(4 if deck_name.endswith("budget") else 1):
+                note = col.new_note(col.models.by_name("Basic"))
+                note["Front"], note["Back"] = f"{deck_name} {index}", "Roll the dice"
+                col.add_note(note, did)
+                if deck_name in ("Review budget", "Relearning steps") or (deck_name == "Mixed budget" and index == 0):
+                    cid = note.cards()[0].id
+                    data = {"lrt": last_review}
+                    if fsrs:
+                        data.update(s=6.23, d=6.91)
+                    col.db.execute("""UPDATE cards SET type=2,queue=2,due=?,ivl=9,reps=7,
+                                      factor=2150,lapses=1,data=? WHERE id=?""",
+                                   col.sched.today, json.dumps(data), cid)
+                    col.db.execute("""INSERT INTO revlog VALUES(?,?,-1,3,9,4,2150,3800,1)""",
+                                   (last_review * 1000) + col.db.scalar("SELECT count(*) FROM revlog"), cid)
+        export_reference_packages(root, col)
+    with closing(Collection(str(root / "collection.anki2"))) as col:
+        col.export_collection_package(str(root / "legacy.colpkg"), include_media=True, legacy=True)
+
+
 def export_reference_packages(root, col):
     from anki.collection import ExportAnkiPackageOptions
 
@@ -151,6 +206,36 @@ class ComparisonTests(unittest.TestCase):
 
 @unittest.skipUnless(ANKI_VERSION, "requires the optional Anki reference interpreter")
 class ReferenceTests(unittest.TestCase):
+    def test_native_review_against_anki_scheduler(self):
+        self.assertEqual(ANKI_VERSION, "25.9.4")
+        for fsrs in (False, True):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                make_review_packages(root, fsrs)
+                for name in ("v2.apkg", "modern.apkg", "legacy.colpkg", "modern.colpkg"):
+                    with self.subTest(fsrs=fsrs, package=name):
+                        # Deck packages omit the collection clock and FSRS switch.
+                        # Use collection exports for the repeated intraday steps.
+                        scenarios = REVIEW_SCENARIOS if name.endswith(".colpkg") else REVIEW_SCENARIOS[:3]
+                        data = snapshot(root / name, scenarios)
+                        traces = {t["deck"]: t["actions"] for t in data["review_traces"]}
+                        self.assertEqual([a["new"] for a in traces["New budget"]], [2, 1, 0])
+                        self.assertEqual([a["due"] for a in traces["Review budget"]], [2, 1, 0])
+                        self.assertEqual([(a["new"], a["due"]) for a in traces["Mixed budget"]],
+                                         [(1, 1), (1, 0), (0, 0)])
+                        check_native_import(root / name, data, "--review")
+                        if not name.endswith(".colpkg"):
+                            self.assertFalse(data["fsrs_enabled"])
+                            continue
+                        learning = traces["Learning steps"]
+                        self.assertEqual([a["intervals"][2] for a in learning[:5]],
+                                         [[360], [360], [2580], [360], [2580]])
+                        self.assertEqual(traces["Relearning steps"][0]["intervals"][0], [300])
+                        self.assertEqual(traces["Relearning steps"][1]["intervals"][2], [1260])
+                        self.assertEqual(data["fsrs_enabled"], fsrs)
+                        if data["fsrs_enabled"]:
+                            self.assertAlmostEqual(learning[0]["memory"][0], 1.8, places=3)
+
     def test_all_generations_and_learning_progress(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

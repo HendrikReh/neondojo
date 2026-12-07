@@ -1,5 +1,8 @@
 //! Compare a package imported through the desktop facade with a developer-side
 //! Anki reference snapshot. Each run owns a fresh, disposable main-app library.
+#[path = "anki_fidelity/review.rs"]
+mod review;
+
 use anyhow::{Context, Result, ensure};
 use neondojo::{
     learning::{Side, visit_package_notes},
@@ -212,12 +215,13 @@ async fn main() -> Result<()> {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),
         [flag, package, reference] if flag == "--playback" => (package, reference, "playback"),
+        [flag, package, reference] if flag == "--review" => (package, reference, "review"),
         [flag, package, reference] if flag == "--presets" => (package, reference, "presets"),
         [flag, package, reference] if flag == "--scheduling" => (package, reference, "scheduling"),
         [flag, package, reference] if flag == "--rendered" => (package, reference, "render"),
         [flag, package, reference] if flag == "--stored-model" => (package, reference, "source"),
         _ => anyhow::bail!(
-            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling|--presets] PACKAGE REFERENCE.json"
+            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling|--presets|--review] PACKAGE REFERENCE.json"
         ),
     };
     compare_notes(Path::new(package), Path::new(reference))?;
@@ -240,12 +244,17 @@ async fn main() -> Result<()> {
             "content-only import included progress"
         );
     }
-    let progress = matches!(mode, "all" | "scheduling");
+    let progress = matches!(mode, "all" | "scheduling" | "review");
     runtime
         .facade()
         .import_anki_package_with_progress(path, progress)
         .await
         .context("importing reference package through BackendFacade")?;
+    if mode == "review" {
+        review::compare(&runtime, &library, Path::new(reference)).await?;
+        runtime.shutdown().await?;
+        return Ok(());
+    }
     if matches!(mode, "scheduling" | "presets") {
         runtime
             .facade()
