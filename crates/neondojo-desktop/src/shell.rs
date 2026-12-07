@@ -20,7 +20,7 @@ use crate::app_context::{
 use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
 use crate::diagnostics::{
     DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
-    last_domain_error, record_domain_error, redact_postgres_uri,
+    last_domain_error, record_domain_error, redact_uri_passwords,
 };
 use crate::events::WorkspaceEvent;
 use crate::exit_guard::{self, ExitIntent};
@@ -2057,8 +2057,8 @@ impl AppShell {
                 } => StorageDiagnostics {
                     mode: ctx.bootstrap.storage_mode().into(),
                     health: "Failed".into(),
-                    target_redacted: Some(redact_postgres_uri(library_path)),
-                    error_redacted: Some(redact_postgres_uri(message)),
+                    target_redacted: Some(redact_uri_passwords(library_path)),
+                    error_redacted: Some(redact_uri_passwords(message)),
                 },
             },
             None => StorageDiagnostics {
@@ -4509,9 +4509,7 @@ mod tests {
             gpui_kit::init(cx);
             crate::configure_app(state, false, cx);
             cx.update_global::<DesktopAppContext, _>(|ctx, _| {
-                ctx.set_failed(
-                    "connect failed at postgres://neondojo:secret_diag_pw@127.0.0.1:54329/neondojo",
-                );
+                ctx.set_failed("could not open /test/library.sqlite3");
             });
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| AppShell::new(None, window, cx))
@@ -4596,16 +4594,11 @@ mod tests {
                 .read(cx)
                 .build_diagnostics_snapshot(cx)
                 .format_report(Locale::En);
-            assert!(report.contains("postgres://neondojo:***@127.0.0.1:54329/neondojo"));
+            assert!(report.contains("could not open /test/library.sqlite3"));
             assert!(report.contains(&session_id.to_string()));
             assert!(report.contains(&bulk_job_id.to_string()));
             assert!(report.contains("Conflict (restore_in_progress)"));
-            for forbidden in [
-                "secret_diag_pw",
-                "PrivateMatchTitle",
-                "AliceSensitive",
-                "BobSensitive",
-            ] {
+            for forbidden in ["PrivateMatchTitle", "AliceSensitive", "BobSensitive"] {
                 assert!(
                     !report.contains(forbidden),
                     "diagnostics report must not leak `{forbidden}`:\n{report}"

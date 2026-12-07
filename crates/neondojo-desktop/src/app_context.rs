@@ -1,6 +1,6 @@
 //! Finder-safe macOS desktop bootstrap and shared [`DesktopAppContext`].
 //!
-//! Resolves the main library path, legacy transfer source, `gnubg` executable path (probing
+//! Resolves the main library path, `gnubg` executable path (probing
 //! standard macOS Homebrew / system directories when launched from Finder with
 //! `CWD = /`), and custom BGBlitz theme directories without requiring a terminal
 //! shell environment.
@@ -22,10 +22,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-/// Default source used by older Finder launches that did not configure a database URL.
-pub const DEFAULT_TRANSFER_SOURCE: &str =
-    "postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo";
-
 /// Standard macOS binary search directories probed when launching from Finder
 /// (where `PATH` is minimal `/usr/bin:/bin:/usr/sbin:/sbin`).
 pub const STANDARD_MACOS_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
@@ -37,8 +33,6 @@ pub struct BootstrapConfig {
     /// The main SQLite library file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub database_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gnubg_binary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,7 +53,7 @@ impl BootstrapConfig {
     }
 
     /// Writes `bootstrap.json` atomically (`tmp` → `rename`) with `0600`
-    /// owner-only permissions on Unix so database credentials are never world-readable.
+    /// owner-only permissions on Unix.
     pub fn save_atomic(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -100,11 +94,10 @@ pub fn open_main_library(path: PathBuf) {
 /// Resolved concrete startup settings ready for [`CoreRuntime::start`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedBootstrap {
-    /// The selected library, or None while awaiting a migration choice.
+    /// The selected library, or None while awaiting a file choice.
     pub library: Option<PathBuf>,
     /// A first launch or explicit CLI path may initialize a missing library.
     pub(crate) create_library_if_missing: bool,
-    pub transfer_source: String,
     pub gnubg_binary: String,
     pub custom_themes_dir: Option<PathBuf>,
     pub anki_connect_key: Option<String>,
@@ -246,6 +239,9 @@ pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
     use neondojo_i18n::Param;
     let path = |path: &Path| Param::from(path.display().to_string());
     match error {
+        OpenError::AlreadyExists { path: library } => {
+            I18n::format(locale, "library-file", "exists", &[("path", path(library))])
+        }
         OpenError::AlreadyOpen { path: library } => I18n::format(
             locale,
             "library-file",
@@ -376,15 +372,6 @@ fn resolve_bootstrap_with_lookups(
 ) -> ResolvedBootstrap {
     let file_cfg = BootstrapConfig::load_or_default(bootstrap_file);
 
-    let database_url = env_lookup("DATABASE_URL")
-        .or_else(|| {
-            file_cfg
-                .database_url
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| dotenv_lookup("DATABASE_URL"));
-
     let gnubg_binary = env_lookup("GNUBG_BIN")
         .or_else(|| {
             file_cfg
@@ -412,16 +399,17 @@ fn resolve_bootstrap_with_lookups(
         .library_path
         .filter(|path| !path.as_os_str().is_empty());
     let selected = MAIN_LIBRARY.get().cloned().or_else(|| saved.clone());
-    // Older Finder launches could use the built-in connection without saving a URL.
     let default_library = directory.join(crate::library_file::DEFAULT_FILE_NAME);
-    let offer_transfer = database_url.is_some()
-        || (directory.join("ui-state.json").is_file() && !default_library.is_file());
-    let library = selected.or_else(|| (!offer_transfer).then_some(default_library));
+    // Without a saved path, let an existing installation choose its library.
+    let library = selected.or_else(|| {
+        let use_default = !bootstrap_file.exists()
+            && (default_library.is_file() || !directory.join("ui-state.json").exists());
+        use_default.then_some(default_library)
+    });
     ResolvedBootstrap {
         create_library_if_missing: MAIN_LIBRARY.get().is_some()
             || (saved.is_none() && library.is_some()),
         library,
-        transfer_source: database_url.unwrap_or_else(|| DEFAULT_TRANSFER_SOURCE.to_owned()),
         gnubg_binary,
         custom_themes_dir,
         anki_connect_key,
@@ -489,7 +477,7 @@ struct RestoreSyncInner {
     restore_epoch: u64,
 }
 
-/// Coordinates in-app backup restores with PostgreSQL `subscribe_database_restores()`
+/// Coordinates in-app backup restores with `subscribe_database_restores()`
 /// notifications so out-of-band restores reset the shell while in-app restores
 /// never double-reset.
 #[derive(Debug, Default)]
@@ -901,13 +889,13 @@ mod tests {
     fn parses_dotenv_lines_with_quotes_and_comments() {
         let env = r#"
             # Comment line
-            export DATABASE_URL="postgres://u:p@localhost:5432/db"
+            export NEONDOJO_ANKI_PYTHON="/some path/python"
             GNUBG_BIN='/opt/homebrew/bin/gnubg'
             PLAIN=hello # trailing comment
         "#;
         assert_eq!(
-            parse_dotenv_value(env, "DATABASE_URL").as_deref(),
-            Some("postgres://u:p@localhost:5432/db")
+            parse_dotenv_value(env, "NEONDOJO_ANKI_PYTHON").as_deref(),
+            Some("/some path/python")
         );
         assert_eq!(
             parse_dotenv_value(env, "GNUBG_BIN").as_deref(),
@@ -933,7 +921,6 @@ mod tests {
         let cfg_path = dir.path().join("bootstrap.json");
         let cfg = BootstrapConfig {
             library_path: None,
-            database_url: Some("postgres://u:p@127.0.0.1:54329/custom".into()),
             gnubg_binary: Some("/opt/homebrew/bin/gnubg".into()),
             custom_themes_dir: Some(dir.path().join("themes")),
         };
@@ -970,7 +957,6 @@ mod tests {
         assert!(resolve().to_core_config().is_err());
         let mut cfg = BootstrapConfig {
             library_path: Some(library.clone()),
-            database_url: Some("postgres://u:p@127.0.0.1:54329/custom".into()),
             ..BootstrapConfig::default()
         };
         cfg.save_atomic(&cfg_path).unwrap();
@@ -992,7 +978,7 @@ mod tests {
             assert!(!library.exists());
         }
 
-        // An old configuration with no selected library offers transfer.
+        // Settings without a selected file prompt for a library.
         cfg.library_path = Some(PathBuf::new());
         cfg.save_atomic(&cfg_path).unwrap();
         assert_eq!(resolve().library, None);
@@ -1058,12 +1044,11 @@ mod tests {
                     differences: "index notes_body is missing".into(),
                 },
                 "Another development build of NeonDojo created this library, and its schema \
-                 differs from this build's (index notes_body is missing). Transfer the \
-                 PostgreSQL library again or create a new library file.",
+                 differs from this build's (index notes_body is missing). Open it with the build \
+                 that created it or choose another library.",
                 "Ein anderer Entwicklungsbuild von NeonDojo hat diese Bibliothek erstellt, und \
-                 ihr Schema weicht von dem dieses Builds ab (index notes_body is missing). \
-                 Übertrage die PostgreSQL-Bibliothek erneut oder lege eine neue \
-                 Bibliotheksdatei an.",
+                 ihr Schema weicht von dem dieses Builds ab (index notes_body is missing). Öffne \
+                 sie mit dem ursprünglichen Build oder wähle eine andere Bibliothek.",
             ),
             (
                 OpenError::NotALibrary,

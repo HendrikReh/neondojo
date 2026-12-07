@@ -12,7 +12,7 @@
 use crate::app_context::{BackendConnectionState, DesktopAppContext};
 use crate::diagnostics::{
     DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
-    last_domain_error, redact_postgres_uri,
+    last_domain_error, redact_uri_passwords,
 };
 use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
@@ -306,8 +306,8 @@ impl VersionInfoView {
                 } => StorageDiagnostics {
                     mode: ctx.bootstrap.storage_mode().into(),
                     health: "Failed".into(),
-                    target_redacted: Some(redact_postgres_uri(library_path)),
-                    error_redacted: Some(redact_postgres_uri(message)),
+                    target_redacted: Some(redact_uri_passwords(library_path)),
+                    error_redacted: Some(redact_uri_passwords(message)),
                 },
             },
             None => StorageDiagnostics {

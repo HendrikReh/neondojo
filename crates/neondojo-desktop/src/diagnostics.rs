@@ -40,93 +40,20 @@ pub fn default_log_file_path() -> Option<PathBuf> {
     default_log_dir().map(|dir| dir.join(LOG_FILE_NAME))
 }
 
-/// Redacts passwords from any `postgres://` or `postgresql://` URI embedded in
-/// `input`, including both `user:password@host` authority segments and
-/// `password=...` query parameters.
-pub fn redact_postgres_uri(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
+/// Redacts passwords in URI authority segments and query parameters before logging.
+pub fn redact_uri_passwords(input: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
 
-    while let Some((idx, scheme_len)) = find_next_postgres_scheme(rest) {
-        out.push_str(&rest[..idx]);
-        let uri_start = &rest[idx..];
-        let uri_end = find_uri_end(uri_start);
-        let uri = &uri_start[..uri_end];
-        out.push_str(&redact_single_postgres_uri(uri, scheme_len));
-        rest = &uri_start[uri_end..];
-    }
-
-    out.push_str(rest);
-    out
-}
-
-fn find_next_postgres_scheme(s: &str) -> Option<(usize, usize)> {
-    let lower = s.to_ascii_lowercase();
-    let pg = lower.find("postgres://").map(|i| (i, "postgres://".len()));
-    let pg_long = lower
-        .find("postgresql://")
-        .map(|i| (i, "postgresql://".len()));
-    match (pg, pg_long) {
-        (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
-}
-
-fn find_uri_end(uri_start: &str) -> usize {
-    uri_start
-        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ',' | ';'))
-        .unwrap_or(uri_start.len())
-}
-
-fn redact_single_postgres_uri(uri: &str, scheme_len: usize) -> String {
-    let scheme = &uri[..scheme_len];
-    let after_scheme = &uri[scheme_len..];
-
-    let authority_end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
-    let authority = &after_scheme[..authority_end];
-    let suffix = &after_scheme[authority_end..];
-
-    let redacted_authority = if let Some(at_pos) = authority.rfind('@') {
-        let userinfo = &authority[..at_pos];
-        let host = &authority[at_pos..];
-        if let Some(colon) = userinfo.find(':') {
-            format!("{}:***{host}", &userinfo[..colon])
-        } else {
-            authority.to_string()
-        }
-    } else {
-        authority.to_string()
-    };
-
-    let redacted_suffix = redact_password_query_params(suffix);
-    format!("{scheme}{redacted_authority}{redacted_suffix}")
-}
-
-fn redact_password_query_params(suffix: &str) -> String {
-    let Some(q_pos) = suffix.find('?') else {
-        return suffix.to_string();
-    };
-    let path = &suffix[..q_pos];
-    let after_q = &suffix[q_pos + 1..];
-    let (query, fragment) = match after_q.find('#') {
-        Some(hash) => (&after_q[..hash], &after_q[hash..]),
-        None => (after_q, ""),
-    };
-
-    let redacted_query: String = query
-        .split('&')
-        .map(|pair| match pair.split_once('=') {
-            Some((k, _)) if k.eq_ignore_ascii_case("password") => format!("{k}=***"),
-            _ => pair.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-
-    format!("{path}?{redacted_query}{fragment}")
+    static USERINFO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?P<user>://[^:/?#\s"')\]>,;]*):[^/?#\s"')\]>,;]*@"#)
+            .expect("valid URI userinfo regex")
+    });
+    static PASSWORD_PARAM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?P<key>[?&]password=)[^&#\s"')\]>,;]*"#).expect("valid URI query regex")
+    });
+    let text = USERINFO.replace_all(input, "${user}:***@");
+    PASSWORD_PARAM.replace_all(&text, "${key}***").into_owned()
 }
 
 /// Privacy-safe summary of the most recent backend [`DomainError`].
@@ -261,17 +188,17 @@ impl DiagnosticsSnapshot {
             format!(
                 "{}: {}",
                 I18n::t(locale, "version-info", "storageMode"),
-                redact_postgres_uri(&self.storage.mode)
+                redact_uri_passwords(&self.storage.mode)
             ),
             format!(
                 "{}: {}{}",
                 I18n::t(locale, "version-info", "storageHealth"),
-                redact_postgres_uri(&self.storage.health),
+                redact_uri_passwords(&self.storage.health),
                 self.storage
                     .target_redacted
                     .as_deref()
                     .filter(|t| !t.is_empty())
-                    .map(|t| format!(" ({})", redact_postgres_uri(t)))
+                    .map(|t| format!(" ({})", redact_uri_passwords(t)))
                     .unwrap_or_default()
             ),
         ];
@@ -282,7 +209,7 @@ impl DiagnosticsSnapshot {
             .as_deref()
             .filter(|e| !e.trim().is_empty())
         {
-            lines.push(format!("Storage error: {}", redact_postgres_uri(err)));
+            lines.push(format!("Storage error: {}", redact_uri_passwords(err)));
         }
 
         // An engine's version, else its status.
@@ -291,7 +218,7 @@ impl DiagnosticsSnapshot {
                 .version
                 .as_deref()
                 .filter(|d| !d.trim().is_empty())
-                .map(redact_postgres_uri)
+                .map(redact_uri_passwords)
                 .unwrap_or_else(|| {
                     if !engine.status.is_empty() {
                         engine.status.clone()
@@ -311,7 +238,7 @@ impl DiagnosticsSnapshot {
             lines.push(format!(
                 "{}: {}",
                 I18n::t(locale, "app", "versions.neongammonSource"),
-                redact_postgres_uri(url)
+                redact_uri_passwords(url)
             ));
         }
 
@@ -473,7 +400,7 @@ fn open_private_log_file(path: &Path, append: bool) -> io::Result<File> {
     opts.open(path)
 }
 
-/// Thread-safe size-bounded rotating log file writer that redacts PostgreSQL
+/// Thread-safe size-bounded rotating log file writer that redacts URI
 /// credentials before writing to disk.
 #[derive(Clone)]
 pub struct RotatingLogWriter {
@@ -495,7 +422,7 @@ impl RotatingLogWriter {
 
     /// Writes a complete log payload after credential redaction.
     pub fn write_entry(&self, raw: &str) -> io::Result<()> {
-        let redacted = redact_postgres_uri(raw);
+        let redacted = redact_uri_passwords(raw);
         let mut guard = self
             .state
             .lock()
@@ -529,7 +456,7 @@ impl RotatingLogEventGuard {
             return Ok(());
         }
         let text = String::from_utf8_lossy(&self.buffer);
-        let redacted = redact_postgres_uri(&text);
+        let redacted = redact_uri_passwords(&text);
         self.buffer.clear();
         if let Ok(mut guard) = self.state.lock() {
             guard.write_redacted_bytes(redacted.as_bytes())?;
@@ -556,7 +483,7 @@ impl<'a> MakeWriter<'a> for RotatingLogWriter {
     }
 }
 
-/// Per-event buffered stderr writer that redacts PostgreSQL credentials before
+/// Per-event buffered stderr writer that redacts URI credentials before
 /// emitting to stderr.
 #[derive(Clone, Copy, Default)]
 pub struct RedactingStderrWriter;
@@ -582,7 +509,7 @@ impl RedactingStderrGuard {
             return Ok(());
         }
         let text = String::from_utf8_lossy(&self.buffer);
-        let redacted = redact_postgres_uri(&text);
+        let redacted = redact_uri_passwords(&text);
         self.buffer.clear();
         let mut stderr = io::stderr().lock();
         stderr.write_all(redacted.as_bytes())?;
@@ -646,23 +573,27 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn redact_postgres_uri_redacts_embedded_uris_and_query_passwords() {
+    fn redact_uri_passwords_redacts_embedded_uris_and_query_passwords() {
         assert_eq!(
-            redact_postgres_uri("postgres://neondojo:super_secret@127.0.0.1:54329/neondojo"),
-            "postgres://neondojo:***@127.0.0.1:54329/neondojo"
+            redact_uri_passwords("https://neondojo:super_secret@example.test/check"),
+            "https://neondojo:***@example.test/check"
         );
         assert_eq!(
-            redact_postgres_uri(
-                "connect failed for postgresql://admin:p@ss:word@db.internal:5432/prod?sslmode=require&password=extra_secret (timeout)"
+            redact_uri_passwords(
+                "connect failed for http://admin:p@ss:word@example.test/status?view=short&password=extra_secret (timeout)"
             ),
-            "connect failed for postgresql://admin:***@db.internal:5432/prod?sslmode=require&password=*** (timeout)"
+            "connect failed for http://admin:***@example.test/status?view=short&password=*** (timeout)"
         );
         assert_eq!(
-            redact_postgres_uri("postgres://neondojo@127.0.0.1:54329/neondojo"),
-            "postgres://neondojo@127.0.0.1:54329/neondojo"
+            redact_uri_passwords("https://neondojo@example.test/check"),
+            "https://neondojo@example.test/check"
         );
         assert_eq!(
-            redact_postgres_uri("plain log line without credentials"),
+            redact_uri_passwords("https://proxy.test/?target=https://user:secret@example.test"),
+            "https://proxy.test/?target=https://user:***@example.test"
+        );
+        assert_eq!(
+            redact_uri_passwords("plain log line without credentials"),
             "plain log line without credentials"
         );
     }
@@ -693,15 +624,10 @@ mod tests {
             app_release: "2.0.0".into(),
             app_commit: Some("abc1234".into()),
             storage: StorageDiagnostics {
-                mode: "PostgreSQL".into(),
+                mode: "SQLite library".into(),
                 health: "Failed".into(),
-                target_redacted: Some(
-                    "postgres://neondojo:topsecret_pw@127.0.0.1:54329/neondojo".into(),
-                ),
-                error_redacted: Some(
-                    "connection refused at postgresql://neondojo:other_pw@127.0.0.1:54329/neondojo?password=qpw"
-                        .into(),
-                ),
+                target_redacted: Some("/test/library.sqlite3".into()),
+                error_redacted: Some("could not open library".into()),
             },
             gnubg: EngineDiagnostics {
                 available: true,
@@ -713,7 +639,9 @@ mod tests {
                 available: true,
                 status: "Ready".into(),
                 version: Some("NeonGammon 4.1.0; model abcd".into()),
-                fork_url: Some("https://github.com/HendrikReh/neongammon/commit/81aec61".into()),
+                fork_url: Some(
+                    "https://neondojo:source_secret@example.test/source?password=qpw".into(),
+                ),
             },
             tachiai: EngineDiagnostics {
                 available: false,
@@ -731,7 +659,9 @@ mod tests {
             tracked_bulk_job_ids: vec![job_id],
             active_play_session_id: Some(session_id),
             last_domain_error: Some(recorded),
-            log_file_path: Some(PathBuf::from("/Users/test/Library/Logs/NeonDojo/neondojo.log")),
+            log_file_path: Some(PathBuf::from(
+                "/Users/test/Library/Logs/NeonDojo/neondojo.log",
+            )),
         };
 
         let report = snapshot.format_report(Locale::En);
@@ -744,13 +674,12 @@ mod tests {
         assert!(report.contains(&job_id.to_string()));
         assert!(report.contains(&session_id.to_string()));
         assert!(report.contains("Conflict (database_busy)"));
-        assert!(report.contains("postgres://neondojo:***@127.0.0.1:54329/neondojo"));
-        assert!(report.contains("postgresql://neondojo:***@127.0.0.1:54329/neondojo?password=***"));
+        assert!(report.contains("/test/library.sqlite3"));
+        assert!(report.contains("https://neondojo:***@example.test/source?password=***"));
 
         // Must never leak raw passwords or match/player/note strings.
         for forbidden in [
-            "topsecret_pw",
-            "other_pw",
+            "source_secret",
             "qpw",
             "Alice",
             "Bob",
@@ -772,8 +701,8 @@ mod tests {
         for i in 0..8 {
             let mut guard = writer.make_writer();
             // Split the URI across multiple write() calls to verify buffering prevents leaks.
-            write!(guard, "line {i}: postgres://neondojo:").unwrap();
-            writeln!(guard, "secret_pw_{i}@127.0.0.1:54329/neondojo").unwrap();
+            write!(guard, "line {i}: https://neondojo:").unwrap();
+            writeln!(guard, "secret_pw_{i}@example.test/check").unwrap();
         }
 
         let active = dir.path().join("neondojo.log");
@@ -801,7 +730,7 @@ mod tests {
             all_text.push_str(&content);
         }
         assert!(
-            all_text.contains("postgres://neondojo:***@127.0.0.1:54329/neondojo"),
+            all_text.contains("https://neondojo:***@example.test/check"),
             "expected redacted URI in logs:\n{all_text}"
         );
         assert!(

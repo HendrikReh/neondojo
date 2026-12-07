@@ -2261,24 +2261,15 @@
     "notALibrary": "This file is not a NeonDojo library.",
     "newer": "A newer NeonDojo wrote this library (schema {found}; this version reads up to {supported}). Update NeonDojo to open it.",
     "unsupported": "This NeonDojo library has no schema version and cannot be opened.",
-    "otherDraft": "Another development build of NeonDojo created this library, and its schema differs from this build's ({differences}). Transfer the PostgreSQL library again or create a new library file.",
+    "otherDraft": "Another development build of NeonDojo created this library, and its schema differs from this build's ({differences}). Open it with the build that created it or choose another library.",
     "noWal": "The library's volume does not support SQLite's write-ahead log. Keep the library on a local disk.",
     "sheetTitle": "Library File",
     "currentLibrary": "NeonDojo uses the library {path}.",
-    "chooseFirstLibrary": "Transfer your previous PostgreSQL library to bring your matches and study progress into NeonDojo, or choose a library file.",
+    "chooseFirstLibrary": "Open an existing NeonDojo library or create a new one.",
     "help": "A library file keeps your matches, positions and study progress in one file on this Mac.",
     "newLibrary": "New Library…",
     "openLibrary": "Open Library…",
-    "transfer": "Transfer from PostgreSQL…",
     "opening": "Opening the library…",
-    "connecting": "Connecting to PostgreSQL…",
-    "copied": "Copied {done} of {total} tables…",
-    "verifying": "Checking the library…",
-    "transferred": "The PostgreSQL library was transferred to {path}.",
-    "cancelled": "The transfer was cancelled.",
-    "exists": "{path} already exists. Choose a new file name.",
-    "unfinishedMigration": "The PostgreSQL library has an unfinished migration. Repair it before the transfer.",
-    "otherMigration": "The PostgreSQL library is at migration {found}, and this build transfers migration {expected}. Open the library once with the matching NeonDojo build first.",
-    "schemaDiffers": "The SQLite schema of this build does not match the PostgreSQL schema ({differences})."
+    "exists": "{path} already exists. Choose a new file name."
   }
 }

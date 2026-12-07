@@ -149,7 +149,7 @@ fn build_palette_sections(
         },
         PaletteEntry {
             label: I18n::t(locale, "app", "menu.libraryFile").to_owned(),
-            keywords: vec!["library", "bibliothek", "sqlite", "transfer", "postgres"],
+            keywords: vec!["library", "bibliothek", "sqlite"],
             command: PaletteCommand::OpenLibraryFile,
             checked: false,
         },

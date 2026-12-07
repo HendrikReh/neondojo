@@ -148,17 +148,13 @@ pub struct PositionsUiPrefs {
     pub show_played: bool,
 }
 
-/// The store that owns a queued round. PostgreSQL credentials never enter UI state.
+/// The library that owns a queued round.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PracticeStore {
     Library(PathBuf),
-    /// Retained to deserialize queued rounds from older releases.
-    Postgres {
-        host: String,
-        socket: Option<PathBuf>,
-        port: u16,
-        database: String,
-    },
+    /// Preserve unrecognized origins on save without replaying them into a library.
+    #[serde(untagged)]
+    Unrecognized(serde_json::Value),
 }
 
 impl PracticeStore {
@@ -763,7 +759,6 @@ mod tests {
                 "configuration": { "schema_version": 1 }
             },
             "bootstrap": {
-                "database_url": "postgres://127.0.0.1:54329/neondojo",
                 "custom_themes_dir": "/tmp/custom-themes"
             }
         });
@@ -773,6 +768,14 @@ mod tests {
         assert_eq!(loaded.locale, "de");
         assert_eq!(loaded.board_theme, "walnut");
         assert_eq!(loaded.library.database_id, "db-1");
+    }
+
+    #[test]
+    fn unrecognized_practice_store_survives_without_matching_a_library() {
+        let raw = serde_json::json!({"OtherStore": {"database": "previous"}});
+        let store: PracticeStore = serde_json::from_value(raw.clone()).unwrap();
+        assert_ne!(store, PracticeStore::Library("previous".into()));
+        assert_eq!(serde_json::to_value(store).unwrap(), raw);
     }
 
     #[test]

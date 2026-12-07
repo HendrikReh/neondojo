@@ -1,13 +1,12 @@
-//! Create or open a library, or transfer an earlier PostgreSQL library.
+//! Create or open a SQLite library.
 
 use crate::app_context::{DesktopAppContext, library_error_message};
 use crate::i18n::{UiText, current_locale};
 use crate::local_state::LocalUiState;
-use crate::shell::{AppNotice, AppShell};
+use crate::shell::AppShell;
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
-use crate::ui::banners::BannerKind;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use anyhow::Context as _;
 use gpui_kit::{
@@ -15,13 +14,10 @@ use gpui_kit::{
     ParentElement, PathPromptOptions, Styled, TestSupportExt, Window, base::StyledExt,
     component::WindowExt, div, prelude::FluentBuilder, px,
 };
-use neondojo::library::transfer::{
-    CancellationToken, TransferError, TransferProgress, TransferReport, transfer_url_with,
-};
 use neondojo::library::{Library, OpenError};
 use neondojo_i18n::{I18n, Locale, Param};
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 
 /// Default file name offered for a new library.
@@ -41,53 +37,13 @@ pub async fn check_library(path: PathBuf) -> anyhow::Result<()> {
     Library::open_existing(path).await?.close().await
 }
 
-/// Copy the PostgreSQL library at `database_url` into a new library at
-/// `destination`.
-pub async fn transfer_postgres(
-    database_url: &str,
-    destination: &Path,
-    progress: impl Fn(&TransferProgress) + Send + 'static,
-    cancel: CancellationToken,
-) -> anyhow::Result<TransferReport> {
-    neondojo::sqlite_store::ensure_supported_sqlite()?;
-    transfer_url_with(database_url, destination, progress, cancel).await
-}
-
 /// Explain a failed choice in the user's language. Errors the sheet does not
 /// know keep their English text.
 pub fn error_message(locale: Locale, error: &anyhow::Error) -> String {
     if let Some(error) = error.downcast_ref::<OpenError>() {
         return library_error_message(locale, error);
     }
-    let Some(error) = error.downcast_ref::<TransferError>() else {
-        return crate::diagnostics::redact_postgres_uri(&format!("{error:#}"));
-    };
-    let t = |key| I18n::t(locale, "library-file", key).to_owned();
-    match error {
-        TransferError::Cancelled => t("cancelled"),
-        TransferError::DestinationExists { path } => I18n::format(
-            locale,
-            "library-file",
-            "exists",
-            &[("path", Param::from(path.display().to_string()))],
-        ),
-        TransferError::UnfinishedMigration => t("unfinishedMigration"),
-        TransferError::OtherMigration { found, expected } => I18n::format(
-            locale,
-            "library-file",
-            "otherMigration",
-            &[
-                ("found", Param::from(*found)),
-                ("expected", Param::from(*expected)),
-            ],
-        ),
-        TransferError::SchemaDiffers { differences } => I18n::format(
-            locale,
-            "library-file",
-            "schemaDiffers",
-            &[("differences", Param::from(differences.join("; ")))],
-        ),
-    }
+    crate::diagnostics::redact_uri_passwords(&format!("{error:#}"))
 }
 
 /// What the sheet is doing.
@@ -97,48 +53,20 @@ pub enum Phase {
     Idle,
     /// Creating or checking a library file.
     Opening,
-    /// Connecting to the transfer source.
-    Connecting,
-    Copied {
-        done: usize,
-        total: usize,
-    },
-    Verifying,
     Failed(String),
 }
 
 impl Phase {
     pub fn is_working(&self) -> bool {
-        !matches!(self, Self::Idle | Self::Failed(_))
+        matches!(self, Self::Opening)
     }
 
     /// The line the sheet shows for this phase.
     pub fn status(&self, locale: Locale) -> Option<String> {
-        let t = |key| I18n::t(locale, "library-file", key).to_owned();
         match self {
             Self::Idle => None,
-            Self::Opening => Some(t("opening")),
-            Self::Connecting => Some(t("connecting")),
-            Self::Copied { done, total } => Some(I18n::format(
-                locale,
-                "library-file",
-                "copied",
-                &[("done", Param::from(*done)), ("total", Param::from(*total))],
-            )),
-            Self::Verifying => Some(t("verifying")),
+            Self::Opening => Some(I18n::t(locale, "library-file", "opening").to_owned()),
             Self::Failed(message) => Some(message.clone()),
-        }
-    }
-}
-
-impl From<&TransferProgress> for Phase {
-    fn from(progress: &TransferProgress) -> Self {
-        match progress {
-            TransferProgress::Copied { done, total, .. } => Self::Copied {
-                done: *done,
-                total: *total,
-            },
-            TransferProgress::Verifying => Self::Verifying,
         }
     }
 }
@@ -146,16 +74,12 @@ impl From<&TransferProgress> for Phase {
 /// State behind the open sheet.
 pub struct LibraryFileSheet {
     pub phase: Phase,
-    cancel: Option<CancellationToken>,
     busy: ModalBusyLock,
 }
 
 impl LibraryFileSheet {
     fn set_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
         self.busy.set_busy_cx(phase.is_working(), cx);
-        if !phase.is_working() {
-            self.cancel = None;
-        }
         self.phase = phase;
         cx.notify();
     }
@@ -181,7 +105,6 @@ impl AppShell {
         let busy = ModalBusyLock::new_entity(false, cx);
         let sheet = cx.new(|_| LibraryFileSheet {
             phase: Phase::Idle,
-            cancel: None,
             busy: busy.clone(),
         });
         let shell = cx.entity();
@@ -235,69 +158,38 @@ impl AppShell {
                 let p = NeonTheme::current_palette(cx);
                 let locale = current_locale(cx);
                 let t = |key| I18n::t(locale, "library-file", key);
-                let state = footer_sheet.read(cx);
-                let repaint = footer_sheet.clone();
+                // Opening a file or starting the backend must finish before switching again.
+                let busy = footer_sheet.read(cx).phase.is_working()
+                    || cx
+                        .try_global::<DesktopAppContext>()
+                        .is_some_and(|ctx| ctx.connection.is_connecting());
+                let open_shell = shell.clone();
+                let new_shell = shell.clone();
+                let open_sheet = footer_sheet.clone();
+                let new_sheet = footer_sheet.clone();
                 let row = div().h_flex().gap(px(8.0));
-                if state.phase.is_working() {
-                    let cancel = state.cancel.clone();
-                    return row
-                        .child(
-                            ActionButton::new("library-file-cancel")
-                                .label(I18n::t(locale, "profile", "cancel"))
-                                .disabled(cancel.as_ref().is_none_or(|c| c.is_cancelled()))
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    if let Some(cancel) = &cancel {
-                                        cancel.cancel();
-                                    }
-                                    repaint.update(cx, |_, cx| cx.notify());
-                                }),
-                        )
-                        .into_any_element();
-                }
-                // A start in flight would race the switch.
-                let connecting = cx
-                    .try_global::<DesktopAppContext>()
-                    .is_some_and(|ctx| ctx.connection.is_connecting());
-                let (s2, s3, s4) = (shell.clone(), shell.clone(), shell.clone());
-                let (k1, k2, k3) = (
-                    footer_sheet.clone(),
-                    footer_sheet.clone(),
-                    footer_sheet.clone(),
-                );
                 row.child(
                     ActionButton::new("library-file-open")
-                        .disabled(connecting)
+                        .disabled(busy)
                         .label(t("openLibrary"))
                         .palette(p)
                         .on_click(move |_, window, cx| {
-                            let sheet = k1.clone();
-                            s2.update(cx, |shell, cx| {
+                            let sheet = open_sheet.clone();
+                            open_shell.update(cx, |shell, cx| {
                                 shell.choose_library(Choice::Open, sheet, window, cx)
                             });
                         }),
                 )
                 .child(
                     ActionButton::new("library-file-new")
-                        .disabled(connecting)
+                        .disabled(busy)
                         .label(t("newLibrary"))
                         .palette(p)
                         .on_click(move |_, window, cx| {
-                            let sheet = k2.clone();
-                            s3.update(cx, |shell, cx| {
+                            let sheet = new_sheet.clone();
+                            new_shell.update(cx, |shell, cx| {
                                 shell.choose_library(Choice::Create, sheet, window, cx)
                             });
-                        }),
-                )
-                .child(
-                    ActionButton::new("library-file-transfer")
-                        .disabled(connecting)
-                        .label(t("transfer"))
-                        .primary()
-                        .palette(p)
-                        .on_click(move |_, window, cx| {
-                            let sheet = k3.clone();
-                            s4.update(cx, |shell, cx| shell.transfer_library(sheet, window, cx));
                         }),
                 )
                 .into_any_element()
@@ -388,81 +280,6 @@ impl AppShell {
         })
         .detach();
     }
-
-    /// Copy the previous PostgreSQL library and switch only after verification.
-    fn transfer_library(
-        &mut self,
-        sheet: Entity<LibraryFileSheet>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let locale = current_locale(cx);
-        let prompt =
-            cx.prompt_for_new_path(&LocalUiState::app_support_dir(), Some(DEFAULT_FILE_NAME));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(destination))) = prompt.await else {
-                return;
-            };
-            let cancel = CancellationToken::new();
-            let (sender, mut progress) = tokio::sync::mpsc::unbounded_channel();
-            let started = this.update_in(cx, |_, _, cx| {
-                sheet.update(cx, |s, cx| {
-                    s.set_phase(Phase::Connecting, cx);
-                    s.cancel = Some(cancel.clone());
-                });
-                let database_url = cx
-                    .global::<DesktopAppContext>()
-                    .bootstrap
-                    .transfer_source
-                    .clone();
-                let destination = destination.clone();
-                TokioBridge::spawn_write(cx, async move {
-                    let report = move |step: &TransferProgress| {
-                        let _ = sender.send(Phase::from(step));
-                    };
-                    transfer_postgres(&database_url, &destination, report, cancel).await
-                })
-            });
-            let Ok(task) = started else {
-                return;
-            };
-            while let Some(phase) = progress.recv().await {
-                sheet.update(cx, |s, cx| {
-                    s.phase = phase;
-                    cx.notify();
-                });
-            }
-            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = this.update_in(cx, |shell, window, cx| {
-                match result.and_then(|_| shell.switch_library(destination.clone(), window, cx)) {
-                    Ok(()) => {
-                        sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
-                        window.close_dialog(cx);
-                        shell.push_notice(
-                            AppNotice {
-                                id: "library-transferred".into(),
-                                kind: BannerKind::Success,
-                                title: Some(UiText::localized("library-file", "sheetTitle")),
-                                message: UiText::formatted(
-                                    "library-file",
-                                    "transferred",
-                                    [("path", Param::from(destination.display().to_string()))],
-                                ),
-                                dismissible: true,
-                            },
-                            cx,
-                        );
-                    }
-                    Err(err) => {
-                        sheet.update(cx, |s, cx| {
-                            s.set_phase(Phase::Failed(error_message(locale, &err)), cx)
-                        });
-                    }
-                }
-            });
-        })
-        .detach();
-    }
 }
 
 #[cfg(test)]
@@ -470,19 +287,16 @@ mod tests {
     use super::*;
 
     #[gpui_kit::test]
-    fn legacy_launch_offers_a_transfer_before_opening_a_main_library(
+    fn launch_with_no_saved_path_offers_to_open_or_create_a_library(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::app_context::{BootstrapConfig, resolve_bootstrap_from_path};
         use gpui_kit::test::TestWindowExt;
         let dir = tempfile::tempdir().unwrap();
         let config_path = dir.path().join("bootstrap.json");
-        BootstrapConfig {
-            database_url: Some("postgres://localhost/neondojo".into()),
-            ..Default::default()
-        }
-        .save_atomic(&config_path)
-        .unwrap();
+        BootstrapConfig::default()
+            .save_atomic(&config_path)
+            .unwrap();
         let window = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::configure_app(LocalUiState::default(), false, cx);
@@ -495,7 +309,6 @@ mod tests {
         });
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.find("library-file-transfer").visible());
             assert!(window.find("library-file-new").visible());
             assert!(window.find("library-file-open").visible());
             assert!(matches!(
@@ -536,12 +349,6 @@ mod tests {
                 assert!(err.to_string().contains("bootstrap.json"));
                 assert_eq!(current_library(cx).as_ref(), Some(&old));
                 assert_eq!(shell.reset_generation(), before);
-                assert!(
-                    shell
-                        .notices()
-                        .iter()
-                        .all(|n| n.id != "library-transferred")
-                );
             })
         })
         .unwrap();
@@ -566,8 +373,8 @@ mod tests {
 
         let error = Library::create_new(path.clone()).await.err().unwrap();
         assert_eq!(
-            error.downcast_ref::<TransferError>(),
-            Some(&TransferError::DestinationExists { path: path.clone() })
+            error.downcast_ref::<OpenError>(),
+            Some(&OpenError::AlreadyExists { path: path.clone() })
         );
         assert_eq!(
             error_message(Locale::De, &error),
@@ -627,79 +434,5 @@ mod tests {
         } else {
             check_library(path).await.unwrap();
         }
-    }
-
-    #[tokio::test]
-    async fn an_unreachable_postgres_fails_without_a_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join(DEFAULT_FILE_NAME);
-        let error = transfer_postgres(
-            "postgres://nobody:nothing@127.0.0.1:1/none",
-            &path,
-            |_| {},
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap_err();
-        let expected = if neondojo::sqlite_store::ensure_supported_sqlite().is_ok() {
-            "Could not connect to PostgreSQL"
-        } else {
-            "NeonDojo requires SQLite"
-        };
-        assert!(format!("{error:#}").starts_with(expected));
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn transfer_refusals_read_in_each_language() {
-        let cases = [
-            (
-                TransferError::Cancelled,
-                "The transfer was cancelled.",
-                "Die Übertragung wurde abgebrochen.",
-            ),
-            (
-                TransferError::UnfinishedMigration,
-                "The PostgreSQL library has an unfinished migration. Repair it before the transfer.",
-                "Die PostgreSQL-Bibliothek hat eine unvollständige Migration. Repariere sie vor der Übertragung.",
-            ),
-            (
-                TransferError::OtherMigration {
-                    found: 114,
-                    expected: 118,
-                },
-                "The PostgreSQL library is at migration 114, and this build transfers migration 118. Open the library once with the matching NeonDojo build first.",
-                "Die PostgreSQL-Bibliothek ist auf Migration 114, und dieser Build überträgt Migration 118. Öffne die Bibliothek zuerst einmal mit dem passenden NeonDojo-Build.",
-            ),
-            (
-                TransferError::SchemaDiffers {
-                    differences: vec!["matches.note".into(), "jobs".into()],
-                },
-                "The SQLite schema of this build does not match the PostgreSQL schema (matches.note; jobs).",
-                "Das SQLite-Schema dieses Builds passt nicht zum PostgreSQL-Schema (matches.note; jobs).",
-            ),
-        ];
-        for (error, english, german) in cases {
-            let error = anyhow::Error::from(error);
-            assert_eq!(error_message(Locale::En, &error), english);
-            assert_eq!(error_message(Locale::De, &error), german);
-        }
-    }
-
-    #[test]
-    fn progress_reads_in_each_language() {
-        let copied = Phase::Copied { done: 3, total: 40 };
-        assert_eq!(copied.status(Locale::En).unwrap(), "Copied 3 of 40 tables…");
-        assert_eq!(
-            copied.status(Locale::De).unwrap(),
-            "3 von 40 Tabellen kopiert …"
-        );
-        assert_eq!(
-            Phase::Verifying.status(Locale::De).unwrap(),
-            "Die Bibliothek wird geprüft …"
-        );
-        assert!(Phase::Verifying.is_working());
-        assert!(!Phase::Failed("x".into()).is_working());
-        assert_eq!(Phase::Idle.status(Locale::En), None);
     }
 }
