@@ -1085,6 +1085,46 @@ async fn engine_duels_match_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, scenario).await;
 }
 
+#[tokio::test]
+async fn engine_duels_sqlite_facade_scenario() {
+    parity::on_library(MISSING_GNUBG, |state| state, scenario).await;
+}
+
+/// A queued series reaches its engine even when the desktop only owns a local library.
+#[tokio::test]
+async fn the_library_runtime_claims_queued_engine_duels() {
+    use crate::runtime::{CoreConfig, CoreRuntime};
+    use std::time::Duration;
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut config =
+        CoreConfig::on_library(folder.path().join("duels.sqlite3")).allow_test_sqlite();
+    config.gnubg_binary = MISSING_GNUBG.to_owned();
+    let runtime = CoreRuntime::start(config).await.unwrap();
+    let state = runtime.state();
+    let mut updates = state.subscribe_engine_match_updates();
+    seed_series(state, Seed::new(QUEUED_1, 0, "queued", 1, 0)).await;
+    state.duel_wake.notify_one();
+
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            assert_eq!(updates.recv().await.unwrap(), QUEUED_1);
+            let details = runtime
+                .facade()
+                .get_engine_match(QUEUED_1, 0)
+                .await
+                .unwrap();
+            if details.series.status == "failed" {
+                assert!(details.series.error.is_some());
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the SQLite worker should claim the series and report the unavailable engine");
+    runtime.shutdown().await.unwrap();
+}
+
 /// A library that opens with a series left running requeues it, or fails
 /// it once it used its three attempts, before any worker claims one.
 #[tokio::test]

@@ -1023,6 +1023,11 @@ async fn play_sessions_match_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, scenario).await;
 }
 
+#[tokio::test]
+async fn play_sessions_sqlite_facade_scenario() {
+    parity::on_library(MISSING_GNUBG, |state| state, scenario).await;
+}
+
 /// Play `actions` in session `id`, each at the version the last answer
 /// carries, and record every answer.
 async fn play(

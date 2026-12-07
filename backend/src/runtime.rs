@@ -175,6 +175,7 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {
     let mut workers = JoinSet::new();
     workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
+    workers.spawn(crate::engine_matches::worker(state.clone()));
     workers.spawn(crate::match_assessment::worker(state.clone()));
     workers.spawn(crate::learning::anki_sync_worker(state.clone()));
     workers
