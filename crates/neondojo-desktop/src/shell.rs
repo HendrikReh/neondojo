@@ -2308,7 +2308,7 @@ impl AppShell {
         let palette = open_command_palette_dialog(
             cx.entity(),
             active_workspace,
-            self.has_open_match,
+            self.analysis_shows_match(cx),
             window,
             cx,
         );
@@ -2399,6 +2399,9 @@ impl AppShell {
             | PaletteCommand::RolloutChecker
             | PaletteCommand::RolloutCube
             | PaletteCommand::CopyPositionId => {
+                if !self.analysis_shows_match(cx) {
+                    return;
+                }
                 if self.view != AppView::Workspace(WorkspaceId::Analysis) {
                     self.select_workspace(WorkspaceId::Analysis, window, cx);
                 }
@@ -4399,6 +4402,46 @@ mod tests {
             .expect("switch view");
             cx.run_until_parked();
         }
+    }
+
+    #[gpui_kit::test]
+    fn palette_hides_and_refuses_commands_on_welcome_with_a_retained_match(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_workspace(WorkspaceId::Analysis, window, cx);
+                shell.has_open_match = true;
+                shell.analysis_workspace().unwrap().update(cx, |ws, cx| {
+                    ws.match_id = Some(uuid::Uuid::new_v4());
+                    ws.current_game_no = Some(1);
+                    ws.open_welcome_drop(cx);
+                });
+                shell.go_home(cx);
+                shell.open_command_palette(window, cx);
+            });
+            window.render_frame(cx);
+            let palette = shell.read(cx).active_command_palette().unwrap().clone();
+            let command = palette.read(cx).command_state().clone();
+            command.update(cx, |state, cx| state.set_query("Analyze game", window, cx));
+            window.render_frame(cx);
+            assert_eq!(command.read(cx).matched_count(), 0);
+            window.close_dialog(cx);
+            shell.update(cx, |s, cx| {
+                s.execute_palette_command(PaletteCommand::AnalyzeGame, window, cx)
+            });
+            assert_eq!(shell.read(cx).active_view(), AppView::Home);
+        })
+        .unwrap();
     }
 
     /// Every menu item the menu marks disabled has no handler on the dispatch

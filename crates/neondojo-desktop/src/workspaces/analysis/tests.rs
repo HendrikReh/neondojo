@@ -208,6 +208,21 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
         }
     );
 
+    for (status, result, key) in [
+        ("completed", None, "analysis.diceInvalidResult"),
+        (
+            "completed",
+            Some(serde_json::json!({})),
+            "analysis.diceInvalidResult",
+        ),
+        ("failed", None, "analysis.diceFailed"),
+    ] {
+        state.on_job_update(pos_a, gnubg, &sample_job(pos_a, status, result, None));
+        assert!(matches!(&state, DiceTabState::Failed {
+            error: crate::i18n::UiText::Localized { key: actual, .. }, ..
+        } if *actual == key));
+    }
+
     // Job completes -> Ready.
     let dist_json = serde_json::to_value(sample_distribution(0.08)).unwrap();
     let done_job = sample_job(pos_a, "completed", Some(dist_json), None);
@@ -4489,6 +4504,84 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
     cx.update(|cx| assert!(cx.global::<LocalUiState>().workspace_selection.is_none()));
 }
 
+#[gpui_kit::test]
+async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback(
+    cx: &mut TestAppContext,
+) {
+    use crate::app_context::DesktopAppContext;
+    use gpui_kit::BorrowAppContext;
+    use neondojo::runtime::{CoreConfig, CoreRuntime};
+    use std::{
+        path::Path,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let dir = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let (rt, match_id) = handle.block_on(async {
+        let config = CoreConfig::on_library(dir.path().join("library.sqlite3")).allow_test_sqlite();
+        let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");
+        let imported = rt.facade().import_match_path(&path, None).await.unwrap();
+        (rt, imported.r#match.id)
+    });
+    let (window, workspace) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(rt.clone(), rt.facade())
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let fallback = format!("imported:{match_id}");
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(match_id);
+            ws.current_game_no = Some(1);
+            ws.cube_filter.errors_only = false;
+            ws.catalog_initialized = true;
+            let vanished = format!("job:{}", Uuid::new_v4());
+            ws.catalog_selected_id = Some(vanished.clone());
+            ws.select_displayed_analysis(Some(vanished), window, cx);
+        });
+    })
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        if workspace.read_with(cx, |ws, _| {
+            ws.catalog_selected_id.is_none()
+                && ws
+                    .catalog_selected
+                    .as_ref()
+                    .is_some_and(|row| row.id == fallback)
+                && !ws.assessments.is_empty()
+                && ws.assessments.values().all(|row| row.imported)
+                && !ws.cube_decisions.is_empty()
+                && ws
+                    .cube_decisions
+                    .iter()
+                    .all(|row| matches!(row.source, AssessmentSource::Imported))
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fallback catalog, checker and cube data did not agree"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
+}
+
 /// A failed catalog write reports its error. A conflict or a missing entry also
 /// reloads the stale catalog; a result for a match no longer open is ignored.
 #[gpui_kit::test]
@@ -4527,6 +4620,21 @@ fn failed_catalog_writes_are_reported_and_stale_catalogs_reload(cx: &mut TestApp
             })
     };
     let open = Uuid::new_v4();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(open);
+            let epoch = ws.catalog_epoch;
+            ws.catalog_write_failed(
+                open,
+                "select-analysis-err",
+                Ok(DomainError::invalid("deleted selection")),
+                window,
+                cx,
+            );
+            assert_ne!(ws.catalog_epoch, epoch);
+        })
+    })
+    .unwrap();
     let cases = [
         (
             open,

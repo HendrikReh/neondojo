@@ -533,6 +533,7 @@
     "error.invalidResponse": "The backend returned an invalid response.",
     "error.network": "Could not connect to the backend.",
     "error.generic": "An error occurred.",
+    "analysis.diceInvalidResult": "The completed dice calculation has an unreadable or missing result.",
     "analysis.diceFailed": "Dice calculation failed."
   },
   "benchmark": {

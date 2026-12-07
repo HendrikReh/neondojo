@@ -812,6 +812,25 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         delete(at.gnubg, analysis(job(1)), revision),
     )
     .await;
+    let deleted_selection = select(at.gnubg, Some(analysis(job(1))))
+        .await
+        .err()
+        .expect("deleted ID");
+    assert_eq!(
+        deleted_selection.kind,
+        crate::domain_error::ErrorKind::UnprocessableEntity
+    );
+    let fallback = facade
+        .list_analysis_catalog(at.gnubg, catalog(Some(50), None, None))
+        .await
+        .unwrap();
+    assert!(fallback.selected_id.is_none());
+    assert!(fallback.items.iter().all(|row| row.id != analysis(job(1))));
+    let fallback_id = fallback
+        .selected
+        .expect("automatic analysis after deletion")
+        .id;
+    assert_ne!(fallback_id, analysis(job(1)));
     record(
         t,
         "delete the whole-match analysis",

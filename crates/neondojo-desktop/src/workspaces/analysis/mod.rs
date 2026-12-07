@@ -1865,16 +1865,28 @@ impl AnalysisWorkspace {
                 if !ws.apply_catalog_page(epoch, page, append) {
                     return;
                 }
-                if ws.active_tab == AnalysisDetailTab::Statistics
-                    && previous_requested_id != ws.catalog_selected_id
-                {
-                    ws.load_statistics(match_id, cx);
+                let selection_changed = previous_requested_id != ws.catalog_selected_id
+                    || previous_selection.as_deref()
+                        != ws.catalog_selected.as_ref().map(|entry| entry.id.as_str());
+                if selection_changed {
+                    if let Some(game) = ws.current_game_no {
+                        ws.load_game_data(
+                            match_id,
+                            game,
+                            ws.active_checker_position_id(),
+                            None,
+                            window,
+                            cx,
+                        );
+                    }
+                    ws.load_cube_decisions(match_id, window, cx);
+                    if ws.active_tab == AnalysisDetailTab::Statistics {
+                        ws.load_statistics(match_id, cx);
+                    }
                 }
                 if (first_page
                     || previous_revision != ws.catalog_source_revision
-                    || previous_requested_id != ws.catalog_selected_id
-                    || previous_selection.as_deref()
-                        != ws.catalog_selected.as_ref().map(|entry| entry.id.as_str()))
+                    || selection_changed)
                     && let Some(id) = ws.active_checker_position_id()
                 {
                     ws.load_position_details(id, window, cx);
@@ -1916,10 +1928,7 @@ impl AnalysisWorkspace {
                     return;
                 }
                 match res {
-                    Ok(Ok(sel)) => {
-                        ws.catalog_selected_id = sel.analysis_id;
-                        ws.reload_after_catalog_write(match_id, window, cx);
-                    }
+                    Ok(Ok(_)) => ws.refresh_catalog(match_id, None, window, cx),
                     Ok(Err(err)) => ws.catalog_write_failed(
                         match_id,
                         "select-analysis-err",
@@ -1941,24 +1950,6 @@ impl AnalysisWorkspace {
         .detach();
     }
 
-    /// Reloads the catalog and the analysis shown from it after a catalog write.
-    fn reload_after_catalog_write(
-        &mut self,
-        match_id: Uuid,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.refresh_catalog(match_id, None, window, cx);
-        if let Some(gno) = self.current_game_no {
-            let keep_pos = self.active_checker_position_id();
-            self.load_game_data(match_id, gno, keep_pos, None, window, cx);
-        }
-        self.load_cube_decisions(match_id, window, cx);
-        if self.active_tab == AnalysisDetailTab::Statistics {
-            self.load_statistics(match_id, cx);
-        }
-    }
-
     /// Reports a failed catalog write of the open match. A conflict or a missing
     /// entry means another change won, so the catalog is reloaded as well.
     fn catalog_write_failed(
@@ -1975,7 +1966,9 @@ impl AnalysisWorkspace {
         let (message, stale) = match failure {
             Ok(err) => (
                 crate::i18n::format_domain_error(crate::i18n::current_locale(cx), &err),
-                matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound),
+                matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound)
+                    || (notice_id == "select-analysis-err"
+                        && err.kind == ErrorKind::UnprocessableEntity),
             ),
             Err(err) => (err.to_string(), false),
         };
@@ -2018,7 +2011,7 @@ impl AnalysisWorkspace {
                     return;
                 }
                 match res {
-                    Ok(Ok(())) => ws.reload_after_catalog_write(match_id, window, cx),
+                    Ok(Ok(())) => ws.refresh_catalog(match_id, None, window, cx),
                     Ok(Err(err)) => ws.catalog_write_failed(
                         match_id,
                         "delete-analysis-err",
