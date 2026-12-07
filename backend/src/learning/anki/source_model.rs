@@ -450,7 +450,7 @@ mod tests {
         model.models.insert(10,json!({
             "name":"Math","type":0,"css":".card {color:red}",
             "flds":[{"ord":0,"name":"Front"},{"ord":1,"name":"Back"}],
-            "tmpls":[{"ord":0,"name":"Typed","qfmt":"{{Front}} {{type:Back}}","afmt":"{{FrontSide}}"}]
+            "tmpls":[{"ord":0,"name":"Typed","qfmt":"{{Front}} {{CardID}} {{type:Back}}","afmt":"{{FrontSide}}"}]
         }).to_string());
         let package = |hash| {
             let mut p = rendered(hash, 1);
@@ -489,7 +489,7 @@ mod tests {
         let back = card_face(&store, id, Side::Back).await?.unwrap();
         assert_eq!(
             back.content,
-            "Question <div class=\"typeGood\">42 &amp; 1</div>"
+            "Question 1 <div class=\"typeGood\">42 &amp; 1</div>"
         );
         assert_eq!(back.css, ".card {color:red}");
         store.close().await

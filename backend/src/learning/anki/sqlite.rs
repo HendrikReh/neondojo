@@ -388,23 +388,34 @@ fn charge_card(remaining: &mut u64, card: &PreparedCard) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct RenderCard<'a> {
+    guid: &'a str,
+    deck: &'a str,
+    number: i32,
+    flags: i64,
+    source_id: i64,
+}
+
 /// Render from the persisted source in the same transaction that publishes
 /// the card. Several cards of a model reuse its decoded template definition.
 fn render_card(
     model: &super::template::Model,
     fields: &str,
     tags: &str,
-    guid: &str,
-    deck: &str,
-    number: i32,
-    flags: i64,
+    RenderCard {
+        guid,
+        deck,
+        number,
+        flags,
+        source_id,
+    }: RenderCard<'_>,
 ) -> anyhow::Result<PreparedCard> {
     let super::template::RenderedFaces {
         front,
         back,
         prompt,
         audio,
-    } = model.render(fields, tags, deck, number, flags)?;
+    } = model.render(fields, tags, deck, number, flags, source_id)?;
     let mut prepared = super::flashcards::prepare_card(super::flashcards::ImportedCard {
         guid: guid.to_owned(),
         template_number: number,
@@ -491,10 +502,13 @@ fn publish_cards(
                             &plan.model.view,
                             &plan.fields,
                             &plan.tags,
-                            guid,
-                            &card.deck,
-                            number,
-                            card.flags,
+                            RenderCard {
+                                guid,
+                                deck: &card.deck,
+                                number,
+                                flags: card.flags,
+                                source_id: card.source_id,
+                            },
                         )?,
                         plan.media.as_str(),
                     )
@@ -529,10 +543,13 @@ fn publish_cards(
                         &plan.model.view,
                         &plan.fields,
                         &plan.tags,
-                        guid,
-                        &old.deck,
-                        retained.number,
-                        old.flags,
+                        RenderCard {
+                            guid,
+                            deck: &old.deck,
+                            number: retained.number,
+                            flags: old.flags,
+                            source_id: old.source_id,
+                        },
                     )?;
                     rendered.signature = old.signature.clone();
                     rendered.template_number = old.source_number;

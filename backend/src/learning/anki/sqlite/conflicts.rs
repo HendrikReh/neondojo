@@ -101,6 +101,7 @@ pub(super) struct Previous {
     pub signature: String,
     pub package: String,
     pub source_number: i32,
+    pub source_id: i64,
     from_portable_snapshot: bool,
     media: String,
     number: i32,
@@ -150,7 +151,9 @@ impl Plan {
         let mut existing = Vec::new();
         let mut statement=tx.prepare_cached("SELECT c.id,c.signature,l.package,f.template_number,coalesce(p.template_number,f.template_number),
             n.model_id,p.model_digest,coalesce(p.fields,n.fields),coalesce(p.tags,n.tags),coalesce(p.modified_secs,n.modified_secs),
-            coalesce(p.display_deck,d.name,(SELECT sd.name FROM decks sd JOIN deck_cards dc ON sd.id=dc.deck_id WHERE dc.card_id=c.id ORDER BY sd.name LIMIT 1),''), f.package,coalesce(p.flags,0)
+            coalesce(p.display_deck,d.name,(SELECT sd.name FROM decks sd JOIN deck_cards dc ON sd.id=dc.deck_id WHERE dc.card_id=c.id ORDER BY sd.name LIMIT 1),''), f.package,coalesce(p.flags,0),
+            coalesce(h.source_card_id,(SELECT s.id FROM anki_card_schedules s
+                WHERE (s.package,s.nid,s.ord)=(l.package,n.source_id,f.template_number-1)),0)
             FROM anki_card_notes l JOIN learning_cards c ON c.id=l.card_id JOIN anki_card_faces f ON f.card_id=c.id
             JOIN anki_notes n USING(package,guid) LEFT JOIN anki_merged_cards p ON p.card_id=c.id
             LEFT JOIN anki_card_homes h ON h.card_id=c.id LEFT JOIN anki_package_decks d ON (d.package,d.source_id)=(h.package,h.source_id)
@@ -167,6 +170,7 @@ impl Plan {
                 signature: row.get(1)?,
                 package: previous_package,
                 source_number: row.get(3)?,
+                source_id: row.get(13)?,
                 from_portable_snapshot,
                 number: row.get(4)?,
                 model,
@@ -278,10 +282,13 @@ impl Plan {
             &self.incoming.view,
             &fields,
             &tags,
-            &c.guid,
-            &c.deck,
-            c.number,
-            c.flags,
+            RenderCard {
+                guid: &c.guid,
+                deck: &c.deck,
+                number: c.number,
+                flags: c.flags,
+                source_id: c.source_id,
+            },
         )
     }
 
