@@ -290,3 +290,115 @@ async fn standalone_import_rejects_missing_foreign_main_and_unsupported_version(
     main.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn retained_cube_only_hosts_keep_the_move_and_note_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("standalone.sqlite3");
+    let source = DecisionLibrary::sqlite_unchecked(path.clone()).await?;
+    let checker = source.import(xg_rollout()).await?;
+    let cube = source
+        .event(checker.neighbors.next_cube.context("cube move")?)
+        .await?;
+    source.set_saved(&cube, true).await?;
+    source.save(&cube, "Retained cube".into()).await?;
+    source.delete_match(checker.played.match_uuid).await?;
+    drop(source);
+    let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let first = main
+        .facade
+        .import_standalone_library_path(&path, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            first.retained_hosts_imported,
+            first.notes_imported,
+            first.skipped_cube_bookmarks
+        ),
+        (1, 1, 1)
+    );
+    let repeat = main
+        .facade
+        .import_standalone_library_path(&path, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (repeat.retained_hosts_skipped, repeat.notes_imported),
+        (1, 0)
+    );
+    main.store()
+        .read(|db| -> Result<()> {
+            let count: i64 = db.query_row(
+                "SELECT count(*) FROM annotations a JOIN match_moves m ON m.id = a.move_uuid
+             WHERE a.comment = 'Retained cube'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(count, 1);
+            Ok(())
+        })
+        .await?;
+    main.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn standalone_selector_errors_cannot_import_old_root_attempts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("study.sqlite3");
+    drop(DecisionLibrary::sqlite_unchecked(root.clone()).await?);
+    let selector = dir.path().join("study.sqlite3.current");
+    let generation = Uuid::new_v4().to_string();
+    let selected_dir = dir
+        .path()
+        .join("study.sqlite3.generations")
+        .join(&generation);
+    Connection::open(&root)?.execute(
+        "INSERT INTO practice_attempts VALUES (?1, '2026-01-01', 'old', '13/8', 1, 0)",
+        [Id(Uuid::new_v4())],
+    )?;
+    let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    for value in ["invalid", &format!("{generation}\nroot\n"), "root\nroot\n"] {
+        fs::write(&selector, value)?;
+        let error = main
+            .facade
+            .import_standalone_library_path(&root, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::UnprocessableEntity);
+    }
+    fs::create_dir_all(&selected_dir)?;
+    let selected = selected_dir.join("library.sqlite3");
+    drop(DecisionLibrary::sqlite_unchecked(selected.clone()).await?);
+    fs::write(&selector, format!("{generation}\nroot\n"))?;
+    let attempts = [
+        ("best", "6/4", 1, 0.0),
+        ("playable", "6/3", 0, 0.019),
+        ("threshold", "6/2", 0, 0.02),
+        ("error", "6/1", 0, 0.03),
+        ("forced", "Cannot move", 0, 0.0),
+    ];
+    let db = Connection::open(&selected)?;
+    for (name, answer, best, loss) in attempts {
+        db.execute(
+            "INSERT INTO practice_attempts VALUES (?1, '2026-01-01', ?2, ?3, ?4, ?5)",
+            rusqlite::params![Id(Uuid::new_v4()), name, answer, best, loss],
+        )?;
+    }
+    drop(db);
+    let report = main
+        .facade
+        .import_standalone_library_path(&root, None)
+        .await
+        .unwrap();
+    assert_eq!(report.practice_attempts_imported, 5);
+    main.store().read(|db| -> Result<()> {
+        let rows = db.prepare("SELECT player || '=' || verdict FROM mistake_practice_attempts ORDER BY player")?
+            .query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(rows, ["best=best", "error=error", "forced=forced", "playable=playable", "threshold=error"]);
+        Ok(())
+    }).await?;
+    main.close().await;
+    Ok(())
+}

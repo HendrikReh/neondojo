@@ -1,4 +1,5 @@
 mod backup;
+pub(crate) use backup::selected_library_path;
 mod deletion;
 
 use super::{

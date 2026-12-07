@@ -22,6 +22,7 @@ pub use error_search::{ErrorSearchCursor, ErrorSearchHit, ErrorSearchPage};
 pub use metadata::MatchDetails;
 pub use practice::{ImportedPracticeQuestion, PracticeHistoryDay};
 pub use review::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow, ReviewTarget};
+pub(crate) use sqlite::selected_library_path;
 
 pub fn sqlite_version() -> &'static str {
     rusqlite::version()
