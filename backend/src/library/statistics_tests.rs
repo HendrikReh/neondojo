@@ -173,7 +173,7 @@ async fn analysed(pool: &PgPool, name: &str, game_no: i32, cube_enabled: bool) -
 /// A match job of `name` (of game `game_no`, or of all `total` games) whose
 /// `games` the worker analysed and checkpointed, each with its cube rule, and
 /// that then ended with `status`.
-async fn analysed_job(
+pub(super) async fn analysed_job(
     pool: &PgPool,
     n: u128,
     name: &str,

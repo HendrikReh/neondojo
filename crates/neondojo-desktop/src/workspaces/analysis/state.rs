@@ -488,9 +488,10 @@ pub struct DiceRollEntry {
 
 impl From<Distribution> for DiceDistributionSnapshot {
     fn from(dist: Distribution) -> Self {
+        let plies = dist.checker_plies();
         Self {
             engine: dist.engine,
-            plies: dist.plies,
+            plies,
             mean_equity: dist.mean_equity,
             rolls: dist
                 .rolls

@@ -365,8 +365,7 @@ async fn drain(facade: &BackendFacade, t: &mut Transcript, name: &str) {
 }
 
 async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: Seeded) {
-    // The seeded history: a queued run makes it active; the expired lease
-    // does not.
+    // Both stores report the seeded history as active while a run is queued.
     let listed = t
         .step("history", history(facade.list_benchmarks().await))
         .unwrap();
@@ -1018,8 +1017,8 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
             .unwrap()
     };
     expire().await;
-    // An expired run holds no engine, but needs a worker to fail it.
-    assert_eq!(running().await, (false, None, true));
+    // An expired run reserves its engine until a worker reaps it.
+    assert_eq!(running().await, (true, Some("test".into()), true));
     // Nothing else took the run, so its holder still records, holds and
     // renews it: one process owns the library.
     assert!(record(&store, third, token, games()).await.unwrap());
@@ -1079,6 +1078,8 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
         })
         .await
         .unwrap();
-    assert_eq!(running().await, (false, None, true));
+    assert_eq!(running().await, (true, Some("test".into()), true));
+    assert!(crate::benchmarks::read_status(state).await.unwrap().active);
+    assert!(crate::benchmarks::list_history(state).await.unwrap().active);
     library.close().await;
 }

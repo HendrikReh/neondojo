@@ -57,6 +57,30 @@ const PR_RESULT: &str = concat!(
     " THEN j.result END"
 );
 
+// A missing coverage field carries no evidence of an incomplete result.
+macro_rules! incomplete_result {
+    ($job:literal) => {
+        concat!(
+            "(CAST(",
+            $job,
+            ".result->>'completed_games' AS INTEGER) < CAST(",
+            $job,
+            ".result->>'total_games' AS INTEGER)",
+            " OR CAST(",
+            $job,
+            ".result->>'analyzed_moves' AS INTEGER) < CAST(",
+            $job,
+            ".result->>'total_moves' AS INTEGER)",
+            " OR CAST(",
+            $job,
+            ".result->>'$.players[0].unavailable' AS INTEGER) > 0",
+            " OR CAST(",
+            $job,
+            ".result->>'$.players[1].unavailable' AS INTEGER) > 0)"
+        )
+    };
+}
+
 /// The Library's analysis status: a queued or running whole-match job first,
 /// then the selected analysis, then the newest catalog entry. Reads `m`,
 /// `ps`, the selected job `j` and the row `s`.
@@ -70,14 +94,9 @@ const ANALYSIS_STATUS: &str = concat!(
     " HAVING count(*) > 0) END, ",
     "CASE WHEN s.analysis_id LIKE 'imported:%' THEN 'imported'",
     " WHEN j.status = 'completed' AND (j.kind = 'analysis' OR j.game_no IS NOT NULL) THEN 'partial'",
-    // A whole-match result with incomplete coverage: a game or move it did
-    // not analyse, or a decision its engine left without an evaluation. A
-    // result without these fields counts as complete.
-    " WHEN j.status = 'completed' AND (",
-    "CAST(j.result->>'completed_games' AS INTEGER) < CAST(j.result->>'total_games' AS INTEGER)",
-    " OR CAST(j.result->>'analyzed_moves' AS INTEGER) < CAST(j.result->>'total_moves' AS INTEGER)",
-    " OR CAST(j.result->>'$.players[0].unavailable' AS INTEGER) > 0",
-    " OR CAST(j.result->>'$.players[1].unavailable' AS INTEGER) > 0) THEN 'partial'",
+    " WHEN j.status = 'completed' AND ",
+    incomplete_result!("j"),
+    " THEN 'partial'",
     " ELSE j.status END, ",
     // The newest catalog entry, completed ones first, of the three kinds.
     // Each key orders like `(status = 'completed', created_at, analysis_id)`:
@@ -85,8 +104,10 @@ const ANALYSIS_STATUS: &str = concat!(
     // characters, followed by the status the row shows.
     "nullif(substr(max(",
     "coalesce((SELECT (c.status = 'completed') || printf('%020d%-45s', c.created_at, c.analysis_id)",
-    " || CASE WHEN c.scope <> 'match' AND c.status = 'completed' THEN 'partial' ELSE c.status END",
-    " FROM analysis_catalog_match_jobs c WHERE c.match_id = m.id",
+    " || CASE WHEN c.status = 'completed' AND (c.scope <> 'match' OR ",
+    incomplete_result!("fallback_job"),
+    ") THEN 'partial' ELSE c.status END",
+    " FROM analysis_catalog_match_jobs c JOIN jobs fallback_job ON fallback_job.id=c.job_id WHERE c.match_id = m.id",
     " ORDER BY c.status = 'completed' DESC, c.created_at DESC, c.analysis_id DESC LIMIT 1), ''), ",
     "coalesce((SELECT '1' || printf('%020d%-45s', c.created_at, c.analysis_id) || 'partial'",
     " FROM analysis_catalog_position_jobs c WHERE c.match_id = m.id",

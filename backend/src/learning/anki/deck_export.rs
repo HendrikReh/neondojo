@@ -18,21 +18,38 @@ pub(in crate::learning) async fn build_deck_package(
             )
         })?;
     if let Some(library) = state.library() {
-        let (name, cards) = super::sqlite::export_cards(library, id).await?;
-        let (mut prepared, permit) = tokio::task::spawn_blocking(move || {
-            apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
-        })
-        .await
-        .map_err(anyhow::Error::from)??;
-        let exports = prepared
-            .iter()
-            .map(|card| (card.id, card.fingerprint(), card.modified))
-            .collect();
-        let modified = super::sqlite::record_exports(library, exports).await?;
-        for (card, modified) in prepared.iter_mut().zip(modified) {
-            card.modified = modified;
+        let mut permit = permit;
+        loop {
+            let super::sqlite::ExportSnapshot {
+                name,
+                cards,
+                previous,
+            } = super::sqlite::export_cards(library, id).await?;
+            let locale = locale.clone();
+            let (mut prepared, returned) = tokio::task::spawn_blocking(move || {
+                apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
+            })
+            .await
+            .map_err(anyhow::Error::from)??;
+            permit = returned;
+            let exports = prepared
+                .iter()
+                .zip(previous)
+                .map(|(card, previous)| super::sqlite::ExportStamp {
+                    card: card.id,
+                    fingerprint: card.fingerprint(),
+                    candidate: card.modified,
+                    previous,
+                })
+                .collect();
+            let Some(modified) = super::sqlite::record_exports(library, exports).await? else {
+                continue;
+            };
+            for (card, modified) in prepared.iter_mut().zip(modified) {
+                card.modified = modified;
+            }
+            return package(id, name, prepared, permit).await;
         }
-        return package(id, name, prepared, permit).await;
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Hold a shared deck lock so concurrent moves or duplicate cleanup cannot

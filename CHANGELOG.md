@@ -6,6 +6,11 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+- Opening or switching libraries preserves the current library on failure. Pending practice rounds resume in their originating store, and Study history and flashcards retain their place during overlapping reads.
+- Standalone imports preserve retained cube notes and practice grades. Concurrent transfers protect an existing destination, and cancelled restores finish reopening the library. Restored analyses resolve locally installed engine weights.
+- Anki review sync skips unchanged review histories. Concurrent deck exports preserve the order of edits to shared cards.
+- The match database shows incomplete analyses as **Partial** after clearing the selection. PureTD checker practice and Dice Equity display the depth used for checker play. A SQLite benchmark retains exclusive use of its engines until the worker finishes or reaps it.
+
 - SQLite backup export now checks the 16 GiB restore limit before replacing an existing backup and protects the active library, its recovery generations, and their sidecar files when choosing a destination.
 
 - Show a match whose analysis left decisions without an evaluation as **Partial** in the match database. A whole-match analysis by TachiAI or PureTD that skipped a double with a dead cube was listed as **Completed** although it gives no performance rating and **Statistics** marks it as **Partial coverage**. The match database now shows **Partial** with the warning mark in the PR column, also for an analysis that skipped a game or move. **Analyze unrated matches** still leaves such a match out. **Roll out cube decision** is now disabled, with the reason as its tooltip, where the doubler cannot turn the cube; the rollout dialog used to open and fail with "Doubling is unavailable at this decision".

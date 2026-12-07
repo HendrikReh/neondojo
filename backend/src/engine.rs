@@ -156,6 +156,22 @@ pub struct Distribution {
     pub rolls: Vec<DiceEvaluation>,
 }
 
+impl Distribution {
+    /// The common depth of the evaluated rolls, including in older jobs that
+    /// stored the requested profile depth in the distribution itself.
+    pub fn checker_plies(&self) -> i32 {
+        self.rolls
+            .first()
+            .and_then(|roll| roll.best.plies)
+            .filter(|depth| {
+                self.rolls
+                    .iter()
+                    .all(|roll| roll.best.plies == Some(*depth))
+            })
+            .unwrap_or(self.plies)
+    }
+}
+
 impl Engine {
     pub fn new(binary: String) -> Self {
         Self {

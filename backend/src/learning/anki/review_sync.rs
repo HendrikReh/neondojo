@@ -507,11 +507,9 @@ async fn reconcile(
         .map_err(anyhow::Error::from)?;
     }
 
-    let received = save_incoming(&mut tx, &incoming).await?;
-    let arrived = incoming
-        .iter()
-        .map(|(card, _, _)| *card)
-        .collect::<Vec<_>>();
+    let added = save_incoming(&mut tx, &incoming).await?;
+    let received: usize = added.iter().map(|(_, total)| *total as usize).sum();
+    let arrived = added.into_iter().map(|(card, _)| card).collect::<Vec<_>>();
     seed_unrated(&mut tx, &ids, &arrived).await?;
     if received > 0 && auto_link.is_some() {
         sqlx::query(
@@ -644,7 +642,7 @@ fn incoming_rating(review: &RemoteReview) -> Option<Rating> {
 async fn save_incoming(
     connection: &mut sqlx::PgConnection,
     incoming: &[(Uuid, i64, Rating)],
-) -> ApiResult<usize> {
+) -> ApiResult<Vec<(Uuid, i32)>> {
     let cards = incoming
         .iter()
         .map(|(card, _, _)| *card)
@@ -654,26 +652,24 @@ async fn save_incoming(
         .iter()
         .map(|(_, _, rating)| rating.as_str())
         .collect::<Vec<_>>();
-    let count: i64 = sqlx::query_scalar(
+    let added = sqlx::query_as(
         "WITH added AS (
            INSERT INTO anki_received_reviews(card_id,review_id,rating)
            SELECT * FROM unnest($1::uuid[],$2::bigint[],$3::text[])
            ON CONFLICT DO NOTHING RETURNING card_id
          ), counts AS (
            SELECT card_id,count(*)::integer AS total FROM added GROUP BY card_id
-         ), updated AS (
-           UPDATE learning_cards c SET anki_review_count=c.anki_review_count+counts.total
-           FROM counts WHERE c.id=counts.card_id RETURNING counts.total
          )
-         SELECT coalesce(sum(total),0)::bigint FROM updated",
+           UPDATE learning_cards c SET anki_review_count=c.anki_review_count+counts.total
+           FROM counts WHERE c.id=counts.card_id RETURNING c.id, counts.total",
     )
     .bind(cards)
     .bind(keys)
     .bind(ratings)
-    .fetch_one(&mut *connection)
+    .fetch_all(&mut *connection)
     .await
     .map_err(anyhow::Error::from)?;
-    Ok(count as usize)
+    Ok(added)
 }
 
 /// The FSRS memory replayed for a card NeonDojo has not rated yet.

@@ -136,6 +136,21 @@ fn sample_distribution(mean: f64) -> Distribution {
     }
 }
 
+#[test]
+fn saved_dice_distribution_uses_actual_checker_depth_when_known() {
+    let mut saved = sample_distribution(0.0);
+    saved.plies = 4;
+    for roll in &mut saved.rolls {
+        roll.best.plies = Some(3);
+    }
+    assert_eq!(saved.checker_plies(), 3);
+    saved.rolls[0].best.plies = None;
+    assert_eq!(saved.checker_plies(), 4);
+    saved.rolls[0].best.plies = Some(3);
+    let shown = DiceDistributionSnapshot::from(saved);
+    assert_eq!(shown.plies, 3);
+}
+
 pub(super) fn sample_job(
     position_id: Uuid,
     status: &str,

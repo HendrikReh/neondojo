@@ -215,8 +215,7 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 pub(crate) async fn list_history(state: &AppState) -> Result<BenchmarkHistory, DomainError> {
     if let Some(library) = state.library() {
-        let now = Micros(Utc::now());
-        return Ok(library.read(move |db| sqlite::history(db, now)).await?);
+        return Ok(library.read(sqlite::history).await?);
     }
     let runs: Vec<BenchmarkRun> = sqlx::query_as(
         "SELECT * FROM benchmark_runs ORDER BY created_at DESC,queue_no DESC LIMIT 1000",
@@ -266,10 +265,7 @@ pub(crate) async fn running_engine_version_in(
 ) -> anyhow::Result<Option<String>> {
     match state.library() {
         Some(library) => {
-            let now = Micros(Utc::now());
-            let run = library
-                .read(move |db| sqlite::running_engine(db, now))
-                .await?;
+            let run = library.read(sqlite::running_engine).await?;
             running_version(run, path).await
         }
         None => running_engine_version(&state.pool, path).await,
@@ -399,8 +395,7 @@ enum Workload {
 /// Whether a benchmark holds a live lease, and with it the engines.
 pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
     if let Some(library) = state.library() {
-        let now = Micros(Utc::now());
-        return library.read(move |db| sqlite::has_live_run(db, now)).await;
+        return library.read(sqlite::has_live_run).await;
     }
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='running' AND lease_until>now())",
@@ -412,12 +407,7 @@ pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
 /// [`has_active_run`] on the store `state` runs on.
 async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
     match state.library() {
-        Some(library) => {
-            let now = Micros(Utc::now());
-            library
-                .read(move |db| Ok(sqlite::has_active(db, now)?))
-                .await
-        }
+        Some(library) => library.read(|db| Ok(sqlite::has_active(db)?)).await,
         None => has_active_run(&state.pool).await,
     }
 }
