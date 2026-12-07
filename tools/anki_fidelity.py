@@ -195,20 +195,22 @@ def summary(reference):
 
 
 def library_faces(path, package_hash):
-    # Compare one imported package in a clean library, including the absence
-    # of audio metadata in the current rendered-card storage model.
+    # Compare the package-local media and the independently numbered playback lists.
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         faces = {}
-        for signature, number, front, back, css, tags in db.execute(
-            "SELECT c.signature,f.template_number,f.front,f.back,f.css,c.tags "
-            "FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id WHERE f.package=?",
+        for signature, number, front, back, css, tags, audio in db.execute(
+            "SELECT c.signature,f.template_number,f.front,f.back,f.css,c.tags,n.audio "
+            "FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id "
+            "LEFT JOIN anki_card_notes n ON n.card_id=f.card_id WHERE f.package=?",
             (package_hash,),
         ):
+            clips = json.loads(audio) if audio else {"question": [], "answer": []}
             faces[signature] = {
                 "front": text_hash(front), "back": text_hash(back), "css": text_hash(css),
                 "template_number": number, "tags": sorted(json.loads(tags)), "decks": [],
-                "front_audio": [], "back_audio": [],
+                "front_audio": [{"filename": name} for name in clips["question"]],
+                "back_audio": [{"filename": name} for name in clips["answer"]],
             }
         for signature, deck in db.execute(
             "SELECT c.signature,d.name FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id "

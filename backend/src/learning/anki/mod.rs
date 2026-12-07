@@ -1,5 +1,6 @@
 //! Anki packages, rendered cards, and local AnkiConnect integration.
 mod apkg;
+mod audio;
 pub(super) mod auto_sync;
 pub(super) mod collection_file;
 pub(super) mod connect;
@@ -34,4 +35,13 @@ impl Default for OperationLimits {
             connect: Arc::new(Semaphore::new(1)),
         }
     }
+}
+
+fn valid_media_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.contains(['/', '\\'])
+        && name != "."
+        && name != ".."
+        && !name.chars().any(char::is_control)
 }

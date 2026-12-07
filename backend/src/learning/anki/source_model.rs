@@ -389,6 +389,7 @@ mod tests {
             seen: BTreeMap::from([(deck.clone(), 1)]),
             cards: vec![super::super::flashcards::PackageCard::Prepared(
                 PreparedCard {
+                    audio: None,
                     deck,
                     signature: "anki:word:1".into(),
                     guid: "word".into(),

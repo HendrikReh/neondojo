@@ -64,6 +64,7 @@ fn compare_notes(package: &Path, reference: &Path) -> Result<()> {
 struct RenderReference {
     faces: BTreeMap<String, FaceDigests>,
     reviewer: BTreeMap<String, FaceDigests>,
+    media: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -71,9 +72,21 @@ struct FaceDigests {
     front: String,
     back: String,
     css: Option<String>,
+    front_audio: Option<Vec<Sound>>,
+    back_audio: Option<Vec<Sound>>,
 }
 
-async fn compare_rendering(runtime: &CoreRuntime, library: &Path, reference: &Path) -> Result<()> {
+#[derive(Deserialize)]
+struct Sound {
+    filename: String,
+}
+
+async fn compare_rendering(
+    runtime: &CoreRuntime,
+    library: &Path,
+    reference: &Path,
+    playback: bool,
+) -> Result<()> {
     let mut expected: RenderReference = serde_json::from_reader(std::fs::File::open(reference)?)?;
     let db =
         rusqlite::Connection::open_with_flags(library, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -82,6 +95,8 @@ async fn compare_rendering(runtime: &CoreRuntime, library: &Path, reference: &Pa
                                JOIN anki_card_faces f ON c.id=f.card_id ORDER BY c.signature",
     )?;
     let mut rows = stmt.query([])?;
+    let mut pages = Vec::new();
+    let mut media = BTreeMap::new();
     let mut count = 0;
     while let Some(row) = rows.next()? {
         let id = uuid::Uuid::from_slice(row.get_ref(0)?.as_blob()?)?;
@@ -95,9 +110,21 @@ async fn compare_rendering(runtime: &CoreRuntime, library: &Path, reference: &Pa
             .remove(key)
             .with_context(|| format!("missing reviewer reference {key}"))?;
         let digest = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
-        for (index, side, template, review) in [
-            (2, Side::Front, raw.front, display.front),
-            (3, Side::Back, raw.back, display.back),
+        let question: Vec<_> = raw
+            .front_audio
+            .context("missing front_audio")?
+            .into_iter()
+            .map(|s| s.filename)
+            .collect();
+        let answer: Vec<_> = raw
+            .back_audio
+            .context("missing back_audio")?
+            .into_iter()
+            .map(|s| s.filename)
+            .collect();
+        for (index, side, template, review, queue) in [
+            (2, Side::Front, raw.front, display.front, &question),
+            (3, Side::Back, raw.back, display.back, &answer),
         ] {
             ensure!(
                 digest(row.get_ref(index)?.as_str()?) == template,
@@ -108,6 +135,44 @@ async fn compare_rendering(runtime: &CoreRuntime, library: &Path, reference: &Pa
                 digest(&face.content) == review,
                 "{key} {side:?} reviewer differs"
             );
+            let actual = face
+                .audio
+                .as_ref()
+                .map(|audio| audio.autoplay())
+                .unwrap_or_default();
+            ensure!(
+                actual == queue.as_slice(),
+                "{key} {side:?} autoplay differs: {actual:?} vs {queue:?}"
+            );
+            if playback {
+                use base64::Engine;
+                for name in queue {
+                    if media.contains_key(name) {
+                        continue;
+                    }
+                    let blob = runtime
+                        .facade()
+                        .get_anki_media_blob(&face.package, name)
+                        .await?;
+                    ensure!(
+                        blob.content_type.starts_with("audio/")
+                            && expected.media.get(name)
+                                == Some(&format!("{:x}", Sha256::digest(&blob.bytes))),
+                        "{key} audio file {name} differs"
+                    );
+                    media.insert(
+                        name.clone(),
+                        serde_json::json!({"mime":blob.content_type,
+                        "bytes":base64::engine::general_purpose::STANDARD.encode(blob.bytes)}),
+                    );
+                }
+                let inherited = side == Side::Back && face.content.contains("[anki:play:q:0]");
+                let replay = if inherited { question.first() } else { None };
+                pages.push(
+                    serde_json::json!({"body":face.reviewer_body(),"package":face.package,
+                    "key":format!("{key} {side:?}"),"queue":queue,"replay":replay}),
+                );
+            }
             ensure!(Some(digest(&face.css)) == raw.css, "{key} CSS differs");
         }
         count += 1;
@@ -116,6 +181,26 @@ async fn compare_rendering(runtime: &CoreRuntime, library: &Path, reference: &Pa
         expected.faces.is_empty() && expected.reviewer.is_empty(),
         "missing rendered cards"
     );
+    if playback {
+        ensure!(
+            !media.is_empty(),
+            "playback verification needs a reference package with sounds"
+        );
+        let fixture = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(
+            fixture.as_file(),
+            &serde_json::json!({"pages":pages,"media":media}),
+        )?;
+        let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/verify_anki_audio.swift");
+        ensure!(
+            Command::new("swift")
+                .arg(test)
+                .arg(fixture.path())
+                .status()?
+                .success(),
+            "WebKit playback differs from Anki"
+        );
+    }
     println!("Matched both template and reviewer faces and CSS for {count} cards");
     Ok(())
 }
@@ -126,10 +211,11 @@ async fn main() -> Result<()> {
     let (package, reference, mode) = match args.as_slice() {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),
+        [flag, package, reference] if flag == "--playback" => (package, reference, "playback"),
         [flag, package, reference] if flag == "--rendered" => (package, reference, "render"),
         [flag, package, reference] if flag == "--stored-model" => (package, reference, "source"),
         _ => anyhow::bail!(
-            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered] PACKAGE REFERENCE.json"
+            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback] PACKAGE REFERENCE.json"
         ),
     };
     compare_notes(Path::new(package), Path::new(reference))?;
@@ -144,8 +230,8 @@ async fn main() -> Result<()> {
         .import_anki_package_from_path(Path::new(package))
         .await;
     result.context("importing reference package through BackendFacade")?;
-    if mode == "render" || mode == "all" {
-        compare_rendering(&runtime, &library, Path::new(reference)).await?;
+    if matches!(mode, "render" | "playback" | "all") {
+        compare_rendering(&runtime, &library, Path::new(reference), mode == "playback").await?;
     }
     runtime.shutdown().await?;
     let checker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/anki_fidelity.py");
@@ -160,7 +246,7 @@ async fn main() -> Result<()> {
             status.success(),
             "{check}: stored Anki data differs from reference"
         );
-        if mode != "all" {
+        if !matches!(mode, "all" | "playback") {
             break;
         }
     }

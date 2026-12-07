@@ -85,10 +85,9 @@ pub const APPLICATION_ID: i32 = 0x4e44_4a32;
 
 pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
-    steps: &[version_1],
+    steps: &[version_1, version_2],
     functions: functions::register,
-    // Version 1 stays editable until the release that switches the main app
-    // to SQLite; set this to false with that release.
+    // Version 1 is frozen. Only the new Anki schema is under development.
     latest_unreleased: true,
 };
 
@@ -130,6 +129,16 @@ fn version_1(tx: &Transaction<'_>) -> Result<()> {
              (singleton, active_profile_id, current_configuration, updated_at)
          VALUES (1, x'00000000000000000000000000000001', ?1, ?2)",
         (DEFAULT_STANDARD_CONFIGURATION, now),
+    )?;
+    Ok(())
+}
+
+fn version_2(tx: &Transaction<'_>) -> Result<()> {
+    // Pre-release imports may already have the source tables and linked notes.
+    tx.execute_batch(include_str!("schema_v2.sql"))?;
+    tx.execute_batch(
+        "ALTER TABLE anki_card_notes ADD COLUMN audio TEXT
+         CHECK (audio IS NULL OR json_type(audio) = 'object')",
     )?;
     Ok(())
 }

@@ -172,12 +172,7 @@ fn package_media(path: &Path) -> Result<Media> {
             "Invalid Anki media index"
         );
         ensure!(
-            !name.is_empty()
-                && name.len() <= 255
-                && !name.contains(['/', '\\'])
-                && name != "."
-                && name != ".."
-                && !name.chars().any(char::is_control),
+            super::valid_media_name(&name),
             "Invalid Anki media filename"
         );
         ensure!(seen.insert(name.clone()), "Duplicate Anki media name");
@@ -186,7 +181,10 @@ fn package_media(path: &Path) -> Result<Media> {
             ensure!(size as usize == bytes.len(), "Anki media size mismatch");
         }
         remaining -= bytes.len() as u64;
-        let content_type = media_type(&name, &bytes)?;
+        let content_type = match super::audio::mime(&bytes) {
+            Some(mime) => mime,
+            None => media_type(&name, &bytes)?,
+        };
         media.push((name, content_type, bytes));
     }
     Ok(media)

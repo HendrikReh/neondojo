@@ -273,7 +273,7 @@ fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Con
             return Err(OpenError::Unsupported.into());
         }
         if schema.latest_unreleased && found.1 == latest {
-            ensure_current_draft(&db, schema)?;
+            ensure_schema_objects(&db, schema, latest as usize)?;
         }
     }
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
@@ -298,6 +298,10 @@ fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Con
         }
         for (index, step) in schema.steps.iter().enumerate().skip(current.1 as usize) {
             step(&tx).with_context(|| format!("Library schema step {}", index + 1))?;
+        }
+        if current.1 > 0 && schema.latest_unreleased {
+            // Validate the upgraded objects before committing the new version.
+            ensure_schema_objects(&tx, schema, latest as usize)?;
         }
         tx.pragma_update(None, "user_version", latest)?;
         tx.commit()?;
@@ -346,29 +350,23 @@ pub(crate) fn validate_snapshot(db: &Connection, schema: &Schema) -> Result<Snap
             "Unsupported SQLite page size ({page_size})"
         )));
     }
-    if schema.latest_unreleased {
-        if found.1 != latest {
-            return Ok(SnapshotSchema::Incompatible(format!(
-                "This backup uses schema version {}, expected {latest}",
-                found.1
-            )));
-        }
-        if let Err(error) = ensure_current_draft(db, schema) {
-            return Ok(SnapshotSchema::Incompatible(error.to_string()));
-        }
+    if schema.latest_unreleased
+        && let Err(error) = ensure_schema_objects(db, schema, found.1 as usize)
+    {
+        return Ok(SnapshotSchema::Incompatible(error.to_string()));
     }
     Ok(SnapshotSchema::Compatible)
 }
 
 /// Refuse a file whose objects differ from what the steps of `schema` build
 /// in a new, empty database.
-fn ensure_current_draft(db: &Connection, schema: &Schema) -> Result<()> {
+fn ensure_schema_objects(db: &Connection, schema: &Schema, version: usize) -> Result<()> {
     let mut draft = Connection::open_in_memory()?;
     draft.execute_batch("PRAGMA trusted_schema=OFF;")?;
     (schema.functions)(&draft)?;
     let expected = {
         let tx = draft.transaction()?;
-        for (index, step) in schema.steps.iter().enumerate() {
+        for (index, step) in schema.steps[..version].iter().enumerate() {
             step(&tx).with_context(|| format!("Library schema step {}", index + 1))?;
         }
         schema_objects(&tx)?

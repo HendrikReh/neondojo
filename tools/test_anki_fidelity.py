@@ -67,13 +67,13 @@ def make_packages(root):
                 legacy.writestr(dest, source.read(name))
 
 
-def check_native_notes(package, reference, *, rendered=False):
+def check_native_notes(package, reference, *, rendered=False, playback=False):
     executable = os.environ.get("NEONDOJO_ANKI_FIDELITY")
     if executable:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reference.json"
             path.write_text(json.dumps(reference), encoding="utf-8")
-            mode = "--rendered" if rendered else "--notes-only"
+            mode = "--playback" if playback else "--rendered" if rendered else "--notes-only"
             subprocess.run([executable, mode, package, path], check=True,
                            env={**os.environ, "NEONDOJO_ANKI_PYTHON": str(path.parent / "no-anki")})
 
@@ -93,6 +93,7 @@ class ComparisonTests(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db:
                 db.executescript("""
                     CREATE TABLE learning_cards(id, signature, tags);
+                    CREATE TABLE anki_card_notes(card_id, audio);
                     CREATE TABLE anki_card_faces(card_id, package, template_number, front, back, css);
                     CREATE TABLE decks(id, name);
                     CREATE TABLE deck_cards(card_id, deck_id);
@@ -179,6 +180,50 @@ class ReferenceTests(unittest.TestCase):
                         self.assertNotEqual(reference["faces"][typed][side], reference["reviewer"][typed][side])
                     self.assertTrue(reference["source"]["legacy" if legacy else "configs"])
                     check_native_notes(package, reference, rendered=True)
+
+    @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
+    def test_webkit_plays_ankis_side_specific_audio(self):
+        from anki.collection import Collection, ExportAnkiPackageOptions
+        from anki.lang import set_lang
+
+        set_lang("en")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packages = [(root / "audio-modern.apkg", False), (root / "audio-v2.apkg", True)]
+            with closing(Collection(str(root / "collection.anki2"))) as col:
+                media = Path(col.media.dir())
+                with wave.open(str(media / "roll one.wav"), "wb") as clip:
+                    clip.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+                    clip.writeframes(bytes([128]) * 800)
+                # Five silent MPEG-1 Layer III frames at 128 kb/s, 44.1 kHz.
+                (media / "cube & take.mp3").write_bytes((bytes.fromhex("fffb90c0") + bytes(413)) * 5)
+                model = col.models.by_name("Basic")
+                model["tmpls"][0]["afmt"] = "{{FrontSide}} / {{Back}}{{#Repeat}} / {{Front}}{{/Repeat}}"
+                col.models.add_field(model, col.models.new_field("Repeat"))
+                col.models.save(model)
+                for fields in [
+                    ["Roll [sound:roll one.wav][sound:roll one.wav]", "Cube [sound:cube &amp; take.mp3]", "yes"],
+                    ["Question [sound:roll one.wav]", "Silent reveal", ""],
+                    ["Silent question", "Answer [sound:cube &amp; take.mp3]", ""],
+                ]:
+                    note = col.new_note(model)
+                    note.fields = fields
+                    col.add_note(note, col.decks.id("Playback"))
+                cloze = col.new_note(col.models.by_name("Cloze"))
+                cloze["Text"] = "{{c1::Cube [sound:cube &amp; take.mp3]}} [sound:roll one.wav]"
+                col.add_note(cloze, col.decks.id("Playback"))
+                for package, legacy in packages:
+                    col.export_anki_package(out_path=str(package), limit=None,
+                                            options=ExportAnkiPackageOptions(with_media=True, legacy=legacy))
+            for package, _ in packages:
+                with self.subTest(package=package.name):
+                    reference = snapshot(package)
+                    queues = {tuple(tuple(tag["filename"] for tag in face[key])
+                                    for key in ("front_audio", "back_audio"))
+                              for face in reference["faces"].values()}
+                    wav, mp3 = "roll one.wav", "cube & take.mp3"
+                    self.assertEqual(queues, {((wav, wav), (mp3, wav, wav)), ((wav,), ()), ((), (mp3,)), ((wav,), (mp3, wav))})
+                    check_native_notes(package, reference, playback=True)
 
     def test_local_reference_corpus(self):
         baseline = json.loads((ROOT / "tests/fixtures/anki-reference.json").read_text())

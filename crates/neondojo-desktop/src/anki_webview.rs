@@ -160,7 +160,6 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
                 || name == ".."
                 || name.contains('/')
                 || name.contains('\\')
-                || name.contains("..")
                 || name.chars().any(char::is_control)
             {
                 return None;
@@ -185,6 +184,40 @@ pub fn is_allowed_navigation_url(url: &str) -> bool {
         parse_anki_scheme_url(url),
         Some(AnkiSchemeRoute::Card { .. })
     )
+}
+
+/// WebKit's media decoder probes files using single byte ranges, including
+/// the first two bytes before it requests the rest of the track.
+fn media_range(
+    header: Option<&str>,
+    length: usize,
+) -> (isize, std::ops::Range<usize>, Option<String>) {
+    let Some((start, end)) = header
+        .and_then(|h| h.strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'))
+    else {
+        return (200, 0..length, None);
+    };
+    let range = match (start, end) {
+        ("", suffix) => suffix
+            .parse::<usize>()
+            .ok()
+            .map(|n| length.saturating_sub(n)..length),
+        (first, "") => first.parse::<usize>().ok().map(|n| n..length),
+        (first, last) => first
+            .parse::<usize>()
+            .ok()
+            .zip(last.parse::<usize>().ok())
+            .map(|(a, b)| a..b.saturating_add(1).min(length)),
+    };
+    match range {
+        Some(r) if !r.is_empty() => {
+            let value = format!("bytes {}-{}/{}", r.start, r.end - 1, length);
+            (206, r, Some(value))
+        }
+        Some(_) => (416, 0..0, Some(format!("bytes */{length}"))),
+        None => (200, 0..length, None), // Ignore malformed and multipart ranges.
+    }
 }
 
 fn format_css_hex(hex: RgbHex) -> String {
@@ -225,7 +258,7 @@ fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFac
         r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}</head><body class="card card{} mac{night_classes}">{}</body></html>"#,
         parts.style_text(),
         parts.template_number,
-        parts.content
+        parts.reviewer_body()
     );
     CardFaceDocument { html, policy }
 }
@@ -305,6 +338,7 @@ mod macos {
 
     enum SchemeFetchOutcome {
         Ok {
+            content_range: Option<String>,
             status: NSInteger,
             content_type: String,
             csp: String,
@@ -342,6 +376,7 @@ mod macos {
 
         match outcome {
             SchemeFetchOutcome::Ok {
+                content_range,
                 status,
                 content_type,
                 csp,
@@ -357,10 +392,17 @@ mod macos {
                 let k_cache = NSString::from_str("Cache-Control");
                 let v_cache = NSString::from_str("no-store");
 
-                let headers = NSDictionary::from_slices(
-                    &[&*k_ct, &*k_csp, &*k_nosniff, &*k_cache],
-                    &[&*v_ct, &*v_csp, &*v_nosniff, &*v_cache],
-                );
+                let k_len = NSString::from_str("Content-Length");
+                let v_len = NSString::from_str(&body.len().to_string());
+                let k_range = NSString::from_str("Content-Range");
+                let v_range = content_range.as_deref().map(NSString::from_str);
+                let mut keys = vec![&*k_ct, &*k_csp, &*k_nosniff, &*k_cache, &*k_len];
+                let mut values = vec![&*v_ct, &*v_csp, &*v_nosniff, &*v_cache, &*v_len];
+                if let Some(value) = v_range.as_deref() {
+                    keys.push(&k_range);
+                    values.push(value);
+                }
+                let headers = NSDictionary::from_slices(&keys, &values);
                 let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
                     NSHTTPURLResponse::alloc(),
                     &handle.url,
@@ -411,6 +453,9 @@ mod macos {
                 url_scheme_task: &ProtocolObject<dyn WKURLSchemeTask>,
             ) {
                 let request = unsafe { url_scheme_task.request() };
+                let range = request
+                    .valueForHTTPHeaderField(&NSString::from_str("Range"))
+                    .map(|v| v.to_string());
                 let Some(url) = request.URL() else {
                     fail_task(url_scheme_task, 400, "Missing request URL");
                     return;
@@ -460,6 +505,7 @@ mod macos {
                                         .unwrap_or_else(|err| *err.into_inner());
                                     let doc = prepare_anki_face(&parts, active_palette);
                                     SchemeFetchOutcome::Ok {
+                                        content_range: None,
                                         status: 200,
                                         content_type: "text/html; charset=utf-8".into(),
                                         csp: doc.policy,
@@ -474,12 +520,22 @@ mod macos {
                         }
                         AnkiSchemeRoute::Media { package, name } => {
                             match facade.get_anki_media_blob(&package, &name).await {
-                                Ok(blob) => SchemeFetchOutcome::Ok {
-                                    status: 200,
-                                    content_type: blob.content_type,
-                                    csp: ANKI_MEDIA_CSP.to_owned(),
-                                    body: blob.bytes,
-                                },
+                                Ok(blob) => {
+                                    let (status, bytes, content_range) =
+                                        super::media_range(range.as_deref(), blob.bytes.len());
+                                    let body = if status == 200 {
+                                        blob.bytes
+                                    } else {
+                                        blob.bytes[bytes].to_vec()
+                                    };
+                                    SchemeFetchOutcome::Ok {
+                                        status,
+                                        content_range,
+                                        content_type: blob.content_type,
+                                        csp: ANKI_MEDIA_CSP.into(),
+                                        body,
+                                    }
+                                }
                                 Err(err) => SchemeFetchOutcome::Err {
                                     code: 404,
                                     message: err.body.error,
@@ -701,6 +757,9 @@ mod macos {
             let scheme = NSString::from_str(ANKI_SCHEME);
             let handler_proto = ProtocolObject::from_ref(&*handler);
             unsafe {
+                config.setMediaTypesRequiringUserActionForPlayback(
+                    objc2_web_kit::WKAudiovisualMediaTypes::Video,
+                );
                 config.setWebsiteDataStore(&data_store);
                 config.setURLSchemeHandler_forURLScheme(Some(handler_proto), &scheme);
             }
@@ -787,8 +846,8 @@ mod macos {
 
         pub(super) fn teardown(&mut self) {
             if !self.torn_down {
+                self.stop_and_reset_for_card_transition();
                 self.torn_down = true;
-                self._handler.cancel_all_tasks();
                 unsafe {
                     self.web_view.stopLoading();
                     self.web_view.setNavigationDelegate(None);
@@ -1118,6 +1177,22 @@ mod tests {
     const VALID_PKG: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
+    fn serves_webkit_media_ranges_and_reports_the_full_length() {
+        assert_eq!(
+            media_range(Some("bytes=0-1"), 100),
+            (206, 0..2, Some("bytes 0-1/100".into()))
+        );
+        assert_eq!(media_range(Some("bytes=-4"), 100).1, 96..100);
+        assert_eq!(media_range(Some("bytes=95-"), 100).1, 95..100);
+        assert_eq!(media_range(Some("bytes=4-999"), 100).1, 4..100);
+        assert_eq!(
+            media_range(Some("bytes=100-"), 100),
+            (416, 0..0, Some("bytes */100".into()))
+        );
+        assert_eq!(media_range(None, 100), (200, 0..100, None));
+    }
+
+    #[test]
     fn parses_valid_card_and_media_scheme_urls() {
         let id = Uuid::new_v4();
         assert_eq!(
@@ -1279,6 +1354,7 @@ mod tests {
         use crate::theme::{NeonPaletteId, ResolvedMode};
 
         let parts = AnkiCardFaceParts {
+            audio: None,
             package: VALID_PKG.to_string(),
             css: r#".card::after { content: "<body>"; }"#.to_owned(),
             template_number: 12,
@@ -1323,6 +1399,7 @@ mod tests {
         // An invalid stored fingerprint cannot contribute to the base tag or policy.
         let graphite_dark = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Dark);
         let incomplete = AnkiCardFaceParts {
+            audio: None,
             package: "missing".into(),
             content: "<p>Hello</p>".into(),
             ..parts

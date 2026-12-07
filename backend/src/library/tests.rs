@@ -75,12 +75,97 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
     library.close().await
 }
 
+#[tokio::test]
+async fn version_1_upgrades_preserve_reviews_faces_and_existing_anki_notes() -> Result<()> {
+    use crate::sqlite_store::{Schema, SnapshotSchema, Store, validate_snapshot};
+    static V1: Schema = Schema {
+        steps: &[super::version_1],
+        latest_unreleased: false,
+        ..super::SCHEMA
+    };
+    for has_source in [false, true] {
+        let fixture = fixture();
+        let store = Store::open(fixture.path.clone(), &V1).await?;
+        store
+            .write(move |tx| -> Result<()> {
+                tx.execute_batch(
+                    "INSERT INTO learning_cards
+                 (id, signature, payload, due_at, created_at, updated_at, review_count)
+                 VALUES (zeroblob(16), 'old', '{}', 0, 0, 0, 7);
+                 INSERT INTO anki_card_faces VALUES (zeroblob(16), 'pkg', '', 'Q', 'A', 1);",
+                )?;
+                if has_source {
+                    tx.execute_batch(include_str!("schema_v2.sql"))?;
+                    tx.execute_batch(
+                        "INSERT INTO anki_source_packages VALUES ('pkg');
+                     INSERT INTO anki_note_types VALUES ('pkg', 1, '{}');
+                     INSERT INTO anki_notes VALUES
+                     ('pkg','guid',1,1,0,0,0,0,0,'',' original ','value');
+                     INSERT INTO anki_card_notes VALUES (zeroblob(16),'pkg','guid');",
+                    )?;
+                }
+                Ok(())
+            })
+            .await?;
+        if !has_source {
+            // Released version 1 backups also remain eligible for restore.
+            store
+                .read(|db| -> Result<_> {
+                    assert!(matches!(
+                        validate_snapshot(db, &super::SCHEMA)?,
+                        SnapshotSchema::Compatible
+                    ));
+                    Ok(())
+                })
+                .await?;
+        }
+        store.close().await?;
+        open(fixture.path.clone()).await?.close().await?;
+        let upgraded = open(fixture.path.clone()).await?;
+        upgraded
+            .read(move |db| -> Result<()> {
+                let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                assert_eq!(version, 2);
+                let row = db.query_row(
+                    "SELECT c.review_count, f.front, f.back, n.tags, l.audio
+                 FROM learning_cards c JOIN anki_card_faces f ON c.id = f.card_id
+                 LEFT JOIN anki_card_notes l ON c.id = l.card_id
+                 LEFT JOIN anki_notes n ON n.package = l.package AND n.guid = l.guid",
+                    [],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                        ))
+                    },
+                )?;
+                assert_eq!(
+                    row,
+                    (
+                        7,
+                        "Q".into(),
+                        "A".into(),
+                        has_source.then(|| " original ".into()),
+                        None
+                    )
+                );
+                Ok(())
+            })
+            .await?;
+        upgraded.close().await?;
+    }
+    Ok(())
+}
+
 /// SQLite finds the children of a deleted or changed row by the foreign key
 /// alone. Without an index that leads with the key and whose condition is at
 /// most `key IS NOT NULL`, each parent row scans the whole child table:
 /// deleting a match of 5,735 positions then took 40 s.
 #[tokio::test]
-async fn a_library_from_an_earlier_draft_of_version_1_is_refused() -> Result<()> {
+async fn a_library_with_missing_schema_objects_is_refused() -> Result<()> {
     let fixture = fixture();
     open(fixture.path.clone()).await?.close().await?;
     // Libraries created before the browse port lack its views.

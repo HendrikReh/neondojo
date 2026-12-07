@@ -307,7 +307,7 @@ fn inspect_archive_within(path: &FilePath, limit: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Front,
@@ -334,6 +334,8 @@ impl Side {
 /// Imported template fields for one card side. The transport supplies the document shell.
 #[derive(Debug, FromRow)]
 pub struct AnkiCardFaceParts {
+    #[sqlx(skip)]
+    pub audio: Option<super::audio::FaceAudio>,
     pub package: String,
     pub css: String,
     pub content: String,
@@ -349,6 +351,23 @@ impl AnkiCardFaceParts {
         escape_css_for_style_tag(&self.css)
     }
 
+    /// Shared by the HTTP and native WebKit document shells.
+    pub fn reviewer_body(&self) -> std::borrow::Cow<'_, str> {
+        let Some(audio) = &self.audio else {
+            return (&self.content).into();
+        };
+        // The HTML parser treats a closing script tag inside JSON as markup.
+        let data = serde_json::to_string(audio)
+            .expect("serializable playback list")
+            .replace('<', "\\u003c");
+        format!(
+            r#"{}<script type="application/json">{data}</script><script>{}</script>"#,
+            self.content,
+            include_str!("review_audio.js")
+        )
+        .into()
+    }
+
     pub(crate) fn http_document(&self) -> String {
         let base = if is_valid_package_hash(&self.package) {
             format!(
@@ -362,7 +381,7 @@ impl AnkiCardFaceParts {
             r#"<!doctype html><html><head><meta charset="utf-8">{base}<style>{}</style></head><body class="card card{} mac">{}</body></html>"#,
             self.style_text(),
             self.template_number,
-            self.content,
+            self.reviewer_body(),
         )
     }
 }
@@ -514,6 +533,7 @@ pub(super) fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
 
 /// A rendered card checked and ready to save.
 pub(super) struct PreparedCard {
+    pub(super) audio: Option<String>,
     pub(super) deck: String,
     pub(super) signature: String,
     pub(super) guid: String,
@@ -549,6 +569,7 @@ pub(super) fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
         tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
     }
     Ok(PreparedCard {
+        audio: None,
         deck: input.deck,
         signature: format!("anki:{}:{}", input.guid, input.template_number),
         guid: input.guid,
@@ -1110,6 +1131,7 @@ mod tests {
 
         let hostile = "body{} </style><script>alert(1)</script></STYLE></StYlE >";
         let html = AnkiCardFaceParts {
+            audio: None,
             package: "a".repeat(64),
             css: hostile.into(),
             template_number: 2,

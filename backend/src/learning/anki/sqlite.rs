@@ -6,6 +6,7 @@
 //! Byte order of signatures is SQLite's default `BINARY` collation, the
 //! `COLLATE "C"` order PostgreSQL exports in.
 
+use super::audio::{CardAudio, FaceAudio};
 use super::flashcards::{AnkiCardFaceParts, AnkiMediaBlob, PreparedCard, RenderedPackage, Side};
 use crate::{
     api::{ApiError, ApiResult},
@@ -126,11 +127,14 @@ pub(super) async fn card_face(
         .read(move |db| {
             let face = db
                 .query_row(
-                    "SELECT package, css, CASE WHEN ?2 THEN back ELSE front END, template_number
-                     FROM anki_card_faces WHERE card_id = ?1",
+                    "SELECT f.package, f.css, CASE WHEN ?2 THEN f.back ELSE f.front END, f.template_number, l.audio
+                     FROM anki_card_faces f LEFT JOIN anki_card_notes l USING(card_id)
+                     WHERE f.card_id = ?1",
                     params![Id(card), side == Side::Back],
                     |row| {
                         Ok(AnkiCardFaceParts {
+                            audio: row.get::<_, Option<Json<CardAudio>>>(4)?
+                                .and_then(|Json(clips)| FaceAudio::for_side(clips, side)),
                             package: row.get(0)?,
                             css: row.get(1)?,
                             content: row.get(2)?,
@@ -261,10 +265,10 @@ fn save_card(
         ],
     )?;
     tx.execute(
-        "INSERT INTO anki_card_notes(card_id,package,guid) VALUES(?1,?2,?3)
-         ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,guid=excluded.guid
-         WHERE (anki_card_notes.package,anki_card_notes.guid) IS NOT (excluded.package,excluded.guid)",
-        params![Id(id), package, card.guid],
+        "INSERT INTO anki_card_notes(card_id,package,guid,audio) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,guid=excluded.guid,audio=excluded.audio
+         WHERE (anki_card_notes.package,anki_card_notes.guid,anki_card_notes.audio) IS NOT (excluded.package,excluded.guid,excluded.audio)",
+        params![Id(id), package, card.guid, card.audio],
     )?;
     if id != candidate && updated > 0 {
         tx.execute(
@@ -300,9 +304,13 @@ fn render_card(
         slot.insert(serde_json::from_str(&definition)?);
     }
     let model = &models[&model_id];
-    let (front, back, prompt) =
-        model.render(&fields, &tags, &card.deck, card.number, card.flags)?;
-    super::flashcards::prepare_card(super::flashcards::ImportedCard {
+    let super::template::RenderedFaces {
+        front,
+        back,
+        prompt,
+        audio,
+    } = model.render(&fields, &tags, &card.deck, card.number, card.flags)?;
+    let mut prepared = super::flashcards::prepare_card(super::flashcards::ImportedCard {
         guid: card.guid,
         template_number: card.number,
         deck: card.deck,
@@ -311,7 +319,11 @@ fn render_card(
         css: model.css.clone(),
         front,
         back,
-    })
+    })?;
+    if !audio.is_empty() {
+        prepared.audio = Some(serde_json::to_string(&audio)?);
+    }
+    Ok(prepared)
 }
 
 /// [`import_rendered_package`](super::flashcards::import_rendered_package)
@@ -350,7 +362,13 @@ pub(super) async fn save_rendered_package(
                     super::flashcards::PackageCard::Prepared(card) => card,
                 };
                 remaining = remaining
-                    .checked_sub((card.front.len() + card.back.len() + card.css.len()) as u64)
+                    .checked_sub(
+                        (card.front.len()
+                            + card.back.len()
+                            + card.css.len()
+                            + card.audio.as_ref().map_or(0, String::len))
+                            as u64,
+                    )
                     .context("Anki package card records exceed the total size limit")?;
                 let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
                 let deck = *deck;

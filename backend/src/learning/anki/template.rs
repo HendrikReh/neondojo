@@ -1,6 +1,9 @@
 //! Render a stored Anki template without evaluating deck JavaScript. Keep the
 //! intermediate type-answer marker until the reviewer chooses a side.
-use super::flashcards::Side;
+use super::{
+    audio::{self, CardAudio},
+    flashcards::Side,
+};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::Deserialize;
@@ -31,6 +34,13 @@ struct Template {
     afmt: String,
 }
 
+pub(super) struct RenderedFaces {
+    pub front: String,
+    pub back: String,
+    pub prompt: String,
+    pub audio: CardAudio,
+}
+
 impl Model {
     pub fn fields<'a>(&'a self, raw: &'a str) -> HashMap<&'a str, &'a str> {
         let values: Vec<_> = raw.split('\x1f').take(self.flds.len()).collect();
@@ -47,7 +57,7 @@ impl Model {
         deck: &str,
         number: i32,
         flags: i64,
-    ) -> Result<(String, String, String)> {
+    ) -> Result<RenderedFaces> {
         let ord = if self.kind == 1 {
             0
         } else {
@@ -82,22 +92,30 @@ impl Model {
             fields.entry(key).or_insert(value);
         }
         let front = expand(&template.qfmt, &fields, number, Side::Front)?;
+        let mut audio = CardAudio::default();
+        let front = audio::extract(front, 'q', &mut audio.question)?;
         fields.insert("FrontSide", &front);
         let back = expand(&template.afmt, &fields, number, Side::Back)?;
+        let back = audio::extract(back, 'a', &mut audio.answer)?;
         for (face, side) in [(&front, Side::Front), (&back, Side::Back)] {
             ensure!(
-                !face.contains("[sound:") && !face.contains("[anki:tts"),
-                "Anki audio playback is unsupported"
+                !face.contains("[anki:tts"),
+                "Anki text-to-speech is unsupported"
             );
             if face.contains("[[type:") {
                 reviewer(face, &fields, number, side)?;
             }
         }
-        Ok((front, back, prompt))
+        Ok(RenderedFaces {
+            front,
+            back,
+            prompt,
+            audio,
+        })
     }
 }
 
-fn append(out: &mut String, text: &str) -> Result<()> {
+pub(super) fn append(out: &mut String, text: &str) -> Result<()> {
     ensure!(
         text.len() <= MAX_FACE - out.len(),
         "Anki card face is too large"
@@ -187,9 +205,12 @@ static HTML: LazyLock<Regex> = LazyLock::new(|| {
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&(#x[\da-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]+);").unwrap());
 fn plain_text(html: &str) -> String {
-    let stripped = HTML.replace_all(html, "");
+    decode_entities(&HTML.replace_all(html, ""))
+}
+
+pub(super) fn decode_entities(text: &str) -> String {
     ENTITY
-        .replace_all(&stripped, |c: &regex::Captures<'_>| {
+        .replace_all(text, |c: &regex::Captures<'_>| {
             let key = &c[1];
             let codes = if let Some(n) = key.strip_prefix("#x") {
                 u32::from_str_radix(n, 16).ok().map(|n| (n, 0))
