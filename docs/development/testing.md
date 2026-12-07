@@ -110,6 +110,8 @@ tools/publish_docs.sh --zip v2.0.0             # build target/local-release/Neon
 tools/publish_docs.sh --zip v2.0.0 --upload    # also attach the ZIP to GitHub Release v2.0.0
 ```
 
+The default publish and dry run fetch `origin/main` before building. Use `--ref <ref>` to build a specific local revision.
+
 When GitHub Actions is disabled, `tools/publish_docs.sh` temporarily enables it only for the `pages-build-deployment` run and restores `actions/permissions.enabled = false` on exit, even if the deployment fails. Set `NEONDOJO_DOCS_PYTHON` to reuse another Python 3.12 environment with Zensical 0.1.4.
 
 ### Which Rust tests run by default

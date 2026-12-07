@@ -16,7 +16,7 @@ usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 
 repo="HendrikReh/neondojo"
 pages_url="https://hendrikreh.github.io/neondojo/"
-ref="origin/main"
+ref=""
 dry_run=0
 zip_tag=""
 upload=0
@@ -103,6 +103,10 @@ if [ -n "$zip_tag" ]; then
   exit 0
 fi
 
+if [ -z "$ref" ]; then
+  git -C "$checkout" fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+  ref="origin/main"
+fi
 commit="$(git -C "$checkout" rev-parse --verify "$ref^{commit}")"
 short="$(git -C "$checkout" rev-parse --short "$commit")"
 printf '==> Building and checking handbook from %s (%s)\n' "$ref" "$short"

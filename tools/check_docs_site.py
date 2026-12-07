@@ -28,7 +28,7 @@ class Page(HTMLParser):
         self.icons = []
         self.source_components = 0
         self.source_repos = []
-        self.source_versions = []
+        self._repo_versions = []
         self._repo_depth = 0
         self._repo_text = []
         self._version_depth = 0
@@ -52,11 +52,12 @@ class Page(HTMLParser):
         if self._repo_depth > 0:
             self._repo_depth += 1
         elif "md-source__repository" in classes:
+            self._repo_versions = []
             self._repo_depth = 1
             self._repo_text = []
         if self._version_depth > 0:
             self._version_depth += 1
-        elif "md-source__fact--version" in classes:
+        elif self._repo_depth and "md-source__fact--version" in classes:
             self._version_depth = 1
             self._version_text = []
 
@@ -64,11 +65,11 @@ class Page(HTMLParser):
         if self._version_depth > 0:
             self._version_depth -= 1
             if self._version_depth == 0:
-                self.source_versions.append("".join(self._version_text).strip())
+                self._repo_versions.append("".join(self._version_text).strip())
         if self._repo_depth > 0:
             self._repo_depth -= 1
             if self._repo_depth == 0:
-                self.source_repos.append("".join(self._repo_text).strip())
+                self.source_repos.append(("".join(self._repo_text).strip(), self._repo_versions))
 
     def handle_data(self, data):
         if self._repo_depth == 1:
@@ -91,13 +92,14 @@ def expected_release_version(root=ROOT):
 
 def check_source_header(path, page, repo_name, release_version):
     errors = []
-    if not page.source_repos or any(name != repo_name for name in page.source_repos):
+    if not page.source_repos or any(name != repo_name for name, _ in page.source_repos):
         errors.append(
             f"{path}: expected repository label {repo_name!r}, found {page.source_repos!r}"
         )
-    if not page.source_versions or any(ver != release_version for ver in page.source_versions):
+    versions = [values for _, values in page.source_repos]
+    if not versions or any(values != [release_version] for values in versions):
         errors.append(
-            f"{path}: expected header version {release_version!r}, found {page.source_versions!r}"
+            f"{path}: expected header version {release_version!r}, found {versions!r}"
         )
     if page.source_components:
         errors.append(f'{path}: unexpected data-md-component="source" on static version header')
