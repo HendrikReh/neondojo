@@ -166,10 +166,10 @@ check_neongammon() {
     fi
   fi
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    cargo test --locked --release -p neondojo --test library_facade -- \
+    ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --test library_facade -- \
     neongammon::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    cargo test --locked --release -p neondojo --lib -- \
+    ./tools/with_standalone_sqlite.sh cargo test --locked --release -p neondojo --lib -- \
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
 }
 
@@ -240,11 +240,11 @@ format_workspace() {
   test "${#packages[@]}" -gt 0 && cargo fmt --check "${packages[@]}"
 }
 step "cargo fmt" format_workspace
-step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
+step "Clippy" ./tools/with_standalone_sqlite.sh cargo clippy --locked --release --workspace --all-targets -- -D warnings
 step "Rust unit and integration tests" env RUST_MIN_STACK=16777216 \
   ./tools/with_standalone_sqlite.sh cargo test --locked --release --workspace --tests -- --test-threads=1
 step "Rust documentation tests" env RUST_MIN_STACK=16777216 \
-  cargo test --locked --release --workspace --doc
+  ./tools/with_standalone_sqlite.sh cargo test --locked --release --workspace --doc
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then
   step "Standalone bundle" ./tools/build_local_desktop.sh --standalone-sqlite --locked
