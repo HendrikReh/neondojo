@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate difficulty-preset golden fixtures for the Rust NeonGammon port.
 
-Run with the NeonGammon 4.1.1 interpreter after `generate_fixtures.py`, for
+Run with the NeonGammon 5.0.0 interpreter after `generate_fixtures.py`, for
 example:
 
-    local-data/neongammon-4.1.1/venv/bin/python -I \
+    local-data/neongammon-5.0.0/venv/bin/python -I \
         tools/neongammon-rs/generate_difficulty_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.1.json \
-        crates/neongammon-engine/tests/fixtures/difficulty-4.1.1.json
+        crates/neongammon-engine/tests/fixtures/core-5.0.0.json \
+        crates/neongammon-engine/tests/fixtures/difficulty-5.0.0.json
 
 The oracle is `DifficultyPolicy` with the analyzers NeonDojo's worker
 injects: 1-ply checker play and cube decisions for the presets, and for
@@ -55,8 +55,8 @@ def main() -> int:
     args = parser.parse_args()
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.1":
-        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "5.0.0":
+        print(f"expected NeonGammon 5.0.0, found {version('neongammon')}", file=sys.stderr)
         return 1
     from neongammon import DifficultyPolicy
     from neongammon.batch import BatchModels
@@ -124,7 +124,7 @@ def main() -> int:
             choices.append({"seed": s, "weights": f64(w), "picks": picks})
 
     json.dump({
-        "neongammon": "4.1.1",
+        "neongammon": "5.0.0",
         "random": draws,
         "choices": choices,
         "policies": policies,

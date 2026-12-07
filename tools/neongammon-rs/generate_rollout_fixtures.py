@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate rollout golden fixtures for the Rust NeonGammon port.
 
-Run with the NeonGammon 4.1.1 interpreter after `generate_fixtures.py`, for
+Run with the NeonGammon 5.0.0 interpreter after `generate_fixtures.py`, for
 example:
 
-    local-data/neongammon-4.1.1/venv/bin/python -I \
+    local-data/neongammon-5.0.0/venv/bin/python -I \
         tools/neongammon-rs/generate_rollout_fixtures.py \
-        crates/neongammon-engine/tests/fixtures/core-4.1.1.json \
-        crates/neongammon-engine/tests/fixtures/rollout-4.1.1.json
+        crates/neongammon-engine/tests/fixtures/core-5.0.0.json \
+        crates/neongammon-engine/tests/fixtures/rollout-5.0.0.json
 
 The oracle is the public analyzer with `eval_level='rollout'`, configured as
 NeonDojo's worker configures it (`decision_ply`, `truncation_ply` and
@@ -19,7 +19,10 @@ position and a sample of bearoff positions, over the cube contexts of the
 1-ply cube fixture. Every case runs with one thread and with eight: the
 threaded cubeless runner sums its trials in a vectorised order, so both
 results are kept (the decisions must agree), with the single-threaded
-progress reports. Floats are stored as IEEE-754 bit patterns.
+progress reports. Cubeful post-move rollouts of finished games are recorded
+separately over cube contexts of their own, among them money cubes that are
+both dead and under the Jacoby rule (fixed in 5.0.0). Floats are stored as
+IEEE-754 bit patterns.
 """
 
 from __future__ import annotations
@@ -46,6 +49,25 @@ CONFIGS = [
     (2, 0, 36, True, 2),
 ]
 
+# Finished games from the mover's perspective after the move: a single, a
+# gammon and a backgammon win.
+TERMINAL_BOARDS = [
+    [0, 0, 0, 0, 0, 0, 0, -3, 0, 0, 0, 0, -2, -9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+]
+# (cube value, owner, away1, away2, Crawford, Jacoby, beaver, max cube value):
+# the Jacoby rule applies to a centered money cube unless the cap kills it.
+TERMINAL_CONTEXTS = [
+    (2, "centered", 0, 0, False, True, False, 2),
+    (4, "centered", 0, 0, False, True, True, 4),
+    (2, "centered", 0, 0, False, True, False, 0),
+    (1, "centered", 0, 0, False, True, False, 2),
+    (2, "player", 0, 0, False, True, False, 2),
+    (2, "centered", 0, 0, False, False, False, 2),
+    (1, "centered", 3, 5, False, False, False, 0),
+]
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -55,8 +77,8 @@ def main() -> int:
     args = parser.parse_args()
 
     from importlib.metadata import version
-    if version("neongammon") != "4.1.1":
-        print(f"expected NeonGammon 4.1.1, found {version('neongammon')}", file=sys.stderr)
+    if version("neongammon") != "5.0.0":
+        print(f"expected NeonGammon 5.0.0, found {version('neongammon')}", file=sys.stderr)
         return 1
     import bgbot_cpp
     import neongammon
@@ -133,12 +155,28 @@ def main() -> int:
                               "board": board, "ctx": ctx, **case})
         print(f"config {config[:4]} done", file=sys.stderr)
 
+    names = ("cube_value", "owner", "away1", "away2", "is_crawford", "jacoby", "beaver",
+             "max_cube_value")
+    terminal = []
+    rng_seed = 1
+    for board in TERMINAL_BOARDS:
+        if bgbot_cpp.check_game_over(board) == 0:
+            raise SystemExit(f"not a finished game: {board}")
+        for context in TERMINAL_CONTEXTS:
+            cv, owner, a1, a2, craw, jacoby, beaver, cap = context
+            r = analyzer(CONFIGS[0], True, 1).post_move_analytics(
+                board, cube_value=cv, cube_owner=owner, away1=a1, away2=a2, is_crawford=craw,
+                jacoby=jacoby, beaver=beaver, max_cube_value=cap)
+            terminal.append({"board": board, "context": dict(zip(names, context)),
+                             "values": post_values(r)})
+
     json.dump({
-        "neongammon": "4.1.1",
+        "neongammon": "5.0.0",
         "configs": [list(c[:4]) for c in CONFIGS],
         "cases": cases,
+        "terminal": terminal,
     }, open(args.output, "w"), separators=(",", ":"))
-    print(f"{len(cases)} rollouts")
+    print(f"{len(cases)} rollouts, {len(terminal)} finished games")
     return 0
 
 

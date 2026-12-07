@@ -21,7 +21,7 @@ pub struct Assets {
 }
 
 impl Assets {
-    /// Load and verify every file against the digests NeonGammon 4.1.0 pins.
+    /// Load and verify every file against the digests NeonGammon 5.0.0 pins.
     pub fn load(dir: &Path) -> Result<Self, EngineError> {
         let model = Stage11::load(&dir.join("models"))?;
         let bearoff = BearoffDb::load(&dir.join("data").join("bearoff_1sided.db"))?;
@@ -32,7 +32,7 @@ impl Assets {
         })
     }
 
-    /// The fingerprint of the assets NeonGammon 4.1.0 pins, without loading
+    /// The fingerprint of the assets NeonGammon 5.0.0 pins, without loading
     /// them: every loaded set has it, or loading failed.
     pub fn pinned_fingerprint() -> String {
         let mut model = Sha256::new();

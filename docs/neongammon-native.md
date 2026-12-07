@@ -1,6 +1,6 @@
 # NeonGammon
 
-**NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 4.1.1 (tag `v4.1.1`, commit `6f9fbcf3`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
+**NeonGammon** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 5.0.0 (tag `v5.0.0`, commit `4433ebe4`), the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
 Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. Settings and configuration profiles that chose it now choose NeonGammon, and PostgreSQL migration `0113_retire_python_neongammon.sql` deletes the work saved on it. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
@@ -87,7 +87,7 @@ NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person w
 
 ## Opponent preset measurements
 
-The presets below were measured with the Python engine. NeonGammon makes the same seeded choices as the 4.1.1 wheel's `DifficultyPolicy` (see [Parity with the 4.1.1 wheel](#parity-with-the-411-wheel)).
+The presets below were measured with the Python engine. NeonGammon makes the same seeded choices as the 5.0.0 wheel's `DifficultyPolicy` (see [Parity with the 5.0.0 wheel](#parity-with-the-500-wheel)).
 
 ### Five-point preset PR benchmark
 
@@ -131,9 +131,16 @@ at `6e285eb`, with the then-bundled Full Strength policy as the opponent. PR
 pools equity loss across counted checker and cube decisions. The 95% intervals
 come from 4,000 bootstrap resamples of whole matches.
 
-## Parity with the 4.1.1 wheel
+## Parity with the 5.0.0 wheel
 
-The port reproduces the 4.1.1 wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the 4.1.1 wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts (including optimal/dead beavers and `dt_unbeavered_se`), and difficulty presets. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
+The port reproduces the 5.0.0 wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the 5.0.0 wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts (including optimal/dead beavers and `dt_unbeavered_se`), difficulty presets and move notation. The generators in `tools/neongammon-rs/` write the fixtures; run them with a Python 3.12 environment that has the pinned 5.0.0 wheel installed (for example `local-data/neongammon-5.0.0/venv`, used only as the oracle).
+
+Release 5.0.0 mostly removed legacy models and APIs. The 5.0.0 fixtures for evaluation, search, cube decisions, dice, presets and rollouts equal the 4.1.1 fixtures bit for bit. Two changes reach the port:
+
+- **Move notation.** A board that no legal sequence of the roll reaches is an error ("no legal play for dice … connects the given boards") instead of a notation guessed from the board difference. NeonDojo writes notation only for the engine's own legal plays, so analyses are unaffected.
+- **Finished games under a dead cube.** A cubeful post-move rollout of a finished money game no longer applies the Jacoby rule when `max_cube_value` has killed the cube, so gammons and backgammons count.
+
+The wheel's other 5.0.0 rollout fixes do not apply: NeonDojo runs no adaptive `target_se` cube rollouts, and the port fills the second half-move's cache before the trials, where 5.0.0's `cubeful_late_threshold` gate never takes effect. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
 
 Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answers through its sidecar in [`backend/tests/fixtures/neongammon-4.1.0`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures/neongammon-4.1.0) ([fixture notes](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md#neongammon-410-answers)):
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's `PubEval` (`cpp/src/pubeval.cpp`) with
+// Rust port of NeonGammon 5.0.0's `PubEval` (`cpp/src/pubeval.cpp`) with
 // Tesauro's published weights.
 // Original work Copyright (C) 2026 Mark Higgins.
 

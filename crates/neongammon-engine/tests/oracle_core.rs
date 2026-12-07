@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Bit-exact comparison with golden fixtures from the NeonGammon 4.1.1 wheel
+//! Bit-exact comparison with golden fixtures from the NeonGammon 5.0.0 wheel
 //! (`tools/neongammon-rs/generate_fixtures.py`).
 //!
 //! Move generation, routing and encodings need only the fixture. Network
-//! outputs also need the 4.1.1 model files: set `NEONGAMMON_MODELS_DIR` to the
+//! outputs also need the 5.0.0 model files: set `NEONGAMMON_MODELS_DIR` to the
 //! wheel's `neongammon/_assets/models` directory.
 
 use std::path::PathBuf;
@@ -55,7 +55,7 @@ fn to_bits(v: &[f32]) -> Vec<u32> {
 }
 
 fn fixture() -> Fixture {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-4.1.1.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-5.0.0.json");
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
@@ -173,7 +173,7 @@ fn bearoff_lookups_are_bit_identical() {
     };
     let db_path = PathBuf::from(dir).join("../data/bearoff_1sided.db");
     let db = neongammon_engine::bearoff::BearoffDb::load(&db_path).unwrap();
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-4.1.1.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-5.0.0.json");
     let cases: BearoffFixture = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut mismatches = Vec::new();
     for c in &cases.bearoff {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.1 `cpp/include/bgbot/types.h`, `cpp/src/board.cpp`
-// and the board validation of `cpp/src/neongammon_c.cpp`.
+// Rust port of NeonGammon 5.0.0 `cpp/include/bgbot/types.h`, `cpp/src/board.cpp`
+// and the board validation of 4.1.1's `cpp/src/neongammon_c.cpp` (removed in 5.0.0).
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Board representation from the perspective of the player on roll.

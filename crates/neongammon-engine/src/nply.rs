@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.1's 2–4 ply analysis:
+// Rust port of NeonGammon 5.0.0's 2–4 ply analysis:
 // `AnalyzerSession::score_checker_position`, `score_checker_endpoints` and
 // `evaluate_cube_tree` (`cpp/src/analyzer_session.cpp`), and the N-ply paths
 // of the Python analyzer (`_MultiPlyAnalyzer` in `strategies.py`, the

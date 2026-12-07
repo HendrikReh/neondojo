@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 /// The repository and revision of the NeonGammon release the engine
 /// reproduces.
 const REPOSITORY: &str = "HendrikReh/neongammon";
-const REVISION: &str = "6f9fbcf37631128f79c73a587e33da0fcbceced4";
+const REVISION: &str = "4433ebe4e28c3b972882f737f8470a2ea329e20e";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct NeonGammonSnapshot {
@@ -846,7 +846,7 @@ mod tests {
             .known_fork()
             .expect("the pinned release is recognized");
         assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "6f9fbcf37631128f79c73a587e33da0fcbceced4");
+        assert_eq!(fork.revision, "4433ebe4e28c3b972882f737f8470a2ea329e20e");
         // Other assets, or the pinned assets under another version, are not.
         let changed = snapshot(&"a".repeat(64));
         assert!(!changed.has_verified_release_fingerprint());

@@ -1,4 +1,4 @@
-//! NeonGammon in process: the Rust port of release 4.1.1
+//! NeonGammon in process: the Rust port of release 5.0.0
 //! (`neongammon-engine`) answering typed worker requests from `process.rs` for
 //! the engine `neongammon`.
 //!
@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The NeonGammon release the port reproduces.
-pub(crate) const PACKAGE_VERSION: &str = "4.1.1";
+pub(crate) const PACKAGE_VERSION: &str = "5.0.0";
 /// Overrides where the assets are found.
 pub(crate) const ASSETS_ENV: &str = "NEONDOJO_NEONGAMMON_ASSETS";
 /// The assets inside `NeonDojo.app/Contents/Resources`.

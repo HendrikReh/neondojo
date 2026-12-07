@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0 `cpp/src/neural_net_kernels.cpp` and
+// Rust port of NeonGammon 5.0.0 `cpp/src/neural_net_kernels.cpp` and
 // `cpp/src/neural_net_io.cpp` (inference only; training stays in NeonGammon).
 // Original work Copyright (C) 2026 Mark Higgins.
 
@@ -38,7 +38,7 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 impl NeuralNetwork {
-    /// Parse a NeonGammon 4.1.0 weight file of the expected shape.
+    /// Parse a NeonGammon 5.0.0 weight file of the expected shape.
     pub fn from_bytes(bytes: &[u8], n_hidden: usize, n_inputs: usize) -> Result<Self, EngineError> {
         let bad = |why: &str| EngineError::InvalidWeights(why.to_string());
         let dims = [read_u32(bytes, 0), read_u32(bytes, 4), read_u32(bytes, 8)];

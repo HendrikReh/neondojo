@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of the 1-ply parts of NeonGammon 4.1.1 `cpp/src/cube.cpp`,
-// `cpp/include/bgbot/cube.h` and the cube validation of `cpp/src/neongammon_c.cpp`.
+// Rust port of the 1-ply parts of NeonGammon 5.0.0 `cpp/src/cube.cpp` and
+// `cpp/include/bgbot/cube.h`, and of the cube validation of 4.1.1's
+// `cpp/src/neongammon_c.cpp` (removed in 5.0.0).
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Cube state, Janowski cubeless-to-cubeful conversion and the 1-ply cube

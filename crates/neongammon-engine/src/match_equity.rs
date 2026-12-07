@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0 `cpp/src/match_equity.cpp`.
+// Rust port of NeonGammon 5.0.0 `cpp/src/match_equity.cpp`.
 // Original work Copyright (C) 2026 Mark Higgins.
 
 //! Kazaross-XG2 match equity table and the conversions between equity and

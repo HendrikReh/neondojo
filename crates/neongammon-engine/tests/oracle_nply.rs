@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bit-exact comparison of the 2–4 ply analysis with golden fixtures from
-//! the NeonGammon 4.1.1 wheel (`tools/neongammon-rs/generate_nply_fixtures.py`).
+//! the NeonGammon 5.0.0 wheel (`tools/neongammon-rs/generate_nply_fixtures.py`).
 //!
 //! Needs the model files: set `NEONGAMMON_MODELS_DIR` to the wheel's
 //! `neongammon/_assets/models`. `NEONGAMMON_MAX_PLIES` (default 4) limits
@@ -78,11 +78,11 @@ struct Endpoints {
 }
 
 fn fixture() -> Fixture {
-    read_fixture("nply-4.1.1.json")
+    read_fixture("nply-5.0.0.json")
 }
 
 fn contexts() -> Vec<CubeContext> {
-    read_fixture::<CubeFixture>("cube-1ply-4.1.1.json")
+    read_fixture::<CubeFixture>("cube-1ply-5.0.0.json")
         .contexts
         .iter()
         .map(Context::cube_context)

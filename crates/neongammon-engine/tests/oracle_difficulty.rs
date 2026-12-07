@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Comparison of the difficulty presets with golden fixtures from the
-//! NeonGammon 4.1.1 wheel (`tools/neongammon-rs/generate_difficulty_fixtures.py`):
+//! NeonGammon 5.0.0 wheel (`tools/neongammon-rs/generate_difficulty_fixtures.py`):
 //! Python's random stream and weighted choices, then whole policies making
 //! sequences of checker and cube choices with and without reseeding.
 //!
@@ -57,7 +57,7 @@ struct Contexts {
 }
 
 fn fixture() -> Fixture {
-    read_fixture("difficulty-4.1.1.json")
+    read_fixture("difficulty-5.0.0.json")
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn python_random_matches_wheel() {
 fn policies_match_wheel() {
     let Some(engine) = engine() else { return };
     let f = fixture();
-    let contexts = read_fixture::<Contexts>("cube-1ply-4.1.1.json").contexts;
+    let contexts = read_fixture::<Contexts>("cube-1ply-5.0.0.json").contexts;
     let mut m = Mismatches::default();
     let (mut checker_deviations, mut cube_deviations) = (0, 0);
     for (p, policy) in f.policies.iter().enumerate() {
