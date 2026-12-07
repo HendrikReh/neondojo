@@ -46,6 +46,15 @@ pub struct ImportedAnkiDeck {
     pub cards: usize,
 }
 
+/// How an incoming Anki note interacts with a previously imported GUID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnkiReimportPolicy {
+    #[default]
+    Update,
+    KeepMine,
+    MergeNoteTypes,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AnkiImportReport {
     pub decks: Vec<ImportedAnkiDeck>,

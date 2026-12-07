@@ -15,7 +15,8 @@ pub(crate) use anki::auto_sync::{
 pub use anki::collection_file::{PackageNote, visit_package_notes};
 pub(crate) use anki::connect::send_deck_service as send_deck_to_anki_service;
 pub use anki::flashcards::{
-    AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, ImportedAnkiDeck, Side,
+    AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, AnkiReimportPolicy,
+    ImportedAnkiDeck, Side,
 };
 pub(crate) use anki::flashcards::{
     import_anki_package_from_path, load_card_face_parts, load_media_blob,
