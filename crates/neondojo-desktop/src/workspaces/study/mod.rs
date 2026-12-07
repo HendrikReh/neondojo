@@ -1593,9 +1593,11 @@ impl StudyWorkspace {
         if self.flashcards.read(cx).transfer_busy {
             return false;
         }
-        let mut flashcards = self.flashcards.as_mut(cx);
-        flashcards.transfer_busy = true;
-        flashcards.transfer_error = None;
+        {
+            let mut flashcards = self.flashcards.as_mut(cx);
+            flashcards.transfer_busy = true;
+            flashcards.transfer_error = None;
+        }
         cx.notify();
         true
     }
@@ -1680,23 +1682,25 @@ impl StudyWorkspace {
             });
             let result = write_task.await;
             let _ = this.update(cx, |ws, cx| {
-                let mut flashcards = ws.flashcards.as_mut(cx);
-                match result {
-                    Ok(Ok(saved)) => {
-                        flashcards.transfer_status = Some(I18n::format(
-                            locale,
-                            "card-practice",
-                            "deckExportSaved",
-                            &[("path", Param::from(saved.to_string_lossy().as_ref()))],
-                        ));
-                    }
-                    Ok(Err(err)) => {
-                        flashcards.transfer_status = None;
-                        flashcards.transfer_error = Some(format_domain_error(locale, &err));
-                    }
-                    Err(err) => {
-                        flashcards.transfer_status = None;
-                        flashcards.transfer_error = Some(err.to_string());
+                {
+                    let mut flashcards = ws.flashcards.as_mut(cx);
+                    match result {
+                        Ok(Ok(saved)) => {
+                            flashcards.transfer_status = Some(I18n::format(
+                                locale,
+                                "card-practice",
+                                "deckExportSaved",
+                                &[("path", Param::from(saved.to_string_lossy().as_ref()))],
+                            ));
+                        }
+                        Ok(Err(err)) => {
+                            flashcards.transfer_status = None;
+                            flashcards.transfer_error = Some(format_domain_error(locale, &err));
+                        }
+                        Err(err) => {
+                            flashcards.transfer_status = None;
+                            flashcards.transfer_error = Some(err.to_string());
+                        }
                     }
                 }
                 ws.finish_deck_transfer(cx);
