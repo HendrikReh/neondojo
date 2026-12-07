@@ -157,13 +157,49 @@ pub struct Library {
     publication: Arc<Mutex<()>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    OpenOrCreate,
+    Existing,
+    CreateNew,
+}
+
 impl Library {
     /// Open the library at `path` for this process alone, creating the file
     /// when it does not exist. Its folder must exist on a local disk.
     pub async fn open(path: PathBuf) -> Result<Self> {
+        Self::open_with(path, OpenMode::OpenOrCreate).await
+    }
+
+    /// Require an existing database with the main library identity.
+    pub async fn open_existing(path: PathBuf) -> Result<Self> {
+        Self::open_with(path, OpenMode::Existing).await
+    }
+
+    /// Create a library only at a new path on a supported volume.
+    pub async fn create_new(path: PathBuf) -> Result<Self> {
+        Self::open_with(path, OpenMode::CreateNew).await
+    }
+
+    async fn open_with(path: PathBuf, mode: OpenMode) -> Result<Self> {
         let (root, lock, selection) = tokio::task::spawn_blocking(move || -> Result<_> {
             let (root, lock) = claim(&path)?;
             let selection = backup::read_selection(&root)?;
+            if mode == OpenMode::CreateNew {
+                if selection.current != root {
+                    return Err(transfer::TransferError::DestinationExists { path: root }.into());
+                }
+                // Reserve the name while holding the library's lock.
+                match fs::File::create_new(&root) {
+                    Ok(_) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                        return Err(
+                            transfer::TransferError::DestinationExists { path: root }.into()
+                        );
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
             if let Err(error) = backup::clean_staging(&root, &selection) {
                 tracing::warn!(%error, "Could not finish library restore staging cleanup");
             }
@@ -174,7 +210,8 @@ impl Library {
         })
         .await??;
         // A failed open drops the lock.
-        let store = open(selection.current).await?;
+        let store =
+            Store::open_with(selection.current, &SCHEMA, mode != OpenMode::Existing).await?;
         Ok(Self {
             root,
             store,

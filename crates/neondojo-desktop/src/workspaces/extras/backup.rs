@@ -1461,7 +1461,7 @@ mod tests {
             drop(standalone);
 
             let runtime = Arc::new(
-                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()))
+                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()).allow_test_sqlite())
                     .await
                     .expect("start main sqlite runtime"),
             );

@@ -4001,7 +4001,7 @@ mod tests {
             .await
             .unwrap();
         let refused = neondojo::runtime::CoreRuntime::start(
-            neondojo::runtime::CoreConfig::on_library(path.clone()),
+            neondojo::runtime::CoreConfig::on_library(path.clone()).allow_test_sqlite(),
         )
         .await
         .err()
@@ -4071,7 +4071,14 @@ mod tests {
             bootstrap.redacted_database_url(),
             folder.path().join("library.sqlite3").display().to_string()
         );
-        language_survives_restarts(|| bootstrap.to_core_config().unwrap()).await;
+        neondojo::library::Library::open(bootstrap.library.clone().unwrap())
+            .await
+            .unwrap()
+            .close()
+            .await
+            .unwrap();
+        language_survives_restarts(|| bootstrap.to_core_config().unwrap().allow_test_sqlite())
+            .await;
     }
 
     /// Start the core twice the way the app does: the first start creates the
