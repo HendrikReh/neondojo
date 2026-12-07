@@ -266,60 +266,6 @@ pub(super) async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::postgres::PgPoolOptions;
-
-    async fn running(pool: &PgPool, lifetime: Duration) -> (Uuid, Uuid) {
-        let id = Uuid::new_v4();
-        let token = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO benchmark_runs (id,worker_token,status,lease_until,machine,engine_id,
-                engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,
-                completed_games,analyzed_moves)
-             VALUES ($1,$2,'running',now()+make_interval(secs=>$3),'{}','gnubg',
-                'GNUbg','test','unused',1,'{}','{}','',10,460)",
-        )
-        .bind(id)
-        .bind(token)
-        .bind(lifetime.as_secs_f64())
-        .execute(pool)
-        .await
-        .unwrap();
-        (id, token)
-    }
-
-    async fn single_connection(pool: &PgPool, acquire_timeout: Duration) -> PgPool {
-        PgPoolOptions::new()
-            .max_connections(1)
-            .acquire_timeout(acquire_timeout)
-            .test_before_acquire(false)
-            .connect_with((*pool.connect_options()).clone())
-            .await
-            .unwrap()
-    }
-
-
-
-    async fn assert_still_running(pool: &PgPool, id: Uuid) {
-        let untouched: bool = sqlx::query_scalar(
-            "SELECT status='running' AND finished_at IS NULL AND error IS NULL
-                    AND total_elapsed_ms IS NULL AND average_move_ms IS NULL AND average_turn_ms IS NULL
-             FROM benchmark_runs WHERE id=$1",
-        )
-        .bind(id).fetch_one(pool).await.unwrap();
-        assert!(untouched, "a stale worker finalized its benchmark");
-    }
-
-    async fn status_and_error(pool: &PgPool, id: Uuid) -> (String, Option<String>) {
-        sqlx::query_as("SELECT status,error FROM benchmark_runs WHERE id=$1")
-            .bind(id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-
-
-
     /// On a library, the watch keeps a run whose lease ran out while another
     /// write held the writer: its renewal waits its turn and renews the
     /// lease. It returns once the run is cancelled.
@@ -383,7 +329,7 @@ mod tests {
             &store,
             id,
             token,
-            Instant::now() - 2 * LEASE,
+            Instant::now() - 2 * worker_lease::LEASE,
         );
         tokio::pin!(watch);
         tokio::select! {

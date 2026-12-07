@@ -165,7 +165,7 @@ async fn timings_on_a_library_file() {
     let state = AppState::on_library(
         library.clone(),
         Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
         None,
     )

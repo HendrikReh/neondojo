@@ -187,8 +187,6 @@ pub(super) async fn insert_saved_session(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
 
     #[test]
     fn persist_session_prepares_before_opening_transaction() {
@@ -201,7 +199,7 @@ mod tests {
             .expect("tx writer must follow prepare wrapper");
         let prepare_fn = &source[start..start + end];
         assert!(
-            !prepare_fn.contains(".begin("),
+            !prepare_fn.contains(".write("),
             "prepare wrapper must complete before opening a DB transaction"
         );
     }

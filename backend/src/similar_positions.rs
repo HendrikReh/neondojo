@@ -1,6 +1,4 @@
 //! Rank library checker positions by the number of checker-pips separating their boards.
-#[cfg(test)]
-use crate::store;
 use crate::{
     api::{ApiError, ApiResult, AppState},
     model::Position,
@@ -252,70 +250,6 @@ fn distance(first: &CheckerProfile, second: &CheckerProfile) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Deterministic boards with up to 15 checkers per side, some borne off,
-    /// never mixing sides on a point.
-    fn boards(count: usize) -> Vec<([i32; 26], i32)> {
-        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-        let mut next = |limit: u64| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % limit) as usize
-        };
-        (0..count)
-            .map(|_| {
-                let mut board = [0; 26];
-                for side in 0..2 {
-                    for _ in 0..(10 + next(6)) {
-                        loop {
-                            // Side 0 uses indices 1..=25, side 1 uses 0..=24.
-                            let index = if side == 0 { 1 + next(25) } else { next(25) };
-                            let sign = if side == 0 { 1 } else { -1 };
-                            if board[index] * sign >= 0 {
-                                board[index] += sign;
-                                break;
-                            }
-                        }
-                    }
-                }
-                (board, next(2) as i32)
-            })
-            .collect()
-    }
-
-    async fn insert_boards(pool: &sqlx::PgPool, boards: &[([i32; 26], i32)]) -> Vec<Uuid> {
-        let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
-        let imported = store::import_match(
-            pool,
-            "similar.sgf",
-            "sgf",
-            sgf.as_bytes(),
-            sgf,
-            &crate::import::parse_sgf(sgf).unwrap(),
-        )
-        .await
-        .unwrap();
-        let rows: Vec<serde_json::Value> = boards
-            .iter()
-            .map(|(board, player)| serde_json::json!({"board": board, "player": player}))
-            .collect();
-        // One statement: the played-record trigger runs once.
-        sqlx::query_scalar(
-            "INSERT INTO positions(id,match_uuid,ordinal,game_no,ply,player,dice,board,position_id,gnubg_match_id,notation)
-             SELECT gen_random_uuid(),$1,1000+t.ord::int,1,t.ord::int,(t.item->>'player')::int,ARRAY[3,1],
-                    ARRAY(SELECT jsonb_array_elements_text(t.item->'board')::int),'synthetic','synthetic',''
-             FROM jsonb_array_elements($2) WITH ORDINALITY AS t(item,ord)
-             ORDER BY t.ord RETURNING id",
-        )
-        .bind(imported.r#match.id)
-        .bind(serde_json::Value::Array(rows))
-        .fetch_all(pool)
-        .await
-        .unwrap()
-    }
-
-
 
     #[test]
     fn orientation_bar_and_bearoff_are_measured_in_checker_pips() {

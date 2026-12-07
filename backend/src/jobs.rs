@@ -327,21 +327,6 @@ struct Claimed {
 
 
 
-#[cfg(test)]
-/// Recovers only already-expired job leases (`lease_until < now()`), safe for
-/// concurrent multi-process PostgreSQL deployments on runtime startup.
-pub(crate) async fn recover_expired(pool: &PgPool) -> Result<usize> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(crate::advisory_locks::ANALYSIS_JOB_CLAIM)
-        .execute(&mut *tx)
-        .await?;
-    let expired = recover_expired_in_tx(&mut tx).await?;
-    tx.commit().await?;
-    Ok(expired.len())
-}
-
-
 /// [`release_leases`] on the store `state` runs on.
 pub(crate) async fn release_leases_in(
     state: &AppState,
@@ -377,13 +362,6 @@ async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Clai
     Ok(job.map(|job| Claimed { job, token }))
 }
 
-
-#[cfg(test)]
-pub(crate) async fn claim_for_test(state: &AppState) -> Result<Option<(Job, Uuid)>> {
-    Ok(claim(state)
-        .await?
-        .map(|claimed| (claimed.job, claimed.token)))
-}
 
 async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     let Claimed { job, token } = claimed;

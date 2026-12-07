@@ -14,7 +14,6 @@ use crate::{
     },
     settings::{self, AppSettings},
 };
-use sqlx::PgPool;
 
 fn base() -> ProfileConfiguration {
     let fixture: Value = serde_json::from_str(include_str!(
@@ -841,4 +840,3 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
         .unwrap();
     assert!(availability.valid, "{:?}", availability.issues);
 }
-

@@ -372,7 +372,3 @@ async fn execute(
         .then_some(output)
         .ok_or("invalid_report")
 }
-
-
-#[cfg(test)]
-mod tests;

@@ -23,7 +23,7 @@ pub(crate) use neongammon::{
 };
 #[cfg(all(test, unix))]
 pub(crate) use process::tests::{
-    FakeWorker, assert_reaped, hold_general_worker, hold_workers, unstartable_engine,
+    hold_general_worker, hold_workers, unstartable_engine,
 };
 pub(crate) use process::{DuelWorkers, VerifiedBatch, shutdown_workers};
 pub(crate) use provider::{EngineId, display_name};

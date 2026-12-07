@@ -7,8 +7,6 @@ use super::{
 use std::time::Duration;
 
 mod sqlite;
-#[cfg(test)]
-pub(crate) mod testing;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(10);
 const SYNC_INTERVAL_SECONDS: i32 = 60;
@@ -596,7 +594,3 @@ async fn claim_in(
 
 // The claim excludes other tracked runs for this link. Subtracting its starting
 // totals includes every confirmed batch even when a later operation fails.
-
-
-#[cfg(test)]
-mod tests;

@@ -228,10 +228,3 @@ pub(crate) async fn sample_game<'a>(
             return crate::match_jobs::sqlite::sample_game(store, job, token, elapsed_ms).await;
         }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::PgPool;
-
-}

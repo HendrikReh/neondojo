@@ -50,7 +50,7 @@ impl OnLibrary {
         let state = AppState::on_library(
             library.clone(),
             Engine::new(gnubg.into()),
-            AssessmentProvider::from_env(&[]),
+            AssessmentProvider::unavailable(),
             None,
             None,
         )

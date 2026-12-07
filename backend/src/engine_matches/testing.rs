@@ -1,7 +1,6 @@
-//! The worker's store steps on the store a state runs on, for parity tests
-//! that drive them without an engine.
+//! Engine duel worker operations for library tests.
 
-use super::{LiveProgress, checkpoint, progress, runner, sqlite};
+use super::{LiveProgress, checkpoint, runner, sqlite};
 use crate::{api::AppState};
 use anyhow::Result;
 use serde_json::json;

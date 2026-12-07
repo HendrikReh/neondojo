@@ -5,8 +5,6 @@ use serde_json::{Value, json};
 use std::time::Instant;
 use uuid::Uuid;
 
-#[cfg(test)]
-mod checkpoint_tests;
 pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;

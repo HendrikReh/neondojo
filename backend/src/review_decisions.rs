@@ -396,10 +396,3 @@ fn finish_scan(
         total: offset.map(|_| matched),
     })
 }
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-}

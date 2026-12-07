@@ -473,57 +473,9 @@ pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), D
 }
 
 
-/// Record on PostgreSQL a completed analysis benchmark of an engine
-/// installation on this machine, as a run would finish it, measuring
-/// `average_move_ms` per checker move.
-#[cfg(test)]
-pub(crate) async fn seed_completed_run(
-    pool: &sqlx::PgPool,
-    engine_id: &str,
-    version: &str,
-    path: &str,
-    plies: i32,
-    average_move_ms: f64,
-) {
-    let reference = reference_for(engine_id, plies, None);
-    sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,$3,$3,$4,$5,$6,$7,$8,$9,10,460,$10,$11)")
-        .bind(Uuid::new_v4())
-        .bind(sqlx::types::Json(machine::snapshot(pool).await.unwrap()))
-        .bind(engine_id)
-        .bind(version)
-        .bind(path)
-        .bind(plies)
-        .bind(sqlx::types::Json(&reference))
-        .bind(sqlx::types::Json(&reference.protocol))
-        .bind(REFERENCE_SGF)
-        .bind(average_move_ms * f64::from(reference.total_moves))
-        .bind(average_move_ms)
-        .execute(pool)
-        .await
-        .unwrap();
-}
-
-/// The analysis and play references a run of `engine_id` at `plies`
-/// records, for seeds that queue runs without the engines' checks.
-#[cfg(test)]
-pub(crate) fn seed_references(
-    engine_id: &str,
-    plies: i32,
-) -> (BenchmarkReference, serde_json::Value) {
-    let analysis = reference_for(
-        engine_id,
-        plies,
-        GnubgMoveFilter::for_analysis(engine_id, plies),
-    );
-    let play =
-        serde_json::to_value(play_latency::reference_for(engine_id, plies).unwrap()).unwrap();
-    (analysis, play)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::PgPool;
 
 
     #[test]

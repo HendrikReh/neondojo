@@ -130,17 +130,3 @@ super::sqlite::summaries(state.library(), before, PAGE_SIZE + 1).await?
         next_cursor,
     })
 }
-
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        body::{Body, to_bytes},
-        http::{Request, StatusCode},
-    };
-    use serde_json::{Value, json};
-    use tower::ServiceExt;
-
-}

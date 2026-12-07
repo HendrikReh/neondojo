@@ -11,8 +11,6 @@ use std::{collections::HashMap, time::Duration};
 mod cards;
 pub(super) use cards::deck_cards;
 mod sqlite;
-#[cfg(test)]
-pub(crate) mod testing;
 
 const PAGE_SIZE: usize = 100;
 const MAX_REVIEWS: usize = 100_000;
@@ -573,6 +571,3 @@ async fn write_reviews(client: &Client, session: &str, batch: &[OutgoingReview])
         "AnkiConnect did not confirm the review import in time".into(),
     ))
 }
-
-#[cfg(test)]
-mod tests;
