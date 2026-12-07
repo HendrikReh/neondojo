@@ -10,35 +10,25 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the two SQLite s
 - Keep `strip = "none"` in the workspace [Cargo.toml](../Cargo.toml) (`dev` and `release` profiles) for macOS 27 / Rust 1.94.1 procedural-macro compatibility.
 - Keep study answer validation and equity evaluation in the shared practice module (`backend/src/practice.rs`).
 
-## Integration tests (`backend/tests/`)
+## Integration tests
 
-- `backend/Cargo.toml` sets `autotests = false` and links all integration tests into one binary (`integration`) via [backend/tests/integration.rs](tests/integration.rs). When adding a new test file under `backend/tests/`, register it with a `mod` line in `integration.rs`; the test `every_test_file_is_a_module` fails until you do. A large module is a directory whose `mod.rs` holds the shared helpers and the `mod` lines of its topics, like [backend/tests/play/](tests/play/mod.rs).
-- Filter a single test module with:
-
-  ```sh
-  cargo test -p neondojo --test integration <module>::
-  ```
-
-  Watch for substring overlaps: `play::` also selects `neongammon_play::`, and `settings::` also selects `neongammon_settings::`. Exclude overlaps with `-- --skip neongammon_play::` (or use `cargo nextest run -E 'binary(integration) & test(/^play::/)'`).
-- Because all integration test modules share one process, pass `-- --test-threads=1` when running tests that need exclusive access to a process-wide resource (such as the NeonGammon worker).
-- Reuse shared HTTP helpers from [backend/tests/support/mod.rs](tests/support/mod.rs) (`use crate::support;`).
-- These tests drive the Axum router on PostgreSQL and stay until the REST API is retired. A ported area proves parity with scenarios over `BackendFacade` instead. [Parity](#main-app-sqlite-store)
+Exercise desktop behavior through `BackendFacade` on a temporary SQLite library. Register new integration modules in [tests/native/main.rs](tests/native/main.rs). Run them with `tools/with_standalone_sqlite.sh cargo test -p neondojo --test library_facade` from the repository root. Tests that share a process-wide engine resource use `-- --test-threads=1`.
 
 ## Main-app SQLite store
 
-[src/sqlite_store/](src/sqlite_store/) is the store the main app moves onto. The [port plan](../docs/superpowers/plans/2026-12-03-sqlite-main-port.md) lists the steps and the SQLite form of each PostgreSQL construct.
+[src/sqlite_store/](src/sqlite_store/) is the main desktop store. The [port plan](../docs/superpowers/plans/2026-12-03-sqlite-main-port.md) lists the steps and the SQLite form of each PostgreSQL construct.
 
 - **Writes and reads.** A write is a closure passed to `Store::write`. It runs inside `BEGIN IMMEDIATE` on the writer thread, commits on `Ok`, and rolls back on an error, a panic, or a cancelled caller. Read every precondition inside the closure. A read is a closure passed to `Store::read` and sees one snapshot. Never hold a transaction across an `.await`: call engines, parse files, and do other slow work between closures, then compare and commit. Use `Priority::Background` for import and worker commits so edits overtake them.
 - **Time and events.** Bind `WriteTx::now()` where PostgreSQL used `now()`. Publish notifications from `WriteTx::after_commit`, so no subscriber sees an uncommitted change.
 - **Columns.** Use the codecs in [codec.rs](src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
 - **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
-- **Library schema.** [src/library/](src/library/) holds the main schema in [schema_v1.sql](src/library/schema_v1.sql), the SQL functions it uses, and the [PostgreSQL transfer](src/library/transfer.rs). Version 1 mirrors the PostgreSQL tables and stays editable until the cutover release. Until then `SCHEMA.latest_unreleased` refuses a library whose objects differ from what `schema_v1.sql` builds now, so a change to version 1 needs a new transfer of every library you test with; set it to false with the cutover release. The transfer derives its column mapping from both catalogs, so a PostgreSQL migration that adds, drops, or retypes a column needs the same change in `schema_v1.sql`, and a new sequence needs a row in `counters`. Add views, triggers, and search indexes with the area that owns them. Lead an index with every foreign key, with no condition or only `key IS NOT NULL`: SQLite looks up the children of a deleted row by the key alone and cannot use an index whose condition names another column, so a delete then scans the child table once per row (`library::tests::every_foreign_key_leads_an_index_its_lookups_can_use`).
+- **Library schema.** [src/library/](src/library/) holds the main schema in [schema_v1.sql](src/library/schema_v1.sql), the SQL functions it uses, and the [PostgreSQL transfer](src/library/transfer.rs). Version 1 is frozen. Add each subsequent change as a new step in `SCHEMA.steps` and test opening a library from the previous release. Lead an index with every foreign key, with no condition or only `key IS NOT NULL`: SQLite looks up the children of a deleted row by the key alone and cannot use an index whose condition names another column, so a delete then scans the child table once per row (`library::tests::every_foreign_key_leads_an_index_its_lookups_can_use`).
 - **Query shape.** Keep large values (source files, SGF, job results, session state) as the last columns of their table: SQLite walks a row's overflow pages to read any column stored after them, so a join that reads one small column per row otherwise reads every source file. SQLite does not push a correlated `match_id` into a `UNION ALL` view; look up each branch view on its own, as the analysis catalog views in `schema_v1.sql` are used. Check plans with `EXPLAIN QUERY PLAN` and time a change on a transferred real library (`library::browse_tests::timings_on_a_library_file`).
 - **Running on a library.** `CoreConfig::on_library(path)` starts the core on a library file that this process owns through [`library::Library`](src/library/mod.rs): a lock on `<library>.lock`, local volumes only, closed and unlocked by `CoreRuntime::shutdown`. Open a file without owning it only for the transfer and for tests (`library::open`).
-- **Porting an area.** Put its storage in `<module>/sqlite.rs` and start each service function with `if let Some(library) = state.library()`. `AppState.pool` is closed on a library, so an operation that has not moved answers HTTP 503 with `api::STORE_CLOSED`; start a worker on a library only once its area has moved. Where PostgreSQL held a transaction across an engine check, read a snapshot, check, and commit only while the snapshot's revisions still hold, as [configuration/sqlite.rs](src/configuration/sqlite.rs) does. To publish a change, clone the state into `WriteTx::after_commit` and call its `notify_*` method there.
-- **Parity.** Write the area's behavior as scenarios over `BackendFacade` and run them through [`library::parity`](src/library/parity.rs): `on_library` tests the library alone, `compare` also requires the same recorded answers from PostgreSQL and needs the [SQLx test server](#sqlx-and-test-isolation). [configuration/sqlite_tests.rs](src/configuration/sqlite_tests.rs) is the model. When the area reads rows the facade cannot create yet (jobs, sessions, analyses), seed PostgreSQL with SQL and use `compare_transferred`, which transfers the seeded database into the library first, as [library/browse_tests.rs](src/library/browse_tests.rs) does.
+- **Service operations.** Put queries for each area in its SQLite module. Where an engine check spans multiple transactions, read a snapshot, check, and commit only while its revisions still hold, as [configuration/sqlite.rs](src/configuration/sqlite.rs) does.
+- **Legacy parity.** To exercise the one-way transfer or compare old PostgreSQL answers, enable the reference feature and use a disposable server. [Test isolation](#legacy-transfer-and-reference-tests)
 - **Derived rows.** A library has no triggers that derive data. A write to `matches`, `positions`, `imported_analyses`, `move_analyses`, `match_analysis_games` or `annotations` calls the matching function in [`library::derived`](src/library/derived.rs) in the same write, where PostgreSQL's trigger would have run: player catalog, played-record fingerprint, imported and native analysis revisions, review hits, decision index invalidation, note search text. Compare the stored rows with PostgreSQL's, as [library/import_tests.rs](src/library/import_tests.rs) does for imports and [library/actions_tests.rs](src/library/actions_tests.rs) does table by table for library actions. Compare SQL that reads JSON with `->>` against PostgreSQL too: SQLite returns a JSON number as a number, so `->> 'n' = '0'` is false where PostgreSQL finds it true.
-- **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::` and `cargo test -p neondojo --lib library::`. The transfer tests under `library::transfer::` compare the schema, its functions, and a transferred library with PostgreSQL and need the [SQLx test server](#sqlx-and-test-isolation).
+- **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::` and `cargo test -p neondojo --lib library::`. The transfer tests under `library::transfer::` compare the schema, its functions, and a transferred library with PostgreSQL and need the [reference test setup](#legacy-transfer-and-reference-tests).
 
 ## SQLite library
 
@@ -50,27 +40,11 @@ The SQLite library in [src/decision_library/](src/decision_library/) backs NeonD
 - **Tests.** Write them as unit tests on a temporary library file, next to the code (`#[test]` or `#[tokio::test]`, never `#[sqlx::test]`). They need neither `DATABASE_URL` nor a server: `cargo test -p neondojo --lib decision_library::`.
 - **SQLite version.** Plain Cargo links the SQLite 3.46.0 bundled with `rusqlite`; the packaged app links 3.51.3 and `DecisionLibrary::sqlite` rejects anything older. Open a library through `sqlite_unchecked` only in tests. Test against the shipped SQLite, and compare with PostgreSQL, through `tools/verify_local.sh --standalone`. [SQLite tests](../docs/development/testing.md#sqlite-tests)
 
-## SQLx and test isolation
+## Legacy transfer and reference tests
 
-These rules apply to the tests of areas still on PostgreSQL.
+The production importer reads a consistent PostgreSQL snapshot and writes a new SQLite library. Preserve the source and verify the destination before switching startup settings. The historical schema under [tests/fixtures/postgres/migrations](tests/fixtures/postgres/migrations/) supports the transfer and reference tests. Add new application schema changes to the SQLite store.
 
-- `cargo test --workspace` runs all PostgreSQL-only `#[sqlx::test]` cases by default. Always export a maintenance `DATABASE_URL` with `CREATEDB` before running it:
-
-  ```sh
-  export DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres
-  ```
-
-  Without an exported value, tests read `.env`, which points at the local user library (`.../neondojo`). The library sources hold `#[sqlx::test]` cases too, so `cargo test --workspace --lib` needs the same export. Only a filter that selects no SQLx case, such as `decision_library::`, runs without PostgreSQL.
-- Mark a test `#[ignore = "requires …"]` **only** when it needs an external resource beyond a SQLite library file or PostgreSQL (GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets), and name that resource in the reason. Keep long waits out of the default suite by injecting short intervals (as `AppState::with_job_heartbeat` does).
-- Pure OpenAPI or fixed-reference checks need no database; write them as `#[test]` using `api::ApiDoc::openapi()`.
-- Do not run two test processes against the same PostgreSQL test server simultaneously for the same test paths — SQLx derives database names from test paths and will collide on `_sqlx_test.databases`.
-
-## PostgreSQL migrations and backups
-
-These rules apply to areas still on PostgreSQL. Put new schema in the SQLite store that owns the workflow. [Main-app store](#main-app-sqlite-store) · [Standalone library](#sqlite-library)
-
-- [backend/migrations/0001_schema.sql](migrations/0001_schema.sql) is the immutable schema baseline consolidating former migrations 0001–0084. Never edit `0001_schema.sql` or already-applied migrations.
-- Add new schema changes as sequential migrations after the latest file in `backend/migrations/`. Remember that every migration changes the backup schema fingerprint — backups restore only onto an installation with the exact matching schema fingerprint ([backend/src/database_backup.rs](src/database_backup.rs)).
+Use a dedicated maintenance database for `--features postgres-reference`. SQLx creates test databases from test paths, so concurrent runs of the same suite require independent servers. [Reference tests](../docs/development/testing.md#postgresql-test-server)
 
 ## Engine integration
 

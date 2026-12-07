@@ -44,7 +44,7 @@ Build the release `.app` bundle and launch it:
 open target/local-desktop/NeonDojo.app
 ```
 
-When rebuilding while an older `NeonDojo.app` from that path is open, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) to quit the running instance cleanly before replacing the bundle and relaunching; overwriting a running macOS `.app` bundle invalidates its code signature and breaks Accessibility window managers such as Raycast for the old process. For rapid development launches from the checkout, run `cargo run --locked -p neondojo-desktop`.
+When rebuilding while an older `NeonDojo.app` from that path is open, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) to quit the running instance cleanly before replacing the bundle and relaunching; overwriting a running macOS `.app` bundle invalidates its code signature and breaks Accessibility window managers such as Raycast for the old process. For rapid development launches from the checkout, run `tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop`.
 
 After launching:
 

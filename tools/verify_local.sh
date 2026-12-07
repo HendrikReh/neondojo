@@ -230,7 +230,16 @@ archive_release() (
 )
 
 echo "Verifying $label ($(rustc --version))"
-step "cargo fmt" cargo fmt --all --check
+# Format every workspace member. --all also traverses external PureTD path dependencies.
+format_workspace() {
+  local packages=() name
+  while IFS= read -r name; do packages+=(-p "$name"); done < <(
+    cargo metadata --format-version 1 --no-deps --locked |
+      python3 -c 'import json, sys; data = json.load(sys.stdin); print(*(p["name"] for p in data["packages"] if p["id"] in data["workspace_members"]), sep="\n")'
+  )
+  test "${#packages[@]}" -gt 0 && cargo fmt --check "${packages[@]}"
+}
+step "cargo fmt" format_workspace
 step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
 step "Rust unit and integration tests" env RUST_MIN_STACK=16777216 \
   ./tools/with_standalone_sqlite.sh cargo test --locked --release --workspace --tests -- --test-threads=1
