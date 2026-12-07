@@ -483,6 +483,23 @@ async fn merged_note_fields_and_media_stay_studyable_after_a_portable_round_trip
             .await?
             .is_some()
     );
+    let local = crate::library::open(temp.path().join("local.sqlite")).await?;
+    local.write(|tx| seed(tx)).await?;
+    import(&local, &path, true).await?;
+    let local_face = sqlite::card_face(&local, CARD, Side::Back).await?.unwrap();
+    assert_eq!(local_face.content, "Back");
+    local
+        .read(|db| -> Result<()> {
+            let count: usize = db.query_row(
+                "SELECT count(*) FROM anki_merged_cards WHERE card_id=?",
+                [Id(CARD)],
+                |r| r.get(0),
+            )?;
+            assert_eq!(count, 0);
+            Ok(())
+        })
+        .await?;
+    local.close().await?;
     source.close().await?;
     target.close().await
 }

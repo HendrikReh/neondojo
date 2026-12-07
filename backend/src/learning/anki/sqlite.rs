@@ -473,6 +473,7 @@ fn publish_cards(
             )?),
         };
         match plan.select(guid, card.number)? {
+            conflicts::Choice::Skip => {}
             conflicts::Choice::Keep(id) => {
                 *added |= tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(*deck), Id(id)])? == 1;
             }

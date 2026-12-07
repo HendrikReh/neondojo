@@ -119,6 +119,7 @@ pub(super) struct Plan {
     modified: i64,
     projection: bool,
     keep: bool,
+    incompatible: bool,
     existing: Vec<Previous>,
     claimed: BTreeSet<Uuid>,
     signatures: BTreeSet<String>,
@@ -128,6 +129,7 @@ pub(super) struct Retained<'a> {
     pub number: i32,
 }
 pub(super) enum Choice {
+    Skip,
     Keep(Uuid),
     Render { signature: String, number: i32 },
 }
@@ -180,6 +182,7 @@ impl Plan {
             modified,
             projection: false,
             keep: false,
+            incompatible: false,
             existing,
             claimed: BTreeSet::new(),
             signatures,
@@ -187,6 +190,16 @@ impl Plan {
         let Some(old) = plan.existing.first() else {
             return Ok(plan);
         };
+        // A cloze number identifies a deletion, while a regular card number
+        // identifies a template. Anki cannot reconcile these identities.
+        if plan.incoming.raw["type"] != old.model.raw["type"] {
+            ensure!(
+                policy != AnkiReimportPolicy::MergeNoteTypes,
+                "Cannot merge a cloze note type with a standard note type"
+            );
+            plan.incompatible = true;
+            return Ok(plan);
+        }
         let keep_mine = policy == AnkiReimportPolicy::KeepMine;
         let new_note = !keep_mine && plan.modified > old.modified;
         let new_model = !keep_mine && plan.incoming.modified() > old.model.modified();
@@ -262,6 +275,9 @@ impl Plan {
     }
 
     pub fn select(&mut self, guid: &str, number: i32) -> Result<Choice> {
+        if self.incompatible {
+            return Ok(Choice::Skip);
+        }
         let mut matched = None;
         for old in &self.existing {
             if old.model.number(&self.incoming, number)? == Some(old.number) {

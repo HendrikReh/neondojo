@@ -199,3 +199,39 @@ async fn merges_preserve_field_values_and_card_ids_after_renames_and_reordering(
         .await?;
     store.close().await
 }
+
+#[tokio::test]
+async fn incompatible_cloze_and_regular_note_types_follow_the_selected_policy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("notes.sqlite")).await?;
+    let regular = definition(11, &[("Front", None)], &[("Regular", None, "{{Front}}")]);
+    let mut cloze = definition(30, &[("Text", None)], &[("Cloze", None, "{{cloze:Text}}")]);
+    cloze["type"] = 1.into();
+    import(&store, "basic", Update, regular, 10, &["original"]).await?;
+    let before = faces(&store).await?;
+    for policy in [Update, KeepMine] {
+        import(
+            &store,
+            "cloze",
+            policy,
+            cloze.clone(),
+            30,
+            &["{{c1::missing}}"],
+        )
+        .await?;
+        assert_eq!(faces(&store).await?, before);
+    }
+    let error = import(
+        &store,
+        "cloze",
+        MergeNoteTypes,
+        cloze,
+        30,
+        &["{{c1::missing}}"],
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("Cannot merge a cloze"));
+    assert_eq!(faces(&store).await?, before);
+    store.close().await
+}

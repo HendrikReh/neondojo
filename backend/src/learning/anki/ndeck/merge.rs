@@ -6,6 +6,7 @@ use super::{
 use crate::sqlite_store::codec::Id;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -228,12 +229,30 @@ pub(super) fn restore(db: &Connection, pkg: Opened, progress: bool, now: i64) ->
                     {
                         return Ok(());
                     }
+                    // Projection rows precede incoming faces. A local face keeps the
+                    // same fields and model that originally rendered its template.
+                    if t.name == "anki_merged_cards"
+                        && db
+                            .prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM anki_card_faces WHERE card_id=?)",
+                            )?
+                            .query_row([Id(id)], |row| row.get::<_, bool>(0))?
+                    {
+                        return Ok(());
+                    }
                     put_id(&mut r, i, id);
                     if source != id && t.name == "card_reviews" {
                         let mut result: serde_json::Value = serde_json::from_str(text(&r, 4)?)?;
                         result["card_id"] = serde_json::to_value(id)?;
                         r[4] = serde_json::to_string(&result)?.into();
                     }
+                }
+                if t.name == "anki_merged_models" {
+                    let digest = format!("{:x}", Sha256::digest(text(&r, 1)?.as_bytes()));
+                    ensure!(
+                        digest == text(&r, 0)?,
+                        "Merged Anki note type digest mismatch"
+                    );
                 }
                 if t.name == "anki_source_packages" {
                     ensure!(

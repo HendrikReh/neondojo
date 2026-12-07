@@ -66,10 +66,6 @@ fn renamed_template(template: &mut Value, names: &BTreeMap<String, String>) {
 /// Keep preferred ordinals, append distinct secondary elements, and bind
 /// retained secondary templates to the correct fields after a stable-ID rename.
 pub(super) fn merge(preferred: &Value, secondary: &Value) -> Result<Value> {
-    ensure!(
-        preferred["type"] == secondary["type"],
-        "Cannot merge a cloze note type with a standard note type"
-    );
     let mut model = preferred.clone();
     let mut renamed = BTreeMap::new();
     for key in ["flds", "tmpls"] {
