@@ -59,7 +59,6 @@ pub mod study;
 
 pub mod recurring_mistakes;
 
-pub mod browse_indexes;
 mod position_game_plans;
 
 pub mod analysis_timing;

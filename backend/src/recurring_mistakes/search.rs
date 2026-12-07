@@ -104,8 +104,7 @@ pub enum DecisionSearchSort {
     Source,
 }
 
-impl DecisionSearchSort {
-}
+impl DecisionSearchSort {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,8 +205,6 @@ impl DecisionHit {
     }
 }
 
-
-
 /// One validated decision search: $1 the player's lowercase names, $2 the
 /// database, then the filters.
 pub(super) struct Search {
@@ -229,7 +226,6 @@ pub(super) struct Search {
 }
 
 impl Search {
-
     /// A validated request whose `player` holds the one validated name it
     /// asks for; the caller resolves it to the profile's names, then checks
     /// the database. Name resolution cannot refuse, so the refusals keep
@@ -285,34 +281,26 @@ impl Search {
         })
     }
 
-
-
     pub(super) fn offset(&self) -> usize {
         (self.page - 1) * self.limit
     }
-
-
-
-
-
-
 }
-
 
 pub(crate) async fn search_decisions_sorted_service(
     s: &AppState,
     q: DecisionSearchQuery,
     sort: DecisionSearchSort,
 ) -> Result<DecisionSearchPage, crate::domain_error::DomainError> {
-    {let library = s.library(); 
-            let mut search = Search::validated(q)?;
-            search.sort = sort;
-            let (items, total, search) = super::sqlite::search(library, search).await?;
-            Ok(DecisionSearchPage {
-                items,
-                total,
-                page: search.page,
-                limit: search.limit,
-            })
-        }
+    {
+        let library = s.library();
+        let mut search = Search::validated(q)?;
+        search.sort = sort;
+        let (items, total, search) = super::sqlite::search(library, search).await?;
+        Ok(DecisionSearchPage {
+            items,
+            total,
+            page: search.page,
+            limit: search.limit,
+        })
+    }
 }

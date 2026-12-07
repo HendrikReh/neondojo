@@ -100,21 +100,20 @@ async fn submit_match_analysis_checked(
         games.len() as i32
     };
     let job = {
-            crate::match_jobs::sqlite::create_match_job(
-                state.library(),
-                id,
-                plies,
-                total,
-                request.game_no,
-                snapshot,
-            )
-            .await?
-        };
+        crate::match_jobs::sqlite::create_match_job(
+            state.library(),
+            id,
+            plies,
+            total,
+            request.game_no,
+            snapshot,
+        )
+        .await?
+    };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }
-
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MatchAnalysisQuery {
@@ -142,14 +141,12 @@ async fn get_latest_match_analysis_checked(
     validate_game(state, id, game_no).await?;
     let engine_id = query.engine_id.as_ref().map(MatchAnalysisEngine::id);
     Ok({
-            state.library()
-                .read(move |db| {
-                    crate::match_jobs::sqlite::latest_match_job(db, id, game_no, engine_id)
-                })
-                .await?
-        })
+        state
+            .library()
+            .read(move |db| crate::match_jobs::sqlite::latest_match_job(db, id, game_no, engine_id))
+            .await?
+    })
 }
-
 
 pub(crate) async fn get_match_analysis_jobs(
     state: &AppState,
@@ -173,10 +170,11 @@ async fn get_match_analysis_jobs_checked(
             .ok_or_else(DomainError::missing)?;
     }
     let mut runs = {
-            state.library()
-                .read(move |db| crate::match_jobs::sqlite::comparison_runs(db, id, game_no))
-                .await?
-        };
+        state
+            .library()
+            .read(move |db| crate::match_jobs::sqlite::comparison_runs(db, id, game_no))
+            .await?
+    };
     if let Some(game_no) = game_no {
         for run in runs
             .iter_mut()
@@ -194,7 +192,6 @@ async fn get_match_analysis_jobs_checked(
     }
     Ok(runs)
 }
-
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MoveAnalysisQuery {
@@ -251,33 +248,32 @@ pub(crate) async fn list_move_analyses(
         )
         .await?;
     }
-    {let library = state.library(); 
-            let thresholds = library
-                .read(|db| {
-                    Ok::<_, anyhow::Error>(crate::configuration::sqlite::error_thresholds(db)?)
-                })
+    {
+        let library = state.library();
+        let thresholds = library
+            .read(|db| Ok::<_, anyhow::Error>(crate::configuration::sqlite::error_thresholds(db)?))
+            .await?;
+        if let Some(after) = query.after.filter(|n| *n > 0) {
+            let row = library
+                .read(move |db| crate::match_jobs::sqlite::move_cursor(db, after))
                 .await?;
-            if let Some(after) = query.after.filter(|n| *n > 0) {
-                let row = library
-                    .read(move |db| crate::match_jobs::sqlite::move_cursor(db, after))
-                    .await?;
-                check_cursor(id, &query, thresholds, row)?;
-            }
-            let filter = crate::match_jobs::sqlite::MoveFilter {
-                job_id: id,
-                after: query.after.unwrap_or(0),
-                limit: limit(query.limit)?,
-                errors_only: query.errors_only,
-                player: query.player,
-                kind: query.kind,
-                game_no: query.game_no,
-                severity: query.severity.map(MoveSeverity::as_str),
-                thresholds,
-            };
-            Ok(library
-                .read(move |db| crate::match_jobs::sqlite::move_page(db, &filter))
-                .await?)
+            check_cursor(id, &query, thresholds, row)?;
         }
+        let filter = crate::match_jobs::sqlite::MoveFilter {
+            job_id: id,
+            after: query.after.unwrap_or(0),
+            limit: limit(query.limit)?,
+            errors_only: query.errors_only,
+            player: query.player,
+            kind: query.kind,
+            game_no: query.game_no,
+            severity: query.severity.map(MoveSeverity::as_str),
+            thresholds,
+        };
+        Ok(library
+            .read(move |db| crate::match_jobs::sqlite::move_page(db, &filter))
+            .await?)
+    }
 }
 
 /// Refuse a cursor that names an unknown decision or one the filters exclude.
@@ -306,4 +302,3 @@ fn check_cursor(
     }
     Ok(())
 }
-

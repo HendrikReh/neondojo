@@ -70,12 +70,12 @@ pub(crate) async fn preview_card_service(
     Ok(result)
 }
 
-
 async fn card(state: &AppState, id: Uuid) -> ApiResult<CardRow> {
-    state.library()
-            .read(move |db| search::sqlite::read_card(db, id))
-            .await?
-            .ok_or_else(ApiError::missing)
+    state
+        .library()
+        .read(move |db| search::sqlite::read_card(db, id))
+        .await?
+        .ok_or_else(ApiError::missing)
 }
 
 pub(super) async fn pips(
@@ -177,13 +177,14 @@ pub(super) async fn score_questions(
         .collect();
     let (plies, engine) = crate::settings::snapshot_for_practice(&state).await?;
     let practice_id = Uuid::new_v4();
-    {let library = state.library(); 
-            sqlite::save_profile(library, practice_id, id, row.version, plies, engine).await?;
-            Ok(Json(ScorePractice {
-                id: practice_id,
-                questions,
-            }))
-        }
+    {
+        let library = state.library();
+        sqlite::save_profile(library, practice_id, id, row.version, plies, engine).await?;
+        Ok(Json(ScorePractice {
+            id: practice_id,
+            questions,
+        }))
+    }
 }
 
 pub(super) async fn score_answer(
@@ -192,9 +193,8 @@ pub(super) async fn score_answer(
     Json(body): Json<ScoreAnswer>,
 ) -> ApiResult<Json<PracticeEvaluation>> {
     let row = card(&state, id).await?;
-    let (version, plies, engine) = {
-            sqlite::profile(state.library(), body.practice_id, id).await?
-        };
+    let (version, plies, engine) =
+        { sqlite::profile(state.library(), body.practice_id, id).await? };
     if row.version != version {
         return Err(conflict("Card changed; reload its score variants"));
     }
@@ -222,6 +222,8 @@ pub(super) async fn preview(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<CardAnswer>> {
     {
-            Ok(Json(super::reviews::sqlite::preview(state.library(), id).await?))
-        }
+        Ok(Json(
+            super::reviews::sqlite::preview(state.library(), id).await?,
+        ))
+    }
 }

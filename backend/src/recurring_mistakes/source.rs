@@ -61,13 +61,11 @@ pub(super) struct Row {
 // Pick a job for the entire game, including when its best saved decisions are
 // unavailable. A lower-depth job must never fill holes or replace smaller losses.
 
-
 pub(super) struct SavedDecisions {
     pub(super) games: Vec<Game>,
     pub(super) rows: Vec<Row>,
     pub(super) imported: super::imported::Imported,
 }
-
 
 impl SavedDecisions {
     pub(super) async fn project(self) -> ApiResult<Vec<SourceDecision>> {
@@ -80,8 +78,6 @@ impl SavedDecisions {
         .map_err(anyhow::Error::from)?
     }
 }
-
-
 
 pub(super) fn reconstruct(games: Vec<Game>, rows: Vec<Row>) -> ApiResult<Vec<SourceDecision>> {
     let mut by_game = HashMap::<(Uuid, i32), Vec<Row>>::new();

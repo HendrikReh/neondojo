@@ -14,18 +14,13 @@ use crate::{
 use sha2::Digest;
 use uuid::Uuid;
 
-
-
 const PAGE_SIZE: usize = 50;
-
 
 pub(crate) async fn list_series(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SeriesPage, DomainError> {
-    {
-            Ok(sqlite::list(state.library(), before, PAGE_SIZE).await?)
-        }
+    { Ok(sqlite::list(state.library(), before, PAGE_SIZE).await?) }
 }
 
 pub(crate) async fn create_series(
@@ -160,8 +155,15 @@ pub(crate) async fn create_series(
     };
     let total_matches = configuration.count * configuration.mode.matches_per_unit();
     let series: Series = {
-            sqlite::insert(state.library(), configuration, engines, dice::VERSION, total_matches).await?
-        };
+        sqlite::insert(
+            state.library(),
+            configuration,
+            engines,
+            dice::VERSION,
+            total_matches,
+        )
+        .await?
+    };
     state.duel_wake.notify_one();
     state.notify_engine_match_update(series.id);
     Ok(series)
@@ -201,30 +203,27 @@ pub(crate) async fn series_details(
 
 pub(crate) async fn cancel_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
     {
-            let series = sqlite::cancel(state.library(), id).await?;
-            state.notify_engine_match_update(series.id);
-            Ok(series)
-        }
+        let series = sqlite::cancel(state.library(), id).await?;
+        state.notify_engine_match_update(series.id);
+        Ok(series)
+    }
 }
 
 pub(crate) async fn resume_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
     {
-            let series = sqlite::resume(state.library(), id).await?;
-            state.duel_wake.notify_one();
-            state.notify_engine_match_update(series.id);
-            Ok(series)
-        }
+        let series = sqlite::resume(state.library(), id).await?;
+        state.duel_wake.notify_one();
+        state.notify_engine_match_update(series.id);
+        Ok(series)
+    }
 }
 
 pub(crate) async fn delete_series(state: &AppState, id: Uuid) -> Result<(), DomainError> {
     {
-            let archived_match = delete_on_library(state.library(), id).await?;
-            if let Some(match_id) = archived_match {
-                state.wake_browse_match(match_id);
-            }
-            state.notify_engine_match_update(id);
-            Ok(())
-        }
+        delete_on_library(state.library(), id).await?;
+        state.notify_engine_match_update(id);
+        Ok(())
+    }
 }
 
 /// [`delete_series`] on a library: read the stopped series and its saved
@@ -275,10 +274,11 @@ pub(crate) async fn series_library_match(
     index: i32,
 ) -> Result<MatchSummary, DomainError> {
     let source = stored_sgf(state, id, index).await?;
-    let entry = {let library = state.library(); 
-            let hash = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
-            sqlite::match_by_source(library, hash, ENGINE_DUELS_DATABASE_ID).await?
-        };
+    let entry = {
+        let library = state.library();
+        let hash = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
+        sqlite::match_by_source(library, hash, ENGINE_DUELS_DATABASE_ID).await?
+    };
     if let Some(entry) = entry {
         return Ok(entry);
     }
@@ -300,17 +300,8 @@ pub(crate) async fn series_library_match(
     Ok(restored.r#match)
 }
 
-
-
-
-
-
-
-
 async fn stored_sgf(state: &AppState, id: Uuid, index: i32) -> ApiResult<String> {
-    sqlite::stored_sgf(state.library(), id, index).await?
-    .ok_or_else(ApiError::missing)
+    sqlite::stored_sgf(state.library(), id, index)
+        .await?
+        .ok_or_else(ApiError::missing)
 }
-
-
-

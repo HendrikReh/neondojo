@@ -562,7 +562,6 @@ impl CardRow {
         }
     }
 
-
     /// The answer to a rendered Anki card: its tags.
     fn anki_answer(&self) -> CardAnswer {
         CardAnswer {
@@ -580,7 +579,6 @@ struct AttemptRow {
     submitted: PracticeAnswer,
     evaluation: PracticeEvaluation,
 }
-
 
 #[derive(Deserialize)]
 struct AttemptData {

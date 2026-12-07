@@ -314,7 +314,6 @@ pub struct DeletePositionFilter {
     pub expected_version: i64,
 }
 
-
 #[derive(Debug, Serialize)]
 pub struct PositionAnalysisReadiness {
     pub analysis_required: i64,

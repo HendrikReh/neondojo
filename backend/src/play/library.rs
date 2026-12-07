@@ -9,9 +9,6 @@ pub const PAUSED_MATCHES_DATABASE_ID: Uuid = Uuid::from_u128(4);
 pub(super) const MATCH_ADVANCED_JOB_ERROR: &str =
     "Match advanced during analysis; analyze the current match again";
 
-
-
-
 fn source(session: &PlaySession, sgf: &str) -> String {
     let shell = format!(
         "(;GM[6]FF[4]CA[UTF-8]PW[Human]PB[GNUbg]MI[length:{}][game:0][ws:0][bs:0])",
@@ -162,7 +159,6 @@ pub(super) struct SyncOutcome {
     pub(super) invalidated_jobs: Vec<Uuid>,
 }
 
-
 /// The result state a synced match records.
 pub(super) fn result_state(session: &PlaySession) -> &'static str {
     if super::review_gate::finished(session) {
@@ -270,5 +266,4 @@ mod tests {
             "library::sync must not run spawn_blocking work inside an open transaction"
         );
     }
-
 }

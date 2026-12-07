@@ -189,14 +189,20 @@ pub(crate) async fn estimate_match_analysis(
     };
     if let Some(game_no) = query.game_no {
         let games: Vec<i32> = {
-                state.library().read(move |db| sqlite::games(db, id)).await?
-            };
+            state
+                .library()
+                .read(move |db| sqlite::games(db, id))
+                .await?
+        };
         if !games.contains(&game_no) {
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
     let game_no = query.game_no;
-    let count: i64 = state.library().read(move |db| sqlite::positions(db, id, game_no)).await?;
+    let count: i64 = state
+        .library()
+        .read(move |db| sqlite::positions(db, id, game_no))
+        .await?;
     let mut result = AnalysisTimeEstimate {
         match_id: id,
         game_no: query.game_no,
@@ -309,7 +315,6 @@ pub(crate) async fn estimate_match_analysis(
     Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark))
 }
 
-
 /// Shared read-only compatibility lookup. Callers supply their saved engine basis.
 pub(crate) async fn matching_benchmark<'a>(
     store: &'a crate::sqlite_store::Store,
@@ -319,28 +324,27 @@ pub(crate) async fn matching_benchmark<'a>(
     plies: i32,
     move_filter: Option<GnubgMoveFilter>,
 ) -> anyhow::Result<Option<EstimateBenchmark>> {
-    
     let Some(machine) = machine::current_in(store).await? else {
         return Ok(None);
     };
     let expected = reference();
     {
-            let (engine_id, path, version, machine_id, sha256) = (
-                engine_id.to_owned(),
-                path.to_owned(),
-                version.to_owned(),
-                machine.id,
-                expected.sha256.clone(),
-            );
-            let runs = store
-                .read(move |db| {
-                    super::sqlite::completed_runs(
-                        db, &engine_id, &path, &version, plies, machine_id, &sha256,
-                    )
-                })
-                .await?;
-            Ok(runs
-                .into_iter()
-                .find_map(|run| compatible_estimate(run, &machine, move_filter)))
-        }
+        let (engine_id, path, version, machine_id, sha256) = (
+            engine_id.to_owned(),
+            path.to_owned(),
+            version.to_owned(),
+            machine.id,
+            expected.sha256.clone(),
+        );
+        let runs = store
+            .read(move |db| {
+                super::sqlite::completed_runs(
+                    db, &engine_id, &path, &version, plies, machine_id, &sha256,
+                )
+            })
+            .await?;
+        Ok(runs
+            .into_iter()
+            .find_map(|run| compatible_estimate(run, &machine, move_filter)))
+    }
 }

@@ -162,9 +162,6 @@ impl From<JobRow> for AssessmentJob {
     }
 }
 
-
-
-
 fn availability(provider: &AssessmentProvider, session: &PlaySession) -> Availability {
     if session.match_length <= 0 {
         Availability::Unsupported
@@ -193,7 +190,6 @@ pub(crate) async fn get_assessment_service(
     let language = crate::configuration::validation::enum_string(&language);
     Ok(load(state, id, &session, &language).await?)
 }
-
 
 pub(crate) async fn start_assessment_service(
     state: &AppState,
@@ -233,24 +229,23 @@ pub(crate) async fn start_assessment_service(
         return Err(DomainError::unavailable("AI provider is not configured"));
     }
     {
-            sqlite::queue(
-                state.library(),
-                sqlite::Request {
-                    report_id: id,
-                    report_version: session.version,
-                    language: language.clone(),
-                    model: provider.model().to_owned(),
-                    base_url: provider.base_url().to_owned(),
-                    reasoning_effort: provider.reasoning_effort(),
-                },
-            )
-            .await?;
-            state.assessment_wake.notify_one();
-            state.notify_assessment_update(id);
-            Ok(load(state, id, &session, &language).await?)
-        }
+        sqlite::queue(
+            state.library(),
+            sqlite::Request {
+                report_id: id,
+                report_version: session.version,
+                language: language.clone(),
+                model: provider.model().to_owned(),
+                base_url: provider.base_url().to_owned(),
+                reasoning_effort: provider.reasoning_effort(),
+            },
+        )
+        .await?;
+        state.assessment_wake.notify_one();
+        state.notify_assessment_update(id);
+        Ok(load(state, id, &session, &language).await?)
+    }
 }
-
 
 async fn load(
     state: &AppState,
@@ -258,9 +253,7 @@ async fn load(
     session: &PlaySession,
     language: &str,
 ) -> ApiResult<AssessmentState> {
-    let job = {
-            sqlite::job(state.library(), id, session, language).await?
-        };
+    let job = { sqlite::job(state.library(), id, session, language).await? };
     Ok(AssessmentState {
         availability: availability(&state.assessment_provider(), session),
         abbreviated_match: session.match_forfeited,
@@ -348,11 +341,6 @@ async fn run_one_on_library(
     saved?;
     Ok(true)
 }
-
-
-
-
-
 
 async fn execute(
     provider: &AssessmentProvider,

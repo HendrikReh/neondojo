@@ -20,8 +20,6 @@ pub const PERFORMANCE_RATING_METHOD: &str = "gnubg_emg_500_v1";
 const CUBEFUL_RATING_PROFILE_SUFFIX: &str = "-ply cubeful deterministic";
 const RULE_AWARE_RATING_PROFILE_SUFFIX: &str = "-ply source cube rules deterministic";
 
-
-
 pub(crate) fn performance_rating_value(loss: f64, decisions: i64) -> Option<f64> {
     (decisions > 0).then(|| 500.0 * loss / decisions as f64)
 }

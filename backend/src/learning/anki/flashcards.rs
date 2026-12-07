@@ -40,7 +40,6 @@ struct ImportedCard {
     back: String,
 }
 
-
 #[derive(Debug, Serialize)]
 pub struct ImportedAnkiDeck {
     pub name: String,
@@ -178,7 +177,6 @@ pub(crate) async fn import_anki_package_from_path(
     import_package_file_inner(state, directory, package, permit).await
 }
 
-
 fn renderer_unavailable() -> ApiError {
     ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -289,10 +287,10 @@ pub(crate) async fn load_card_face_parts(
     side: Side,
 ) -> Result<AnkiCardFaceParts, crate::domain_error::DomainError> {
     {
-            super::sqlite::card_face(state.library(), card_id, side)
-                .await?
-                .ok_or_else(crate::domain_error::DomainError::missing)
-        }
+        super::sqlite::card_face(state.library(), card_id, side)
+            .await?
+            .ok_or_else(crate::domain_error::DomainError::missing)
+    }
 }
 
 fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
@@ -322,19 +320,17 @@ fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-
 pub(crate) async fn load_media_blob(
     state: &AppState,
     package: &str,
     name: &str,
 ) -> Result<AnkiMediaBlob, crate::domain_error::DomainError> {
     {
-            super::sqlite::media(state.library(), package.to_owned(), name.to_owned())
-                .await?
-                .ok_or_else(crate::domain_error::DomainError::missing)
-        }
+        super::sqlite::media(state.library(), package.to_owned(), name.to_owned())
+            .await?
+            .ok_or_else(crate::domain_error::DomainError::missing)
+    }
 }
-
 
 fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
     let media_type = match bytes {
@@ -410,8 +406,6 @@ fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
         template_number: input.template_number,
     })
 }
-
-
 
 const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
 // JSON escaping can take six bytes per byte of the 5 MiB of permitted CSS and card faces.
@@ -547,7 +541,6 @@ fn count_card(
     Ok(())
 }
 
-
 /// A rendered package read and checked in full, for the library, which
 /// writes it in one transaction.
 pub(super) struct RenderedPackage {
@@ -619,9 +612,7 @@ pub(crate) async fn import_rendered(
     state: &AppState,
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
-    {
-            import_rendered_into_library(state.library(), directory).await
-        }
+    { import_rendered_into_library(state.library(), directory).await }
 }
 
 #[cfg(test)]

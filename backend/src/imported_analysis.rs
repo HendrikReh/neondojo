@@ -505,7 +505,6 @@ pub struct ImportedAnalysisSummary {
 use crate::api::AppState;
 use uuid::Uuid;
 
-
 impl ImportedAnalysisSummary {
     /// The summary of a match in `format` with `count` records, of which
     /// `checker` checker and `cube` cube decisions, by the distinct
@@ -534,8 +533,6 @@ impl ImportedAnalysisSummary {
         }
     }
 }
-
-
 
 impl ImportedAnalysisRecord {
     /// A stored record `data` of a match in `format`, with the rollouts its
@@ -578,7 +575,6 @@ pub(crate) async fn load_match_summary(
     sqlite::match_summary(s, id).await
 }
 
-
 pub(crate) async fn load_position_records(
     s: &AppState,
     id: Uuid,
@@ -586,14 +582,12 @@ pub(crate) async fn load_position_records(
     sqlite::position_records(s, id).await
 }
 
-
 pub(crate) async fn load_move_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
     sqlite::move_records(s, id).await
 }
-
 
 #[cfg(test)]
 mod tests {

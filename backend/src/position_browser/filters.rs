@@ -1,7 +1,5 @@
 use super::*;
 
-
-
 pub(super) fn validate_name(name: String) -> ApiResult<String> {
     let name = name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
@@ -12,13 +10,11 @@ pub(super) fn validate_name(name: String) -> ApiResult<String> {
     Ok(name)
 }
 
-
 pub(crate) async fn list_saved_filters(
     s: &AppState,
 ) -> Result<Vec<SavedPositionFilter>, crate::domain_error::DomainError> {
     super::sqlite::list(s.library()).await
 }
-
 
 pub(crate) async fn create_saved_filter(
     s: &AppState,
@@ -26,11 +22,8 @@ pub(crate) async fn create_saved_filter(
 ) -> Result<SavedPositionFilter, crate::domain_error::DomainError> {
     let name = validate_name(input.name)?;
     let definition = input.definition.validate()?;
-    {
-            super::sqlite::create(s.library(), name, definition).await
-        }
+    { super::sqlite::create(s.library(), name, definition).await }
 }
-
 
 pub(crate) async fn update_saved_filter(
     s: &AppState,
@@ -44,11 +37,8 @@ pub(crate) async fn update_saved_filter(
             "expected_version must be positive",
         ));
     }
-    {
-            super::sqlite::update(s.library(), id, name, definition, input.expected_version).await
-        }
+    { super::sqlite::update(s.library(), id, name, definition, input.expected_version).await }
 }
-
 
 pub(crate) async fn delete_saved_filter(
     s: &AppState,
@@ -60,8 +50,5 @@ pub(crate) async fn delete_saved_filter(
             "expected_version must be positive",
         ));
     }
-    {
-            super::sqlite::delete(s.library(), id, expected_version).await
-        }
+    { super::sqlite::delete(s.library(), id, expected_version).await }
 }
-

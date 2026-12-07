@@ -56,7 +56,6 @@ pub struct ActivateConfigurationProfile {
     pub current_configuration: ProfileConfiguration,
 }
 
-
 pub(crate) async fn list(app: &AppState) -> Result<Vec<ConfigurationProfile>> {
     sqlite::list_profiles(app.library()).await
 }
@@ -69,9 +68,7 @@ pub(crate) async fn create(
     app: &AppState,
     input: CreateConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    {
-            sqlite::create_profile(app, app.library(), input).await
-        }
+    { sqlite::create_profile(app, app.library(), input).await }
 }
 
 pub(crate) async fn rename(
@@ -79,9 +76,7 @@ pub(crate) async fn rename(
     id: Uuid,
     input: RenameConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    {
-            sqlite::rename_profile(app.library(), id, input).await
-        }
+    { sqlite::rename_profile(app.library(), id, input).await }
 }
 
 pub(crate) async fn save_snapshot(
@@ -89,9 +84,7 @@ pub(crate) async fn save_snapshot(
     id: Uuid,
     input: SaveConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    {
-            sqlite::save_profile_snapshot(app, app.library(), id, input).await
-        }
+    { sqlite::save_profile_snapshot(app, app.library(), id, input).await }
 }
 
 pub(crate) async fn delete(
@@ -99,9 +92,7 @@ pub(crate) async fn delete(
     id: Uuid,
     input: DeleteConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    {
-            sqlite::delete_profile(app.library(), id, input).await
-        }
+    { sqlite::delete_profile(app.library(), id, input).await }
 }
 
 pub(crate) async fn validate(
@@ -109,9 +100,7 @@ pub(crate) async fn validate(
     id: Uuid,
     input: ValidateConfigurationProfile,
 ) -> Result<ConfigurationValidation> {
-    {
-            sqlite::validate_profile(app, app.library(), id, input).await
-        }
+    { sqlite::validate_profile(app, app.library(), id, input).await }
 }
 
 pub(crate) async fn activate(
@@ -119,9 +108,5 @@ pub(crate) async fn activate(
     id: Uuid,
     input: ActivateConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    {
-            sqlite::activate_profile(app, app.library(), id, input).await
-        }
+    { sqlite::activate_profile(app, app.library(), id, input).await }
 }
-
-

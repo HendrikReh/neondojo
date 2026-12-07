@@ -199,14 +199,16 @@ pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, Dom
     Ok(BenchmarkStatus { active })
 }
 
-
 /// Whether the worker has a run to start. A lone expired row also needs a
 /// worker to record its failure.
 pub(crate) async fn needs_worker(state: &AppState) -> anyhow::Result<bool> {
     {
-let now = Micros(Utc::now());
-        state.library().read(move |db| sqlite::needs_worker(db, now)).await
-}
+        let now = Micros(Utc::now());
+        state
+            .library()
+            .read(move |db| sqlite::needs_worker(db, now))
+            .await
+    }
 }
 
 /// The version a running benchmark verified for the engine at `path`, on
@@ -217,11 +219,10 @@ pub(crate) async fn running_engine_version_in(
     path: &str,
 ) -> anyhow::Result<Option<String>> {
     {
-            let run = state.library().read(sqlite::running_engine).await?;
-            running_version(run, path).await
-        }
+        let run = state.library().read(sqlite::running_engine).await?;
+        running_version(run, path).await
+    }
 }
-
 
 /// The version `run` verified for the engine at `path`: its own engine's,
 /// or its GNUbg rules engine's.
@@ -304,8 +305,6 @@ pub(crate) async fn start_play_benchmark(
     Ok(run)
 }
 
-
-
 enum Workload {
     Analysis(Vec<i32>),
     Play(i32),
@@ -313,18 +312,13 @@ enum Workload {
 
 /// Whether a benchmark holds a live lease, and with it the engines.
 pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
-    {
-state.library().read(sqlite::has_live_run).await
-}
+    { state.library().read(sqlite::has_live_run).await }
 }
 
 /// [`has_active_run`] on the store `state` runs on.
 async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
-    {
-            state.library().read(|db| Ok(sqlite::has_active(db)?)).await
-        }
+    { state.library().read(|db| Ok(sqlite::has_active(db)?)).await }
 }
-
 
 async fn enqueue(
     state: &AppState,
@@ -422,35 +416,36 @@ async fn enqueue(
         prepared.push((depth, analysis, play, version, path, saved_snapshot));
     }
     let engine_name = EngineId::require(engine_id)?.display_name();
-    {let library = state.library(); 
-            let machine = machine::snapshot_in(library).await?;
-            let runs = prepared
-                .into_iter()
-                .map(
-                    |(plies, reference, play_reference, version, path, snapshot)| sqlite::NewRun {
-                        plies,
-                        reference,
-                        play_reference,
-                        version,
-                        path,
-                        snapshot,
-                    },
-                )
-                .collect();
-            let runs = sqlite::enqueue(
-                library,
-                engine_id.to_owned(),
-                engine_name.to_owned(),
-                machine,
-                runs,
+    {
+        let library = state.library();
+        let machine = machine::snapshot_in(library).await?;
+        let runs = prepared
+            .into_iter()
+            .map(
+                |(plies, reference, play_reference, version, path, snapshot)| sqlite::NewRun {
+                    plies,
+                    reference,
+                    play_reference,
+                    version,
+                    path,
+                    snapshot,
+                },
             )
-            .await?;
-            state.wake.notify_one();
-            for run in &runs {
-                state.notify_benchmark_update(run.id);
-            }
-            Ok(runs)
+            .collect();
+        let runs = sqlite::enqueue(
+            library,
+            engine_id.to_owned(),
+            engine_name.to_owned(),
+            machine,
+            runs,
+        )
+        .await?;
+        state.wake.notify_one();
+        for run in &runs {
+            state.notify_benchmark_update(run.id);
         }
+        Ok(runs)
+    }
 }
 
 pub(crate) async fn cancel_benchmark(
@@ -466,17 +461,16 @@ pub(crate) async fn cancel_benchmark(
 
 pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), DomainError> {
     {
-            sqlite::remove(state.library(), id).await?;
-            state.notify_benchmark_update(id);
-            Ok(())
-        }
+        sqlite::remove(state.library(), id).await?;
+        state.notify_benchmark_update(id);
+        Ok(())
+    }
 }
 
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn versioned_workload_matches_the_reference_sgf() {

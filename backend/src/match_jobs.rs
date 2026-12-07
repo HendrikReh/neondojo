@@ -1,5 +1,5 @@
 //! Durable per-game checkpoints. All writes are fenced by the worker lease.
-use crate::{api::AppState,  match_analysis::AnalyzedGame, model::*};
+use crate::{api::AppState, match_analysis::AnalyzedGame, model::*};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -9,7 +9,6 @@ pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;
 
-
 pub(crate) async fn execute(
     state: &AppState,
     job: &Job,
@@ -18,9 +17,12 @@ pub(crate) async fn execute(
 ) -> Result<Value> {
     let mut job = job.clone();
     let (source, total_moves, completed) = {
-            let job = job.clone();
-            state.library().read(move |db| sqlite::source(db, &job)).await?
-        };
+        let job = job.clone();
+        state
+            .library()
+            .read(move |db| sqlite::source(db, &job))
+            .await?
+    };
     let mut summary: MatchAnalysisSummary = if let Some(value) = &job.result {
         serde_json::from_value(value.clone()).context("Invalid saved match checkpoint")?
     } else {
@@ -119,8 +121,6 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(summary)?)
 }
 
-
-
 pub(crate) async fn checkpoint<'a>(
     store: &'a crate::sqlite_store::Store,
     job: &Job,
@@ -136,16 +136,16 @@ pub(crate) async fn checkpoint<'a>(
             && summary.completed_games < job.total_games,
         "Unexpected analyzed game order"
     );
-    
+
     let positions: Vec<Position> = {
-            let (match_id, game_no) = (
-                job.match_uuid.context("Match job has no match target")?,
-                game.game_no,
-            );
-            store
-                .read(move |db| sqlite::game_positions(db, match_id, game_no))
-                .await?
-        };
+        let (match_id, game_no) = (
+            job.match_uuid.context("Match job has no match target")?,
+            game.game_no,
+        );
+        store
+            .read(move |db| sqlite::game_positions(db, match_id, game_no))
+            .await?
+    };
     let checkers: Vec<_> = game
         .decisions
         .iter()
@@ -257,11 +257,10 @@ pub(crate) async fn checkpoint<'a>(
         result,
         event: progress_event,
     };
-    sqlite::write_checkpoint(store, checkpoint).await?
+    sqlite::write_checkpoint(store, checkpoint).await?;
     *summary = next;
     Ok(())
 }
-
 
 fn accumulate_performance_rating(summary: &mut MatchAnalysisSummary, game: &AnalyzedGame) {
     // Without per-game native denominators, match PR cannot be accumulated.

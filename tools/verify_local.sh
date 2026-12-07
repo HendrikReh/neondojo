@@ -116,7 +116,7 @@ standalone_restore() {
 
 standalone_gpui() {
   cargo test --locked --release \
-    --features standalone-sqlite --target-dir target/local-desktop -p neondojo-desktop --lib \
+    --target-dir target/local-desktop -p neondojo-desktop --lib \
     decision_review::tests:: -- --test-threads=1
 }
 

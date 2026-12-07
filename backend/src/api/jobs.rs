@@ -57,37 +57,38 @@ pub(crate) async fn submit_position_job(
         PositionJobKind::Dice => "dice",
     };
     let job = {
-            crate::jobs::sqlite::create_position_job(
-                state.library(),
-                request.position_id,
-                kind,
-                plies,
-                snapshot,
-            )
-            .await?
-        };
+        crate::jobs::sqlite::create_position_job(
+            state.library(),
+            request.position_id,
+            kind,
+            plies,
+            snapshot,
+        )
+        .await?
+    };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }
 
-
 /// A position on the store `state` runs on.
 pub(crate) async fn position_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Position>> {
     {
-            state.library()
-                .read(move |db| store::matches_sqlite::get_position(db, id))
-                .await
-        }
+        state
+            .library()
+            .read(move |db| store::matches_sqlite::get_position(db, id))
+            .await
+    }
 }
 
 /// A job on the store `state` runs on.
 pub(crate) async fn job_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Job>> {
     {
-            state.library()
-                .read(move |db| crate::jobs::sqlite::get_job(db, id))
-                .await
-        }
+        state
+            .library()
+            .read(move |db| crate::jobs::sqlite::get_job(db, id))
+            .await
+    }
 }
 
 pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
@@ -98,7 +99,6 @@ pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, Dom
     Ok(job)
 }
 
-
 pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
     get_job_by_id(state, id).await?;
     match crate::jobs::cancel(state, id).await? {
@@ -107,8 +107,6 @@ pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, 
         None => Err(DomainError::missing()),
     }
 }
-
-
 
 #[derive(Debug, Clone, Serialize)]
 pub struct JobStatusBatch {
@@ -130,11 +128,12 @@ pub(crate) async fn get_job_status_batch(
     let mut jobs = Vec::new();
     let mut restricted = Vec::new();
     let rows = {
-            let ids = ids.clone();
-            state.library()
-                .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
-                .await?
-        };
+        let ids = ids.clone();
+        state
+            .library()
+            .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
+            .await?
+    };
     for row in rows {
         missing.remove(&row.job.id);
         if row.restricted {
@@ -149,7 +148,6 @@ pub(crate) async fn get_job_status_batch(
         restricted,
     })
 }
-
 
 impl AppState {
     /// Streams durable persisted [`JobEvent`]s for `id` strictly after `after`,
@@ -211,19 +209,21 @@ impl AppState {
 /// The next 100 events of a job on the store `state` runs on.
 async fn events_in(state: &AppState, id: Uuid, after: i64) -> anyhow::Result<Vec<JobEvent>> {
     {
-            state.library()
-                .read(move |db| crate::jobs::sqlite::events(db, id, after))
-                .await
-        }
+        state
+            .library()
+            .read(move |db| crate::jobs::sqlite::events(db, id, after))
+            .await
+    }
 }
 
 /// The id of a job's last event on the store `state` runs on.
 async fn last_event_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<i64>> {
     {
-            state.library()
-                .read(move |db| crate::jobs::sqlite::last_event(db, id))
-                .await
-        }
+        state
+            .library()
+            .read(move |db| crate::jobs::sqlite::last_event(db, id))
+            .await
+    }
 }
 
 pub(crate) async fn watch_job_events_checked(
@@ -237,4 +237,3 @@ pub(crate) async fn watch_job_events_checked(
     let _job = get_job_by_id(state, id).await?;
     Ok(state.watch_job_events(id, after))
 }
-

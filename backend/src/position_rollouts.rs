@@ -197,9 +197,8 @@ pub(crate) async fn submit(
         move_id: request.move_id,
         subject: Some(request.subject),
     };
-    let (source, (beaver, max_cube_value)) = {
-            sqlite::source_with_rules(state.library(), query).await?
-        };
+    let (source, (beaver, max_cube_value)) =
+        { sqlite::source_with_rules(state.library(), query).await? };
     let result =
         tokio::task::spawn_blocking(move || source.prepare(request, beaver, max_cube_value))
             .await
@@ -219,9 +218,7 @@ pub(crate) async fn submit(
     } else if let Some(puretd) = snapshot.puretd.as_mut() {
         puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
-    let job = {
-            sqlite::enqueue(state.library(), query, result, snapshot).await?
-        };
+    let job = { sqlite::enqueue(state.library(), query, result, snapshot).await? };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
@@ -247,11 +244,6 @@ async fn verify_neongammon_rollouts(
     }
     Ok(())
 }
-
-
-
-
-
 
 pub(crate) fn rollout_fingerprint(
     result: &LocalRolloutResult,
@@ -331,5 +323,4 @@ mod tests {
             rollout_fingerprint(&b, &snapshot, 0).unwrap()
         );
     }
-
 }

@@ -219,8 +219,6 @@ fn extend_excerpt(excerpt: &mut String, comment: &str) {
     }
 }
 
-
-
 async fn load_sorted(
     state: &AppState,
     path: Option<Uuid>,
@@ -242,9 +240,9 @@ async fn load_sorted(
     let limit = q.limit.unwrap_or(50);
     let offset = crate::search::page_offset(q.page, q.after.is_some(), limit)?;
     let page = {
-            sqlite::prepare_game_plans(state.library(), &q).await?;
-            sqlite::page(state.library(), q, deck, limit, offset, sort).await?
-        };
+        sqlite::prepare_game_plans(state.library(), &q).await?;
+        sqlite::page(state.library(), q, deck, limit, offset, sort).await?
+    };
     Ok(Json(page.assemble(sort)?))
 }
 
@@ -322,4 +320,3 @@ impl PageRows {
         })
     }
 }
-

@@ -139,10 +139,11 @@ pub struct BookPathRequest {
 pub(crate) async fn load(state: &AppState) -> Result<BookConfig> {
     // A library gets its row and default paths at startup.
     {
-            state.library()
-                .read(|db| Ok(crate::configuration::sqlite::book(db)?))
-                .await
-        }
+        state
+            .library()
+            .read(|db| Ok(crate::configuration::sqlite::book(db)?))
+            .await
+    }
 }
 
 const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
@@ -279,4 +280,3 @@ pub(crate) fn install_validated_copy(
 
 #[cfg(test)]
 mod tests;
-

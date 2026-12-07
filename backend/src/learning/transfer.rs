@@ -44,7 +44,6 @@ pub(crate) async fn transfer_history_service(
     Ok(rows)
 }
 
-
 pub(super) async fn start(
     State(state): State<AppState>,
     Json(mut body): Json<TransferRequest>,
@@ -57,12 +56,12 @@ pub(super) async fn start(
         return Err(ApiError::invalid("Choose a valid exact player name"));
     }
     {
-            let (player, candidates, trained) =
-                sqlite::candidates(state.library(), body.player.clone(), body.database_id).await?;
-            let questions = questions(candidates, &player, &body, &trained);
-            let round = sqlite::start(state.library(), body, questions).await?;
-            Ok((StatusCode::CREATED, Json(round)))
-        }
+        let (player, candidates, trained) =
+            sqlite::candidates(state.library(), body.player.clone(), body.database_id).await?;
+        let questions = questions(candidates, &player, &body, &trained);
+        let round = sqlite::start(state.library(), body, questions).await?;
+        Ok((StatusCode::CREATED, Json(round)))
+    }
 }
 
 /// The questions of the candidates `candidates` in the request's scope,

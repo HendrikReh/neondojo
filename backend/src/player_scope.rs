@@ -13,8 +13,6 @@
 
 pub(crate) mod sqlite;
 
-
-
 /// The source of the sides `mp.side` one player scope played in the match
 /// `m`; append the bound profile or virtual profile id.
 pub(crate) fn match_sides_from(virtual_profile: bool) -> &'static str {
@@ -24,9 +22,3 @@ pub(crate) fn match_sides_from(virtual_profile: bool) -> &'static str {
         "FROM match_players mp JOIN player_aliases a ON a.id=mp.alias_id WHERE mp.match_id=m.id AND a.profile_id="
     }
 }
-
-
-
-
-
-

@@ -36,15 +36,9 @@ impl Candidate {
     }
 }
 
-
-
-
 pub(super) fn version() -> String {
     format!("{INDEX_VERSION}:{}", crate::game_plan::CLASSIFIER)
 }
-
-
-
 
 /// What `store` found under the match lock.
 pub(super) enum Published {
@@ -53,10 +47,6 @@ pub(super) enum Published {
     /// The decisions changed after they were loaded; load them again.
     Outdated,
 }
-
-
-
-
 
 /// One indexed decision of a match, in the columns of `decision_index`.
 pub(super) struct IndexRow {
@@ -115,7 +105,6 @@ pub(super) fn index_rows(rows: Vec<SourceDecision>) -> ApiResult<Vec<IndexRow>> 
     Ok(indexed)
 }
 
-
 /// Decisions needed on each side of the comparison before a trend is shown.
 pub(super) const MIN_TREND_DECISIONS: i64 = 10;
 
@@ -137,7 +126,6 @@ pub(super) struct GroupRow {
 /// The match database applies the same rule before it shows a PR.
 pub(super) const INDEPENDENT_MATCH: &str =
     "(NOT m.play_assisted AND coalesce(m.play_mode,'competition')='competition')";
-
 
 /// The CTEs and final SELECT of the groups, appended to each store's `scoped`
 /// decisions and `halves`, which splits the player's matches by date into an

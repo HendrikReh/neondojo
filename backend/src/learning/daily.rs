@@ -36,17 +36,15 @@ pub(super) fn local_day_start() -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
-
-
 pub(crate) async fn read_preferences(
     state: &AppState,
 ) -> Result<LearningPreferences, crate::domain_error::DomainError> {
-    {let library = state.library(); 
-            let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
-            Ok(LearningPreferences { new_cards_per_day })
-        }
+    {
+        let library = state.library();
+        let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
+        Ok(LearningPreferences { new_cards_per_day })
+    }
 }
-
 
 pub(crate) async fn write_preferences(
     state: &AppState,
@@ -58,12 +56,11 @@ pub(crate) async fn write_preferences(
         ));
     }
     {
-            super::reviews::sqlite::set_new_cards_per_day(state.library(), body.new_cards_per_day).await?;
-            Ok(body)
-        }
+        super::reviews::sqlite::set_new_cards_per_day(state.library(), body.new_cards_per_day)
+            .await?;
+        Ok(body)
+    }
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -80,5 +77,4 @@ mod tests {
         assert_eq!(allowance(0, 0).remaining(), 0);
         assert!(local_day_start() <= Utc::now());
     }
-
 }

@@ -45,9 +45,7 @@ pub(crate) async fn unrated_match_ids_in(
     player_id: Uuid,
     virtual_profile: bool,
 ) -> ApiResult<Vec<Uuid>> {
-    {
-            unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await
-        }
+    { unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await }
 }
 
 /// [`library_analysis_statuses`] on the store `state` runs on.
@@ -56,9 +54,7 @@ pub(crate) async fn library_analysis_statuses_in(
     match_ids: &[Uuid],
     changed_job: Option<Uuid>,
 ) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
-    {
-            library_analysis_statuses_on_library(state.library(), match_ids.to_vec(), changed_job).await
-        }
+    { library_analysis_statuses_on_library(state.library(), match_ids.to_vec(), changed_job).await }
 }
 
 /// [`library_bulk_job_statuses`] on the store `state` runs on.
@@ -66,9 +62,7 @@ pub(crate) async fn library_bulk_job_statuses_in(
     state: &AppState,
     job_ids: &[Uuid],
 ) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
-    {
-            sqlite::bulk_job_statuses(state.library(), job_ids.to_vec()).await
-        }
+    { sqlite::bulk_job_statuses(state.library(), job_ids.to_vec()).await }
 }
 
 /// [`library_analysis_statuses_in`] and [`library_bulk_job_statuses_in`]
@@ -81,16 +75,17 @@ pub(crate) async fn library_job_statuses_in(
     job_ids: &[Uuid],
 ) -> anyhow::Result<(Vec<(Uuid, Option<String>)>, Vec<LibraryBulkJobStatus>)> {
     {
-            let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
-            state.library()
-                .read(move |db| {
-                    Ok((
-                        library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
-                        sqlite::bulk_job_statuses_in(db, &job_ids)?,
-                    ))
-                })
-                .await
-        }
+        let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
+        state
+            .library()
+            .read(move |db| {
+                Ok((
+                    library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
+                    sqlite::bulk_job_statuses_in(db, &job_ids)?,
+                ))
+            })
+            .await
+    }
 }
 
 /// The library row of one match on the store `state` runs on.
@@ -101,23 +96,25 @@ async fn match_row(state: &AppState, id: Uuid) -> ApiResult<DatabaseMatch> {
 /// The collection that receives imports when the caller names none.
 pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid> {
     {
-            state.library()
-                .read(crate::store::matches_sqlite::default_database_id)
-                .await
-        }
+        state
+            .library()
+            .read(crate::store::matches_sqlite::default_database_id)
+            .await
+    }
 }
 
 /// [`require_library_destination`] on the store `state` runs on.
 pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
     {
-            match state.library()
-                .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
-                .await?
-            {
-                Some(refusal) => Err(refusal),
-                None => Ok(()),
-            }
+        match state
+            .library()
+            .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
+            .await?
+        {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
         }
+    }
 }
 
 const MAX_ACTIONS: usize = 100;

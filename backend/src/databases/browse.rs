@@ -7,11 +7,8 @@ pub(crate) use sqlite::{
     unrated_match_ids_on_library,
 };
 
-
-
 // Select the PR source independently of any active whole-match job.
 // Incomplete or imported selected results never borrow another source's rating.
-
 
 pub(crate) const DATE_FIELDS: &[&str] = &["played", "imported"];
 pub(crate) const MATCH_TYPES: &[&str] = &["match", "money"];
@@ -108,10 +105,6 @@ pub(super) fn valid_score_key(key: &str) -> bool {
             .all(|v| v.parse::<i32>().is_ok_and(|n| n >= 0))
 }
 
-
-
-
-
 struct BrowsePlan {
     sort: String,
     cast: &'static str,
@@ -126,9 +119,6 @@ struct BrowsePlan {
 }
 
 impl BrowsePlan {
-
-
-
     fn sort_order(&self) -> &'static str {
         if self.direction == "asc" {
             " ASC NULLS LAST"
@@ -297,8 +287,6 @@ fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> ApiResult<()> {
     Ok(())
 }
 
-
-
 /// One row of a browse page with what its cursor needs.
 struct BrowseRow {
     item: DatabaseMatch,
@@ -337,6 +325,3 @@ fn assemble_page(
         total,
     })
 }
-
-
-

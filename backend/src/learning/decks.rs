@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// [`require_deck`] on the store `state` runs on.
 pub(super) async fn require_deck_in(state: &AppState, id: Uuid) -> ApiResult<()> {
     super::sqlite::require_deck(state.library(), id).await
@@ -15,9 +14,3 @@ pub(super) fn deck_name(name: &str) -> ApiResult<&str> {
     }
     Ok(name)
 }
-
-
-
-
-
-

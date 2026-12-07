@@ -1,4 +1,4 @@
-use super::{ApiError, ApiResult, AppState, StorageRef};
+use super::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
 use crate::{
     engine::{Engine, valid_id},
@@ -21,7 +21,6 @@ pub struct ImportQuery {
     /// Target logical database. Omitted: default database.
     pub database_id: Option<Uuid>,
 }
-
 
 fn clean_import_filename(raw: &str) -> Result<String, DomainError> {
     let filename = raw.rsplit(['/', '\\']).next().unwrap_or("").to_owned();
@@ -86,9 +85,6 @@ async fn import_match_bytes(
     // Conversion warnings describe the source file, so a duplicate upload of
     // the same file reports them too.
     result.warnings = warnings;
-    if !result.duplicate {
-        state.wake_browse_match(result.r#match.id);
-    }
     Ok(result)
 }
 
@@ -149,8 +145,6 @@ pub(crate) async fn import_match_from_path(
     import_match_bytes(state, filename, Bytes::from(bytes), database_id).await
 }
 
-
-
 pub(super) fn limit(value: Option<i64>) -> ApiResult<i64> {
     let limit = value.unwrap_or(50);
     if !(1..=100).contains(&limit) {
@@ -158,7 +152,6 @@ pub(super) fn limit(value: Option<i64>) -> ApiResult<i64> {
     }
     Ok(limit)
 }
-
 
 pub(crate) async fn get_match_by_id(
     state: &AppState,
@@ -170,7 +163,6 @@ pub(crate) async fn get_match_by_id(
         .ok_or_else(DomainError::missing)
 }
 
-
 pub(crate) async fn get_match_games(
     state: &AppState,
     id: Uuid,
@@ -178,14 +170,12 @@ pub(crate) async fn get_match_games(
     store::matches_sqlite::match_games(state.library(), id).await
 }
 
-
 pub(crate) async fn get_match_import_warnings(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportWarning>, DomainError> {
     store::matches_sqlite::import_warnings(state.library(), id).await
 }
-
 
 pub(crate) async fn get_position_by_id(
     state: &AppState,
@@ -196,7 +186,6 @@ pub(crate) async fn get_position_by_id(
         .await?
         .ok_or_else(DomainError::missing)
 }
-
 
 #[derive(Debug, Default, Deserialize)]
 pub struct GameScope {
@@ -225,7 +214,6 @@ pub(crate) async fn get_match_source_sgf(
 ) -> Result<String, DomainError> {
     store::matches_sqlite::match_sgf(state.library(), id).await
 }
-
 
 #[derive(Debug, Default, Deserialize)]
 pub struct PositionQuery {
@@ -282,8 +270,6 @@ pub(crate) async fn list_positions(
     store::matches_sqlite::positions(state.library(), query).await
 }
 
-
-
 pub(crate) async fn get_match_dice(
     state: &AppState,
     id: Uuid,
@@ -291,8 +277,5 @@ pub(crate) async fn get_match_dice(
 ) -> Result<DiceStats, DomainError> {
     crate::play::require_review_available_in(state, id).await?;
     validate_game(state, id, game_no).await?;
-    {
-            store::matches_sqlite::dice_stats(state.library(), id, game_no).await
-        }
+    { store::matches_sqlite::dice_stats(state.library(), id, game_no).await }
 }
-

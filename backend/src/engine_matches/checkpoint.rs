@@ -52,7 +52,6 @@ impl Restore {
     }
 }
 
-
 /// [`load`] on `store`.
 pub(super) async fn load_in(
     store: &'_ crate::sqlite_store::Store,
@@ -60,10 +59,10 @@ pub(super) async fn load_in(
     index: i32,
 ) -> Result<Option<SavedGame>> {
     {
-            store
-                .read(move |db| sqlite::load_checkpoint(db, id, index))
-                .await
-        }
+        store
+            .read(move |db| sqlite::load_checkpoint(db, id, index))
+            .await
+    }
 }
 
 /// A game's checkpoint as written: its number, prefix, tail and state.
@@ -94,9 +93,7 @@ pub(super) fn save<'a>(
             suffix,
             payload: payload?,
         };
-        let saved = {
-                sqlite::save_checkpoint(store, id, token, index, checkpoint).await?
-            };
+        let saved = { sqlite::save_checkpoint(store, id, token, index, checkpoint).await? };
         ensure!(saved, "Duel game checkpoint lost its lease");
         Ok(())
     }

@@ -21,15 +21,9 @@ use std::time::Duration;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PracticeAnswer {
-    Checker {
-        steps: Vec<PlayStep>,
-    },
-    CubeOffer {
-        action: CubeOfferAction,
-    },
-    CubeResponse {
-        action: CubeResponseAction,
-    },
+    Checker { steps: Vec<PlayStep> },
+    CubeOffer { action: CubeOfferAction },
+    CubeResponse { action: CubeResponseAction },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -690,16 +684,16 @@ pub(crate) async fn evaluate_with_snapshot(
 /// practice answer counts as an error.
 pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresholds> {
     {
-            state.library()
-                .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
-                .await
-        }
+        state
+            .library()
+            .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
+            .await
+    }
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
-    let rule = {
-            crate::store::matches_sqlite::evaluation_cube_rule(state.library(), position).await?
-        };
+    let rule =
+        { crate::store::matches_sqlite::evaluation_cube_rule(state.library(), position).await? };
     rule.native_cube_enabled()
         .map_err(|error| ApiError::invalid(error.to_string()))
 }

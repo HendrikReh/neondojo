@@ -7,9 +7,6 @@ pub(crate) mod sqlite;
 
 // Keep large source artifacts out of every summary/list response at the SQL boundary.
 
-
-
-
 /// [`import_source_in_database`] on the store `state` runs on.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn import_source(
@@ -23,18 +20,17 @@ pub(crate) async fn import_source(
     database_id: Uuid,
 ) -> Result<ImportResponse> {
     {
-            let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
-                .await?
-                .with_warnings(warnings);
-            sqlite::insert_match_import(state.library(), database_id, prepared).await
-        }
+        let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
+            .await?
+            .with_warnings(warnings);
+        sqlite::insert_match_import(state.library(), database_id, prepared).await
+    }
 }
 
 /// [`get_match`] on the store `state` runs on.
 pub(crate) async fn get_match_on(state: &AppState, id: Uuid) -> Result<Option<MatchSummary>> {
     sqlite::get_match(state.library(), id).await
 }
-
 
 pub(crate) struct MatchImport<'a> {
     filename: &'a str,
@@ -114,9 +110,6 @@ impl<'a> MatchImport<'a> {
     }
 }
 
-
-
-
 /// [`game_catalog`] on the store `state` runs on.
 pub(crate) async fn game_catalog_on(
     state: &AppState,
@@ -124,9 +117,6 @@ pub(crate) async fn game_catalog_on(
 ) -> Result<Option<Vec<MatchGame>>> {
     sqlite::game_catalog(state.library(), match_id).await
 }
-
-
-
 
 // Computed metadata deliberately stays out of match_games and retained source-less
 // collection context. A damaged/unavailable source must not hide the catalog.
@@ -154,9 +144,6 @@ async fn apply_game_results(
     }
     Ok(games)
 }
-
-
-
 
 /// The evaluation cube rule of `position` from its game's cube rule and its
 /// match's cube cap, `None` for a position without a local match.
@@ -188,10 +175,6 @@ pub(crate) fn cube_rule(
         [id.get(Field::SCORE_0), id.get(Field::SCORE_1)],
     ))
 }
-
-
-
-
 
 fn dice_distribution(counts: &[(i32, i32, i64)]) -> DiceStats {
     let total = counts.iter().map(|(_, _, n)| n).sum();

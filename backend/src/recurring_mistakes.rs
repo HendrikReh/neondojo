@@ -257,11 +257,8 @@ pub(crate) async fn list_mistakes_service(
 ) -> Result<Mistakes, crate::domain_error::DomainError> {
     let player = q.player.as_deref().map(validate_player).transpose()?;
     let loss = validate_loss(q.min_loss)?;
-    {
-            sqlite::mistakes(s.library(), q, player, loss).await
-        }
+    { sqlite::mistakes(s.library(), q, player, loss).await }
 }
-
 
 pub(crate) async fn list_unanalyzed_matches_service(
     s: &AppState,
@@ -278,11 +275,11 @@ pub(crate) async fn list_unanalyzed_matches_service(
         ));
     }
     {
-            Ok(
-                sqlite::unanalyzed_matches(s.library(), player, database_id, independent_only, limit)
-                    .await?,
-            )
-        }
+        Ok(
+            sqlite::unanalyzed_matches(s.library(), player, database_id, independent_only, limit)
+                .await?,
+        )
+    }
 }
 
 pub(crate) async fn practice_mistakes_service(
@@ -291,16 +288,15 @@ pub(crate) async fn practice_mistakes_service(
 ) -> Result<MistakePractice, crate::domain_error::DomainError> {
     let player = validate_player(&q.player)?;
     let loss = validate_loss(q.min_loss)?;
-    {let library = s.library(); 
-            let names = sqlite::names(library, player).await?;
-            let rows =
-                sqlite::practice_rows(library, q.database_id, names.clone(), q.independent_only)
-                    .await?;
-            let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
-            Ok(MistakePractice { items })
-        }
+    {
+        let library = s.library();
+        let names = sqlite::names(library, player).await?;
+        let rows = sqlite::practice_rows(library, q.database_id, names.clone(), q.independent_only)
+            .await?;
+        let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
+        Ok(MistakePractice { items })
+    }
 }
-
 
 fn select_practice_questions(
     mut rows: Vec<SourceDecision>,
@@ -387,7 +383,6 @@ pub(crate) async fn reveal_mistake_service(
     Ok(original_answer(load_question(s, reference).await?))
 }
 
-
 pub(crate) async fn attempt_mistake_service(
     s: &AppState,
     input: MistakeAttemptRequest,
@@ -420,7 +415,6 @@ pub(crate) async fn attempt_mistake_service(
     })
 }
 
-
 async fn load_question(s: &AppState, reference: &MistakeReference) -> ApiResult<SourceDecision> {
     if reference.job_id.is_some() == reference.imported_analysis_id.is_some() {
         return Err(ApiError::invalid(
@@ -433,18 +427,18 @@ async fn load_question(s: &AppState, reference: &MistakeReference) -> ApiResult<
         ));
     }
     {
-            let match_id = sqlite::reference_match(s.library(), reference)
-                .await?
-                .ok_or_else(ApiError::missing)?;
-            sqlite::load(s.library(), None, Some(match_id), None)
-                .await?
-                .into_iter()
-                .find(|r| {
-                    &r.question.reference == reference
-                        && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
-                })
-                .ok_or_else(ApiError::missing)
-        }
+        let match_id = sqlite::reference_match(s.library(), reference)
+            .await?
+            .ok_or_else(ApiError::missing)?;
+        sqlite::load(s.library(), None, Some(match_id), None)
+            .await?
+            .into_iter()
+            .find(|r| {
+                &r.question.reference == reference
+                    && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
+            })
+            .ok_or_else(ApiError::missing)
+    }
 }
 
 fn original_answer(row: SourceDecision) -> MistakeAnswer {

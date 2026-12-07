@@ -36,16 +36,16 @@ pub(super) async fn transition(
         None
     };
     let (match_id, invalidated_jobs) = {
-            let done = super::sqlite::transition(
-                state.library(),
-                session.clone(),
-                saved.paused_from_database_id,
-                pausing,
-                prepared,
-            )
-            .await?;
-            (done.match_id, done.invalidated_jobs)
-        };
+        let done = super::sqlite::transition(
+            state.library(),
+            session.clone(),
+            saved.paused_from_database_id,
+            pausing,
+            prepared,
+        )
+        .await?;
+        (done.match_id, done.invalidated_jobs)
+    };
     session.library_match_id = Some(match_id);
     if !invalidated_jobs.is_empty() {
         for job_id in invalidated_jobs {
@@ -56,7 +56,6 @@ pub(super) async fn transition(
         }
         state.wake.notify_one();
     }
-    state.wake_browse_match(match_id);
     session.version += 1;
     session.paused = pausing;
     session.project_take_back(undo_depth);
@@ -64,4 +63,3 @@ pub(super) async fn transition(
     super::neongammon::schedule_warmup(&session, state);
     Ok(session)
 }
-

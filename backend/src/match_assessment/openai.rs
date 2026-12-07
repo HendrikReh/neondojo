@@ -102,7 +102,6 @@ impl AssessmentProvider {
         Self::new(None, None, None)
     }
 
-
     pub(crate) fn from_env_layers<B: AsRef<[u8]>>(dotenvs: &[B]) -> Self {
         Self::from_env_values_layers(
             std::env::var("OPENAI_API_KEY").ok(),

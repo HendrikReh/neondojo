@@ -74,15 +74,11 @@ struct DecisionTotals {
     errors_blunder: i32,
 }
 
-
-
-
 const NOT_MATCH_JOB: &str = "This job is not a match analysis";
 const SOURCE_ADVANCED: &str =
     "The match advanced after this analysis; analyze the current match again";
 const SOURCE_REMOVED: &str =
     "The source match was removed; retained decisions are position analysis only";
-
 
 /// The game rows of a match without a game catalog, from its source `sgf`
 /// and the job's `checkpoints`, in memory: reading statistics writes nothing.
@@ -112,7 +108,6 @@ async fn source_game_rows(
         })
         .collect())
 }
-
 
 /// A sum of saved losses at the six decimals they are saved with. A store
 /// adds them in an order of its own, and PostgreSQL adds `float8` without
@@ -255,4 +250,3 @@ fn typed_errors(totals: &[&DecisionTotals]) -> [PlayerErrorBreakdown; 2] {
     }
     players
 }
-

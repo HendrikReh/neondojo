@@ -4,10 +4,7 @@ mod sqlite;
 #[cfg(test)]
 pub(crate) use sqlite::explain;
 
-
 pub(super) const NOTE_SCOPE: &str = "(a.match_uuid=p.match_uuid OR a.position_uuid=p.id OR a.game_uuid=g.id OR a.move_uuid IN (SELECT mv.id FROM match_moves mv WHERE mv.position_uuid=p.id AND mv.match_uuid=p.match_uuid AND mv.game_no=p.game_no AND mv.kind='checker'))";
-
-
 
 // A global-library cursor must never resume inside the explicit saved collection.
 pub(super) const CURSOR_SCOPE: &str = "saved-positions-v1:";
@@ -20,13 +17,8 @@ pub(super) const CHECKER_SIGNATURE: &str = crate::learning::card_signature_sql!(
     "g.cube_enabled IS FALSE"
 );
 
-
-
 // Read the same chosen catalog entry as card creation. A missing result in the
 // selected scope never exposes an older hint or another engine's match result.
-
-
-
 
 pub(crate) async fn search_saved_positions(
     s: &AppState,
@@ -43,9 +35,7 @@ pub(crate) async fn search_saved_positions(
         ));
     }
     let offset = crate::search::page_offset(page, after.is_some(), limit)?;
-    {
-            sqlite::search(s.library(), filters, after, limit, offset).await
-        }
+    { sqlite::search(s.library(), filters, after, limit, offset).await }
 }
 
 fn anchor_missing() -> crate::domain_error::DomainError {
@@ -193,7 +183,6 @@ pub(super) fn collect_tags(items: &mut [PositionBrowserHit]) {
     }
 }
 
-
 /// Omitted: loss descending; all other columns ascending.
 pub(super) fn browse_direction(filters: &PositionFilterDefinition) -> &'static str {
     match filters
@@ -207,7 +196,3 @@ pub(super) fn browse_direction(filters: &PositionFilterDefinition) -> &'static s
         PositionBrowserDirection::Desc => "DESC",
     }
 }
-
-
-
-

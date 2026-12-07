@@ -76,7 +76,6 @@ pub(crate) async fn delete_topic_service(
     Ok(())
 }
 
-
 pub(super) fn tags(values: Vec<String>) -> ApiResult<BTreeSet<String>> {
     if values.len() > 30 {
         return Err(ApiError::invalid("At most 30 tags are allowed"));
@@ -100,9 +99,7 @@ pub(super) fn tags(values: Vec<String>) -> ApiResult<BTreeSet<String>> {
 }
 
 pub(super) async fn suggest_tags(State(state): State<AppState>) -> ApiResult<Json<Vec<String>>> {
-    {
-            Ok(Json(super::sqlite::suggest_tags(state.library()).await?))
-        }
+    { Ok(Json(super::sqlite::suggest_tags(state.library()).await?)) }
 }
 
 pub(super) async fn edit_tags(
@@ -128,8 +125,8 @@ pub(super) async fn edit_tags(
         }
     }
     Ok(Json(
-            super::sqlite::edit_tags(state.library(), expected, add, remove).await?,
-        ))
+        super::sqlite::edit_tags(state.library(), expected, add, remove).await?,
+    ))
 }
 
 /// The tags of `card` after adding `add` and removing `remove`, sorted; none
@@ -149,11 +146,8 @@ pub(super) fn next_tags(
     Ok((next != card.tags).then_some(next))
 }
 
-
 pub(super) async fn list_topics(State(state): State<AppState>) -> ApiResult<Json<Vec<CardTopic>>> {
-    {
-            Ok(Json(super::sqlite::list_topics(state.library()).await?))
-        }
+    { Ok(Json(super::sqlite::list_topics(state.library()).await?)) }
 }
 
 pub(super) async fn save_topic(
@@ -171,9 +165,9 @@ pub(super) async fn save_topic(
         return Err(ApiError::invalid("Saved topics cannot contain pagination"));
     }
     {
-            let topic = super::sqlite::save_topic(state.library(), name.to_owned(), filter).await?;
-            Ok((StatusCode::CREATED, Json(topic)))
-        }
+        let topic = super::sqlite::save_topic(state.library(), name.to_owned(), filter).await?;
+        Ok((StatusCode::CREATED, Json(topic)))
+    }
 }
 
 pub(super) async fn delete_topic(
@@ -181,7 +175,7 @@ pub(super) async fn delete_topic(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     {
-            super::sqlite::delete_topic(state.library(), id).await?;
-            Ok(StatusCode::NO_CONTENT)
-        }
+        super::sqlite::delete_topic(state.library(), id).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
 }

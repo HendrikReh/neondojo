@@ -69,10 +69,10 @@ pub(crate) async fn store_progress(
     shown: LiveProgress,
 ) -> bool {
     {
-            sqlite::store_progress(state.library(), id, token, shown)
-                .await
-                .unwrap()
-        }
+        sqlite::store_progress(state.library(), id, token, shown)
+            .await
+            .unwrap()
+    }
 }
 
 /// Commit unit `index` of the series `id`, played from `source`, for `token`.
@@ -126,7 +126,5 @@ pub(crate) async fn run_one(state: &AppState, gnubg: &str) -> Result<bool> {
 pub(crate) async fn watch(state: &AppState, id: Uuid, token: Uuid) -> Result<()> {
     let owner = crate::worker_lease::Owner::EngineDuel;
     let renewed = tokio::time::Instant::now();
-    {
-            crate::worker_lease::watch_library(owner, state.library(), id, token, renewed).await
-        }
+    { crate::worker_lease::watch_library(owner, state.library(), id, token, renewed).await }
 }

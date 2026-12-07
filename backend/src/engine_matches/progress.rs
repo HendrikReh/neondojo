@@ -23,7 +23,6 @@ pub struct LiveProgress {
     pub estimated_remaining_seconds: Option<i64>,
 }
 
-
 pub(super) struct ProgressReporter<'a> {
     store: &'a crate::sqlite_store::Store,
     updates: Option<&'a broadcast::Sender<Uuid>>,
@@ -141,11 +140,7 @@ async fn store(
     token: Uuid,
     progress: LiveProgress,
 ) {
-    let write = async {
-        {
-                sqlite::store_progress(store, id, token, progress).await
-            }
-    };
+    let write = async { { sqlite::store_progress(store, id, token, progress).await } };
     match tokio::time::timeout(WRITE_TIMEOUT, write).await {
         Ok(Ok(true)) => {
             if let Some(tx) = updates {
@@ -159,7 +154,6 @@ async fn store(
         Err(_) => tracing::debug!(series = %id, "Timed out storing live duel progress"),
     }
 }
-
 
 #[cfg(test)]
 mod tests {

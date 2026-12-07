@@ -13,7 +13,6 @@ use std::{
 };
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore, watch};
 
-
 /// UTC export timestamp in a standard SQLite or PostgreSQL backup filename.
 pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
     let basename = filename.strip_prefix("neondojo-")?;
@@ -37,7 +36,6 @@ pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> 
         Utc,
     ))
 }
-
 
 // Parent tables precede their children so foreign keys remain enforced. Host
 // installations and the benchmark machine identity belong to the destination.
@@ -219,14 +217,6 @@ impl Access {
     }
 }
 
-
-
-
-
-
-
-
-
 fn busy() -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
@@ -234,12 +224,7 @@ fn busy() -> ApiError {
     )
 }
 
-
 // The archive is the raw request/response body.
-
-
-
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -274,14 +259,8 @@ pub struct BackupTargetCounts {
 pub(crate) async fn read_target_counts_in(
     state: &AppState,
 ) -> Result<BackupTargetCounts, DomainError> {
-    {
-            crate::library::backup::read_target_counts(state.library()).await
-        }
+    { crate::library::backup::read_target_counts(state.library()).await }
 }
-
-
-
-
 
 async fn drain_and_replace<F, Fut>(state: &AppState, replace: F) -> Result<(), DomainError>
 where
@@ -328,10 +307,8 @@ where
     drop(admission);
     drop(drain);
     state.notify_database_restored();
-    state.wake_browse_full();
     Ok(())
 }
-
 
 pub(crate) async fn export_to_path(
     state: &AppState,
@@ -344,28 +321,29 @@ pub(crate) async fn export_to_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     let created_at = Utc::now();
-    {let library = state.library_handle(); 
-            let filename = format!(
-                "neondojo-{}.neondojo-sqlite",
-                created_at.format("%Y-%m-%d-%H%M%S")
-            );
-            let target = if tokio::fs::metadata(destination)
-                .await
-                .is_ok_and(|metadata| metadata.is_dir())
-            {
-                destination.join(filename)
-            } else {
-                destination.to_path_buf()
-            };
-            let library = library.clone();
-            let target_for_task = target.clone();
-            tokio::task::spawn_blocking(move || {
-                crate::library::backup::export_snapshot(&library, &target_for_task)
-            })
+    {
+        let library = state.library_handle();
+        let filename = format!(
+            "neondojo-{}.neondojo-sqlite",
+            created_at.format("%Y-%m-%d-%H%M%S")
+        );
+        let target = if tokio::fs::metadata(destination)
             .await
-            .map_err(anyhow::Error::from)??;
-            Ok(target)
-        }
+            .is_ok_and(|metadata| metadata.is_dir())
+        {
+            destination.join(filename)
+        } else {
+            destination.to_path_buf()
+        };
+        let library = library.clone();
+        let target_for_task = target.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::library::backup::export_snapshot(&library, &target_for_task)
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+        Ok(target)
+    }
 }
 
 pub(crate) async fn check_path(
@@ -379,12 +357,12 @@ pub(crate) async fn check_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     {
-            let path = path.to_path_buf();
-            let _permit = permit;
-            tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
-                .await
-                .map_err(anyhow::Error::from)?
-        }
+        let path = path.to_path_buf();
+        let _permit = permit;
+        tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
+            .await
+            .map_err(anyhow::Error::from)?
+    }
 }
 
 pub(crate) async fn restore_path(
@@ -403,34 +381,30 @@ pub(crate) async fn restore_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
-    {let library = state.library_handle(); 
-            let mut staged = library
-                .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
-                .await?;
-            let default_gnubg = state.engine.binary().to_owned();
-            let library = library.clone();
-            let state = state.clone();
-            // Once activation starts, the maintenance guard and staged generation
-            // must outlive a caller that stops waiting for its result.
-            tokio::spawn(async move {
-                let _permit = permit;
-                drain_and_replace(&state, || async {
-                    library
-                        .activate_restore(&mut staged, &default_gnubg)
-                        .await
-                        .map_err(DomainError::from)
-                })
-                .await
+    {
+        let library = state.library_handle();
+        let mut staged = library
+            .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
+            .await?;
+        let default_gnubg = state.engine.binary().to_owned();
+        let library = library.clone();
+        let state = state.clone();
+        // Once activation starts, the maintenance guard and staged generation
+        // must outlive a caller that stops waiting for its result.
+        tokio::spawn(async move {
+            let _permit = permit;
+            drain_and_replace(&state, || async {
+                library
+                    .activate_restore(&mut staged, &default_gnubg)
+                    .await
+                    .map_err(DomainError::from)
             })
             .await
-            .map_err(anyhow::Error::from)?
-        }
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+    }
 }
-
-
-
-
-
 
 #[cfg(test)]
 mod tests {

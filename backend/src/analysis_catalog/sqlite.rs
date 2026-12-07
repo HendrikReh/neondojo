@@ -238,7 +238,6 @@ pub(super) async fn delete_entry(
             Ok(())
         })
         .await?;
-    state.wake_browse_match(id);
     Ok(())
 }
 
@@ -284,7 +283,6 @@ pub(super) async fn select_analysis(
             Ok(())
         })
         .await?;
-    state.wake_browse_match(id);
     Ok(AnalysisSelection {
         match_id: id,
         analysis_id: request.analysis_id,

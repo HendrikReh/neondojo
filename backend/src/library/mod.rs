@@ -7,7 +7,6 @@ pub(crate) mod derived;
 pub mod functions;
 pub mod standalone_import;
 
-
 #[cfg(test)]
 mod actions_tests;
 #[cfg(test)]
@@ -25,8 +24,6 @@ mod jobs_tests;
 #[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
-pub(crate) mod test_support;
-#[cfg(test)]
 mod play_tests;
 #[cfg(test)]
 mod players_tests;
@@ -34,6 +31,8 @@ mod players_tests;
 mod positions_tests;
 #[cfg(test)]
 mod standalone_import_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 

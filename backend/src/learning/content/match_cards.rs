@@ -39,10 +39,11 @@ impl MatchCardSource {
             ));
         }
         let match_id = job.match_uuid.context("Match job lacks match UUID")?;
-        let source = super::sqlite::match_source(state.library(), match_id, id).await?
-        .ok_or_else(|| {
-            ApiError::invalid("The source match was removed; add its saved positions instead")
-        })?;
+        let source = super::sqlite::match_source(state.library(), match_id, id)
+            .await?
+            .ok_or_else(|| {
+                ApiError::invalid("The source match was removed; add its saved positions instead")
+            })?;
         let replay = tokio::task::spawn_blocking(move || {
             crate::import::sgf::parse_sgf_with_context(&source.sgf).map(|(_, games)| games)
         })
@@ -85,9 +86,7 @@ impl MatchCardSource {
                 return Err(ApiError::invalid("game_no is outside this match"));
             }
         }
-        let rows = {
-                super::sqlite::decision_rows(state.library(), self.job_id, game_no).await?
-            };
+        let rows = { super::sqlite::decision_rows(state.library(), self.job_id, game_no).await? };
         if rows.len() > 200000 {
             return Err(ApiError::invalid(
                 "Analysis exceeds supported decision count",

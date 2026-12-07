@@ -442,7 +442,6 @@ async fn released_full_book_serves_real_scores_both_movers_and_cube() {
     );
 }
 
-
 #[tokio::test]
 #[ignore = "requires official installed XG opening book"]
 async fn xg_provider_and_automatic_keep_references_separate_from_candidates() {
@@ -514,7 +513,6 @@ async fn xg_provider_and_automatic_keep_references_separate_from_candidates() {
             .hit
     );
 }
-
 
 #[tokio::test]
 async fn sqlite_money_book_lookup_uses_the_stored_rule_and_source_format() {

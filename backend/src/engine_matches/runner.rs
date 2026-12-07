@@ -6,7 +6,6 @@ use crate::{
     api::AppState,
     engine::Engine,
     import::{ImportedMatch, parse_sgf, sgf::escape_value},
-    
     play::engine_match::{self, DuelPlayback, DuelUnit, GameDice, SideCost},
     store::MatchImport,
 };
@@ -38,7 +37,6 @@ pub async fn worker(state: AppState) {
                 .await
             } => match result {
                 Ok(true) => {
-                    state.wake_browse_full();
                     continue;
                 }
                 Ok(false) => {}
@@ -68,10 +66,7 @@ pub(crate) async fn run_one_with_updates(
     }
     let owner = crate::worker_lease::Owner::EngineDuel;
     let watch = async {
-        {
-                crate::worker_lease::watch_library(owner, store, series.id, token, claimed_at)
-                    .await
-            }
+        { crate::worker_lease::watch_library(owner, store, series.id, token, claimed_at).await }
     };
     let result = tokio::select! {
         result = execute(store, &series, default_gnubg, token, updates) => result,
@@ -118,7 +113,6 @@ pub(super) async fn fail_in(
 ) -> Result<bool> {
     Ok(sqlite::fail(store, id, token, message.to_owned()).await?)
 }
-
 
 async fn verify_host_paths(
     store: &'_ crate::sqlite_store::Store,
@@ -307,22 +301,22 @@ pub(super) async fn commit_in(
     sgf: &str,
     result: UnitResult,
 ) -> Result<()> {
-    {let library = store; 
-            let committed = sqlite::commit_unit(
-                library,
-                id,
-                token,
-                index,
-                prepared.into(),
-                sgf.to_owned(),
-                result,
-            )
-            .await?;
-            ensure!(committed, "Engine match checkpoint lost its lease");
-            Ok(())
-        }
+    {
+        let library = store;
+        let committed = sqlite::commit_unit(
+            library,
+            id,
+            token,
+            index,
+            prepared.into(),
+            sgf.to_owned(),
+            result,
+        )
+        .await?;
+        ensure!(committed, "Engine match checkpoint lost its lease");
+        Ok(())
+    }
 }
-
 
 pub(super) struct DuelArchive {
     filename: String,

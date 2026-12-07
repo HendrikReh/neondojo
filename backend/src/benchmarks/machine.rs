@@ -75,4 +75,3 @@ pub(super) async fn current_in(
         None => Ok(None),
     }
 }
-

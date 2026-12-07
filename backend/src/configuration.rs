@@ -19,7 +19,6 @@ use uuid::Uuid;
 macro_rules! string_enum {
     ($name:ident { $($variant:ident => $value:tt),+ $(,)? }) => {
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-        #[cfg_attr(any(test, feature = "postgres-reference"), derive(ToSchema))]
         pub enum $name { $(#[serde(rename=$value)] $variant),+ }
     };
 }
@@ -89,7 +88,6 @@ impl ErrorThresholds {
             (Doubtful, self.questionable),
         ]
     }
-
 
     /// Grades a finite normalized equity loss using the configured inclusive boundaries.
     pub fn classify(self, loss: f64) -> crate::model::MoveSeverity {
@@ -469,7 +467,6 @@ pub(crate) async fn availability(app: &AppState) -> Result<ConfigurationAvailabi
     sqlite::availability(app, app.library()).await
 }
 
-
 pub fn differences(
     saved: &ProfileConfiguration,
     current: &ProfileConfiguration,
@@ -506,7 +503,6 @@ pub fn differences(
     );
     result
 }
-
 
 #[cfg(test)]
 mod tests {

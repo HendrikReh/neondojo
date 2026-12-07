@@ -57,7 +57,6 @@ pub struct GamePlans {
     pub black: GamePlan,
 }
 
-
 /// Classify both absolute colors without a database, engine or network request.
 pub fn classify(board: &[i32; 26]) -> Result<GamePlans, String> {
     let mut plans = classify_reference(board)?;
@@ -283,5 +282,3 @@ fn classify_game_plan(board: &[i32; 26]) -> GamePlan {
         GamePlan::Priming
     }
 }
-
-

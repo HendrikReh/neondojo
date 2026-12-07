@@ -46,7 +46,6 @@ pub(crate) fn supported_extensions() -> String {
 /// Reads something from the bytes of a match file.
 type Read<T> = fn(&[u8]) -> Result<T>;
 
-
 impl MatchFormat {
     #[cfg(test)]
     pub(crate) const ALL: [Self; 5] = [Self::Mat, Self::Sgf, Self::Xg, Self::Bgf, Self::Ogxm];
@@ -185,7 +184,6 @@ mod tests {
         ids.sort_unstable();
         ids
     }
-
 
     #[test]
     fn extensions_are_unique_and_match_shared_options() {

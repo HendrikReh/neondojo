@@ -214,10 +214,6 @@ pub struct CubeChancesRequest {
     pub response: bool,
 }
 
-
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

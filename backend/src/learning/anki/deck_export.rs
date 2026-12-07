@@ -18,23 +18,23 @@ pub(in crate::learning) async fn build_deck_package(
             )
         })?;
     {
-            let super::sqlite::ExportSnapshot { name, cards, order } =
-                super::sqlite::export_cards(state.library(), id).await?;
-            let (mut prepared, permit) = tokio::task::spawn_blocking(move || {
-                apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
-            })
-            .await
-            .map_err(anyhow::Error::from)??;
-            let exports = prepared
-                .iter()
-                .map(|card| (card.id, card.fingerprint(), card.modified))
-                .collect();
-            let modified = super::sqlite::record_exports(state.library(), order, exports).await?;
-            for (card, modified) in prepared.iter_mut().zip(modified) {
-                card.modified = modified;
-            }
-            package(id, name, prepared, permit).await
+        let super::sqlite::ExportSnapshot { name, cards, order } =
+            super::sqlite::export_cards(state.library(), id).await?;
+        let (mut prepared, permit) = tokio::task::spawn_blocking(move || {
+            apkg::prepare(cards, locale).map(|prepared| (prepared, permit))
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+        let exports = prepared
+            .iter()
+            .map(|card| (card.id, card.fingerprint(), card.modified))
+            .collect();
+        let modified = super::sqlite::record_exports(state.library(), order, exports).await?;
+        for (card, modified) in prepared.iter_mut().zip(modified) {
+            card.modified = modified;
         }
+        package(id, name, prepared, permit).await
+    }
 }
 
 async fn package(

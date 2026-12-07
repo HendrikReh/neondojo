@@ -79,7 +79,6 @@ pub(crate) async fn import_deck_apkg_from_path(
     import_deck_apkg_bytes(state, id, axum::body::Bytes::from(bytes), permit).await
 }
 
-
 pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let collection = archive.by_name("collection.anki2")?;

@@ -532,7 +532,6 @@ pub(crate) fn normalize(mut config: ProfileConfiguration) -> Result<ProfileConfi
     Ok(config)
 }
 
-
 /// [`changed_resources`] against installation settings that were already read.
 pub(crate) async fn changed_resources_with(
     state: &AppState,
@@ -554,7 +553,6 @@ fn changed(old: &ProfileConfiguration, new: &ProfileConfiguration) -> (bool, boo
     let book = super::store::value(new)["opening_book"] != super::store::value(old)["opening_book"];
     (engine, book)
 }
-
 
 /// [`resources`] against installation settings that were already read.
 pub(crate) async fn resources_with(

@@ -1,4 +1,3 @@
-
 mod analysis;
 mod jobs;
 mod matches;
@@ -39,8 +38,6 @@ pub struct AppState {
     library: crate::library::Library,
     pub engine: Engine,
     pub wake: Arc<Notify>,
-    pub(crate) browse_wake: Arc<Notify>,
-    pub(crate) browse_dirty: Arc<crate::browse_indexes::DirtyBrowseQueue>,
     pub(crate) assessment_wake: Arc<Notify>,
     pub(crate) duel_wake: Arc<Notify>,
     job_notifications: Arc<crate::job_events::JobNotifications>,
@@ -72,21 +69,19 @@ pub struct AppState {
 }
 
 impl AppState {
-
-
-    fn with_storage(
+    /// A state on a SQLite library that this process owns.
+    pub async fn on_library(
         library: crate::library::Library,
         engine: Engine,
         openai: AssessmentProvider,
         anki_connect_key: Option<String>,
         anki_python: Option<std::ffi::OsString>,
-    ) -> Self {
-        Self {
+    ) -> anyhow::Result<Self> {
+        crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
+        Ok(Self {
             library,
             engine,
             wake: Arc::new(Notify::new()),
-            browse_wake: Arc::default(),
-            browse_dirty: Arc::default(),
             assessment_wake: Arc::new(Notify::new()),
             duel_wake: Arc::new(Notify::new()),
             job_notifications: Arc::default(),
@@ -112,25 +107,7 @@ impl AppState {
             desktop_provider: Default::default(),
             #[cfg(test)]
             resources_assumed: false,
-        }
-    }
-
-    /// A state on a SQLite library that this process owns.
-    pub async fn on_library(
-        library: crate::library::Library,
-        engine: Engine,
-        openai: AssessmentProvider,
-        anki_connect_key: Option<String>,
-        anki_python: Option<std::ffi::OsString>,
-    ) -> anyhow::Result<Self> {
-        crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
-        Ok(Self::with_storage(
-            library,
-            engine,
-            openai,
-            anki_connect_key,
-            anki_python,
-        ))
+        })
     }
 
     pub(crate) fn library(&self) -> &crate::sqlite_store::Store {
@@ -199,26 +176,6 @@ impl AppState {
 
     pub(crate) fn notify_database_restored(&self) {
         self.job_notifications.notify_restored();
-    }
-
-    pub(crate) fn wake_browse_match(&self, match_id: Uuid) {
-        self.browse_dirty.mark_match(match_id);
-        self.browse_wake.notify_one();
-    }
-
-    pub(crate) fn wake_browse_matches(&self, match_ids: impl IntoIterator<Item = Uuid>) {
-        self.browse_dirty.mark_matches(match_ids);
-        self.browse_wake.notify_one();
-    }
-
-    pub(crate) fn wake_browse_saved_positions(&self) {
-        self.browse_dirty.mark_saved_positions();
-        self.browse_wake.notify_one();
-    }
-
-    pub(crate) fn wake_browse_full(&self) {
-        self.browse_dirty.request_full_reconcile();
-        self.browse_wake.notify_one();
     }
 
     pub fn subscribe_benchmark_updates(&self) -> broadcast::Receiver<Uuid> {
@@ -325,14 +282,6 @@ impl ApiError {
         Self(StatusCode::NOT_FOUND, "Not found".into())
     }
 }
-/// The answer to a call that needs PostgreSQL while the pool is closed: on a
-/// SQLite library, for an area that has not moved to it yet, or during the
-/// shutdown of either store. The error conversions that use it cannot tell
-/// the two apart, so the text names both.
-pub(crate) const STORE_CLOSED: &str = "The PostgreSQL store is closed: the app is shutting down, \
-     or this operation has not moved to the SQLite library yet.";
-
-
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         tracing::error!(error=?error, "Request failed");
@@ -369,7 +318,6 @@ pub fn version_info() -> VersionInfo {
     }
 }
 
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Health {
     pub status: String,
@@ -378,10 +326,11 @@ pub struct Health {
 }
 
 pub async fn check_health(state: &AppState) -> (bool, Health) {
-    let database = state.library()
-            .read(|db| Ok::<i64, anyhow::Error>(db.query_row("SELECT 1", [], |row| row.get(0))?))
-            .await
-            .is_ok();
+    let database = state
+        .library()
+        .read(|db| Ok::<i64, anyhow::Error>(db.query_row("SELECT 1", [], |row| row.get(0))?))
+        .await
+        .is_ok();
     let gnubg = match crate::settings::load(state).await {
         Ok(settings) => {
             match crate::benchmarks::running_engine_version_in(state, &settings.gnubg_path).await {

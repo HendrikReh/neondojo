@@ -14,10 +14,6 @@ pub struct PositionBookmark {
     pub saved_at: Option<DateTime<Utc>>,
 }
 
-
-
-
-
 pub(crate) async fn read_bookmark(
     state: &AppState,
     id: Uuid,
@@ -25,18 +21,12 @@ pub(crate) async fn read_bookmark(
     sqlite::read(state.library(), id).await
 }
 
-
 pub(crate) async fn create_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<PositionBookmark, crate::domain_error::DomainError> {
-    {
-            let bookmark = sqlite::create(state.library(), id).await?;
-            state.wake_browse_saved_positions();
-            Ok(bookmark)
-        }
+    { sqlite::create(state.library(), id).await }
 }
-
 
 pub(crate) async fn delete_bookmark(
     state: &AppState,
@@ -62,5 +52,3 @@ pub(crate) async fn batch_delete_bookmarks(
     unique.sort_unstable();
     sqlite::delete_many(state.library(), unique).await
 }
-
-

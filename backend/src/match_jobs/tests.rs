@@ -1,6 +1,5 @@
 use super::*;
 
-
 fn rating_summary() -> MatchAnalysisSummary {
     MatchAnalysisSummary {
         engine: "GNU Backgammon test".into(),

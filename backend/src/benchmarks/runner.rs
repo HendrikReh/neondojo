@@ -5,7 +5,6 @@ use super::{
 use crate::{
     api::AppState,
     engine::{Engine, benchmark_exclusive},
-    
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -14,8 +13,6 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::worker_lease::{self, Owner};
-
-
 
 pub async fn run_one(state: &AppState) -> Result<bool> {
     run_with_token(state, Uuid::new_v4()).await
@@ -38,10 +35,7 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
     // Keep the measurement state on the heap as it passes through the engine gate.
     let measurement = Box::pin(measure(state, &run, token));
     let watch = async {
-        {
-                worker_lease::watch_library(Owner::Benchmark, store, run.id, token, claimed_at)
-                    .await
-            }
+        { worker_lease::watch_library(Owner::Benchmark, store, run.id, token, claimed_at).await }
     };
     let result = tokio::select! {
         result = benchmark_exclusive(measurement) => result,
@@ -53,21 +47,29 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
             Err(error) => Err(error),
         },
     };
-    {let library = store; 
-            sqlite::finish(library, run.id, token, result.map_err(|e| format!("{e:#}"))).await?
-        }
+    {
+        let library = store;
+        sqlite::finish(library, run.id, token, result.map_err(|e| format!("{e:#}"))).await?
+    }
     state.notify_benchmark_update(run.id);
     Ok(true)
 }
 
-
-
 /// Record `progress` on the run the worker holds; whether it still held it.
-async fn record(store: &'_ crate::sqlite_store::Store, id: Uuid, token: Uuid, progress: Progress) -> Result<bool> {
-    return sqlite::record(store, id, token, progress).await
+async fn record(
+    store: &'_ crate::sqlite_store::Store,
+    id: Uuid,
+    token: Uuid,
+    progress: Progress,
+) -> Result<bool> {
+    return sqlite::record(store, id, token, progress).await;
 }
 
-pub(super) async fn mark_started(store: &'_ crate::sqlite_store::Store, id: Uuid, token: Uuid) -> Result<()> {
+pub(super) async fn mark_started(
+    store: &'_ crate::sqlite_store::Store,
+    id: Uuid,
+    token: Uuid,
+) -> Result<()> {
     let started = record(store, id, token, Progress::Started).await?;
     ensure!(started, "Benchmark cancelled");
     Ok(())
@@ -96,11 +98,9 @@ async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f6
         .context("Missing analysis reference")?;
     let protocol = run.protocol.as_ref().context("Missing analysis protocol")?;
     let source = {
-            let id = run.id;
-            store
-                .read(move |db| sqlite::reference_sgf(db, id))
-                .await?
-        }
+        let id = run.id;
+        store.read(move |db| sqlite::reference_sgf(db, id)).await?
+    }
     .context("Missing analysis reference")?;
     let checksum = reference.sha256.clone();
     let source = tokio::task::spawn_blocking(move || {

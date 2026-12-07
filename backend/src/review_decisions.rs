@@ -104,7 +104,6 @@ struct Row {
     position: Option<serde_json::Value>,
 }
 
-
 pub(crate) async fn load_review(
     state: &AppState,
     id: Uuid,
@@ -112,7 +111,6 @@ pub(crate) async fn load_review(
 ) -> ApiResult<ReviewDecisionPage> {
     sqlite::review(state.library(), id, query).await
 }
-
 
 const ALL_REVIEW_MAX: i64 = 200_000;
 fn all_review_query(analysis_id: &str, game_no: Option<i32>, kind: Option<String>) -> ReviewQuery {
@@ -125,7 +123,6 @@ fn all_review_query(analysis_id: &str, game_no: Option<i32>, kind: Option<String
         ..Default::default()
     }
 }
-
 
 fn review_bounds(query: &ReviewQuery, max_limit: i64) -> ApiResult<(i64, Option<i64>)> {
     let limit = query.limit.unwrap_or(50);
@@ -218,7 +215,6 @@ fn scope_key(
     .map_err(anyhow::Error::from)?)
 }
 
-
 fn decode_review_cursor(after: Option<&str>, scope: &str) -> ApiResult<Option<Cursor>> {
     const INVALID: &str =
         "Invalid review cursor or changed filters/checkpoints; restart pagination";
@@ -231,7 +227,6 @@ fn decode_review_cursor(after: Option<&str>, scope: &str) -> ApiResult<Option<Cu
     }
     Ok(Some(cursor))
 }
-
 
 /// The review of a position analysis `job` of `position`, the job's position
 /// when it belongs to the reviewed match.
@@ -291,9 +286,6 @@ fn single_position_review(
         total: query.page.map(|_| total),
     }
 }
-
-
-
 
 /// How a scan projects, grades, filters and pages its rows.
 #[derive(Clone)]

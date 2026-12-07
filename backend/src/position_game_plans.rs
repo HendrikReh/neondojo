@@ -2,7 +2,6 @@
 use crate::game_plan::GamePlan;
 pub(crate) mod sqlite;
 
-
 pub(crate) fn label(plan: GamePlan) -> &'static str {
     match plan {
         GamePlan::Opening => "opening",
@@ -13,4 +12,3 @@ pub(crate) fn label(plan: GamePlan) -> &'static str {
         GamePlan::Anchoring => "anchoring",
     }
 }
-

@@ -6,6 +6,3 @@ pub(crate) mod sqlite;
 pub(crate) const REVISION: i32 = 3;
 
 // OFFSET 0 keeps the primary-record lookup local to each saved position.
-
-
-

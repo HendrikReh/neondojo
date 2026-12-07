@@ -146,14 +146,8 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
     state.notify_job_status(id);
     state.running_jobs.cancel(id);
     state.wake.notify_one();
-    if let Some(match_id) = job.match_uuid {
-        state.wake_browse_match(match_id);
-    } else {
-        state.wake_browse_full();
-    }
     Ok(Some((true, job)))
 }
-
 
 /// Runs queued benchmarks and up to the configured number of analysis jobs at
 /// the same time. Each job runs in its own task and keeps its own lease,
@@ -335,7 +329,6 @@ pub(crate) async fn release_leases_in(
     sqlite::release_leases(state.library(), claims).await
 }
 
-
 /// Claim the oldest queued job, after recovering expired leases.
 async fn claim(state: &AppState) -> Result<Option<Claimed>> {
     claim_keeping(state, Vec::new()).await
@@ -343,21 +336,18 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
 
 /// [`claim`], except that on a library the jobs whose lease token is in
 /// `owned`, held by live tasks of this worker, are not recovered even when
-/// their lease expired. PostgreSQL ignores `owned`.
+/// their lease expired.
 async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Claimed>> {
     let token = Uuid::new_v4();
     let (expired, job) = {
-            let claim = sqlite::claim(state.library(), token, owned).await?;
-            (claim.expired, claim.job)
-        };
+        let claim = sqlite::claim(state.library(), token, owned).await?;
+        (claim.expired, claim.job)
+    };
     for &id in &expired {
         state.notify_job_status(id);
     }
     if let Some(ref job) = job {
         state.notify_job_status(job.id);
-    }
-    if !expired.is_empty() {
-        state.wake_browse_full();
     }
     Ok(job.map(|job| Claimed { job, token }))
 }
@@ -370,22 +360,12 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
         Ok(data) => ("completed", Some(data), None),
         Err(error) => ("failed", None, Some(format!("{error:#}"))),
     };
-    let changed = {
-            sqlite::finish(state.library(), job.id, token, status, data, error).await?
-        };
+    let changed = { sqlite::finish(state.library(), job.id, token, status, data, error).await? };
     if changed {
         state.notify_job_status(job.id);
     }
-    if job.kind == "match" && changed {
-        if let Some(match_id) = job.match_uuid {
-            state.wake_browse_match(match_id);
-        } else {
-            state.wake_browse_full();
-        }
-    }
     Ok(true)
 }
-
 
 async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let claim = state.running_jobs.register(job.id, token);
@@ -415,7 +395,6 @@ pub(crate) async fn with_heartbeat<'a>(
     execution: impl std::future::Future<Output = Result<Value>>,
     interval: Duration,
 ) -> Result<Value> {
-    
     // A library renewal waits for the writer without a deadline: the claim
     // stays this task's while its token and status hold, however long another
     // write keeps the writer (see `jobs::sqlite`).
@@ -452,7 +431,6 @@ pub(crate) async fn with_heartbeat<'a>(
     }
 }
 
-
 /// Whether a failed renewal may wait for another attempt: that attempt, one
 /// interval later, must still fall within the lease of the last renewal.
 fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
@@ -461,10 +439,10 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let configured_engine = {
-            sqlite::claimed_engine_snapshot(state.library(), job.id, token)
-                .await?
-                .engine()?
-        };
+        sqlite::claimed_engine_snapshot(state.library(), job.id, token)
+            .await?
+            .engine()?
+    };
     if job.kind == "rollout" {
         return crate::position_rollouts::execute(state, job, token, configured_engine).await;
     }
@@ -475,15 +453,15 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
         .position_uuid
         .context("Position job has no position target")?;
     let position = {
-            state.library()
-                .read(move |db| store::matches_sqlite::get_position(db, position_id))
-                .await?
-        }
+        state
+            .library()
+            .read(move |db| store::matches_sqlite::get_position(db, position_id))
+            .await?
+    }
     .context("Position no longer exists")?;
-    let cube_enabled = {
-            store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await?
-        }
-    .native_cube_enabled()?;
+    let cube_enabled =
+        { store::matches_sqlite::evaluation_cube_rule(state.library(), &position).await? }
+            .native_cube_enabled()?;
     let configured_engine =
         configured_engine.for_checker_rules(cube_enabled, &position.gnubg_match_id)?;
     if job.kind == "analysis" {
@@ -551,9 +529,7 @@ pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
 }
 
 pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
-    let updated = {
-            sqlite::progress(state.library(), id, token, progress).await
-        };
+    let updated = { sqlite::progress(state.library(), id, token, progress).await };
     match updated {
         Ok(()) => {
             state.notify_job_progress(id);
@@ -571,7 +547,6 @@ pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: 
         Err(error) => Err(error),
     }
 }
-
 
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
