@@ -4459,7 +4459,7 @@ mod tests {
             })
             .unwrap()
         });
-        let facade = cx.update(crate::app_context::closed_test_facade);
+        let facade = cx.update(|cx| crate::app_context::closed_test_facade(cx));
         cx.update_window(window, |_, _, cx| {
             use crate::deck_documents::DeckDocuments;
             cx.set_global(TestStudyBackend(facade));
