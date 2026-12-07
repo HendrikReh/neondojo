@@ -18,6 +18,8 @@ pub(super) struct SourceCard {
     pub guid: String,
     pub number: i32,
     pub flags: i64,
+    pub home_id: i64,
+    pub source_id: i64,
 }
 
 pub(super) fn read(path: &Path, with_progress: bool) -> Result<(RenderedPackage, SourceModel)> {
@@ -66,7 +68,7 @@ fn card_records(
     }
     let mut cards = Vec::new();
     let mut identities = HashSet::new();
-    let mut stmt=db.prepare("SELECT c.did,n.guid,c.ord,c.flags FROM cards c LEFT JOIN notes n ON n.id=c.nid ORDER BY c.id")?;
+    let mut stmt=db.prepare("SELECT c.did,n.guid,c.ord,c.flags,coalesce(nullif(c.odid,0),c.did),c.id FROM cards c LEFT JOIN notes n ON n.id=c.nid ORDER BY c.id")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let deck = &options
@@ -99,6 +101,8 @@ fn card_records(
             guid: guid.into(),
             number,
             flags: row.get(3)?,
+            home_id: row.get(4)?,
+            source_id: row.get(5)?,
         }));
     }
     ensure!(!decks.is_empty(), "No Anki decks");

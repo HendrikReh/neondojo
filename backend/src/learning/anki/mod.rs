@@ -11,6 +11,7 @@ pub(super) mod import;
 mod native_package;
 pub(super) mod review_sync;
 mod scheduling;
+pub(super) use scheduling::day_start as study_day_start;
 mod source_model;
 mod sqlite;
 mod template;

@@ -1,0 +1,69 @@
+-- Bind the deck (NULL for Overview), current UTC microseconds, and remaining
+-- native new-card allowance. Count each card once across shared memberships.
+WITH scope AS (
+    SELECT card_id FROM deck_cards WHERE deck_id=?1
+    UNION ALL
+    SELECT id FROM learning_cards c WHERE ?1 IS NULL
+      AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=c.id)
+), cards AS MATERIALIZED (
+    SELECT c.id,c.version,c.study_due_at AS due,c.study_is_new AS is_new,
+           h.package,h.source_id,
+           CASE WHEN c.study_is_new THEN 0
+                WHEN s.kind IS NOT NULL THEN s.kind
+                WHEN c.review_count=0 THEN coalesce(i.type,2)
+                ELSE 2 END AS kind
+    FROM scope JOIN study_card_availability c ON c.id=scope.card_id
+    LEFT JOIN anki_card_homes h ON h.card_id=c.id
+    LEFT JOIN anki_local_card_schedules s ON s.card_id=c.id
+    LEFT JOIN anki_imported_progress a ON a.card_id=c.id
+    LEFT JOIN anki_card_schedules i ON (i.package,i.id)=(a.package,a.source_id)
+), homes AS (
+    SELECT DISTINCT package,source_id FROM cards WHERE package IS NOT NULL
+), policies AS MATERIALIZED (
+    SELECT p.home_name,p.home_package,p.home_id,p.new_limit,p.review_limit,
+           p.new_override_date,p.new_override_limit,p.review_override_date,p.review_override_limit,
+           p.new_minimum,p.ignore_review_limit,p.new_today_date,p.new_today_count,
+           p.review_today_date,p.review_today_count,
+           date(?2/1000000,'unixepoch','localtime',printf('-%d hours',p.rollover)) AS today
+    FROM homes JOIN anki_home_presets p ON (p.home_package,p.home_id)=(homes.package,homes.source_id)
+), budget AS MATERIALIZED (
+    SELECT p.home_name,p.home_package,p.home_id,p.new_minimum,p.ignore_review_limit,
+           max(0,iif(p.new_override_date=p.today,p.new_override_limit,p.new_limit) - iif(p.new_today_date=p.today,p.new_today_count,0) -
+             (SELECT count(*) FROM anki_deck_answers a
+              WHERE a.home_name=p.home_name AND a.study_date=p.today AND a.kind=0)) AS new_left,
+           max(0,iif(p.review_override_date=p.today,p.review_override_limit,p.review_limit) - iif(p.review_today_date=p.today,p.review_today_count,0) -
+             iif(p.ignore_review_limit,0,iif(p.new_today_date=p.today,p.new_today_count,0)) -
+             (SELECT count(*) FROM anki_deck_answers a WHERE a.home_name=p.home_name AND a.study_date=p.today
+              AND (a.kind=2 OR (a.kind=0 AND NOT p.ignore_review_limit)))) AS review_left,
+           (SELECT count(*) FROM anki_package_decks orig JOIN anki_card_homes h
+              ON (h.package,h.source_id)=(orig.package,orig.source_id)
+            JOIN study_card_availability c ON c.id=h.card_id
+            LEFT JOIN anki_local_card_schedules s ON s.card_id=c.id
+            LEFT JOIN anki_imported_progress a ON a.card_id=c.id
+            LEFT JOIN anki_card_schedules i ON (i.package,i.id)=(a.package,a.source_id)
+            WHERE orig.name=p.home_name AND c.study_due_at<=?2 AND NOT c.study_is_new
+              AND coalesce(s.kind,CASE WHEN c.review_count=0 THEN i.type END,2)=2
+              AND EXISTS(SELECT 1 FROM deck_cards dc WHERE dc.card_id=c.id)) AS reviews_waiting
+    FROM policies p
+), ordered AS (
+    SELECT c.*,b.home_name,b.new_left,b.review_left,b.new_minimum,b.ignore_review_limit,b.reviews_waiting,
+           row_number() OVER (PARTITION BY b.home_name,c.kind ORDER BY c.due,c.id) AS position
+    FROM cards c LEFT JOIN budget b ON (b.home_package,b.home_id)=(c.package,c.source_id)
+    WHERE c.due<=?2
+), eligible AS (
+    SELECT o.*,CASE WHEN home_name IS NULL THEN (kind!=0 OR position<=?3)
+        WHEN kind=2 THEN position<=review_left
+        WHEN kind=0 THEN position<=new_left AND
+            (ignore_review_limit OR position<=max(new_minimum,review_left-reviews_waiting))
+        ELSE 1 END AS available
+    FROM ordered o
+)
+SELECT (SELECT count(*) FROM cards),count(*),
+       count(*) FILTER(WHERE NOT is_new AND available),
+       count(*) FILTER(WHERE is_new),count(*) FILTER(WHERE is_new AND available),
+       (SELECT min(due) FROM cards WHERE due>?2),
+       (SELECT id FROM eligible e WHERE available OR (?1 IS NOT NULL AND EXISTS(
+          SELECT 1 FROM review_sessions r WHERE r.card_id=e.id AND r.card_version=e.version
+              AND r.attempt_request_id IS NOT NULL))
+        ORDER BY is_new,due,id LIMIT 1)
+FROM eligible

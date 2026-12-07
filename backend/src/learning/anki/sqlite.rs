@@ -227,6 +227,7 @@ fn save_card(
     tx: &WriteTx<'_>,
     package: &str,
     card: PreparedCard,
+    home_id: Option<(i64, i64)>,
     deck: Uuid,
     now: Micros,
 ) -> rusqlite::Result<bool> {
@@ -270,6 +271,11 @@ fn save_card(
          WHERE (anki_card_notes.package,anki_card_notes.guid,anki_card_notes.audio) IS NOT (excluded.package,excluded.guid,excluded.audio)",
         params![Id(id), package, card.guid, card.audio],
     )?;
+    if let Some((home, cid)) = home_id {
+        tx.execute("INSERT INTO anki_card_homes (card_id,package,source_id,source_card_id) VALUES (?1,?2,?3,?4)
+            ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,source_id=excluded.source_id,source_card_id=excluded.source_card_id",
+            params![Id(id),package,home,cid])?;
+    }
     if id != candidate && updated > 0 {
         tx.execute(
             "UPDATE learning_cards SET version = version + 1, updated_at = ?2 WHERE id = ?1",
@@ -349,8 +355,9 @@ pub(super) async fn save_rendered_package(
                 let id = source_deck(tx, name, now)?;
                 decks.insert(name.clone(), (id, *expected, false));
             }
+            let has_options = options.is_some();
             if let Some(options) = options {
-                options.save(tx, &rendered.package)?;
+                options.save(tx, &rendered.package, with_progress)?;
             }
             for (name, content_type, bytes) in &rendered.media {
                 tx.execute(
@@ -362,12 +369,13 @@ pub(super) async fn save_rendered_package(
             let mut models = BTreeMap::new();
             let mut remaining = super::flashcards::MAX_CARD_RECORDS_BYTES;
             for card in rendered.cards {
-                let card = match card {
+                let (card, home_id) = match card {
                     super::flashcards::PackageCard::Source(card) => {
-                        render_card(tx, &rendered.package, card, &mut models)?
+                        let home = has_options.then_some((card.home_id, card.source_id));
+                        (render_card(tx, &rendered.package, card, &mut models)?, home)
                     }
                     #[cfg(test)]
-                    super::flashcards::PackageCard::Prepared(card) => card,
+                    super::flashcards::PackageCard::Prepared(card) => (card, None),
                 };
                 remaining = remaining
                     .checked_sub(
@@ -380,7 +388,7 @@ pub(super) async fn save_rendered_package(
                     .context("Anki package card records exceed the total size limit")?;
                 let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
                 let deck = *deck;
-                *added |= save_card(tx, &rendered.package, card, deck, now)?;
+                *added |= save_card(tx, &rendered.package, card, home_id, deck, now)?;
             }
             if with_progress {
                 super::scheduling::apply(tx, &rendered.package)?;

@@ -426,6 +426,8 @@ mod tests {
         let package = |hash| {
             let mut p = rendered(hash, 1);
             p.cards = vec![PackageCard::Source(SourceCard {
+                home_id: 1,
+                source_id: 1,
                 deck: "Words".into(),
                 guid: "word".into(),
                 number: 1,

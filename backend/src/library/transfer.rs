@@ -50,6 +50,10 @@ const TARGET_ONLY: &[&str] = &[
     "anki_deck_presets",
     "anki_package_decks",
     "anki_deck_preset_sources",
+    "anki_card_homes",
+    "anki_local_card_schedules",
+    "anki_deck_answers",
+    "anki_scheduler_collections",
 ];
 
 /// What a completed transfer copied.

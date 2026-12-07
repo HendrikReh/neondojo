@@ -137,7 +137,7 @@ struct Timing {
 
 /// Use the destination's offset on the due date. At a spring-forward gap,
 /// the day starts at the first available local minute after the cutoff.
-fn day_start(day: NaiveDate, hour: u32) -> Result<DateTime<Utc>> {
+pub(in crate::learning) fn day_start(day: NaiveDate, hour: u32) -> Result<DateTime<Utc>> {
     let wall_time = day
         .and_hms_opt(hour, 0, 0)
         .context("Invalid Anki rollover")?;

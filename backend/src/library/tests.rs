@@ -54,8 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    // 63 PostgreSQL tables, counters and twelve native Anki tables.
-    assert_eq!(tables.len(), 76);
+    // 63 PostgreSQL tables, counters and sixteen native Anki tables.
+    assert_eq!(tables.len(), 80);
     assert_eq!(
         collections,
         [
@@ -91,7 +91,22 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         steps: &[super::version_1, super::version_2, super::version_3],
         ..V1
     };
-    for (schema, has_source) in [(&V1, false), (&V1, true), (&V2, true), (&V3, true)] {
+    static V4: Schema = Schema {
+        steps: &[
+            super::version_1,
+            super::version_2,
+            super::version_3,
+            super::version_4,
+        ],
+        ..V1
+    };
+    for (schema, has_source) in [
+        (&V1, false),
+        (&V1, true),
+        (&V2, true),
+        (&V3, true),
+        (&V4, true),
+    ] {
         let fixture = fixture();
         let store = Store::open(fixture.path.clone(), schema).await?;
         store
@@ -135,7 +150,7 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         upgraded
             .read(move |db| -> Result<()> {
                 let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-                assert_eq!(version, 4);
+                assert_eq!(version, 5);
                 let row = db.query_row(
                     "SELECT c.review_count, f.front, f.back, n.tags, l.audio
                  FROM learning_cards c JOIN anki_card_faces f ON c.id = f.card_id

@@ -58,6 +58,7 @@ pub(crate) use rounds::{
     advance_round_service, answer_round_service, mark_round_service, read_round_service,
     retry_round_service, start_round_service,
 };
+mod preset_scheduler;
 mod routes;
 mod scheduler;
 mod search;

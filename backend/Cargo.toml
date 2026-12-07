@@ -15,6 +15,7 @@ dotenvy = "0.15"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = "0.3"
 libc = "0.2"
+rand = "0.9"
 fsrs = { version = "=6.6.2", default-features = false }
 neondojo-rules = { path = "../crates/neondojo-rules" }
 neondojo-tachiai = { path = "../crates/neondojo-tachiai" }

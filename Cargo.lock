@@ -4868,6 +4868,7 @@ dependencies = [
  "puretd-nn",
  "puretd-search",
  "puretd-sys",
+ "rand 0.9.5",
  "regex",
  "rusqlite",
  "serde",
