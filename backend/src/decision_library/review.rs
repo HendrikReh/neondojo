@@ -68,9 +68,7 @@ impl DecisionLibrary {
         filter: ReviewFilter,
         after: Option<ReviewCursor>,
     ) -> Result<ReviewPage> {
-        let Self::Sqlite(db) = self else {
-            anyhow::bail!("This decision list requires standalone SQLite");
-        };
+        let db = &self.0;
         ensure!(
             matches!(filter.player, None | Some(0 | 1)),
             "Invalid player"

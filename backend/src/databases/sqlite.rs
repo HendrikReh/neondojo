@@ -259,8 +259,7 @@ pub(super) fn destination_refusal(db: &Connection, id: Uuid) -> rusqlite::Result
     Ok((!library_database_exists(db, id)?).then(ApiError::missing))
 }
 
-/// [`library_bulk_job_statuses`](super::library_bulk_job_statuses) on a
-/// library: one row per requested id, in the order requested.
+/// Return one job status per requested ID, in request order.
 pub(super) async fn bulk_job_statuses(
     library: &Store,
     ids: Vec<Uuid>,
@@ -300,8 +299,7 @@ pub(super) fn bulk_job_statuses_in(
     Ok(rows)
 }
 
-/// [`load_export_sources`](super::load_export_sources) on a library, from
-/// one snapshot.
+/// Load all export sources from one snapshot.
 pub(super) async fn load_export_sources(
     library: &Store,
     ids: Vec<Uuid>,

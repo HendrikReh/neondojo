@@ -1,5 +1,4 @@
 use super::Machine;
-use sqlx::PgPool;
 use uuid::Uuid;
 
 fn command(program: &str, args: &[&str]) -> Option<String> {
@@ -56,48 +55,17 @@ fn collect(id: Uuid) -> Machine {
         memory_bytes,
     }
 }
-pub(super) async fn snapshot(pool: &PgPool) -> anyhow::Result<Machine> {
-    sqlx::query(
-        "INSERT INTO benchmark_machine(singleton,id) VALUES(true,$1) ON CONFLICT DO NOTHING",
-    )
-    .bind(Uuid::new_v4())
-    .execute(pool)
-    .await?;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM benchmark_machine WHERE singleton=true")
-        .fetch_one(pool)
-        .await?;
-    Ok(tokio::task::spawn_blocking(move || collect(id)).await?)
-}
 
-/// [`snapshot`] on a library: the installation's identity, recorded on
-/// first use, and this machine's description.
+/// Read the installation identity, recording it on first use, and describe this machine.
 pub(super) async fn snapshot_in(library: &crate::sqlite_store::Store) -> anyhow::Result<Machine> {
     let id = super::sqlite::ensure_machine(library).await?;
     Ok(tokio::task::spawn_blocking(move || collect(id)).await?)
 }
 
-/// [`current`] on the store a job or estimate runs on.
 pub(super) async fn current_in(
-    store: crate::jobs::JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
 ) -> anyhow::Result<Option<Machine>> {
-    let id = match store {
-        crate::jobs::JobStore::Postgres(pool) => return current(pool).await,
-        crate::jobs::JobStore::Library(library) => library.read(super::sqlite::machine_id).await?,
-    };
-    match id {
-        Some(id) => Ok(Some(
-            tokio::task::spawn_blocking(move || collect(id)).await?,
-        )),
-        None => Ok(None),
-    }
-}
-
-/// Read an existing installation identity without creating metadata on a GET.
-pub(super) async fn current(pool: &PgPool) -> anyhow::Result<Option<Machine>> {
-    let id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM benchmark_machine WHERE singleton=true")
-            .fetch_optional(pool)
-            .await?;
+    let id = store.read(super::sqlite::machine_id).await?;
     match id {
         Some(id) => Ok(Some(
             tokio::task::spawn_blocking(move || collect(id)).await?,

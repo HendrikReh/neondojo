@@ -1,10 +1,7 @@
 //! Typed in-process backend facade for native desktop clients (GPUI).
 //!
-//! Every database-backed method (except database backup export/check/restore,
-//! which coordinate through `state.backup.transfer` and exclusive restore
-//! locks) acquires the same shared restore lock as the HTTP `database_access`
-//! middleware (`state.backup.requests.try_read_owned()`) so database
-//! restoration drains in-process desktop requests identically.
+//! Normal requests hold a shared guard. Restore takes the exclusive guard after
+//! in-flight requests finish. Backup operations coordinate through `state.backup`.
 
 mod analysis;
 mod extras;
@@ -27,9 +24,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::sync::{OwnedRwLockReadGuard, broadcast};
 use uuid::Uuid;
 
-/// Explicit `Send` boxed future returned by `BackendFacade` methods so
-/// downstream crates (such as `neondojo-desktop`) never trip over cross-crate
-/// SQLx HRTB `Send` inference.
+/// Sendable future returned by in-process desktop operations.
 pub type FacadeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, DomainError>> + Send + 'a>>;
 
 /// Explicit `Send + 'static` job-event stream returned by
@@ -52,9 +47,7 @@ impl BackendFacade {
 
     /// The stable root of this facade's main SQLite library, across restore generations.
     pub fn library_root(&self) -> Option<&std::path::Path> {
-        self.state
-            .library_handle()
-            .map(crate::library::Library::root)
+        Some(self.state.library_handle().root())
     }
 
     /// Acquires a non-blocking shared read guard against active database
@@ -131,7 +124,6 @@ mod tests {
         annotations::AnnotationKind,
         databases::LibraryQuery,
         domain_error::ErrorKind,
-        engine::Engine,
         learning::CardQuery,
         player_directory::PlayerQuery,
         position_browser::PositionFilterDefinition,
@@ -141,17 +133,13 @@ mod tests {
         similar_positions::SimilarQuery,
         study::ReportQuery,
     };
-    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::path::Path;
-
-    fn lazy_facade() -> BackendFacade {
-        let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
-        BackendFacade::new(AppState::new(pool, Engine::new("missing-gnubg".into())))
-    }
 
     #[tokio::test]
     async fn version_returns_package_release() {
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         let info = facade.version();
         assert_eq!(info.release, env!("CARGO_PKG_VERSION"));
         assert_eq!(info.commit, env!("NEONDOJO_GIT_COMMIT"));
@@ -159,7 +147,9 @@ mod tests {
 
     #[tokio::test]
     async fn db_access_guard_rejects_calls_while_restore_holds_write_lock() {
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         assert!(facade.db_access_guard().is_ok());
 
         let restore_lock = facade.state().backup.requests.write().await;
@@ -259,7 +249,9 @@ mod tests {
 
     #[tokio::test]
     async fn push_broadcast_channels_deliver_updates() {
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         let mut bench_rx = facade.subscribe_benchmark_updates();
         let mut duel_rx = facade.subscribe_engine_match_updates();
         let mut assess_rx = facade.subscribe_assessment_updates();
@@ -283,7 +275,9 @@ mod tests {
 
     #[tokio::test]
     async fn path_based_import_and_backup_validate_inputs_without_http() {
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         let missing = Path::new("/nonexistent/neondojo-missing-file.sgf");
         assert_eq!(
             facade
@@ -333,7 +327,9 @@ mod tests {
 
     #[tokio::test]
     async fn synchronous_domain_helpers_work_without_database() {
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         let board = crate::backgammon::initial_board();
         let plans = facade.classify_game_plans(&board).unwrap();
         assert_eq!(plans.white, crate::game_plan::GamePlan::Opening);
@@ -352,7 +348,9 @@ mod tests {
     async fn facade_and_core_runtime_futures_are_send() {
         fn assert_send<T: Send>(_: &T) {}
 
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         let id = Uuid::new_v4();
         let ids = [id];
         let path = Path::new("/tmp/match.sgf");
@@ -363,9 +361,9 @@ mod tests {
         };
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
 
-        assert_send(&CoreRuntime::start(
-            CoreConfig::new(PgConnectOptions::new()),
-        ));
+        assert_send(&CoreRuntime::start(CoreConfig::on_library(
+            "library.sqlite3".into(),
+        )));
         assert_send(&facade.health());
         assert_send(&facade.get_job(id));
         assert_send(&facade.watch_job_events(id, 0));
@@ -413,7 +411,9 @@ mod tests {
     #[tokio::test]
     async fn import_match_path_rejects_unsupported_extension_and_oversized_sparse_file_before_read()
     {
-        let facade = lazy_facade();
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let facade = &library.facade;
         let dir = tempfile::tempdir().unwrap();
 
         // Unsupported extension is rejected immediately without opening the file.

@@ -42,8 +42,7 @@ fn annotation(row: &Row<'_>) -> rusqlite::Result<Annotation> {
     })
 }
 
-/// [`canonical_target`](super::canonical_target): a checker move's note is
-/// its position's note.
+/// A checker move shares its position’s note.
 fn canonical_target(
     db: &Connection,
     kind: AnnotationKind,

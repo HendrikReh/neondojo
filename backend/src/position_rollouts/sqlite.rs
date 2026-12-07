@@ -68,7 +68,6 @@ fn source(row: &Row<'_>) -> rusqlite::Result<Source> {
     })
 }
 
-/// [`resolve`](super::source::resolve) inside a library read.
 fn resolve(db: &Connection, query: RolloutTargetQuery) -> Result<Source, DomainError> {
     let (id, sql) = match (query.position_id, query.move_id) {
         (Some(id), None) => (id, POSITION_SOURCE),
@@ -87,8 +86,6 @@ fn resolve(db: &Connection, query: RolloutTargetQuery) -> Result<Source, DomainE
     Ok(source)
 }
 
-/// [`occurrence_exists`](super::source::occurrence_exists) inside a library
-/// write.
 fn occurrence_exists(
     db: &Connection,
     query: RolloutTargetQuery,
@@ -173,9 +170,8 @@ pub(super) async fn source_with_rules(
     Ok((source, rules))
 }
 
-/// [`enqueue_rollout`](super::enqueue_rollout) on a library, after checking
-/// again that the source and its review are still available: the active
-/// rollout of the same request, or a new queued one.
+/// Recheck the source and review, then reuse the active rollout for this request or enqueue a
+/// new one.
 pub(crate) async fn enqueue(
     library: &Store,
     query: RolloutTargetQuery,

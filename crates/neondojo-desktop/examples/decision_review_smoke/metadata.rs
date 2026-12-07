@@ -5,7 +5,7 @@ use super::{
 use anyhow::{Result, ensure};
 use gpui_kit::{App, Window, test::TestWindowExt};
 use neondojo::decision_library::DecisionLibrary;
-use neondojo_desktop::decision_review::{BackupReviewTo, RestoreReviewFrom, Storage};
+use neondojo_desktop::decision_review::{BackupReviewTo, RestoreReviewFrom};
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -29,23 +29,20 @@ enum Phase {
 
 pub(super) struct Plan {
     phase: Phase,
-    sqlite: bool,
 }
 
 impl Plan {
-    pub(super) fn new(args: &[OsString], sqlite: bool) -> Result<Self> {
+    pub(super) fn new(args: &[OsString]) -> Result<Self> {
         let archive = args.get(2).map(PathBuf::from);
         let phase = match args[0].to_str() {
             Some("metadata-edit") if args.len() <= 3 => Phase::Edit(archive),
             Some("metadata-reopen") if args.len() == 2 => Phase::Reopen,
-            Some("metadata-restore") if args.len() == 3 && sqlite => {
-                Phase::Restore(archive.unwrap())
-            }
+            Some("metadata-restore") if args.len() == 3 => Phase::Restore(archive.unwrap()),
             _ => anyhow::bail!(
                 "Usage: decision_review_smoke metadata-edit|metadata-reopen|metadata-restore STORAGE [SQLITE_ARCHIVE]"
             ),
         };
-        Ok(Self { phase, sqlite })
+        Ok(Self { phase })
     }
 
     pub(super) fn importing(&self) -> bool {
@@ -82,14 +79,12 @@ impl Plan {
             0 => enter_note(window, cx, NOTE),
             1 if !save_note(window, cx, NOTE) => return false,
             1 => {}
-            2 if self.sqlite => window.click("review-save-position", cx),
-            2 => {}
+            2 => window.click("review-save-position", cx),
             3 => window.click("nextCube", cx),
             4 => enter_note(window, cx, CUBE_NOTE),
             5 if !save_note(window, cx, CUBE_NOTE) => return false,
             5 => {}
-            6 if self.sqlite => window.click("review-save-position", cx),
-            6 => {}
+            6 => window.click("review-save-position", cx),
             7 => window.click("review-edit-match", cx),
             8 if enabled(window, "review-meta-save") => {
                 assert_eq!(window.find("review-meta-name").value(), Some("WC2014.xg"));
@@ -176,12 +171,10 @@ impl Plan {
                 .starts_with(analysis)
         );
         assert_eq!(note_field(window).1, note);
-        if self.sqlite {
-            assert_eq!(
-                window.find("review-save-position").label(),
-                Some("Remove saved position")
-            );
-        }
+        assert_eq!(
+            window.find("review-save-position").label(),
+            Some("Remove saved position")
+        );
     }
 }
 
@@ -204,7 +197,7 @@ fn replace(window: &mut Window, cx: &mut App, id: &'static str, text: &str) {
     window.input(text, cx);
 }
 
-pub(super) fn bench(storage: Storage, folder: PathBuf) -> Result<()> {
+pub(super) fn bench(storage: PathBuf, folder: PathBuf) -> Result<()> {
     let mut files = std::fs::read_dir(folder)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<std::io::Result<Vec<_>>>()?;
@@ -220,12 +213,7 @@ pub(super) fn bench(storage: Storage, folder: PathBuf) -> Result<()> {
         .enable_all()
         .build()?
         .block_on(async {
-            let db = Arc::new(match storage {
-                Storage::Sqlite(path) => DecisionLibrary::sqlite(path).await?,
-                Storage::Postgres => {
-                    DecisionLibrary::postgres(&std::env::var("DATABASE_URL")?).await?
-                }
-            });
+            let db = Arc::new(DecisionLibrary::sqlite(storage).await?);
             let (id, _) = db.import_file(fixture()).await?;
             let mut details = db.match_details(id).await?;
             details.tournament = Some(EVENT.into());

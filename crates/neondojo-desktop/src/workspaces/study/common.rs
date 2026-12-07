@@ -1,5 +1,5 @@
 //! Shared domain helpers, interactive checker-turn controller, selection cap,
-//! formatting, and Tokio/SQLx-safe facade dispatch for the Study workspace.
+//! formatting, and asynchronous facade dispatch for the Study workspace.
 
 use crate::local_state::LocalUiState;
 use crate::review::checker_turn::{InteractiveCheckerTurn, compute_checker_turns};

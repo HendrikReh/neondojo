@@ -188,21 +188,17 @@ scores and accepted-double context. A last game is closed only if its native
 `InProgress` flag is set. Missing game footers for completed games and missing
 match footers after reaching the target still fail.
 
-The optional `import_corpus` SQLx test sends every local file from
-`games/{xg,mat,bgf}` through the real REST router in a disposable database;
-`mat_corpus` additionally checks the engine normalization boundary. Neither
-test requires copying local games into versioned fixtures. See
-[the full per-file report](../../../docs/import-corpus-results.md).
-
+The optional native MAT corpus test replays local files through GNUbg. The
+SQLite library tests use public fixtures to check imports and duplicates.
+[Current corpus checks](../../../docs/development/testing.md#optional-local-import-corpus)
+and [historical per-file reports](../../../docs/import-corpus-results.md) describe their datasets.
 
 ## Imported analysis preservation
 
 Synthetic and public-fixture tests cover source engine and native depth labels,
 checker candidates, pre-roll and actual cube-event identities, MWC versus
-normalized equity, foreign precision, and raw unknown fields. PostgreSQL tests
-prove transactional import, independent deep copies, recovery from an older
-normalized SGF using exact original XG bytes, and coexistence with later GNUbg
-analysis. Source statistics never supply this app's computed PR. The GNUbg
+normalized equity, foreign precision, and raw unknown fields. SQLite library tests
+exercise transactional and concurrent imports. Source statistics never supply this app's computed PR. The GNUbg
 SGF evaluation and rollout encodings follow the producer's `sgf.c`
 (`WriteMoveAnalysis`, `WriteDoubleAnalysis`, `WriteRolloutAnalysis`):
 https://sources.debian.org/src/gnubg/1.05.002-2/sgf.c/ .

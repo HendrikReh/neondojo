@@ -4,7 +4,7 @@ use crate::engines::{
     PureTdRolloutLines, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
 };
 use anyhow::{Context as _, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 impl LocalRolloutResult {
     pub(super) fn set_gap(&mut self) {
@@ -188,9 +188,7 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(saved)?)
 }
 
-/// Save the finished lines of a NeonGammon rollout, fenced by the lease: on
-/// PostgreSQL by its token and expiry, on a library by its token alone (see
-/// [`super::sqlite::checkpoint`]).
+/// Save the finished lines of a NeonGammon rollout while its worker holds the claim token.
 async fn checkpoint(
     state: &AppState,
     id: Uuid,
@@ -198,27 +196,14 @@ async fn checkpoint(
     saved: &LocalRolloutResult,
     percent: i32,
 ) -> Result<()> {
-    if let Some(library) = state.library() {
-        return super::sqlite::checkpoint(
-            library,
-            id,
-            token,
-            serde_json::to_value(saved)?,
-            percent,
-        )
-        .await;
-    }
-    let mut tx = state.pool.begin().await?;
-    let update = sqlx::query("UPDATE jobs SET result=$3,progress=$4,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-        .bind(id).bind(token).bind(sqlx::types::Json(saved)).bind(percent).execute(&mut *tx).await?;
-    ensure!(update.rows_affected() == 1, "Job lease was lost");
-    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
-        .bind(id)
-        .bind(json!({"status":"running","progress":percent}))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(())
+    super::sqlite::checkpoint(
+        state.library(),
+        id,
+        token,
+        serde_json::to_value(saved)?,
+        percent,
+    )
+    .await
 }
 
 /// A TachiAI rollout: BGBlitz's, in one engine call. The plays share their

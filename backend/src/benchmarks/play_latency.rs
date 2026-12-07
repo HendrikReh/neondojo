@@ -4,14 +4,13 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 // Standalone checkpoints built from the WC2014 reference before the recorded
 // checker decision. Each stores the native GNUbg ID and the actual roll.
 const TURNS: &str = include_str!("play_turns_v1.json");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayBenchmarkReference {
     pub id: String,
     pub sha256: String,
@@ -57,7 +56,7 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
 }
 
 pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -> Result<f64> {
-    let store = crate::jobs::JobStore::of(state);
+    let store = state.library();
     let expected = reference_for(&run.engine_id, run.plies)?;
     ensure!(
         run.play_reference.as_ref() == Some(&expected),

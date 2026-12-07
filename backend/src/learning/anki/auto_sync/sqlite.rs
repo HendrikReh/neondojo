@@ -237,7 +237,6 @@ pub(super) async fn unlink(library: &Store, id: Uuid) -> ApiResult<()> {
         .await
 }
 
-/// [`set_paused`](super::set_paused) on the library.
 pub(super) async fn set_paused(library: &Store, id: Uuid, paused: bool) -> ApiResult<()> {
     library
         .write(move |tx| {
@@ -284,7 +283,6 @@ pub(super) async fn any_linked(library: &Store) -> ApiResult<bool> {
         .await
 }
 
-/// [`claim`](super::claim) on the library.
 pub(super) async fn claim(
     library: &Store,
     key: String,
@@ -338,8 +336,7 @@ pub(super) async fn claim(
         .await
 }
 
-/// [`finish`](super::finish) on the library, with the `detail` of its
-/// error. The history keeps the latest `limit` attempts.
+/// Record the outcome and any error detail. Keep the latest `limit` attempts.
 pub(super) async fn finish(
     library: &Store,
     claimed: ClaimedSync,

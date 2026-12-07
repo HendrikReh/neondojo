@@ -143,9 +143,6 @@ impl From<crate::configuration::ConfigurationError> for DomainError {
 
 impl From<anyhow::Error> for DomainError {
     fn from(error: anyhow::Error) -> Self {
-        if crate::api::store_closed(&error) {
-            return Self::unavailable(crate::api::STORE_CLOSED);
-        }
         tracing::error!(error = ?error, "Service call failed");
         Self::new(
             ErrorKind::Internal,

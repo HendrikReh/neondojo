@@ -25,9 +25,8 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-/// [`allowance`](super::super::daily::allowance) on a library. A review's
-/// Anki counterpart counts when its id, in milliseconds, is at most the
-/// review's time.
+/// Count an Anki review when its ID, expressed in milliseconds, is at or before the review
+/// time.
 fn allowance(db: &Connection) -> ApiResult<NewCardAllowance> {
     let (per_day, introduced_today) = db.query_row(
         "SELECT (SELECT new_cards_per_day FROM learning_preferences),
@@ -169,7 +168,6 @@ fn active_attempt(db: &Connection, card: &CardRow) -> ApiResult<Option<AttemptRo
         .optional()?)
 }
 
-/// [`next`](super::super::queue::next) on a library.
 pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<NextCard> {
     library
         .read(move |db| {
@@ -213,9 +211,7 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
         .await
 }
 
-/// Refuse a card whose match is in a running competition: the
-/// [`require_review_available`](crate::play::require_review_available) of
-/// a card on a library.
+/// Refuse a card whose match is in a running competition.
 fn require_review_available(db: &Connection, card: &CardRow) -> ApiResult<()> {
     if let Some(content) = card.decision()
         && crate::play::review_blocked(db, content.source.match_id)?
@@ -301,7 +297,6 @@ pub(in crate::learning) async fn reveal(
         .await
 }
 
-/// [`rate_card`](super::rate_card) on a library.
 pub(in crate::learning) async fn rate(
     library: &Store,
     id: Uuid,

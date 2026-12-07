@@ -1,26 +1,17 @@
 //! Independent match databases, indexed library browsing and bounded bulk management.
 use crate::annotations::normalize_tag;
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::engine_matches::ENGINE_DUELS_DATABASE_ID;
-use crate::json_errors::{Json, Path, Query};
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
 use crate::search::literal_pattern;
-use axum::{
-    Router,
-    extract::State,
-    http::{StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::{get, post},
-};
+use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use std::{
     collections::{HashMap, HashSet},
     io::{Cursor, Write},
 };
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod actions;
@@ -29,20 +20,12 @@ mod repo;
 mod routes;
 mod source_metadata;
 pub(crate) mod sqlite;
-#[doc(hidden)]
-pub use actions::explain_any_active;
 use actions::*;
-pub use browse::browse;
 use browse::*;
 pub(crate) use browse::{
     DATE_FIELDS, MATCH_TYPES, RESULT_STATES, library_matches, sort_spec, valid_match_points_range,
 };
 use repo::*;
-pub(crate) use repo::{
-    database_matches, library_analysis_statuses, library_bulk_job_statuses,
-    require_library_database, require_library_database_invalid, require_library_destination,
-};
-pub use routes::{DatabaseDoc, routes};
 pub(crate) use routes::{
     apply_actions_service, clear_database_service, create_database_service,
     delete_database_service, export_to_path_service, get_metadata_service, list_databases_service,
@@ -51,49 +34,32 @@ pub(crate) use routes::{
 pub use source_metadata::{SourceMetadata, source_metadata};
 pub(crate) use sqlite::library_database_exists as library_database_exists_on_library;
 
-/// [`browse`] on the store `state` runs on.
+/// Browse the library with the supplied filters and page cursor.
 pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {
-    match state.library() {
-        Some(library) => browse_library(library, query).await,
-        None => browse(&state.pool, query).await,
-    }
+    browse_library(state.library(), query).await
 }
 
-/// [`unrated_match_ids`] on the store `state` runs on.
 pub(crate) async fn unrated_match_ids_in(
     state: &AppState,
     player_id: Uuid,
     virtual_profile: bool,
 ) -> ApiResult<Vec<Uuid>> {
-    match state.library() {
-        Some(library) => unrated_match_ids_on_library(library, player_id, virtual_profile).await,
-        None => unrated_match_ids(&state.pool, player_id, virtual_profile).await,
-    }
+    unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await
 }
 
-/// [`library_analysis_statuses`] on the store `state` runs on.
 pub(crate) async fn library_analysis_statuses_in(
     state: &AppState,
     match_ids: &[Uuid],
     changed_job: Option<Uuid>,
 ) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
-    match state.library() {
-        Some(library) => {
-            library_analysis_statuses_on_library(library, match_ids.to_vec(), changed_job).await
-        }
-        None => library_analysis_statuses(&state.pool, match_ids, changed_job).await,
-    }
+    library_analysis_statuses_on_library(state.library(), match_ids.to_vec(), changed_job).await
 }
 
-/// [`library_bulk_job_statuses`] on the store `state` runs on.
 pub(crate) async fn library_bulk_job_statuses_in(
     state: &AppState,
     job_ids: &[Uuid],
 ) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
-    match state.library() {
-        Some(library) => sqlite::bulk_job_statuses(library, job_ids.to_vec()).await,
-        None => library_bulk_job_statuses(&state.pool, job_ids).await,
-    }
+    sqlite::bulk_job_statuses(state.library(), job_ids.to_vec()).await
 }
 
 /// [`library_analysis_statuses_in`] and [`library_bulk_job_statuses_in`]
@@ -105,50 +71,34 @@ pub(crate) async fn library_job_statuses_in(
     changed_job: Option<Uuid>,
     job_ids: &[Uuid],
 ) -> anyhow::Result<(Vec<(Uuid, Option<String>)>, Vec<LibraryBulkJobStatus>)> {
-    if let Some(library) = state.library() {
-        let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
-        return library
-            .read(move |db| {
-                Ok((
-                    library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
-                    sqlite::bulk_job_statuses_in(db, &job_ids)?,
-                ))
-            })
-            .await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let rows = library_analysis_statuses(&mut *tx, match_ids, changed_job).await?;
-    let bulk = library_bulk_job_statuses(&mut *tx, job_ids).await?;
-    tx.commit().await?;
-    Ok((rows, bulk))
+    let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
+    state
+        .library()
+        .read(move |db| {
+            Ok((
+                library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
+                sqlite::bulk_job_statuses_in(db, &job_ids)?,
+            ))
+        })
+        .await
 }
 
 /// The library row of one match on the store `state` runs on.
 async fn match_row(state: &AppState, id: Uuid) -> ApiResult<DatabaseMatch> {
-    match state.library() {
-        Some(library) => library_match(library, id).await,
-        None => database_match(&state.pool, id).await,
-    }
+    library_match(state.library(), id).await
 }
 
 /// The collection that receives imports when the caller names none.
 pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid> {
-    match state.library() {
-        Some(library) => {
-            library
-                .read(crate::store::matches_sqlite::default_database_id)
-                .await
-        }
-        None => Ok(default_database_id(&state.pool).await?),
-    }
+    state
+        .library()
+        .read(crate::store::matches_sqlite::default_database_id)
+        .await
 }
 
-/// [`require_library_destination`] on the store `state` runs on.
 pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
-    let Some(library) = state.library() else {
-        return require_library_destination(&state.pool, id).await;
-    };
-    match library
+    match state
+        .library()
         .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
         .await?
     {
@@ -157,11 +107,6 @@ pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult
     }
 }
 
-pub(crate) async fn default_database_id(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM databases WHERE is_default")
-        .fetch_one(pool)
-        .await
-}
 const MAX_ACTIONS: usize = 100;
 const MAX_EXPORTS: usize = 50;
 const MAX_EXPORT_BYTES: i64 = 64 * 1024 * 1024;
@@ -169,7 +114,7 @@ pub(crate) fn conflict(message: &str) -> ApiError {
     ApiError(StatusCode::CONFLICT, message.into())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Database {
     pub id: Uuid,
     pub name: String,
@@ -181,28 +126,26 @@ pub struct Database {
     pub updated_at: DateTime<Utc>,
     pub match_count: i64,
 }
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct DatabaseWrite {
     pub name: String,
     #[serde(default)]
     pub description: String,
     pub version: Option<i64>,
 }
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
 pub struct DatabaseDelete {
     pub version: i64,
     #[serde(default)]
     pub delete_matches: bool,
 }
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Deserialize)]
 pub struct DatabaseVersion {
     pub version: i64,
 }
 /// Lightweight progress for a tracked whole-match job. A deleted or
 /// review-restricted job has status `missing` and no disclosed progress.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryBulkJobStatus {
     pub id: Uuid,
     pub match_id: Option<Uuid>,
@@ -226,28 +169,25 @@ impl From<&crate::model::Job> for LibraryBulkJobStatus {
 }
 
 /// One stored occurrence of the searched checker position.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct LibraryOccurrence {
     pub id: Uuid,
     pub game_no: i32,
     pub move_no: i32,
     pub database_name: String,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DatabaseMatch {
     /// Present in position-filtered results, where every stored occurrence is a row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
     pub occurrence: Option<LibraryOccurrence>,
     /// Sides belonging to the requested player profile, when filtered by player_id.
     /// 0 is White and 1 is Black. Both may belong to the same profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
     pub player_sides: Option<Vec<i16>>,
     /// Profile of the other side, when filtered by player_id and that side
     /// belongs to a different catalogued player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[sqlx(skip)]
     pub opponent_player_id: Option<Uuid>,
     pub id: Uuid,
     /// False for independent saved-position context whose source match was deleted.
@@ -290,7 +230,7 @@ pub struct DatabaseMatch {
     pub comment: String,
     pub version: i64,
 }
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize)]
 pub struct LibraryPage {
     pub items: Vec<DatabaseMatch>,
     pub next_cursor: Option<String>,
@@ -298,7 +238,7 @@ pub struct LibraryPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
 }
-#[derive(Default, Clone, Serialize, Deserialize, IntoParams)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct LibraryQuery {
     pub database_id: Option<Uuid>,
     pub q: Option<String>,
@@ -359,7 +299,7 @@ struct LibraryCursor {
 /// Match lifecycle states accepted by the metadata editor.
 pub const METADATA_RESULT_STATES: [&str; 3] = ["unknown", "ongoing", "completed"];
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct MetadataWrite {
     pub version: i64,
     #[serde(default)]
@@ -372,7 +312,7 @@ pub struct MetadataWrite {
     pub white_score: Option<i32>,
     pub black_score: Option<i32>,
 }
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct LibraryAction {
     pub action: String,
     pub match_ids: Vec<Uuid>,
@@ -391,7 +331,7 @@ impl LibraryAction {
 }
 
 /// Application-level reasons a Library batch action could not update a match.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryActionErrorCode {
     TooManyTags,
@@ -401,7 +341,7 @@ pub enum LibraryActionErrorCode {
     ActionFailed,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct ActionItem {
     pub match_id: Uuid,
     pub status: String,
@@ -411,11 +351,11 @@ pub struct ActionItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<LibraryActionErrorCode>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct ActionResponse {
     pub results: Vec<ActionItem>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {
     Original,
@@ -452,13 +392,12 @@ impl ExportFormat {
     }
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct ExportRequest {
     pub match_ids: Vec<Uuid>,
     pub format: ExportFormat,
 }
 
-const DB_SELECT: &str = "SELECT d.*, (SELECT count(*) FROM matches m WHERE m.database_id=d.id) AS match_count FROM databases d";
 fn validate_database(w: &DatabaseWrite) -> ApiResult<()> {
     if w.name.trim().is_empty()
         || w.name.chars().count() > 120

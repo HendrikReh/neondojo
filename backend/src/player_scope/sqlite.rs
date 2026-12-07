@@ -36,8 +36,7 @@ pub(crate) fn sides(virtual_profile: bool, rated_only: bool) -> &'static str {
     }
 }
 
-/// The lowercase match names that belong to the chosen player; see
-/// [`names`](super::names).
+/// The lowercase match names belonging to the chosen player.
 pub(crate) fn names(db: &Connection, player: &str) -> rusqlite::Result<Vec<String>> {
     let player = player.trim().to_lowercase();
     let virtual_id: Option<Id> = db
@@ -86,8 +85,7 @@ pub(crate) fn names(db: &Connection, player: &str) -> rusqlite::Result<Vec<Strin
     Ok(names)
 }
 
-/// Each match name replaced by its profile's display name, in name order;
-/// see [`display_names`](super::display_names).
+/// Map match names to profile display names in name order.
 pub(crate) fn display_names(db: &Connection, names: &[String]) -> rusqlite::Result<Vec<String>> {
     db.prepare(&format!(
         "WITH aliases AS MATERIALIZED (
@@ -102,8 +100,7 @@ pub(crate) fn display_names(db: &Connection, names: &[String]) -> rusqlite::Resu
     .collect()
 }
 
-/// The player choices for match names that occur in the chosen matches;
-/// see [`choices`](super::choices).
+/// List the player choices for names that occur in the selected matches.
 pub(crate) fn choices(db: &Connection, names: &[String]) -> rusqlite::Result<Vec<String>> {
     let lowercase: Vec<String> = names
         .iter()
@@ -125,7 +122,7 @@ pub(crate) fn choices(db: &Connection, names: &[String]) -> rusqlite::Result<Vec
     Ok(shown)
 }
 
-/// The choice that stands for "me"; see [`my_choice`](super::my_choice).
+/// Resolve the player choice that represents “me”.
 pub(crate) fn my_choice(
     db: &Connection,
     configured: Option<String>,

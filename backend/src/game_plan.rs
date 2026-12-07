@@ -4,17 +4,13 @@
 
 //! Deterministic, board-only Open Sage game-plan labels for absolute colors.
 
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
-use crate::json_errors::Json;
-use axum::{Router, routing::post};
 use serde::{Deserialize, Serialize};
-use utoipa::{OpenApi, ToSchema};
 
 /// The pinned Open Sage rules with NeonDojo's opening label on top.
 pub const CLASSIFIER: &str = "opensage_rules_v1_opening1";
 pub const SOURCE_REVISION: &str = "139427d826dd67798226e7d23c003c90315306ba";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GamePlan {
     /// NeonDojo label: both sides are still close to the starting position.
@@ -40,17 +36,16 @@ impl GamePlan {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GamePlanRequest {
     /// Absolute-color board: points 1–24 use positive White/negative Black;
     /// Black's bar at 0 is nonpositive, White's bar at 25 is nonnegative.
     /// Each side has at most 15 checkers; absent checkers are borne off.
-    #[schema(min_items = 26, max_items = 26)]
     pub board: [i32; 26],
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct GamePlans {
     pub classifier: &'static str,
     /// Pinned upstream Git commit; changes when the reference rules change.
@@ -60,10 +55,6 @@ pub struct GamePlans {
     pub game_over: bool,
     pub white: GamePlan,
     pub black: GamePlan,
-}
-
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/game-plans", post(game_plans))
 }
 
 /// Classify both absolute colors without a database, engine or network request.
@@ -291,17 +282,3 @@ fn classify_game_plan(board: &[i32; 26]) -> GamePlan {
         GamePlan::Priming
     }
 }
-
-#[utoipa::path(post, path="/api/game-plans", request_body=GamePlanRequest, responses((status=200,body=GamePlans),(status=422,body=ErrorBody)), tag="Positions")]
-async fn game_plans(Json(request): Json<GamePlanRequest>) -> ApiResult<Json<GamePlans>> {
-    classify(&request.board)
-        .map(Json)
-        .map_err(ApiError::invalid)
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(game_plans),
-    components(schemas(GamePlanRequest, GamePlan, GamePlans))
-)]
-pub struct GamePlanDoc;

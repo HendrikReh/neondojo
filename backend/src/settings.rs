@@ -3,23 +3,15 @@ pub(crate) mod neongammon;
 use crate::configuration::sqlite;
 use crate::domain_error::DomainError;
 use crate::engines::{AnalysisEngine, EngineFork, EngineId, NeonGammonEngine, NeonGammonSnapshot};
-use crate::json_errors::Json;
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     engine::Engine,
 };
-use axum::{
-    Router,
-    extract::State,
-    http::StatusCode,
-    routing::{get, post},
-};
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::FromRow;
-use utoipa::{OpenApi, ToSchema};
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "crate::play::default_play_mode")]
     pub default_play_mode: crate::play::PlayMode,
@@ -32,29 +24,22 @@ pub struct AppSettings {
     pub player_name: String,
     pub analysis_engine: String,
     /// Depth in NeonDojo's ply convention; 1-ply is the raw evaluation.
-    #[schema(minimum = 1, maximum = 5, default = 3)]
     pub analysis_plies: i32,
     pub play_engine: String,
     /// Depth in NeonDojo's ply convention; 1-ply is the raw evaluation.
-    #[schema(minimum = 1, maximum = 3, default = 1)]
     pub play_plies: i32,
     /// Rescore the two closest NeonGammon 2-ply checker plays at 3-ply.
     pub play_top_two: bool,
     pub gnubg_path: String,
     /// Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread.
-    #[schema(minimum = 1)]
     pub gnubg_threads: Option<i32>,
     /// Host-local override for playing. Null uses one GNUbg calculation thread.
-    #[schema(minimum = 1)]
     pub gnubg_play_threads: Option<i32>,
     /// Host-local override for analyses and engine duels. Null uses four threads.
-    #[schema(minimum = 2)]
     pub neongammon_threads: Option<i32>,
     /// Host-local override for playing. Null uses two threads.
-    #[schema(minimum = 2)]
     pub neongammon_play_threads: Option<i32>,
     /// Host-local limit for simultaneously running analysis jobs. Null runs one job at a time.
-    #[schema(minimum = 1, maximum = 8)]
     pub parallel_analysis_jobs: Option<i32>,
     #[serde(default = "default_bearoff_direction")]
     pub bearoff_direction: String,
@@ -104,12 +89,9 @@ pub(crate) fn analysis_job_slots(configured: Option<i32>) -> usize {
     usize::try_from(slots).unwrap_or(1)
 }
 
-/// [`load_analysis_job_slots`] on the store `state` runs on.
 pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Result<usize> {
-    let Some(library) = state.library() else {
-        return load_analysis_job_slots(&state.pool).await;
-    };
-    let configured: Option<Option<i32>> = library
+    let configured: Option<Option<i32>> = state
+        .library()
         .read(|db| -> anyhow::Result<_> {
             use rusqlite::OptionalExtension as _;
             Ok(db
@@ -124,27 +106,16 @@ pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Resu
     Ok(analysis_job_slots(configured.flatten()))
 }
 
-pub(crate) async fn load_analysis_job_slots(pool: &sqlx::PgPool) -> anyhow::Result<usize> {
-    let configured: Option<Option<i32>> =
-        sqlx::query_scalar("SELECT parallel_analysis_jobs FROM app_settings WHERE singleton=true")
-            .fetch_optional(pool)
-            .await?;
-    Ok(analysis_job_slots(configured.flatten()))
-}
-
 fn default_bearoff_direction() -> String {
     "right".into()
 }
 
-#[derive(FromRow)]
 struct SavedSettings {
-    #[sqlx(flatten)]
     settings: AppSettings,
-    #[sqlx(rename = "gnubg_version")]
     _gnubg_version: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct EngineInfo {
     pub id: String,
     pub name: String,
@@ -155,7 +126,6 @@ pub struct EngineInfo {
     pub plies: Vec<i32>,
     /// Upper bound on simultaneous CPU execution for this engine on the backend host.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(minimum = 1)]
     pub max_parallel_threads: Option<i32>,
 }
 
@@ -169,25 +139,18 @@ impl EngineInfo {
     }
 }
 
-#[derive(Deserialize, ToSchema)]
-struct EngineCheckRequest {
-    path: String,
-    #[schema(minimum = 1)]
-    threads: Option<i32>,
-}
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct EngineCheckResponse {
     pub version: String,
 }
 
 /// Internal job payload, never derived again from mutable application settings.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineSnapshot {
     pub engine_id: String,
     pub gnubg_path: String,
     pub engine_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(minimum = 1)]
     pub gnubg_threads: Option<i32>,
     /// Saved checker move filter. Older snapshots use GNUbg startup defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,36 +221,15 @@ impl EngineSnapshot {
     }
 }
 
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/settings", get(get_settings).put(put_settings))
-        .route("/api/engines", get(engines))
-        .route("/api/engines/gnubg/check", post(check_engine))
-}
-
-/// PostgreSQL creates the settings row on first use. A library gets it at startup.
-async fn ensure_settings(state: &AppState) -> anyhow::Result<()> {
-    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
-        .bind(state.engine.binary()).execute(&state.pool).await?;
-    Ok(())
-}
-
 async fn load_row(state: &AppState) -> anyhow::Result<SavedSettings> {
-    if let Some(library) = state.library() {
-        let (settings, gnubg_version) = library
-            .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
-            .await?;
-        return Ok(SavedSettings {
-            settings,
-            _gnubg_version: gnubg_version,
-        });
-    }
-    ensure_settings(state).await?;
-    Ok(
-        sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
-            .fetch_one(&state.pool)
-            .await?,
-    )
+    let library = state.library();
+    let (settings, gnubg_version) = library
+        .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
+        .await?;
+    Ok(SavedSettings {
+        settings,
+        _gnubg_version: gnubg_version,
+    })
 }
 pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
     Ok(load_row(state).await?.settings)
@@ -296,19 +238,10 @@ pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
 pub(crate) async fn load_play_settings(
     state: &AppState,
 ) -> anyhow::Result<(AppSettings, crate::configuration::ErrorThresholds)> {
-    if let Some(library) = state.library() {
-        return library
-            .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
-            .await;
-    }
-    ensure_settings(state).await?;
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let settings = sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
-        .fetch_one(&mut *tx)
-        .await?;
-    let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    tx.commit().await?;
-    Ok((settings, thresholds))
+    state
+        .library()
+        .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
+        .await
 }
 
 pub(crate) async fn clamp_background_neongammon_threads(requested: u32) -> u32 {
@@ -624,11 +557,6 @@ fn validate(settings: &AppSettings) -> ApiResult<()> {
     validate_path(&settings.gnubg_path)
 }
 
-#[utoipa::path(get, path="/api/settings", responses((status=200,body=AppSettings)), tag="Settings")]
-async fn get_settings(State(state): State<AppState>) -> ApiResult<Json<AppSettings>> {
-    Ok(Json(load(&state).await?))
-}
-
 pub(crate) async fn save_settings(
     state: &AppState,
     settings: AppSettings,
@@ -728,55 +656,19 @@ pub(crate) async fn store_settings(
     settings: AppSettings,
     version: String,
 ) -> Result<AppSettings, DomainError> {
-    if let Some(library) = state.library() {
-        return library
-            .write(move |tx| {
-                if sqlite::settings(tx)?.0.version != settings.version {
-                    return Err(conflict().into());
-                }
-                sqlite::save_app(tx, &settings)?;
-                sqlite::save_host_settings(tx, &settings, &version)?;
-                Ok(sqlite::settings(tx)?.0)
-            })
-            .await;
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    crate::configuration::store::lock(&mut tx)
+    state
+        .library()
+        .write(move |tx| {
+            if sqlite::settings(tx)?.0.version != settings.version {
+                return Err(conflict().into());
+            }
+            sqlite::save_app(tx, &settings)?;
+            sqlite::save_host_settings(tx, &settings, &version)?;
+            Ok(sqlite::settings(tx)?.0)
+        })
         .await
-        .map_err(anyhow::Error::from)?;
-    let latest: Option<i64> =
-        sqlx::query_scalar("SELECT version FROM app_settings WHERE singleton=true FOR UPDATE")
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    if latest != Some(settings.version) {
-        return Err(conflict().into());
-    }
-    crate::configuration::store::save_app(&mut tx, &settings).await?;
-    // The rest belongs to this installation, not to a profile.
-    let saved: AppSettings = sqlx::query_as("UPDATE app_settings SET version=$1+1,gnubg_path=$2,gnubg_version=$3,gnubg_threads=$4,neongammon_threads=$5,gnubg_play_threads=$6,neongammon_play_threads=$7,parallel_analysis_jobs=$8 WHERE singleton=true RETURNING *")
-        .bind(settings.version)
-        .bind(settings.gnubg_path)
-        .bind(version)
-        .bind(settings.gnubg_threads)
-        .bind(settings.neongammon_threads)
-        .bind(settings.gnubg_play_threads)
-        .bind(settings.neongammon_play_threads)
-        .bind(settings.parallel_analysis_jobs)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(saved)
 }
 
-#[utoipa::path(put, path="/api/settings", request_body=AppSettings, responses((status=200,body=AppSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Settings")]
-async fn put_settings(
-    State(state): State<AppState>,
-    Json(settings): Json<AppSettings>,
-) -> ApiResult<Json<AppSettings>> {
-    Ok(Json(save_settings(&state, settings).await?))
-}
 fn conflict() -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
@@ -879,11 +771,6 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
     ])
 }
 
-#[utoipa::path(get, path="/api/engines", responses((status=200,body=Vec<EngineInfo>)), tag="Settings")]
-async fn engines(State(state): State<AppState>) -> ApiResult<Json<Vec<EngineInfo>>> {
-    Ok(Json(list_engines(&state).await?))
-}
-
 pub(crate) async fn check_gnubg_installation(
     path: String,
     threads: Option<i32>,
@@ -897,25 +784,3 @@ pub(crate) async fn check_gnubg_installation(
         .map_err(|e| DomainError::invalid(format!("GNUbg installation check failed: {e:#}")))?;
     Ok(EngineCheckResponse { version })
 }
-
-#[utoipa::path(post, path="/api/engines/gnubg/check", request_body=EngineCheckRequest, responses((status=200,body=EngineCheckResponse),(status=422,body=ErrorBody)), tag="Settings")]
-async fn check_engine(
-    Json(request): Json<EngineCheckRequest>,
-) -> ApiResult<Json<EngineCheckResponse>> {
-    Ok(Json(
-        check_gnubg_installation(request.path, request.threads).await?,
-    ))
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(get_settings, put_settings, engines, check_engine),
-    components(schemas(
-        AppSettings,
-        EngineInfo,
-        EngineFork,
-        EngineCheckRequest,
-        EngineCheckResponse
-    ))
-)]
-pub struct SettingsDoc;

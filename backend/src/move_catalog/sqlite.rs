@@ -72,7 +72,7 @@ pub(crate) async fn game_decisions(
     match_id: Uuid,
     game_no: i32,
 ) -> Result<GameDecisions, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .read(move |db| {
             review_blocked(db, match_id)?;
@@ -112,7 +112,7 @@ pub(crate) async fn game_decisions(
 
 /// [`load_move`](super::load_move) on a library.
 pub(crate) async fn load_move(state: &AppState, id: Uuid) -> Result<StoredMove, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .read(move |db| {
             let found = db

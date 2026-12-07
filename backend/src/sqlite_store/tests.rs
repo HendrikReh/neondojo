@@ -192,11 +192,11 @@ async fn an_unreleased_version_refuses_files_from_another_draft() -> Result<()> 
     let redrafted = refused.to_string();
     assert!(
         redrafted.contains("index notes_body is missing")
-            && redrafted.contains("Transfer the PostgreSQL library again"),
+            && redrafted.contains("Open a compatible backup or create a new library file"),
         "{redrafted}"
     );
     assert_eq!(std::fs::read(&f.path)?, before, "refusal must not write");
-    // A released version is not compared.
+    // The same draft can open as the released schema.
     Store::open(f.path.clone(), &V1).await?.close().await?;
 
     // An upgrade into the draft builds the same objects as a new file.
@@ -748,9 +748,6 @@ async fn schema_functions_back_indexes_and_generated_columns_on_every_connection
 
 #[test]
 fn reports_the_linked_sqlite_version() {
-    assert!(sqlite_version().starts_with("3."));
-    assert_eq!(
-        ensure_supported_sqlite().is_ok(),
-        rusqlite::version_number() >= MIN_SQLITE_VERSION
-    );
+    assert_eq!(sqlite_version(), "3.51.3");
+    ensure_supported_sqlite().unwrap();
 }

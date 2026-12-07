@@ -9,7 +9,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use tokio::io::AsyncReadExt;
-use utoipa::ToSchema;
 
 mod export_parse;
 mod native;
@@ -20,58 +19,6 @@ use native::*;
 pub const PERFORMANCE_RATING_METHOD: &str = "gnubg_emg_500_v1";
 const CUBEFUL_RATING_PROFILE_SUFFIX: &str = "-ply cubeful deterministic";
 const RULE_AWARE_RATING_PROFILE_SUFFIX: &str = "-ply source cube rules deterministic";
-
-/// SQL predicate selecting a validated whole-match native PR result for library
-/// queries (`rawpr` from the match's selected completed whole-match job, `m`
-/// from `matches`, `ps` from `play_sessions`). Mirrors [`match_performance_rating`].
-macro_rules! rated_match_pr_where_sql {
-    () => {
-        concat!(
-            "rawpr.total_games>0 AND rawpr.completed_games=rawpr.total_games",
-            " AND NOT m.play_assisted AND (m.play_mode IS NULL OR (m.play_mode='competition' AND (ps.id IS NULL OR ",
-            crate::play::finished_session_sql!("ps"),
-            ")))",
-            " AND rawpr.result->>'total_games'=rawpr.total_games::text",
-            " AND rawpr.result->>'completed_games'=rawpr.total_games::text",
-            " AND rawpr.result->>'analyzed_moves'=rawpr.result->>'total_moves'",
-            " AND rawpr.result #>> '{players,0,unavailable}'='0'",
-            " AND rawpr.result #>> '{players,1,unavailable}'='0'",
-            " AND rawpr.result #>> '{performance_rating,method}'='gnubg_emg_500_v1'",
-            " AND rawpr.result #>> '{performance_rating,games}'=rawpr.total_games::text",
-            " AND rawpr.result #>> '{performance_rating,profile}' IN (",
-            "(rawpr.result->>'engine')||'; '||(rawpr.result->>'plies')||'-ply cubeful deterministic', ",
-            "(rawpr.result->>'engine')||'; '||(rawpr.result->>'plies')||'-ply source cube rules deterministic')",
-            " AND rawpr.result #>> '{performance_rating,players,0,player}'='0'",
-            " AND rawpr.result #>> '{performance_rating,players,1,player}'='1'"
-        )
-    };
-}
-pub(crate) use rated_match_pr_where_sql;
-
-/// Whether the result of a completed whole-match job, a `jsonb` expression,
-/// reports incomplete coverage: a game or move it did not analyse, or a
-/// decision its engine left without an evaluation. A result without these
-/// fields counts as complete.
-macro_rules! incomplete_match_result_sql {
-    ($result:literal) => {
-        concat!(
-            "(",
-            $result,
-            "->'completed_games'<",
-            $result,
-            "->'total_games' OR ",
-            $result,
-            "->'analyzed_moves'<",
-            $result,
-            "->'total_moves' OR ",
-            $result,
-            " #> '{players,0,unavailable}'>'0'::jsonb OR ",
-            $result,
-            " #> '{players,1,unavailable}'>'0'::jsonb)"
-        )
-    };
-}
-pub(crate) use incomplete_match_result_sql;
 
 pub(crate) fn performance_rating_value(loss: f64, decisions: i64) -> Option<f64> {
     (decisions > 0).then(|| 500.0 * loss / decisions as f64)
@@ -129,7 +76,7 @@ pub fn match_performance_rating(
     Some(rating)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyzedGame {
     #[serde(default = "crate::model::default_cube_enabled")]
     pub cube_enabled: bool,
@@ -141,7 +88,7 @@ pub struct AnalyzedGame {
     pub statistics: Option<[NativePlayerStatistics; 2]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NativePlayerStatistics {
     pub total_checker_moves: i32,
     pub total_cube_decisions: i32,
@@ -151,7 +98,7 @@ pub struct NativePlayerStatistics {
     pub normalized_equity_loss: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CubeEquityUnit {
     Cubeful,
@@ -159,7 +106,7 @@ pub enum CubeEquityUnit {
 }
 
 /// Recorded cube outcomes, from the player making the decision.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CubeEvaluation {
     pub unit: CubeEquityUnit,
     pub no_double: f64,
@@ -169,11 +116,10 @@ pub struct CubeEvaluation {
     /// losing chances, for the same player. Absent in older checkpoints and
     /// for sources that do not record them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(min_items = 6, max_items = 6)]
     pub probabilities: Option<[f64; 6]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Decision {
     /// One-based sequence of all checker and cube decisions within this game.
     pub decision_no: i32,

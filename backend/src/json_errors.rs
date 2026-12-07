@@ -1,7 +1,6 @@
 //! Extractors whose rejections are an [`ErrorBody`], like every other API
 //! error. Axum's own extractors reject with plain text, so `clippy.toml` bans
-//! them outside this module. The type names match Axum's so that utoipa still
-//! infers request bodies and query parameters from handler signatures.
+//! them outside this module.
 //!
 //! A malformed body or query is HTTP 422. A malformed path and a request that
 //! is not multipart keep Axum's status, normally HTTP 400.
@@ -97,17 +96,6 @@ where
         axum::extract::Path::<T>::from_request_parts(parts, state)
             .await
             .map(|axum::extract::Path(value)| Self(value))
-            .map_err(|error| ApiError(error.status(), error.body_text().into()))
-    }
-}
-
-pub struct Multipart(pub axum::extract::Multipart);
-impl<S: Send + Sync> FromRequest<S> for Multipart {
-    type Rejection = ApiError;
-    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        <axum::extract::Multipart as FromRequest<S>>::from_request(request, state)
-            .await
-            .map(Self)
             .map_err(|error| ApiError(error.status(), error.body_text().into()))
     }
 }

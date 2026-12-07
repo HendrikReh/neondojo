@@ -7,8 +7,6 @@ use super::{
 use std::time::Duration;
 
 mod sqlite;
-#[cfg(test)]
-pub(crate) mod testing;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(10);
 const SYNC_INTERVAL_SECONDS: i32 = 60;
@@ -52,9 +50,8 @@ pub(crate) async fn probe_connect_status(state: &AppState) -> AnkiConnectStatus 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum SyncProblem {
     Unreachable,
     InvalidDeck,
@@ -77,7 +74,7 @@ impl From<StatusCode> for SyncProblem {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewStatus {
     #[default]
@@ -96,7 +93,7 @@ pub enum OverviewStatus {
     Failed,
 }
 
-#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 pub struct LinkedAnkiDeck {
     pub deck_id: Uuid,
     pub deck_name: String,
@@ -112,7 +109,6 @@ pub struct LinkedAnkiDeck {
     last_outcome: Option<SyncOutcome>,
     #[serde(skip)]
     last_problem: Option<SyncProblem>,
-    #[sqlx(skip)]
     pub status: OverviewStatus,
 }
 
@@ -147,25 +143,10 @@ impl LinkedAnkiDeck {
     }
 }
 
-#[utoipa::path(get, path="/api/study/anki-auto-sync",
-    responses((status=200,body=Vec<LinkedAnkiDeck>)),tag="Learning")]
 pub(in crate::learning) async fn overview(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<LinkedAnkiDeck>>> {
-    let mut decks: Vec<LinkedAnkiDeck> = if let Some(library) = state.library() {
-        sqlite::linked_decks(library).await?
-    } else {
-        sqlx::query_as(
-        "SELECT d.id AS deck_id,d.name AS deck_name,s.profile,s.last_synced_at,
-                s.received_reviews,s.sent_reviews,s.paused,s.collection_key,s.last_outcome,s.last_problem,
-                (SELECT count(*) FROM anki_sync_history h
-                 WHERE h.deck_id=s.deck_id AND h.outcome='failed' AND h.resolved_at IS NULL) AS open_errors
-         FROM anki_auto_sync s JOIN decks d ON d.id=s.deck_id ORDER BY lower(d.name),d.id",
-    )
-    .fetch_all(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    };
+    let mut decks: Vec<LinkedAnkiDeck> = { sqlite::linked_decks(state.library()).await? };
     let connection = state.anki_connection.0.read().await;
     for deck in &mut decks {
         deck.status = deck.status(&connection);
@@ -250,7 +231,7 @@ pub(crate) async fn act_service(
     Ok(None)
 }
 
-#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 pub struct AnkiSyncHistoryEntry {
     pub id: Uuid,
     pub profile: String,
@@ -263,40 +244,16 @@ pub struct AnkiSyncHistoryEntry {
     pub resolved_at: Option<DateTime<Utc>>,
 }
 
-#[utoipa::path(get, path="/api/decks/{id}/anki-auto-sync/history", operation_id="anki_auto_sync_history", params(("id"=Uuid,Path)),
-    responses((status=200,body=Vec<AnkiSyncHistoryEntry>),(status=404,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn history(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<AnkiSyncHistoryEntry>>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::history(library, id, HISTORY_LIMIT).await?));
-    }
-    let rows: Vec<AnkiSyncHistoryEntry> = sqlx::query_as(
-        "SELECT h.id,h.profile,h.finished_at,h.received_reviews,h.sent_reviews,h.outcome,h.problem,h.error_detail,h.resolved_at
-         FROM anki_sync_history h JOIN anki_auto_sync s USING (deck_id)
-         WHERE h.deck_id=$1 ORDER BY h.finished_at DESC,h.id DESC LIMIT $2",
-    )
-    .bind(id)
-    .bind(HISTORY_LIMIT)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    if rows.is_empty() {
-        let linked: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1)")
-                .bind(id)
-                .fetch_one(&state.pool)
-                .await
-                .map_err(anyhow::Error::from)?;
-        if !linked {
-            return Err(ApiError::missing());
-        }
-    }
-    Ok(Json(rows))
+    Ok(Json(
+        sqlite::history(state.library(), id, HISTORY_LIMIT).await?,
+    ))
 }
 
-#[derive(Debug, Serialize, ToSchema, Default, sqlx::FromRow)]
+#[derive(Debug, Serialize, Default)]
 pub struct AutoSyncSettings {
     pub profile: Option<String>,
     pub last_synced_at: Option<DateTime<Utc>>,
@@ -304,22 +261,21 @@ pub struct AutoSyncSettings {
     pub last_outcome: Option<SyncOutcome>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum SyncOutcome {
     Synced,
     NoMatches,
     Failed,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetAutoSync {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncAction {
     SyncNow,
@@ -335,7 +291,7 @@ enum Retry {
     OpenErrors,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SyncActionRequest {
     pub action: SyncAction,
@@ -344,7 +300,7 @@ pub struct SyncActionRequest {
     pub include_result: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SyncAttemptResult {
     pub outcome: SyncOutcome,
     pub received_reviews: i64,
@@ -367,58 +323,15 @@ impl FinishedSync {
     }
 }
 
-#[utoipa::path(post, path="/api/decks/{id}/anki-auto-sync/action", operation_id="anki_auto_sync_action", params(("id"=Uuid,Path)),
-    request_body=SyncActionRequest,
-    responses((status=200,body=SyncAttemptResult),(status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody),
-    (status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=502,body=ErrorBody),
-    (status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
-pub(in crate::learning) async fn act(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(input): Json<SyncActionRequest>,
-) -> ApiResult<axum::response::Response> {
-    if let Some(result) = act_service(&state, id, input).await? {
-        return Ok(Json(result).into_response());
-    }
-    Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-/// [`set_paused`] on the store `state` opens.
 async fn pause(state: &AppState, id: Uuid, paused: bool) -> ApiResult<()> {
-    match state.library() {
-        Some(library) => sqlite::set_paused(library, id, paused).await,
-        None => set_paused(&state.pool, id, paused).await,
-    }
-}
-
-async fn set_paused(pool: &PgPool, id: Uuid, paused: bool) -> ApiResult<()> {
-    let result = sqlx::query(
-        "UPDATE anki_auto_sync SET paused=$2,
-            next_attempt_at=CASE WHEN paused AND NOT $2 THEN now() ELSE next_attempt_at END
-         WHERE deck_id=$1",
-    )
-    .bind(id)
-    .bind(paused)
-    .execute(pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    if result.rows_affected() == 0 {
-        return Err(ApiError::missing());
-    }
-    Ok(())
+    sqlite::set_paused(state.library(), id, paused).await
 }
 
 async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<FinishedSync> {
     let _permit = connect::reserve(state)?;
-    let key: String = match state.library() {
-        Some(library) => sqlite::collection_key(library, id).await?,
-        None => sqlx::query_scalar("SELECT collection_key FROM anki_auto_sync WHERE deck_id=$1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?,
-    }
-    .ok_or_else(ApiError::missing)?;
+    let key: String = sqlite::collection_key(state.library(), id)
+        .await?
+        .ok_or_else(ApiError::missing)?;
     let Some(claimed) = claim_in(state, &key, Some(id), retry).await? else {
         if !matches!(retry, Retry::None) {
             return Err(conflict(
@@ -444,35 +357,17 @@ async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<Finishe
     finished
 }
 
-#[utoipa::path(get, path="/api/decks/{id}/anki-auto-sync", params(("id"=Uuid,Path)),
-    responses((status=200,body=AutoSyncSettings),(status=404,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn settings(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<AutoSyncSettings>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(
-            sqlite::settings(library, id)
-                .await?
-                .ok_or_else(ApiError::missing)?,
-        ));
-    }
-    let settings = sqlx::query_as(
-        "SELECT s.profile,s.last_synced_at,s.last_received_at,s.last_outcome
-         FROM decks d LEFT JOIN anki_auto_sync s ON s.deck_id=d.id WHERE d.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(ApiError::missing)?;
-    Ok(Json(settings))
+    Ok(Json(
+        sqlite::settings(state.library(), id)
+            .await?
+            .ok_or_else(ApiError::missing)?,
+    ))
 }
 
-#[utoipa::path(put, path="/api/decks/{id}/anki-auto-sync", params(("id"=Uuid,Path)),request_body=SetAutoSync,
-    responses((status=200,body=AutoSyncSettings),(status=404,body=ErrorBody),(status=409,body=ErrorBody),
-    (status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=502,body=ErrorBody),
-    (status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn set_settings(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -480,16 +375,7 @@ pub(in crate::learning) async fn set_settings(
 ) -> ApiResult<Json<AutoSyncSettings>> {
     if !input.enabled {
         require_deck_in(&state, id).await?;
-        match state.library() {
-            Some(library) => sqlite::unlink(library, id).await?,
-            None => {
-                sqlx::query("DELETE FROM anki_auto_sync WHERE deck_id=$1")
-                    .bind(id)
-                    .execute(&state.pool)
-                    .await
-                    .map_err(anyhow::Error::from)?;
-            }
-        }
+        sqlite::unlink(state.library(), id).await?;
         state.notify_anki_sync_update(Some(id));
         return Ok(Json(AutoSyncSettings::default()));
     }
@@ -521,26 +407,7 @@ async fn link(
     profile: String,
     key: String,
 ) -> ApiResult<Option<AutoSyncSettings>> {
-    if let Some(library) = state.library() {
-        return sqlite::link(library, id, profile, key).await;
-    }
-    Ok(sqlx::query_as(
-        "INSERT INTO anki_auto_sync(deck_id,link_id,profile,collection_key)
-         SELECT id,$2,$3,$4 FROM decks WHERE id=$1
-         ON CONFLICT(deck_id) DO UPDATE SET
-             link_id=EXCLUDED.link_id,profile=EXCLUDED.profile,collection_key=EXCLUDED.collection_key,
-             next_attempt_at=now(),last_synced_at=NULL,last_received_at=NULL,last_outcome=NULL,
-             last_problem=NULL,received_reviews=0,sent_reviews=0,paused=false,running_until=NULL
-         WHERE anki_auto_sync.collection_key <> EXCLUDED.collection_key
-         RETURNING profile,last_synced_at,last_received_at,last_outcome",
-    )
-    .bind(id)
-    .bind(Uuid::new_v4())
-    .bind(profile)
-    .bind(key)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?)
+    sqlite::link(state.library(), id, profile, key).await
 }
 
 /// Checks the active Anki collection only when at least one deck is enabled.
@@ -572,13 +439,7 @@ async fn run_once(state: &AppState) -> ApiResult<()> {
     else {
         return Ok(());
     };
-    let linked: bool = match state.library() {
-        Some(library) => sqlite::any_linked(library).await?,
-        None => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM anki_auto_sync)")
-            .fetch_one(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?,
-    };
+    let linked: bool = sqlite::any_linked(state.library()).await?;
     if !linked {
         *state.anki_connection.0.write().await = ConnectionState::Checking;
         return Ok(());
@@ -667,7 +528,7 @@ async fn run_claimed(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq)]
 struct ClaimedSync {
     deck_id: Uuid,
     link_id: Uuid,
@@ -691,7 +552,6 @@ fn detail(error: Option<&ApiError>) -> Option<String> {
     })
 }
 
-/// [`finish`] on the store `state` opens.
 async fn finish_in(
     state: &AppState,
     claimed: ClaimedSync,
@@ -699,154 +559,25 @@ async fn finish_in(
     problem: Option<SyncProblem>,
     error: Option<&ApiError>,
 ) -> ApiResult<SyncAttemptResult> {
-    match state.library() {
-        Some(library) => {
-            sqlite::finish(
-                library,
-                claimed,
-                outcome,
-                problem,
-                detail(error),
-                HISTORY_LIMIT,
-            )
-            .await
-        }
-        None => finish(&state.pool, claimed, outcome, problem, error).await,
-    }
+    sqlite::finish(
+        state.library(),
+        claimed,
+        outcome,
+        problem,
+        detail(error),
+        HISTORY_LIMIT,
+    )
+    .await
 }
 
-/// [`claim`] on the store `state` opens.
 async fn claim_in(
     state: &AppState,
     key: &str,
     requested: Option<Uuid>,
     retry: Retry,
 ) -> ApiResult<Option<ClaimedSync>> {
-    match state.library() {
-        Some(library) => sqlite::claim(library, key.to_owned(), requested, retry).await,
-        None => claim(&state.pool, key, requested, retry).await,
-    }
+    sqlite::claim(state.library(), key.to_owned(), requested, retry).await
 }
 
 // The claim excludes other tracked runs for this link. Subtracting its starting
 // totals includes every confirmed batch even when a later operation fails.
-async fn finish(
-    pool: &PgPool,
-    claimed: ClaimedSync,
-    outcome: SyncOutcome,
-    problem: Option<SyncProblem>,
-    error: Option<&ApiError>,
-) -> ApiResult<SyncAttemptResult> {
-    let detail = detail(error);
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    let attempt: Option<(DateTime<Utc>, i64, i64)> = sqlx::query_as(
-        "WITH finished AS (
-            UPDATE anki_auto_sync SET last_outcome=$4,
-                last_synced_at=CASE WHEN $4='synced' THEN now() ELSE last_synced_at END,
-                next_attempt_at=now()+make_interval(secs=>$5),last_problem=$6,running_until=NULL
-             WHERE deck_id=$1 AND link_id=$2 AND running_until=$3
-             RETURNING profile,received_reviews,sent_reviews
-         )
-         INSERT INTO anki_sync_history(deck_id,profile,received_reviews,sent_reviews,outcome,problem,error_detail)
-         SELECT $1,profile,received_reviews-$7,sent_reviews-$8,$4,$6,$9 FROM finished
-         RETURNING finished_at,received_reviews,sent_reviews",
-    )
-    .bind(claimed.deck_id)
-    .bind(claimed.link_id)
-    .bind(claimed.running_until)
-    .bind(outcome)
-    .bind(f64::from(SYNC_INTERVAL_SECONDS))
-    .bind(problem)
-    .bind(claimed.received_reviews)
-    .bind(claimed.sent_reviews)
-    .bind(&detail)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let Some((finished_at, received_reviews, sent_reviews)) = attempt else {
-        return Err(conflict("The Anki link changed during synchronization"));
-    };
-    if matches!(outcome, SyncOutcome::Synced)
-        && (claimed.retry_open_errors || claimed.retry_of.is_some())
-    {
-        sqlx::query(
-            "UPDATE anki_sync_history SET resolved_at=$2
-             WHERE deck_id=$1 AND outcome='failed' AND resolved_at IS NULL
-             AND ($3 OR id=$4)",
-        )
-        .bind(claimed.deck_id)
-        .bind(finished_at)
-        .bind(claimed.retry_open_errors)
-        .bind(claimed.retry_of)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    }
-    sqlx::query(
-        "DELETE FROM anki_sync_history WHERE deck_id=$1 AND id IN (
-            SELECT id FROM anki_sync_history WHERE deck_id=$1
-            ORDER BY finished_at DESC,id DESC OFFSET $2
-         )",
-    )
-    .bind(claimed.deck_id)
-    .bind(HISTORY_LIMIT)
-    .execute(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let open_errors = sqlx::query_scalar(
-        "SELECT count(*) FROM anki_sync_history
-         WHERE deck_id=$1 AND outcome='failed' AND resolved_at IS NULL",
-    )
-    .bind(claimed.deck_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(SyncAttemptResult {
-        outcome,
-        received_reviews,
-        sent_reviews,
-        open_errors,
-        error_detail: detail,
-    })
-}
-
-async fn claim(
-    pool: &PgPool,
-    key: &str,
-    requested: Option<Uuid>,
-    retry: Retry,
-) -> ApiResult<Option<ClaimedSync>> {
-    let retry_of = match retry {
-        Retry::Entry(id) => Some(id),
-        _ => None,
-    };
-    Ok(sqlx::query_as(
-        "WITH due AS (
-            SELECT deck_id FROM anki_auto_sync s WHERE collection_key=$1
-            AND (running_until IS NULL OR running_until<=now())
-            AND CASE WHEN $3::uuid IS NULL THEN NOT paused AND next_attempt_at<=now()
-                     ELSE deck_id=$3 END
-            AND (($4::uuid IS NULL AND NOT $5::boolean) OR EXISTS (
-                SELECT 1 FROM anki_sync_history h WHERE h.deck_id=s.deck_id
-                AND ($5 OR h.id=$4) AND h.outcome='failed' AND h.resolved_at IS NULL
-            ))
-            ORDER BY next_attempt_at,deck_id FOR UPDATE SKIP LOCKED LIMIT 1
-         )
-         UPDATE anki_auto_sync s SET running_until=now()+make_interval(secs=>$2)
-         FROM due WHERE s.deck_id=due.deck_id
-         RETURNING s.deck_id,s.link_id,s.running_until,s.received_reviews,s.sent_reviews,
-                   $4 AS retry_of,$5 AS retry_open_errors",
-    )
-    .bind(key)
-    .bind(f64::from(CLAIM_SECONDS))
-    .bind(requested)
-    .bind(retry_of)
-    .bind(matches!(retry, Retry::OpenErrors))
-    .fetch_optional(pool)
-    .await
-    .map_err(anyhow::Error::from)?)
-}
-
-#[cfg(test)]
-mod tests;

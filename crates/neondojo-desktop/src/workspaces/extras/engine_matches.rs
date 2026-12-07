@@ -870,8 +870,6 @@ impl EngineMatchWorkspace {
                 };
                 if this
                     .update(cx, |ws, cx| {
-                        // A worker in another NeonDojo process shares PostgreSQL,
-                        // but its notifications are local to that process.
                         let active = ws
                             .details
                             .as_ref()

@@ -1,23 +1,14 @@
 //! The main NeonDojo library file.
 //!
-//! [`SCHEMA`] is the SQLite form of the PostgreSQL schema: one table per
-//! PostgreSQL table, in the encodings of [`crate::sqlite_store::codec`].
-//! [`transfer`] carries an existing PostgreSQL library over into a new file.
-//! The backend areas move onto this schema one by one; see
-//! `docs/superpowers/plans/2026-12-03-sqlite-main-port.md`.
+//! [`SCHEMA`] defines the durable library format and its versioned upgrade steps.
 
 pub(crate) mod backup;
 pub(crate) mod derived;
 pub mod functions;
 pub mod standalone_import;
-pub mod transfer;
 
 #[cfg(test)]
 mod actions_tests;
-#[cfg(test)]
-mod anki_sync_tests;
-#[cfg(test)]
-mod anki_tests;
 #[cfg(test)]
 mod backup_tests;
 #[cfg(test)]
@@ -25,23 +16,13 @@ mod benchmarks_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
-mod cards_tests;
-#[cfg(test)]
-mod catalog_tests;
-#[cfg(test)]
 mod duels_tests;
 #[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod jobs_tests;
 #[cfg(test)]
-mod match_analysis_tests;
-#[cfg(test)]
-mod mistakes_tests;
-#[cfg(test)]
 mod notes_tests;
-#[cfg(test)]
-pub(crate) mod parity;
 #[cfg(test)]
 mod play_tests;
 #[cfg(test)]
@@ -49,19 +30,9 @@ mod players_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
-mod reports_tests;
-#[cfg(test)]
-mod review_tests;
-#[cfg(test)]
-mod rollouts_tests;
-#[cfg(test)]
-mod rounds_tests;
-#[cfg(test)]
 mod standalone_import_tests;
 #[cfg(test)]
-mod statistics_tests;
-#[cfg(test)]
-mod study_tests;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -211,13 +182,13 @@ impl Library {
             let selection = backup::read_selection(&root)?;
             if mode == OpenMode::CreateNew {
                 if selection.current != root {
-                    return Err(transfer::TransferError::DestinationExists { path }.into());
+                    return Err(OpenError::AlreadyExists { path }.into());
                 }
                 // Reserve the name while holding the library's lock.
                 match fs::File::create_new(&root) {
                     Ok(_) => {}
                     Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                        return Err(transfer::TransferError::DestinationExists { path }.into());
+                        return Err(OpenError::AlreadyExists { path }.into());
                     }
                     Err(err) => return Err(err.into()),
                 }

@@ -3,7 +3,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command};
-use utoipa::ToSchema;
 
 pub(crate) mod cpu;
 mod gate;
@@ -77,7 +76,7 @@ pub(crate) fn plies_from_gnubg(native: i32) -> i32 {
     native + 1
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GnubgMoveFilter {
     Top14,
@@ -113,7 +112,7 @@ pub struct Engine {
     roll_timeout: Duration,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Candidate {
     pub rank: i32,
     pub notation: String,
@@ -130,7 +129,7 @@ pub struct Candidate {
     pub plies: Option<i32>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Analysis {
     pub engine: String,
     pub plies: i32,
@@ -140,7 +139,7 @@ pub struct Analysis {
     pub candidates: Vec<Candidate>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DiceEvaluation {
     pub dice: [i32; 2],
     pub weight: i32,
@@ -148,7 +147,7 @@ pub struct DiceEvaluation {
     pub best: Candidate,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Distribution {
     pub engine: String,
     pub plies: i32,

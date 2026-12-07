@@ -1,7 +1,7 @@
 use super::{
     Library,
     backup::{self, sibling},
-    parity::{MISSING_GNUBG, OnLibrary},
+    test_support::{MISSING_GNUBG, OnLibrary},
 };
 use crate::{
     database_backup::{BackgroundWork, BackupCompatibility},
@@ -113,8 +113,7 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
-        None,
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
     )
     .await?;
@@ -738,8 +737,7 @@ async fn restore_refuses_while_unstoppable_work_runs_and_prunes_generations() ->
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
-        None,
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
     )
     .await?
@@ -816,84 +814,6 @@ async fn backup_selector_refuses_corrupt_or_missing_generation() -> Result<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn backup_target_counts_and_restore_match_postgres(pool: sqlx::PgPool) {
-    let app = OnLibrary::open(MISSING_GNUBG, |state| state).await;
-    let pg_state = crate::api::AppState::new(
-        pool.clone(),
-        crate::engine::Engine::new(MISSING_GNUBG.into()),
-    );
-    let pg_facade = crate::facade::BackendFacade::new(pg_state);
-
-    // Import the same match into both stores and compare backup target counts & round-trip.
-    let _ = import_sgf_via(&app.facade, "parity.sgf", SAMPLE_SGF).await;
-    let _ = import_sgf_via(&pg_facade, "parity.sgf", SAMPLE_SGF).await;
-
-    let sqlite_counts = app.facade.backup_target_counts().await.unwrap();
-    let pg_counts = pg_facade.backup_target_counts().await.unwrap();
-    assert_eq!(sqlite_counts.matches, pg_counts.matches);
-    assert_eq!(sqlite_counts.saved_positions, pg_counts.saved_positions);
-    assert_eq!(sqlite_counts.learning_cards, pg_counts.learning_cards);
-
-    // Export & check from both stores produce identical Compatible contents counts.
-    let dir = tempfile::tempdir().unwrap();
-    let sqlite_backup = app
-        .facade
-        .export_backup_to_path(&dir.path().join("sqlite.neondojo-sqlite"))
-        .await
-        .unwrap();
-    let pg_backup = pg_facade
-        .export_backup_to_path(&dir.path().join("pg.neondojo-backup"))
-        .await
-        .unwrap();
-
-    let sqlite_check = app.facade.check_backup_path(&sqlite_backup).await.unwrap();
-    let pg_check = pg_facade.check_backup_path(&pg_backup).await.unwrap();
-    assert_eq!(sqlite_check.status, BackupCompatibility::Compatible);
-    assert_eq!(pg_check.status, BackupCompatibility::Compatible);
-    let sc = sqlite_check.contents.unwrap();
-    let pc = pg_check.contents.unwrap();
-    assert_eq!(sc.matches, pc.matches);
-    assert_eq!(sc.saved_positions, pc.saved_positions);
-    assert_eq!(sc.learning_cards, pc.learning_cards);
-
-    // Mutate both, restore both, and compare counts again.
-    let _ = import_sgf_via(&app.facade, "extra.sgf", SECOND_SGF).await;
-    let _ = import_sgf_via(&pg_facade, "extra.sgf", SECOND_SGF).await;
-    assert_eq!(app.facade.backup_target_counts().await.unwrap().matches, 2);
-    assert_eq!(pg_facade.backup_target_counts().await.unwrap().matches, 2);
-
-    // Both reject restore when replace=false with identical error kind & message.
-    let se = app
-        .facade
-        .restore_backup_path(&sqlite_backup, false)
-        .await
-        .unwrap_err();
-    let pe = pg_facade
-        .restore_backup_path(&pg_backup, false)
-        .await
-        .unwrap_err();
-    assert_eq!(se.kind, pe.kind);
-    assert_eq!(se.body.error, pe.body.error);
-
-    app.facade
-        .restore_backup_path(&sqlite_backup, true)
-        .await
-        .unwrap();
-    pg_facade
-        .restore_backup_path(&pg_backup, true)
-        .await
-        .unwrap();
-
-    let sqlite_after = app.facade.backup_target_counts().await.unwrap();
-    let pg_after = pg_facade.backup_target_counts().await.unwrap();
-    assert_eq!(sqlite_after.matches, pg_after.matches);
-    assert_eq!(sqlite_after.saved_positions, pg_after.saved_positions);
-    assert_eq!(sqlite_after.learning_cards, pg_after.learning_cards);
-
-    app.close().await;
-}
-
 #[tokio::test]
 async fn cancelled_restore_finishes_publication_under_maintenance() -> Result<()> {
     use tokio::{
@@ -907,8 +827,7 @@ async fn cancelled_restore_finishes_publication_under_maintenance() -> Result<()
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
-        None,
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
     )
     .await?;

@@ -1,88 +1,26 @@
 use super::{
-    Competitor, CreateSeries, DiceMode, DuelFormat, ENGINE_DUELS_DATABASE_ID, GameOutcomes,
-    LiveProgress, MAX_BLOCK_GAMES, MatchResult, MoneyStatistics, Series, SeriesConfig,
-    SeriesDetails, SeriesEngines, SeriesPage, SeriesStatistics, SideCostSummary, checkpoint, dice,
-    progress, runner, sqlite, summarize,
+    Competitor, CreateSeries, DuelFormat, ENGINE_DUELS_DATABASE_ID, MAX_BLOCK_GAMES, Series,
+    SeriesConfig, SeriesDetails, SeriesEngines, SeriesPage, dice, runner, sqlite, summarize,
 };
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     engine::{Engine, resolve_binary_async},
     engines::EngineId,
     model::MatchSummary,
     settings::{self, EngineSnapshot},
     store,
 };
-use axum::{
-    Router,
-    extract::State,
-    http::{StatusCode, header},
-    response::IntoResponse,
-    routing::{get, post},
-};
-use serde::Deserialize;
 use sha2::Digest;
-use sqlx::PgPool;
-use utoipa::OpenApi;
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-struct HistoryQuery {
-    before: Option<Uuid>,
-}
-
-#[derive(Deserialize)]
-struct ResultPage {
-    #[serde(default)]
-    offset: i32,
-}
-
 const PAGE_SIZE: usize = 50;
-const SERIES_QUERY: &str = "SELECT r.*, CASE WHEN r.status IN ('cancelled','failed') THEN (
-    SELECT game_number FROM engine_match_game_checkpoints
-    WHERE run_id=r.id AND unit_index=r.completed_matches ORDER BY game_number DESC LIMIT 1
-    ) END AS saved_games_in_unit FROM engine_match_runs r";
-
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/engine-matches", get(list).post(create))
-        .route("/api/engine-matches/{id}", get(details).delete(remove))
-        .route("/api/engine-matches/{id}/cancel", post(cancel))
-        .route("/api/engine-matches/{id}/resume", post(resume))
-        .route("/api/engine-matches/{id}/matches/{index}/sgf", get(sgf))
-        .route(
-            "/api/engine-matches/{id}/matches/{index}/library",
-            post(library_match),
-        )
-}
 
 pub(crate) async fn list_series(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SeriesPage, DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(sqlite::list(library, before, PAGE_SIZE).await?);
-    }
-    let pool = &state.pool;
-    let mut runs: Vec<Series> = sqlx::query_as(&format!(
-        "{SERIES_QUERY}
-         WHERE $1::uuid IS NULL OR (r.created_at,r.id) <
-             (SELECT created_at,id FROM engine_match_runs WHERE id=$1)
-         ORDER BY r.created_at DESC,r.id DESC LIMIT $2",
-    ))
-    .bind(before)
-    .bind(PAGE_SIZE as i64 + 1)
-    .fetch_all(pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let next_cursor = if runs.len() > PAGE_SIZE {
-        runs.truncate(PAGE_SIZE);
-        runs.last().map(|run| run.id)
-    } else {
-        None
-    };
-    Ok(SeriesPage { runs, next_cursor })
+    Ok(sqlite::list(state.library(), before, PAGE_SIZE).await?)
 }
 
 pub(crate) async fn create_series(
@@ -216,17 +154,15 @@ pub(crate) async fn create_series(
         seed: request.seed.unwrap_or_else(Uuid::new_v4),
     };
     let total_matches = configuration.count * configuration.mode.matches_per_unit();
-    let series: Series = match state.library() {
-        Some(library) => {
-            sqlite::insert(library, configuration, engines, dice::VERSION, total_matches).await?
-        }
-        None => sqlx::query_as("INSERT INTO engine_match_runs(id,configuration,engines,dice_version,total_matches) VALUES($1,$2,$3,$4,$5) RETURNING *")
-            .bind(Uuid::new_v4())
-            .bind(sqlx::types::Json(&configuration))
-            .bind(sqlx::types::Json(&engines))
-            .bind(dice::VERSION)
-            .bind(total_matches)
-            .fetch_one(&state.pool).await.map_err(anyhow::Error::from)?,
+    let series: Series = {
+        sqlite::insert(
+            state.library(),
+            configuration,
+            engines,
+            dice::VERSION,
+            total_matches,
+        )
+        .await?
     };
     state.duel_wake.notify_one();
     state.notify_engine_match_update(series.id);
@@ -242,20 +178,7 @@ pub(crate) async fn series_details(
         return Err(DomainError::invalid("Invalid result offset"));
     }
     let offset_usize = offset as usize;
-    let (series, live_progress, mut results) = match state.library() {
-        Some(library) => sqlite::details(library, id).await?,
-        None => {
-            let pool = &state.pool;
-            let series = load(pool, id).await?;
-            let live_progress = progress::load(pool, &series)
-                .await
-                .map_err(anyhow::Error::from)?;
-            // Read only committed results up to this version of the progress counter.
-            let results: Vec<MatchResult> = sqlx::query_as("SELECT match_index,seed,score_a,score_b,games,cpu_us_a,wall_us_a,moves_a,cpu_us_b,wall_us_b,moves_b,outcomes FROM engine_match_results WHERE run_id=$1 AND match_index<$2 ORDER BY match_index")
-                .bind(id).bind(series.completed_matches).fetch_all(pool).await.map_err(anyhow::Error::from)?;
-            (series, live_progress, results)
-        }
-    };
+    let (series, live_progress, mut results) = sqlite::details(state.library(), id).await?;
     let statistics = summarize(
         series.configuration.format,
         series.configuration.mode,
@@ -279,87 +202,20 @@ pub(crate) async fn series_details(
 }
 
 pub(crate) async fn cancel_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
-    if let Some(library) = state.library() {
-        let series = sqlite::cancel(library, id).await?;
-        state.notify_engine_match_update(series.id);
-        return Ok(series);
-    }
-    sqlx::query("UPDATE engine_match_runs SET status='cancelled',lease_token=NULL,lease_until=NULL WHERE id=$1 AND status IN ('queued','running')")
-        .bind(id).execute(&state.pool).await.map_err(anyhow::Error::from)?;
-    let series = load(&state.pool, id).await?;
+    let series = sqlite::cancel(state.library(), id).await?;
     state.notify_engine_match_update(series.id);
     Ok(series)
 }
 
 pub(crate) async fn resume_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
-    if let Some(library) = state.library() {
-        let series = sqlite::resume(library, id).await?;
-        state.duel_wake.notify_one();
-        state.notify_engine_match_update(series.id);
-        return Ok(series);
-    }
-    let series: Option<Series> = sqlx::query_as(
-        "UPDATE engine_match_runs SET
-             status='queued',error=NULL,attempts=0,lease_token=NULL,lease_until=NULL
-         WHERE id=$1 AND status='cancelled' AND completed_matches<total_matches RETURNING *",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let Some(series) = series else {
-        load(&state.pool, id).await?;
-        return Err(DomainError::conflict(
-            "Only cancelled engine duels with unfinished matches or blocks can be resumed",
-        ));
-    };
+    let series = sqlite::resume(state.library(), id).await?;
     state.duel_wake.notify_one();
     state.notify_engine_match_update(series.id);
     Ok(series)
 }
 
 pub(crate) async fn delete_series(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    if let Some(library) = state.library() {
-        let archived_match = delete_on_library(library, id).await?;
-        if let Some(match_id) = archived_match {
-            state.wake_browse_match(match_id);
-        }
-        state.notify_engine_match_update(id);
-        return Ok(());
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Lock the series before reading its latest checkpoint so a concurrent
-    // resume cannot add more games or archive the same unit during removal.
-    let series: Series = sqlx::query_as("SELECT * FROM engine_match_runs WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(DomainError::missing)?;
-    if matches!(series.status.as_str(), "queued" | "running") {
-        return Err(DomainError::conflict(
-            "Cancel the engine duel before deleting it",
-        ));
-    }
-    let mut archived_match = None;
-    if let Some(saved) = checkpoint::load(&mut *tx, id, series.completed_matches).await? {
-        let archive =
-            runner::prepare_archive(&series, series.completed_matches, &saved.into_sgf().await?)
-                .await?;
-        let imported =
-            store::insert_match_import(&mut tx, ENGINE_DUELS_DATABASE_ID, archive.prepare().await?)
-                .await?;
-        archived_match = Some(imported.r#match.id);
-    }
-    sqlx::query("DELETE FROM engine_match_runs WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    if let Some(match_id) = archived_match {
-        state.wake_browse_match(match_id);
-    }
+    delete_on_library(state.library(), id).await?;
     state.notify_engine_match_update(id);
     Ok(())
 }
@@ -412,15 +268,10 @@ pub(crate) async fn series_library_match(
     index: i32,
 ) -> Result<MatchSummary, DomainError> {
     let source = stored_sgf(state, id, index).await?;
-    let entry = match state.library() {
-        Some(library) => {
-            let hash = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
-            sqlite::match_by_source(library, hash, ENGINE_DUELS_DATABASE_ID).await?
-        }
-        None => {
-            store::library_match_by_source(&state.pool, source.as_bytes(), ENGINE_DUELS_DATABASE_ID)
-                .await?
-        }
+    let entry = {
+        let library = state.library();
+        let hash = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
+        sqlite::match_by_source(library, hash, ENGINE_DUELS_DATABASE_ID).await?
     };
     if let Some(entry) = entry {
         return Ok(entry);
@@ -443,125 +294,8 @@ pub(crate) async fn series_library_match(
     Ok(restored.r#match)
 }
 
-#[utoipa::path(get, path="/api/engine-matches", operation_id="list_engine_matches", params(("before"=Option<Uuid>, Query)), responses((status=200, body=SeriesPage),(status=422, body=ErrorBody)), tag="Engine matches")]
-async fn list(
-    State(state): State<AppState>,
-    Query(query): Query<HistoryQuery>,
-) -> ApiResult<Json<SeriesPage>> {
-    Ok(Json(list_series(&state, query.before).await?))
-}
-
-#[utoipa::path(post, path="/api/engine-matches", operation_id="create_engine_match", request_body=CreateSeries, responses((status=201, body=Series),(status=422, body=ErrorBody)), tag="Engine matches")]
-async fn create(
-    State(state): State<AppState>,
-    Json(request): Json<CreateSeries>,
-) -> ApiResult<(StatusCode, Json<Series>)> {
-    Ok((
-        StatusCode::CREATED,
-        Json(create_series(&state, request).await?),
-    ))
-}
-
-#[utoipa::path(get, path="/api/engine-matches/{id}", params(("id"=Uuid, Path), ("offset"=Option<i32>, Query)), responses((status=200, body=SeriesDetails),(status=404, body=ErrorBody),(status=422, body=ErrorBody)), tag="Engine matches")]
-async fn details(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(page): Query<ResultPage>,
-) -> ApiResult<Json<SeriesDetails>> {
-    Ok(Json(series_details(&state, id, page.offset).await?))
-}
-
-async fn load(pool: &PgPool, id: Uuid) -> ApiResult<Series> {
-    sqlx::query_as(&format!("{SERIES_QUERY} WHERE r.id=$1"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?
+async fn stored_sgf(state: &AppState, id: Uuid, index: i32) -> ApiResult<String> {
+    sqlite::stored_sgf(state.library(), id, index)
+        .await?
         .ok_or_else(ApiError::missing)
 }
-
-#[utoipa::path(post, path="/api/engine-matches/{id}/cancel", operation_id="cancel_engine_match", params(("id"=Uuid, Path)), responses((status=200, body=Series),(status=404, body=ErrorBody)), tag="Engine matches")]
-async fn cancel(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Series>> {
-    Ok(Json(cancel_series(&state, id).await?))
-}
-
-/// Queue a cancelled series from its last committed match or money block.
-#[utoipa::path(post, path="/api/engine-matches/{id}/resume", params(("id"=Uuid, Path)), responses((status=200, body=Series),(status=404, body=ErrorBody),(status=409, body=ErrorBody)), tag="Engine matches")]
-async fn resume(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Series>> {
-    Ok(Json(resume_series(&state, id).await?))
-}
-
-/// Remove a stopped series. Played games stay in the match database.
-#[utoipa::path(delete, path="/api/engine-matches/{id}", operation_id="delete_engine_match", params(("id"=Uuid, Path)), responses((status=204),(status=404, body=ErrorBody),(status=409, body=ErrorBody)), tag="Engine matches")]
-async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    delete_series(&state, id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn stored_sgf(state: &AppState, id: Uuid, index: i32) -> ApiResult<String> {
-    match state.library() {
-        Some(library) => sqlite::stored_sgf(library, id, index).await?,
-        None => sqlx::query_scalar(
-            "SELECT sgf FROM engine_match_results WHERE run_id=$1 AND match_index=$2",
-        )
-        .bind(id)
-        .bind(index)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?,
-    }
-    .ok_or_else(ApiError::missing)
-}
-
-#[utoipa::path(get, path="/api/engine-matches/{id}/matches/{index}/sgf", params(("id"=Uuid, Path),("index"=i32, Path)), responses((status=200, body=String),(status=404, body=ErrorBody)), tag="Engine matches")]
-async fn sgf(
-    State(state): State<AppState>,
-    Path((id, index)): Path<(Uuid, i32)>,
-) -> ApiResult<impl IntoResponse> {
-    let source = series_sgf(&state, id, index).await?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/x-go-sgf".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"engine-match-{id}-{index}.sgf\""),
-            ),
-        ],
-        source,
-    ))
-}
-
-/// Library entry of one played match or money block, for opening it in Analysis.
-///
-/// Finds the archived entry by its exact source, also after it was moved to another
-/// database. An entry deleted from the library is restored under Engine Duels.
-#[utoipa::path(post, path="/api/engine-matches/{id}/matches/{index}/library", params(("id"=Uuid, Path),("index"=i32, Path)), responses((status=200, body=MatchSummary),(status=404, body=ErrorBody)), tag="Engine matches")]
-async fn library_match(
-    State(state): State<AppState>,
-    Path((id, index)): Path<(Uuid, i32)>,
-) -> ApiResult<Json<MatchSummary>> {
-    Ok(Json(series_library_match(&state, id, index).await?))
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(list, create, details, cancel, resume, remove, sgf, library_match),
-    components(schemas(
-        CreateSeries,
-        Competitor,
-        DiceMode,
-        DuelFormat,
-        SeriesConfig,
-        SeriesEngines,
-        Series,
-        LiveProgress,
-        MatchResult,
-        MoneyStatistics,
-        GameOutcomes,
-        SideCostSummary,
-        SeriesStatistics,
-        SeriesDetails,
-        SeriesPage
-    ))
-)]
-pub(crate) struct EngineMatchDoc;

@@ -203,7 +203,7 @@ fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
         .try_global::<DesktopAppContext>()
         .is_none_or(|ctx| !ctx.connection.is_connected() && !ctx.connection.is_connecting());
 
-    gpui_kit::open_window(options, cx, move |window, cx| {
+    let (window, shell) = gpui_kit::open_window(options, cx, move |window, cx| {
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
         NeonTheme::set(appearance.theme, appearance.mode, system_dark, cx);
         cx.new(|cx| {
@@ -237,14 +237,17 @@ fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
             })
             .detach();
 
-            let mut shell = AppShell::new(Some(persist_path), window, cx);
-            if should_boot {
-                shell.boot_backend_async(window, cx);
-            }
-            shell
+            AppShell::new(Some(persist_path), window, cx)
         })
     })
     .expect("open NeonDojo desktop window");
+    if should_boot {
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.boot_backend_async(window, cx));
+            })
+            .expect("initialize NeonDojo desktop window");
+    }
 }
 
 /// Launches the NeonDojo native GPUI desktop application.
@@ -538,7 +541,7 @@ mod tests {
             window.render_frame(cx);
             window.click("header-settings-button", cx);
             window.render_frame(cx);
-            assert!(window.find("db-bootstrap-dialog-body").visible());
+            assert!(window.find("library-file-body").visible());
         })
         .unwrap();
     }

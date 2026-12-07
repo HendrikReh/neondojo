@@ -1,6 +1,6 @@
 //! Finder-safe macOS desktop bootstrap and shared [`DesktopAppContext`].
 //!
-//! Resolves PostgreSQL connection details, `gnubg` executable path (probing
+//! Resolves the main library path, `gnubg` executable path (probing
 //! standard macOS Homebrew / system directories when launched from Finder with
 //! `CWD = /`), and custom BGBlitz theme directories without requiring a terminal
 //! shell environment.
@@ -15,19 +15,12 @@ use neondojo_board::themes::{BoardThemeConfig, ThemeAtlasCache};
 use neondojo_board::{BoardLabels, BoardView};
 use neondojo_i18n::{I18n, Locale};
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::PgConnectOptions;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-
-/// Default local PostgreSQL connection string used only when no `DATABASE_URL`,
-/// `bootstrap.json`, or `.env` entry is configured.
-pub const DEFAULT_LOCAL_DATABASE_URL: &str =
-    "postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo";
 
 /// Standard macOS binary search directories probed when launching from Finder
 /// (where `PATH` is minimal `/usr/bin:/bin:/usr/sbin:/sbin`).
@@ -37,17 +30,13 @@ pub const STANDARD_MACOS_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/
 /// `~/Library/Application Support/NeonDojo/bootstrap.json`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BootstrapConfig {
-    /// The main SQLite library file the app opens instead of PostgreSQL.
+    /// The main SQLite library file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub database_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gnubg_binary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_themes_dir: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_connections: Option<u32>,
 }
 
 impl BootstrapConfig {
@@ -64,7 +53,7 @@ impl BootstrapConfig {
     }
 
     /// Writes `bootstrap.json` atomically (`tmp` → `rename`) with `0600`
-    /// owner-only permissions on Unix so database credentials are never world-readable.
+    /// owner-only permissions on Unix.
     pub fn save_atomic(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -97,8 +86,7 @@ impl BootstrapConfig {
 
 static MAIN_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 
-/// Run this process on the SQLite library at `path` instead of PostgreSQL.
-/// Call it before the app starts. Only the areas already ported work there.
+/// Run this process on the specified main library. Call before startup.
 pub fn open_main_library(path: PathBuf) {
     MAIN_LIBRARY.get_or_init(|| path);
 }
@@ -106,32 +94,36 @@ pub fn open_main_library(path: PathBuf) {
 /// Resolved concrete startup settings ready for [`CoreRuntime::start`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedBootstrap {
-    /// The SQLite library chosen with `--main-library`, or else the one
-    /// `bootstrap.json` names. `database_url` is unused then.
+    /// The selected library, or None while awaiting a file choice.
     pub library: Option<PathBuf>,
-    /// Only an explicit CLI launch may initialize a library; switching stores clears this.
+    /// A first launch or explicit CLI path may initialize a missing library.
     pub(crate) create_library_if_missing: bool,
-    pub database_url: String,
     pub gnubg_binary: String,
     pub custom_themes_dir: Option<PathBuf>,
-    pub max_connections: Option<u32>,
     pub anki_connect_key: Option<String>,
-    pub anki_python: Option<PathBuf>,
     pub bootstrap_file: PathBuf,
 }
 
 impl ResolvedBootstrap {
     /// Builds a [`CoreConfig`] from this resolved bootstrap specification.
     pub fn to_core_config(&self) -> anyhow::Result<CoreConfig> {
-        let mut config = match &self.library {
-            Some(library) => {
-                if self.create_library_if_missing {
-                    CoreConfig::on_library(library.clone())
-                } else {
-                    CoreConfig::on_existing_library(library.clone())
-                }
+        let path = self
+            .library
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Choose a library file"))?;
+        let mut config = if self.create_library_if_missing {
+            if MAIN_LIBRARY.get().is_none()
+                && let Some(parent) = path.parent()
+            {
+                fs::create_dir_all(parent)?;
             }
-            None => CoreConfig::new(PgConnectOptions::from_str(&self.database_url)?),
+            if path.try_exists()? {
+                CoreConfig::on_existing_library(path.clone())
+            } else {
+                CoreConfig::on_library(path.clone())
+            }
+        } else {
+            CoreConfig::on_existing_library(path.clone())
         };
         config.gnubg_binary = self.gnubg_binary.clone();
         let app_support = LocalUiState::app_support_dir();
@@ -140,10 +132,6 @@ impl ResolvedBootstrap {
         config.assessment_dotenv_paths =
             assessment_dotenv_paths_from(&app_support, exe.as_deref(), cwd.as_deref());
         config.anki_connect_key = self.anki_connect_key.clone();
-        config.anki_python = self.anki_python.clone();
-        if let Some(max_conns) = self.max_connections {
-            config = config.with_max_connections(&max_conns.to_string())?;
-        }
         Ok(config)
     }
 
@@ -151,16 +139,15 @@ impl ResolvedBootstrap {
     pub fn storage_mode(&self) -> &'static str {
         match self.library {
             Some(_) => "SQLite library",
-            None => "PostgreSQL",
+            None => "No library selected",
         }
     }
 
-    /// Returns the library path, or a display-safe URL with any password
-    /// replaced by `***`.
-    pub fn redacted_database_url(&self) -> String {
+    /// Display the selected library in diagnostics.
+    pub fn library_display_path(&self) -> String {
         match &self.library {
             Some(library) => library.display().to_string(),
-            None => redact_database_url(&self.database_url),
+            None => String::new(),
         }
     }
 }
@@ -245,16 +232,14 @@ fn assessment_dotenv_paths_from(
     paths
 }
 
-/// Redacts any password segment in a PostgreSQL URI before surfacing it in UI banners.
-pub fn redact_database_url(url: &str) -> String {
-    crate::diagnostics::redact_postgres_uri(url)
-}
-
 /// Why a library file could not be opened, in `locale`.
 pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
     use neondojo_i18n::Param;
     let path = |path: &Path| Param::from(path.display().to_string());
     match error {
+        OpenError::AlreadyExists { path: library } => {
+            I18n::format(locale, "library-file", "exists", &[("path", path(library))])
+        }
         OpenError::AlreadyOpen { path: library } => I18n::format(
             locale,
             "library-file",
@@ -377,19 +362,6 @@ pub fn resolve_bootstrap_from_path(
     resolve_bootstrap_with_lookups(bootstrap_file, probe_dirs, env_var, find_dotenv_value)
 }
 
-fn parse_max_connections(raw: &str) -> Option<u32> {
-    match raw.trim().parse::<u32>() {
-        Ok(n) if (1..=1000).contains(&n) => Some(n),
-        _ => {
-            tracing::warn!(
-                value = raw,
-                "ignoring invalid NEONDOJO_DB_MAX_CONNECTIONS (expected 1..=1000)"
-            );
-            None
-        }
-    }
-}
-
 fn resolve_bootstrap_with_lookups(
     bootstrap_file: &Path,
     probe_dirs: &[PathBuf],
@@ -397,16 +369,6 @@ fn resolve_bootstrap_with_lookups(
     dotenv_lookup: impl Fn(&str) -> Option<String>,
 ) -> ResolvedBootstrap {
     let file_cfg = BootstrapConfig::load_or_default(bootstrap_file);
-
-    let database_url = env_lookup("DATABASE_URL")
-        .or_else(|| {
-            file_cfg
-                .database_url
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| dotenv_lookup("DATABASE_URL"))
-        .unwrap_or_else(|| DEFAULT_LOCAL_DATABASE_URL.to_string());
 
     let gnubg_binary = env_lookup("GNUBG_BIN")
         .or_else(|| {
@@ -419,48 +381,42 @@ fn resolve_bootstrap_with_lookups(
         .or_else(|| probe_gnubg_in_dirs(probe_dirs))
         .unwrap_or_else(|| "gnubg".to_string());
 
-    let max_connections = env_lookup("NEONDOJO_DB_MAX_CONNECTIONS")
-        .and_then(|s| parse_max_connections(&s))
-        .or(file_cfg.max_connections)
-        .or_else(|| {
-            dotenv_lookup("NEONDOJO_DB_MAX_CONNECTIONS").and_then(|s| parse_max_connections(&s))
-        });
-
     let anki_connect_key = env_lookup("NEONDOJO_ANKI_CONNECT_KEY")
         .or_else(|| dotenv_lookup("NEONDOJO_ANKI_CONNECT_KEY"));
-
-    let anki_python = env_lookup("NEONDOJO_ANKI_PYTHON")
-        .or_else(|| dotenv_lookup("NEONDOJO_ANKI_PYTHON"))
-        .map(PathBuf::from);
 
     let custom_themes_dir = file_cfg
         .custom_themes_dir
         .or_else(|| bootstrap_file.parent().map(|dir| dir.join("themes")));
 
+    let directory = bootstrap_file.parent().unwrap_or_else(|| Path::new("."));
+    let saved = file_cfg
+        .library_path
+        .filter(|path| !path.as_os_str().is_empty());
+    let selected = MAIN_LIBRARY.get().cloned().or_else(|| saved.clone());
+    let default_library = directory.join(crate::library_file::DEFAULT_FILE_NAME);
+    // Without a saved path, let an existing installation choose its library.
+    let library = selected.or_else(|| {
+        let use_default = !bootstrap_file.exists()
+            && (default_library.is_file() || !directory.join("ui-state.json").exists());
+        use_default.then_some(default_library)
+    });
     ResolvedBootstrap {
-        create_library_if_missing: MAIN_LIBRARY.get().is_some(),
-        library: MAIN_LIBRARY.get().cloned().or_else(|| {
-            file_cfg
-                .library_path
-                .clone()
-                .filter(|path| !path.as_os_str().is_empty())
-        }),
-        database_url,
+        create_library_if_missing: MAIN_LIBRARY.get().is_some()
+            || (saved.is_none() && library.is_some()),
+        library,
         gnubg_binary,
         custom_themes_dir,
-        max_connections,
         anki_connect_key,
-        anki_python,
         bootstrap_file: bootstrap_file.to_path_buf(),
     }
 }
 
-/// Lifecycle state of the in-process PostgreSQL / [`CoreRuntime`] backend.
+/// Lifecycle state of the in-process [`CoreRuntime`] backend.
 #[derive(Clone)]
 pub enum BackendConnectionState {
-    /// Not started (e.g. unit/headless UI tests that do not open PostgreSQL).
+    /// Not started (e.g. headless tests).
     Idle,
-    /// Connecting to PostgreSQL and running baseline checks/migrations.
+    /// Opening the library and checking its schema.
     Connecting,
     /// Ready with a live in-process [`BackendFacade`] and supervised [`CoreRuntime`].
     Connected {
@@ -469,7 +425,7 @@ pub enum BackendConnectionState {
     },
     /// Database unreachable or initialization failed; surfaces a retry/configure UI.
     Failed {
-        database_url_redacted: String,
+        library_path: String,
         message: String,
         /// Why the library file could not be opened, when that was the cause.
         library_error: Option<OpenError>,
@@ -495,10 +451,10 @@ impl BackendConnectionState {
     pub fn failure(&self) -> Option<(&str, &str)> {
         match self {
             Self::Failed {
-                database_url_redacted,
+                library_path,
                 message,
                 ..
-            } => Some((database_url_redacted.as_str(), message.as_str())),
+            } => Some((library_path.as_str(), message.as_str())),
             _ => None,
         }
     }
@@ -514,7 +470,7 @@ struct RestoreSyncInner {
     restore_epoch: u64,
 }
 
-/// Coordinates in-app backup restores with PostgreSQL `subscribe_database_restores()`
+/// Coordinates in-app backup restores with `subscribe_database_restores()`
 /// notifications so out-of-band restores reset the shell while in-app restores
 /// never double-reset.
 #[derive(Debug, Default)]
@@ -689,7 +645,7 @@ impl DesktopAppContext {
 
     pub fn set_failed(&mut self, message: impl Into<String>) {
         self.connection = BackendConnectionState::Failed {
-            database_url_redacted: self.bootstrap.redacted_database_url(),
+            library_path: self.bootstrap.library_display_path(),
             message: message.into(),
             library_error: None,
         };
@@ -698,27 +654,30 @@ impl DesktopAppContext {
     /// Record a failed start, keeping why a library file could not be opened.
     pub fn set_failed_error(&mut self, error: &anyhow::Error) {
         self.connection = BackendConnectionState::Failed {
-            database_url_redacted: self.bootstrap.redacted_database_url(),
+            library_path: self.bootstrap.library_display_path(),
             message: error.to_string(),
             library_error: error.downcast_ref::<OpenError>().cloned(),
         };
     }
 
-    pub fn update_database_url(&mut self, url: String) -> std::io::Result<()> {
-        let mut cfg = BootstrapConfig::load_or_default(&self.bootstrap.bootstrap_file);
-        cfg.database_url = Some(url.clone());
-        cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
-        self.bootstrap.database_url = url;
+    /// Remember the default after its first successful open, so a missing library
+    /// on a subsequent launch is reported instead of silently recreated.
+    pub(crate) fn remember_default_library(&mut self) -> std::io::Result<()> {
+        if MAIN_LIBRARY.get().is_none()
+            && self.bootstrap.create_library_if_missing
+            && let Some(library) = self.bootstrap.library.clone()
+        {
+            self.update_library_path(library)?;
+        }
         Ok(())
     }
 
-    /// Choose the SQLite library the app opens, or PostgreSQL for `None`, and
-    /// save the choice in `bootstrap.json` for the next launch.
-    pub fn update_library_path(&mut self, library: Option<PathBuf>) -> std::io::Result<()> {
+    /// Save a selected library for subsequent Finder launches.
+    pub fn update_library_path(&mut self, library: PathBuf) -> std::io::Result<()> {
         let mut cfg = BootstrapConfig::load_or_default(&self.bootstrap.bootstrap_file);
-        cfg.library_path = library.clone();
+        cfg.library_path = Some(library.clone());
         cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
-        self.bootstrap.library = library;
+        self.bootstrap.library = Some(library);
         self.bootstrap.create_library_if_missing = false;
         Ok(())
     }
@@ -794,6 +753,28 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
     })
     .detach();
     board
+}
+
+/// A deliberately closed library for offline workspace and failure-path tests.
+#[cfg(test)]
+pub(crate) fn closed_test_facade(cx: &gpui_kit::App) -> BackendFacade {
+    crate::tokio_bridge::TokioBridge::handle(cx).block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let library = neondojo::library::Library::create_new(temp.path().join("test.sqlite3"))
+            .await
+            .unwrap();
+        let state = neondojo::api::AppState::on_library(
+            library.clone(),
+            neondojo::engine::Engine::new("unused".into()),
+            neondojo::match_assessment::AssessmentProvider::unavailable(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        library.close().await.unwrap();
+        BackendFacade::new(state)
+    })
 }
 
 #[cfg(test)]
@@ -898,28 +879,16 @@ mod tests {
     }
 
     #[test]
-    fn redacts_password_from_postgres_uri() {
-        assert_eq!(
-            redact_database_url("postgres://neondojo:secret_pw@127.0.0.1:54329/neondojo"),
-            "postgres://neondojo:***@127.0.0.1:54329/neondojo"
-        );
-        assert_eq!(
-            redact_database_url("postgres://neondojo@127.0.0.1:54329/neondojo"),
-            "postgres://neondojo@127.0.0.1:54329/neondojo"
-        );
-    }
-
-    #[test]
     fn parses_dotenv_lines_with_quotes_and_comments() {
         let env = r#"
             # Comment line
-            export DATABASE_URL="postgres://u:p@localhost:5432/db"
+            export EXAMPLE_PATH="/some path/python"
             GNUBG_BIN='/opt/homebrew/bin/gnubg'
             PLAIN=hello # trailing comment
         "#;
         assert_eq!(
-            parse_dotenv_value(env, "DATABASE_URL").as_deref(),
-            Some("postgres://u:p@localhost:5432/db")
+            parse_dotenv_value(env, "EXAMPLE_PATH").as_deref(),
+            Some("/some path/python")
         );
         assert_eq!(
             parse_dotenv_value(env, "GNUBG_BIN").as_deref(),
@@ -945,10 +914,8 @@ mod tests {
         let cfg_path = dir.path().join("bootstrap.json");
         let cfg = BootstrapConfig {
             library_path: None,
-            database_url: Some("postgres://u:p@127.0.0.1:54329/custom".into()),
             gnubg_binary: Some("/opt/homebrew/bin/gnubg".into()),
             custom_themes_dir: Some(dir.path().join("themes")),
-            max_connections: Some(12),
         };
         cfg.save_atomic(&cfg_path).unwrap();
         let loaded = BootstrapConfig::load_or_default(&cfg_path);
@@ -969,14 +936,20 @@ mod tests {
     fn bootstrap_opens_the_library_it_names() {
         let dir = tempdir().unwrap();
         let cfg_path = dir.path().join("bootstrap.json");
-        let postgres = resolve_bootstrap_from_path(&cfg_path, &[]);
-        assert_eq!(postgres.library, None);
-        assert_eq!(postgres.storage_mode(), "PostgreSQL");
-
+        let resolve = || resolve_bootstrap_with_lookups(&cfg_path, &[], |_| None, |_| None);
+        let fresh = resolve();
         let library = dir.path().join("library.sqlite3");
+        assert_eq!(fresh.library.as_ref(), Some(&library));
+        assert!(fresh.create_library_if_missing);
+        assert!(matches!(
+            fresh.to_core_config().unwrap().storage,
+            neondojo::runtime::Storage::Library(_)
+        ));
+        fs::write(dir.path().join("ui-state.json"), "{}").unwrap();
+        assert_eq!(resolve().library, None);
+        assert!(resolve().to_core_config().is_err());
         let mut cfg = BootstrapConfig {
             library_path: Some(library.clone()),
-            database_url: Some("postgres://u:p@127.0.0.1:54329/custom".into()),
             ..BootstrapConfig::default()
         };
         cfg.save_atomic(&cfg_path).unwrap();
@@ -984,24 +957,41 @@ mod tests {
         assert_eq!(resolved.library.as_deref(), Some(library.as_path()));
         assert_eq!(resolved.storage_mode(), "SQLite library");
         assert_eq!(
-            resolved.redacted_database_url(),
+            resolved.library_display_path(),
             library.display().to_string()
         );
         let config = resolved.to_core_config().unwrap();
         assert!(
             matches!(&config.storage, neondojo::runtime::Storage::ExistingLibrary(path) if path == &library)
         );
-        if neondojo::sqlite_store::ensure_supported_sqlite().is_err() {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            let err = rt.block_on(CoreRuntime::start(config)).err().unwrap();
-            assert!(err.to_string().contains("requires SQLite"));
-            assert!(!library.exists());
-        }
-
-        // An empty path leaves the app on PostgreSQL.
+        // Settings without a selected file prompt for a library.
         cfg.library_path = Some(PathBuf::new());
         cfg.save_atomic(&cfg_path).unwrap();
-        assert_eq!(resolve_bootstrap_from_path(&cfg_path, &[]).library, None);
+        assert_eq!(resolve().library, None);
+    }
+
+    #[tokio::test]
+    async fn a_missing_default_library_is_not_recreated_after_first_launch() {
+        let dir = tempdir().unwrap();
+        let config_path = dir.path().join("support/bootstrap.json");
+        let resolve = || resolve_bootstrap_with_lookups(&config_path, &[], |_| None, |_| None);
+        let mut ctx = DesktopAppContext::new(resolve());
+        let path = ctx.bootstrap.library.clone().unwrap();
+        let runtime = CoreRuntime::start(ctx.bootstrap.to_core_config().unwrap())
+            .await
+            .unwrap();
+        ctx.remember_default_library().unwrap();
+        runtime.shutdown().await.unwrap();
+        assert_eq!(
+            BootstrapConfig::load_or_default(&config_path)
+                .library_path
+                .as_ref(),
+            Some(&path)
+        );
+        std::fs::rename(&path, dir.path().join("moved.sqlite3")).unwrap();
+        let restart = CoreRuntime::start(resolve().to_core_config().unwrap()).await;
+        assert!(restart.is_err());
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1038,12 +1028,11 @@ mod tests {
                     differences: "index notes_body is missing".into(),
                 },
                 "Another development build of NeonDojo created this library, and its schema \
-                 differs from this build's (index notes_body is missing). Transfer the \
-                 PostgreSQL library again or create a new library file.",
+                 differs from this build's (index notes_body is missing). Open it with the build \
+                 that created it or choose another library.",
                 "Ein anderer Entwicklungsbuild von NeonDojo hat diese Bibliothek erstellt, und \
-                 ihr Schema weicht von dem dieses Builds ab (index notes_body is missing). \
-                 Übertrage die PostgreSQL-Bibliothek erneut oder lege eine neue \
-                 Bibliotheksdatei an.",
+                 ihr Schema weicht von dem dieses Builds ab (index notes_body is missing). Öffne \
+                 sie mit dem ursprünglichen Build oder wähle eine andere Bibliothek.",
             ),
             (
                 OpenError::NotALibrary,
@@ -1078,12 +1067,11 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_resolves_gnubg_bin_max_connections_and_anki_env() {
+    fn bootstrap_resolves_gnubg_and_anki_env() {
         let dir = tempdir().unwrap();
         let cfg_path = dir.path().join("bootstrap.json");
 
-        // GNUBG_BIN from env takes priority, and dotenv provides
-        // max_connections and Anki settings when env vars are unset.
+        // The environment takes priority over dotenv.
         let resolved = resolve_bootstrap_with_lookups(
             &cfg_path,
             &[],
@@ -1092,27 +1080,16 @@ mod tests {
                 _ => None,
             },
             |key| match key {
-                "NEONDOJO_DB_MAX_CONNECTIONS" => Some("24".into()),
                 "NEONDOJO_ANKI_CONNECT_KEY" => Some("anki-secret".into()),
-                "NEONDOJO_ANKI_PYTHON" => Some("/opt/anki/venv/bin/python".into()),
                 _ => None,
             },
         );
         assert_eq!(resolved.gnubg_binary, "/opt/homebrew/bin/gnubg-preferred");
-        assert_eq!(resolved.max_connections, Some(24));
         assert_eq!(resolved.anki_connect_key.as_deref(), Some("anki-secret"));
-        assert_eq!(
-            resolved.anki_python.as_deref(),
-            Some(Path::new("/opt/anki/venv/bin/python"))
-        );
 
         let core = resolved.to_core_config().unwrap();
         assert_eq!(core.gnubg_binary, "/opt/homebrew/bin/gnubg-preferred");
         assert_eq!(core.anki_connect_key.as_deref(), Some("anki-secret"));
-        assert_eq!(
-            core.anki_python.as_deref(),
-            Some(Path::new("/opt/anki/venv/bin/python"))
-        );
 
         // Fallback to GNUBG_BIN in dotenv when env is unset.
         let from_dotenv = resolve_bootstrap_with_lookups(

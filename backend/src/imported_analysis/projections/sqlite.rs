@@ -1,5 +1,4 @@
-//! [`pending`](super::pending) and [`refresh`](super::refresh) on the
-//! SQLite library.
+//! Find stale imported-analysis projections and refresh them in SQLite.
 
 use super::REVISION;
 use crate::{

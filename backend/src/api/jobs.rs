@@ -1,26 +1,19 @@
-use super::{ApiError, ApiResult, AppState, ErrorBody, MatchAnalysisEngine};
+use super::{AppState, MatchAnalysisEngine};
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Path};
 use crate::{model::*, store};
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::sse::{Event, KeepAlive, Sse},
-};
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, convert::Infallible, time::Duration};
-use utoipa::ToSchema;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PositionJobKind {
     Analysis,
     Dice,
 }
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct JobRequest {
     /// Database UUID of the imported position, not its GNUbg ID.
     pub position_id: Uuid,
@@ -30,7 +23,6 @@ pub struct JobRequest {
     pub engine_id: Option<MatchAnalysisEngine>,
     /// Verified search depth of the selected engine. Omitted uses saved analysis depth.
     #[serde(default)]
-    #[schema(minimum = 1, maximum = 5)]
     pub plies: Option<i32>,
 }
 
@@ -64,57 +56,35 @@ pub(crate) async fn submit_position_job(
         PositionJobKind::Analysis => "analysis",
         PositionJobKind::Dice => "dice",
     };
-    let job = match state.library() {
-        Some(library) => {
-            crate::jobs::sqlite::create_position_job(
-                library,
-                request.position_id,
-                kind,
-                plies,
-                snapshot,
-            )
-            .await?
-        }
-        None => store::create_job(&state.pool, request.position_id, kind, plies, &snapshot).await?,
+    let job = {
+        crate::jobs::sqlite::create_position_job(
+            state.library(),
+            request.position_id,
+            kind,
+            plies,
+            snapshot,
+        )
+        .await?
     };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }
 
-#[utoipa::path(post, path="/api/jobs", request_body=JobRequest, responses((status=202, body=Job), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Analysis")]
-pub(super) async fn create_job(
-    State(state): State<AppState>,
-    Json(request): Json<JobRequest>,
-) -> ApiResult<(StatusCode, Json<Job>)> {
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(submit_position_job(&state, request).await?),
-    ))
-}
-
 /// A position on the store `state` runs on.
 pub(crate) async fn position_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Position>> {
-    match state.library() {
-        Some(library) => {
-            library
-                .read(move |db| store::matches_sqlite::get_position(db, id))
-                .await
-        }
-        None => store::get_position(&state.pool, id).await,
-    }
+    state
+        .library()
+        .read(move |db| store::matches_sqlite::get_position(db, id))
+        .await
 }
 
 /// A job on the store `state` runs on.
 pub(crate) async fn job_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Job>> {
-    match state.library() {
-        Some(library) => {
-            library
-                .read(move |db| crate::jobs::sqlite::get_job(db, id))
-                .await
-        }
-        None => store::get_job(&state.pool, id).await,
-    }
+    state
+        .library()
+        .read(move |db| crate::jobs::sqlite::get_job(db, id))
+        .await
 }
 
 pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
@@ -123,14 +93,6 @@ pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, Dom
         .await
         .map_err(DomainError::from)?;
     Ok(job)
-}
-
-#[utoipa::path(get, path="/api/jobs/{id}", params(("id"=Uuid, Path)), responses((status=200, body=Job), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Analysis")]
-pub(super) async fn job(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Job>> {
-    Ok(Json(get_job_by_id(&state, id).await?))
 }
 
 pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
@@ -142,24 +104,7 @@ pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, 
     }
 }
 
-/// Cancel a queued or running analysis, dice or match job. The job ends as
-/// `failed` with the error "Cancelled by user"; a running engine process is
-/// stopped, and games a match analysis completed before stay saved.
-#[utoipa::path(post, path="/api/jobs/{id}/cancel", params(("id"=Uuid, Path)), responses((status=200, body=Job, description="The cancelled job"), (status=404, body=ErrorBody), (status=409, body=ErrorBody, description="The job has already finished"), (status=422, body=ErrorBody)), tag="Analysis")]
-pub(super) async fn cancel_job(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Job>> {
-    Ok(Json(cancel_job_by_id(&state, id).await?))
-}
-
-#[derive(Deserialize, ToSchema)]
-pub(super) struct JobStatusRequest {
-    #[schema(max_items = 100)]
-    ids: Vec<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct JobStatusBatch {
     pub jobs: Vec<Job>,
     pub missing: Vec<Uuid>,
@@ -178,14 +123,12 @@ pub(crate) async fn get_job_status_batch(
     let mut missing: BTreeSet<Uuid> = ids.iter().copied().collect();
     let mut jobs = Vec::new();
     let mut restricted = Vec::new();
-    let rows = match state.library() {
-        Some(library) => {
-            let ids = ids.clone();
-            library
-                .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
-                .await?
-        }
-        None => store::jobs_with_review_status(&state.pool, &ids).await?,
+    let rows = {
+        let ids = ids.clone();
+        state
+            .library()
+            .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
+            .await?
     };
     for row in rows {
         missing.remove(&row.job.id);
@@ -200,15 +143,6 @@ pub(crate) async fn get_job_status_batch(
         missing: missing.into_iter().collect(),
         restricted,
     })
-}
-
-#[utoipa::path(post, path="/api/jobs/status", request_body=JobStatusRequest,
-    responses((status=200, body=JobStatusBatch, description="Each requested ID is represented once as an available job, a missing ID, or an ID restricted by competition play."), (status=422, body=ErrorBody)), tag="Analysis")]
-pub(super) async fn job_status_batch(
-    State(state): State<AppState>,
-    Json(request): Json<JobStatusRequest>,
-) -> ApiResult<Json<JobStatusBatch>> {
-    Ok(Json(get_job_status_batch(&state, request.ids).await?))
 }
 
 impl AppState {
@@ -270,31 +204,18 @@ impl AppState {
 
 /// The next 100 events of a job on the store `state` runs on.
 async fn events_in(state: &AppState, id: Uuid, after: i64) -> anyhow::Result<Vec<JobEvent>> {
-    match state.library() {
-        Some(library) => {
-            library
-                .read(move |db| crate::jobs::sqlite::events(db, id, after))
-                .await
-        }
-        None => store::events(&state.pool, id, after).await,
-    }
+    state
+        .library()
+        .read(move |db| crate::jobs::sqlite::events(db, id, after))
+        .await
 }
 
 /// The id of a job's last event on the store `state` runs on.
 async fn last_event_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<i64>> {
-    match state.library() {
-        Some(library) => {
-            library
-                .read(move |db| crate::jobs::sqlite::last_event(db, id))
-                .await
-        }
-        None => Ok(sqlx::query_scalar::<_, Option<i64>>(
-            "SELECT max(id) FROM job_events WHERE job_id=$1",
-        )
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?),
-    }
+    state
+        .library()
+        .read(move |db| crate::jobs::sqlite::last_event(db, id))
+        .await
 }
 
 pub(crate) async fn watch_job_events_checked(
@@ -307,31 +228,4 @@ pub(crate) async fn watch_job_events_checked(
     }
     let _job = get_job_by_id(state, id).await?;
     Ok(state.watch_job_events(id, after))
-}
-
-#[utoipa::path(get, path="/api/jobs/{id}/events", params(("id"=Uuid, Path),("Last-Event-ID"=Option<i64>, Header, description="Resume after this persisted event ID")), responses((status=200, body=String, content_type="text/event-stream", description="SSE wire format: id: <persisted integer>\\nevent: <queued|running|progress|completed|failed>\\ndata: <JobProgress JSON>\\n\\n. Each data field conforms to components.schemas.JobProgress. Replay ends when the job disappears, its terminal history is exhausted, or the service shuts down. On disconnect, read the job status. Reconnect to an active job with Last-Event-ID."),(status=404, body=ErrorBody),(status=422,body=ErrorBody)), tag="Analysis")]
-pub(super) async fn events(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let after = headers
-        .get("last-event-id")
-        .map(|h| h.to_str().ok().and_then(|s| s.parse::<i64>().ok()))
-        .unwrap_or(Some(0))
-        .filter(|n| *n >= 0)
-        .ok_or_else(|| ApiError::invalid("Invalid Last-Event-ID"))?;
-    let stream = watch_job_events_checked(&state, id, after)
-        .await?
-        .map(|event| {
-            Ok(Event::default()
-                .id(event.id.to_string())
-                .event(event.event)
-                .data(event.data.to_string()))
-        });
-    Ok(Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(10))
-            .text("keepalive"),
-    ))
 }

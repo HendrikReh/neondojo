@@ -1,18 +1,13 @@
 //! Durable per-game checkpoints. All writes are fenced by the worker lease.
-use crate::{api::AppState, jobs::JobStore, match_analysis::AnalyzedGame, model::*};
+use crate::{api::AppState, match_analysis::AnalyzedGame, model::*};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 use std::time::Instant;
 use uuid::Uuid;
 
-#[cfg(test)]
-mod checkpoint_tests;
 pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;
-
-const CHECKPOINT_BATCH_SIZE: usize = 500;
 
 pub(crate) async fn execute(
     state: &AppState,
@@ -21,12 +16,12 @@ pub(crate) async fn execute(
     engine: &crate::engines::AnalysisEngine,
 ) -> Result<Value> {
     let mut job = job.clone();
-    let (source, total_moves, completed) = match state.library() {
-        Some(library) => {
-            let job = job.clone();
-            library.read(move |db| sqlite::source(db, &job)).await?
-        }
-        None => source_on_postgres(&state.pool, &job).await?,
+    let (source, total_moves, completed) = {
+        let job = job.clone();
+        state
+            .library()
+            .read(move |db| sqlite::source(db, &job))
+            .await?
     };
     let mut summary: MatchAnalysisSummary = if let Some(value) = &job.result {
         serde_json::from_value(value.clone()).context("Invalid saved match checkpoint")?
@@ -65,7 +60,7 @@ pub(crate) async fn execute(
         completed == prior && summary.completed_games == job.completed_games,
         "Inconsistent match analysis checkpoint"
     );
-    let store = JobStore::of(state);
+    let store = state.library();
     crate::analysis_timing::initialize(
         store,
         &job,
@@ -126,40 +121,8 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(summary)?)
 }
 
-/// The source of a match job, the checker moves in its scope and the games
-/// it has checkpointed.
-async fn source_on_postgres(pool: &PgPool, job: &Job) -> Result<(String, i32, Vec<i32>)> {
-    let match_id = job.match_uuid.context("Match job has no match target")?;
-    let source: String = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
-        .bind(match_id)
-        .fetch_one(pool)
-        .await?;
-    let total_moves: i32 = sqlx::query_scalar("SELECT count(*)::integer FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2)")
-        .bind(match_id).bind(job.game_no)
-        .fetch_one(pool)
-        .await?;
-    let completed: Vec<i32> = sqlx::query_scalar(
-        "SELECT game_no FROM match_analysis_games WHERE job_id=$1 ORDER BY game_no",
-    )
-    .bind(job.id)
-    .fetch_all(pool)
-    .await?;
-    Ok((source, total_moves, completed))
-}
-
-pub(crate) async fn assert_lease(
-    tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    token: Uuid,
-) -> Result<()> {
-    let owns: Option<Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now() FOR UPDATE")
-        .bind(id).bind(token).fetch_optional(&mut **tx).await?;
-    ensure!(owns.is_some(), "Job lease was lost");
-    Ok(())
-}
-
-pub(crate) async fn checkpoint<'a>(
-    store: impl Into<JobStore<'a>>,
+pub(crate) async fn checkpoint(
+    store: &crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     game: &AnalyzedGame,
@@ -173,26 +136,15 @@ pub(crate) async fn checkpoint<'a>(
             && summary.completed_games < job.total_games,
         "Unexpected analyzed game order"
     );
-    let store = store.into();
-    let positions: Vec<Position> = match store {
-        JobStore::Library(library) => {
-            let (match_id, game_no) = (
-                job.match_uuid.context("Match job has no match target")?,
-                game.game_no,
-            );
-            library
-                .read(move |db| sqlite::game_positions(db, match_id, game_no))
-                .await?
-        }
-        JobStore::Postgres(pool) => {
-            sqlx::query_as(
-                "SELECT * FROM positions WHERE match_uuid=$1 AND game_no=$2 ORDER BY ordinal",
-            )
-            .bind(job.match_uuid)
-            .bind(game.game_no)
-            .fetch_all(pool)
+
+    let positions: Vec<Position> = {
+        let (match_id, game_no) = (
+            job.match_uuid.context("Match job has no match target")?,
+            game.game_no,
+        );
+        store
+            .read(move |db| sqlite::game_positions(db, match_id, game_no))
             .await?
-        }
     };
     let checkers: Vec<_> = game
         .decisions
@@ -305,87 +257,8 @@ pub(crate) async fn checkpoint<'a>(
         result,
         event: progress_event,
     };
-    match store {
-        JobStore::Library(library) => sqlite::write_checkpoint(library, checkpoint).await?,
-        JobStore::Postgres(pool) => write_checkpoint_on_postgres(pool, job, checkpoint).await?,
-    }
+    sqlite::write_checkpoint(store, checkpoint).await?;
     *summary = next;
-    Ok(())
-}
-
-async fn write_checkpoint_on_postgres(
-    pool: &PgPool,
-    job: &Job,
-    checkpoint: sqlite::Checkpoint,
-) -> Result<()> {
-    let sqlite::Checkpoint {
-        job_id,
-        token,
-        game_no,
-        rows,
-        game_summary,
-        confirmed,
-        completed_games,
-        progress,
-        result,
-        event,
-        ..
-    } = checkpoint;
-    let mut inserts = Vec::new();
-    for batch in rows.chunks(CHECKPOINT_BATCH_SIZE) {
-        let mut insert = QueryBuilder::<Postgres>::new(
-            "INSERT INTO move_analyses(job_id,position_uuid,game_no,decision_no,player,kind,equity_loss,data) ",
-        );
-        insert.push_values(batch, |mut row, decision| {
-            row.push_bind(job_id)
-                .push_bind(decision.position_uuid)
-                .push_bind(game_no)
-                .push_bind(decision.decision_no)
-                .push_bind(decision.player)
-                .push_bind(&decision.kind)
-                .push_bind(decision.equity_loss)
-                .push_bind(&decision.data);
-        });
-        inserts.push(insert);
-    }
-    let mut tx = pool.begin().await?;
-    assert_lease(&mut tx, job_id, token).await?;
-    for insert in &mut inserts {
-        // Variable row counts produce different SQL and would churn the cache.
-        insert.build().persistent(false).execute(&mut *tx).await?;
-    }
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,$2,$3)")
-        .bind(job_id)
-        .bind(game_no)
-        .bind(game_summary)
-        .execute(&mut *tx)
-        .await?;
-    if let Some((moves, elapsed_ms)) = confirmed {
-        crate::analysis_timing::confirm_game(&mut tx, job, token, moves, elapsed_ms).await?;
-    } else {
-        sqlx::query(
-            "UPDATE match_analysis_timing SET attempt=1 WHERE job_id=$1 AND lease_token=$2",
-        )
-        .bind(job_id)
-        .bind(token)
-        .execute(&mut *tx)
-        .await?;
-    }
-    sqlx::query("UPDATE jobs SET completed_games=$3,progress=$4,result=$5,attempts=1,updated_at=now(),lease_until=now()+make_interval(secs=>$6) WHERE id=$1 AND lease_token=$2")
-        .bind(job_id)
-        .bind(token)
-        .bind(completed_games)
-        .bind(progress)
-        .bind(result)
-        .bind(crate::jobs::LEASE.as_secs_f64())
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
-        .bind(job_id)
-        .bind(event)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
     Ok(())
 }
 

@@ -1,24 +1,17 @@
-mod advisory_locks;
 pub mod api;
 mod async_temp_dir;
 pub use neondojo_rules::backgammon;
 pub mod cube_context;
 mod cursor;
-mod database_pool;
 pub mod domain_error;
 pub mod engine;
 pub mod engines;
 mod export_file;
 pub mod facade;
 pub mod game_plan;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/historical_schema.rs"]
-mod historical_schema;
 pub mod import;
 pub mod jobs;
 mod json_errors;
-mod local_origin;
 pub mod match_analysis;
 pub mod model;
 pub mod store;
@@ -66,7 +59,6 @@ pub mod study;
 
 pub mod recurring_mistakes;
 
-pub mod browse_indexes;
 mod position_game_plans;
 
 pub mod analysis_timing;
@@ -82,7 +74,6 @@ mod engine_process;
 pub mod review_decisions;
 
 pub mod runtime;
-pub mod schema_migrations;
 
 pub mod analysis_catalog;
 

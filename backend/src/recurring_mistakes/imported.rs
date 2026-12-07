@@ -1,25 +1,12 @@
 //! Bounded foreign catalogs; native checkpoint ownership is decided before projection.
 use super::{
     MistakePracticeQuestion, MistakeReference, MistakeSource, imported_projection,
-    source::{ELIGIBLE, MAX_DECISIONS, MAX_GAMES, SourceDecision, TOO_BROAD},
+    source::SourceDecision,
 };
-use crate::{
-    api::{ApiError, ApiResult},
-    game_plan,
-    import::{MatchFormat, supplies_decisions_sql},
-    imported_analysis::ImportedAnalysisData,
-};
-use sqlx::{FromRow, Postgres, Transaction};
+use crate::{game_plan, import::MatchFormat, imported_analysis::ImportedAnalysisData};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-const DECISION_FORMATS: &str = supplies_decisions_sql!("m");
-const FOREIGN: &str = concat!(
-    "FROM eligible m JOIN match_games g ON g.match_uuid=m.id WHERE ",
-    supplies_decisions_sql!("m"),
-    " AND EXISTS(SELECT 1 FROM effective_analysis_selections selected WHERE selected.match_id=m.id AND selected.source='imported')"
-);
-#[derive(FromRow)]
 pub(super) struct ImportedGame {
     pub(super) cube_enabled: Option<bool>,
     pub(super) match_id: Uuid,
@@ -28,7 +15,6 @@ pub(super) struct ImportedGame {
     pub(super) white: String,
     pub(super) black: String,
 }
-#[derive(FromRow)]
 pub(super) struct ImportedRow {
     pub(super) id: Uuid,
     pub(super) match_id: Uuid,
@@ -38,9 +24,7 @@ pub(super) struct ImportedRow {
     pub(super) kind: String,
     pub(super) data: serde_json::Value,
 }
-#[derive(FromRow)]
 pub(super) struct ImportedEvent {
-    #[sqlx(flatten)]
     pub(super) event: crate::move_catalog::StoredMove,
     pub(super) checker_ply: Option<i32>,
 }
@@ -48,42 +32,6 @@ pub(super) struct Imported {
     pub(super) games: Vec<ImportedGame>,
     pub(super) rows: Vec<ImportedRow>,
     pub(super) events: Vec<ImportedEvent>,
-}
-pub(super) async fn load(
-    tx: &mut Transaction<'_, Postgres>,
-    database: Option<Uuid>,
-    match_id: Option<Uuid>,
-    player: Option<&[String]>,
-    native_games: usize,
-    native_decisions: usize,
-) -> ApiResult<Imported> {
-    let count: i64 = sqlx::query_scalar(&format!("{ELIGIBLE} SELECT count(*) {FOREIGN}"))
-        .bind(database)
-        .bind(match_id)
-        .bind(player.map(<[String]>::to_vec))
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if count + native_games as i64 > MAX_GAMES as i64 {
-        return Err(ApiError::invalid(TOO_BROAD));
-    }
-    let games=sqlx::query_as(&format!("{ELIGIBLE} SELECT m.id AS match_id,g.game_no,g.cube_enabled,m.format,m.white,m.black {FOREIGN} ORDER BY m.id,g.game_no"))
-        .bind(database).bind(match_id).bind(player.map(<[String]>::to_vec)).fetch_all(&mut **tx).await.map_err(anyhow::Error::from)?;
-    let events:Vec<ImportedEvent>=sqlx::query_as(&format!("{ELIGIBLE} SELECT e.*,p.ply AS checker_ply FROM eligible m JOIN match_moves e ON e.match_uuid=m.id LEFT JOIN positions p ON p.id=e.position_uuid AND p.match_uuid=e.match_uuid AND p.game_no=e.game_no WHERE {DECISION_FORMATS} AND EXISTS(SELECT 1 FROM effective_analysis_selections selected WHERE selected.match_id=m.id AND selected.source='imported') ORDER BY m.id,e.game_no,e.move_no LIMIT {}",MAX_DECISIONS+1))
-        .bind(database).bind(match_id).bind(player.map(<[String]>::to_vec)).fetch_all(&mut **tx).await.map_err(anyhow::Error::from)?;
-    if events.len() > MAX_DECISIONS {
-        return Err(ApiError::invalid(TOO_BROAD));
-    }
-    let rows:Vec<ImportedRow>=sqlx::query_as(&format!("{ELIGIBLE} SELECT a.id,a.match_uuid AS match_id,a.position_uuid,a.game_no,a.source_move_no,a.kind,a.data FROM eligible m JOIN primary_imported_analyses a ON a.match_uuid=m.id WHERE {DECISION_FORMATS} AND a.kind IN ('checker','cube') AND EXISTS(SELECT 1 FROM effective_analysis_selections selected WHERE selected.match_id=m.id AND selected.source='imported') ORDER BY m.id,a.game_no,a.source_move_no,a.source_ordinal LIMIT {}",MAX_DECISIONS+1))
-        .bind(database).bind(match_id).bind(player.map(<[String]>::to_vec)).fetch_all(&mut **tx).await.map_err(anyhow::Error::from)?;
-    if rows.len() + native_decisions > MAX_DECISIONS {
-        return Err(ApiError::invalid(TOO_BROAD));
-    }
-    Ok(Imported {
-        games,
-        rows,
-        events,
-    })
 }
 pub(super) fn reconstruct(imported: Imported) -> Vec<SourceDecision> {
     // match_moves is the immutable catalog produced by parse_sgf_source_moves.

@@ -442,142 +442,6 @@ async fn released_full_book_serves_real_scores_both_movers_and_cube() {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn settings_routes_preserve_cas_and_position_lookup(pool: sqlx::PgPool) {
-    use axum::{body::Body, http::Request};
-    use http_body_util::BodyExt;
-    use serde_json::{Value, json};
-    use tower::ServiceExt;
-    async fn request(app: Router, method: &str, url: &str, body: Value) -> (u16, Value) {
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .method(method)
-                    .uri(url)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&bytes).unwrap())
-    }
-    let state = AppState::new(
-        pool.clone(),
-        crate::engine::Engine::new("/missing/gnubg".into()),
-    );
-    let facade = crate::facade::BackendFacade::new(state.clone());
-    let app = routes().with_state(state);
-    let (_, settings) = request(app.clone(), "GET", "/api/opening-book", Value::Null).await;
-    assert_eq!(settings["config"]["provider"], "automatic");
-    let (_dir, fixture) = book(true);
-    let config = json!({"version":0,"provider":"backgammondb","path":fixture.path});
-    let (status, saved) = request(app.clone(), "PUT", "/api/opening-book", config.clone()).await;
-    assert_eq!(status, 200, "{saved}");
-    assert_eq!(saved["config"]["version"], 1);
-    assert_eq!(saved["status"]["entries"], 2);
-    assert_eq!(
-        request(app.clone(), "PUT", "/api/opening-book", config)
-            .await
-            .0,
-        409
-    );
-    assert_eq!(
-        request(
-            app.clone(),
-            "PUT",
-            "/api/opening-book",
-            json!({"version":1,"provider":"unsupported","path":"/book"})
-        )
-        .await
-        .0,
-        422
-    );
-    sqlx::query("UPDATE opening_book_settings SET xg_path='/custom/XG.ob' WHERE singleton=true")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let (code, preserved) = request(
-        app.clone(),
-        "PUT",
-        "/api/opening-book",
-        json!({"version":1,"provider":"backgammondb","path":fixture.path}),
-    )
-    .await;
-    assert_eq!(code, 200, "{preserved}");
-    assert_eq!(
-        preserved["config"]["xg_path"], "/custom/XG.ob",
-        "Old clients must preserve a custom XG path"
-    );
-    let sgf = "(;GM[6]MI[length:7][ws:4][bs:4];W[31hefe])";
-    let imported = crate::store::import_match(
-        &pool,
-        "book.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        sgf,
-        &crate::import::parse_sgf(sgf).unwrap(),
-    )
-    .await
-    .unwrap();
-    let positions = crate::store::positions(&pool, Some(imported.r#match.id), None, None, 10)
-        .await
-        .unwrap();
-    let (status, result) = request(
-        app.clone(),
-        "GET",
-        &format!("/api/positions/{}/opening-book", positions.items[0].id),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 200, "{result}");
-    assert_eq!(result["checker"]["candidates"][0]["notation"], "8/5 6/5");
-    assert_eq!(result["provenance"]["engine"], "GNU Backgammon 1.08.003");
-    let position_id = positions.items[0].id;
-    sqlx::query("UPDATE positions SET gnubg_match_id='legacy' WHERE id=$1")
-        .bind(position_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let miss = facade
-        .lookup_opening_book_position(position_id)
-        .await
-        .unwrap();
-    assert_eq!(miss.status(), BookLookupStatus::NoEntry);
-    assert!(
-        miss.reason
-            .unwrap()
-            .starts_with("Unsupported position context")
-    );
-
-    let (code, _) = request(
-        app.clone(),
-        "PUT",
-        "/api/opening-book",
-        json!({"version":2,"provider":"off","path":fixture.path}),
-    )
-    .await;
-    assert_eq!(code, 200);
-    let off = facade
-        .lookup_opening_book_position(position_id)
-        .await
-        .unwrap();
-    assert_eq!(off.status(), BookLookupStatus::Off);
-    assert_eq!(
-        request(
-            app,
-            "GET",
-            &format!("/api/positions/{}/opening-book", Uuid::new_v4()),
-            Value::Null
-        )
-        .await
-        .0,
-        404
-    );
-}
-
 #[tokio::test]
 #[ignore = "requires official installed XG opening book"]
 async fn xg_provider_and_automatic_keep_references_separate_from_candidates() {
@@ -650,27 +514,50 @@ async fn xg_provider_and_automatic_keep_references_separate_from_candidates() {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn source_money_rules_are_explicit_and_unknown_mat_rules_miss(pool: sqlx::PgPool) {
-    let sgf = "(;GM[6]RU[Jacoby];W[31hefe])";
-    let parsed = crate::import::parse_sgf(sgf).unwrap();
-    let cache = LookupCache::default();
-    for (format, expected) in [("sgf", Some(false)), ("bgf", Some(false)), ("mat", None)] {
-        // Separate content hashes produce independent source rows.
-        let content = format!("{format}:{sgf}");
-        let imported =
-            crate::store::import_match(&pool, "rules", format, content.as_bytes(), sgf, &parsed)
-                .await
-                .unwrap();
-        let page = crate::store::positions(&pool, Some(imported.r#match.id), None, None, 10)
+#[tokio::test]
+async fn sqlite_money_book_lookup_uses_the_stored_rule_and_source_format() {
+    use crate::{
+        library::test_support::{MISSING_GNUBG, OnLibrary},
+        sqlite_store::codec::Id,
+    };
+    let fixture = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let state = fixture.facade.state();
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analysis-game1.sgf");
+    let id = fixture
+        .facade
+        .import_match_path(&source, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let mut money = position("(;GM[6]RU[Jacoby];W[31hefe])");
+    money.match_uuid = id;
+    for (format, rule, expected) in [
+        ("mat", None, None),
+        ("sgf", None, Some(false)),
+        ("mat", Some(true), Some(true)),
+        ("mat", Some(false), Some(false)),
+    ] {
+        state
+            .library()
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE matches SET format=?1, beaver_enabled=?2 WHERE id=?3",
+                    (format, rule, Id(id)),
+                )?;
+                Ok(())
+            })
             .await
             .unwrap();
         assert_eq!(
-            cache
-                .source_beaver_rule(&pool, &page.items[0])
+            state
+                .opening_books
+                .source_beaver_rule(state, &money)
                 .await
                 .unwrap(),
             expected
         );
     }
+    fixture.close().await;
 }

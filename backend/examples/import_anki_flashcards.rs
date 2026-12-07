@@ -1,22 +1,19 @@
-use neondojo::learning::anki_flashcards::import_rendered_package;
-use sqlx::postgres::PgPoolOptions;
+use anyhow::Context;
+use neondojo::{learning::anki_flashcards::import_rendered_into_library, library::Library};
+use std::path::{Path, PathBuf};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::from_path(".env").ok();
-    let url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo".into());
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&url)
-        .await?;
-    neondojo::schema_migrations::run(&pool).await?;
+    let path = std::env::var_os("NEONDOJO_MAIN_LIBRARY")
+        .context("Set NEONDOJO_MAIN_LIBRARY to the existing SQLite library")?;
+    neondojo::sqlite_store::ensure_supported_sqlite()?;
+    let library = Library::open_existing(PathBuf::from(path)).await?;
     for directory in std::env::args_os().skip(1) {
         for (name, count) in
-            import_rendered_package(&pool, std::path::Path::new(&directory)).await?
+            import_rendered_into_library(library.store(), Path::new(&directory)).await?
         {
             println!("{count}\t{name}");
         }
     }
-    Ok(())
+    library.close().await
 }

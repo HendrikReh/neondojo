@@ -1,4 +1,4 @@
-//! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
+//! Native first-workflow view for Standalone libraries.
 mod error_search;
 mod library;
 mod list;
@@ -45,14 +45,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 gpui_kit::actions!(decision_review, [SaveDecisionNote]);
 
-pub enum Storage {
-    Sqlite(PathBuf),
-    #[cfg(test)]
-    SqliteUnchecked(PathBuf),
-    Postgres,
-}
-
-pub fn run(storage: Storage, source: Option<PathBuf>) {
+pub fn run(library_path: PathBuf, source: Option<PathBuf>) {
     gpui_kit::application()
         .with_assets(NeonAssets)
         .run(move |cx| {
@@ -60,7 +53,7 @@ pub fn run(storage: Storage, source: Option<PathBuf>) {
                 cx,
                 LocalUiState::load_or_default(&LocalUiState::default_path()),
             );
-            open_window(storage, source, cx).expect("open decision review");
+            open_window(library_path, source, cx).expect("open decision review");
         });
 }
 
@@ -77,16 +70,11 @@ pub fn initialize(cx: &mut App, state: LocalUiState) {
 }
 
 pub fn open_window(
-    storage: Storage,
+    library_path: PathBuf,
     source: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<gpui_kit::AnyWindowHandle> {
-    let name = match storage {
-        Storage::Sqlite(_) => "SQLite",
-        #[cfg(test)]
-        Storage::SqliteUnchecked(_) => "SQLite",
-        Storage::Postgres => "PostgreSQL",
-    };
+    let name = "SQLite";
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(format!("NeonDojo · {name}").into()),
@@ -96,7 +84,7 @@ pub fn open_window(
     };
     let (window, review) = gpui_kit::open_window(options, cx, move |window, cx| {
         cx.activate(true);
-        cx.new(|cx| Review::new(storage, source, name, window, cx))
+        cx.new(|cx| Review::new(library_path, source, name, window, cx))
     })?;
     use crate::keybindings::{CloseWindow, ImportMatchFiles, OpenAbout, Quit};
     use gpui_kit::{KeyBinding, Menu, MenuItem, component::WindowExt};
@@ -244,7 +232,7 @@ struct Review {
 
 impl Review {
     fn new(
-        storage: Storage,
+        library_path: PathBuf,
         source: Option<PathBuf>,
         name: &'static str,
         window: &mut Window,
@@ -264,20 +252,7 @@ impl Review {
         })
         .detach();
         let start = Instant::now();
-        let open = TokioBridge::write(cx, move || async move {
-            match storage {
-                Storage::Sqlite(path) => DecisionLibrary::sqlite(path).await,
-                #[cfg(test)]
-                Storage::SqliteUnchecked(path) => DecisionLibrary::sqlite_unchecked(path).await,
-                Storage::Postgres => {
-                    DecisionLibrary::postgres(
-                        &std::env::var("DATABASE_URL")
-                            .context("Set DATABASE_URL for PostgreSQL review")?,
-                    )
-                    .await
-                }
-            }
-        });
+        let open = TokioBridge::write(cx, move || DecisionLibrary::sqlite(library_path));
         cx.spawn_in(window, async move |this, cx| {
             let opened = open.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update_in(cx, |view, window, cx| {
@@ -893,7 +868,7 @@ impl Render for Review {
         let palette = NeonTheme::current_palette(cx);
         let dirty = self.dirty(cx);
         let locked = self.busy || dirty;
-        let standalone = matches!(self.db.as_deref(), Some(DecisionLibrary::Sqlite(_)));
+        let standalone = self.db.is_some();
         let mut layout = div()
             .on_action(|_: &crate::keybindings::CloseWindow, window, cx| {
                 exit_guard::request_close(window.window_handle(), cx);
@@ -972,7 +947,7 @@ impl Render for Review {
             layout = layout.child(self.errors.render(
                 self.busy,
                 self.decision.is_some(),
-                matches!(self.db.as_deref(), Some(DecisionLibrary::Sqlite(_))),
+                self.db.is_some(),
                 cx,
             ));
         } else if self.library.visible {
@@ -1198,7 +1173,7 @@ mod tests {
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                     cx.new(|cx| {
                         Review::new(
-                            Storage::SqliteUnchecked(db_path.clone()),
+                            db_path.clone(),
                             Some(fixture_xg_path()),
                             "SQLite",
                             window,
@@ -1264,7 +1239,7 @@ mod tests {
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                     cx.new(|cx| {
                         Review::new(
-                            Storage::SqliteUnchecked(db_path.clone()),
+                            db_path.clone(),
                             Some(fixture_xg_path()),
                             "SQLite",
                             window,
@@ -1326,13 +1301,7 @@ mod tests {
         let (window, view) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
-                    Review::new(
-                        Storage::SqliteUnchecked(db_path.clone()),
-                        Some(xg_path.clone()),
-                        "SQLite",
-                        window,
-                        cx,
-                    )
+                    Review::new(db_path.clone(), Some(xg_path.clone()), "SQLite", window, cx)
                 })
             })
             .unwrap()
@@ -1434,15 +1403,7 @@ mod tests {
         // Reopen the same on-disk SQLite library in a fresh Review view without re-importing.
         let (reopen_window, reopened) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    Review::new(
-                        Storage::SqliteUnchecked(db_path.clone()),
-                        None,
-                        "SQLite",
-                        window,
-                        cx,
-                    )
-                })
+                cx.new(|cx| Review::new(db_path.clone(), None, "SQLite", window, cx))
             })
             .unwrap()
         });
@@ -1474,7 +1435,7 @@ mod tests {
         let window = cx.update(|cx| {
             cx.background_executor().allow_parking();
             initialize(cx, LocalUiState::default());
-            open_window(Storage::SqliteUnchecked(db_path), None, cx).unwrap()
+            open_window(db_path, None, cx).unwrap()
         });
         cx.run_until_parked();
 

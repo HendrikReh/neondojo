@@ -1,8 +1,6 @@
 //! Original note data from a package, read independently of Anki's rendered
 //! output. IDs are local to the package. GUIDs connect the source notes to
 //! the learning cards that share schedules across imports.
-#[cfg(test)]
-use super::collection_file::with_notes_table_limit;
 use anyhow::{Context, Result, ensure};
 use prost::Message;
 use rusqlite::{
@@ -11,8 +9,6 @@ use rusqlite::{
 };
 use serde_json::json;
 use std::collections::BTreeMap;
-#[cfg(test)]
-use std::path::Path;
 
 struct Note {
     id: i64,
@@ -47,15 +43,6 @@ pub(super) struct SourceModel {
 }
 
 impl SourceModel {
-    #[cfg(test)]
-    pub(super) fn read(path: &Path) -> Result<Self> {
-        with_notes_table_limit(
-            std::fs::File::open(path)?,
-            super::flashcards::MAX_UNCOMPRESSED,
-            Self::from_db,
-        )
-    }
-
     pub(super) fn from_db(db: &Connection) -> Result<Self> {
         require_table(db, "col")?;
         let version: i64 = db.query_row("SELECT ver FROM col", [], |row| row.get(0))?;
@@ -435,10 +422,10 @@ mod tests {
             })];
             p
         };
-        save_rendered_package(&store, package("first"), model).await?;
+        save_rendered_package(&store, package("first"), Some(model)).await?;
         let bad = source("unrenderable")?;
         assert!(
-            save_rendered_package(&store, package("broken"), bad)
+            save_rendered_package(&store, package("broken"), Some(bad))
                 .await
                 .is_err()
         );
@@ -469,7 +456,7 @@ mod tests {
     async fn reimport_links_existing_card_and_failure_rolls_back_source_and_faces() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = crate::library::open(dir.path().join("library.sqlite")).await?;
-        save_rendered_package(&store, rendered("first", 1), source("old")?).await?;
+        save_rendered_package(&store, rendered("first", 1), Some(source("old")?)).await?;
         store
             .write(|tx| -> Result<()> {
                 tx.execute(
@@ -482,11 +469,16 @@ mod tests {
             })
             .await?;
         for package in ["second", "second"] {
-            save_rendered_package(&store, rendered(package, 1), source(" <b>new</b>\x1f\x1f")?)
-                .await?;
+            save_rendered_package(
+                &store,
+                rendered(package, 1),
+                Some(source(" <b>new</b>\x1f\x1f")?),
+            )
+            .await?;
         }
         let failure =
-            save_rendered_package(&store, rendered("incomplete", 2), source("invalid")?).await;
+            save_rendered_package(&store, rendered("incomplete", 2), Some(source("invalid")?))
+                .await;
         assert!(failure.unwrap_err().to_string().contains("Incomplete deck"));
         store
             .read(|db| -> Result<()> {

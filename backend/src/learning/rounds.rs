@@ -1,9 +1,8 @@
 use super::*;
-use sqlx::{PgConnection, Postgres, QueryBuilder};
 
 pub(super) mod sqlite;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct PracticeRound {
     pub id: Uuid,
     pub version: i64,
@@ -18,7 +17,7 @@ pub struct PracticeRound {
     pub transfer: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RoundResult {
     pub answer: CardAnswer,
     pub evaluation: Option<PracticeEvaluation>,
@@ -27,7 +26,7 @@ pub struct RoundResult {
     pub confidence: Option<bool>,
 }
 
-#[derive(Debug, FromRow, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct RoundSummary {
     pub errors: i64,
     pub correct: i64,
@@ -36,13 +35,13 @@ pub struct RoundSummary {
     pub retry_count: i64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoundVersion {
     pub version: i64,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoundAnswer {
     pub version: i64,
@@ -52,7 +51,7 @@ pub struct RoundAnswer {
     pub confidence: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoundAdvance {
     pub version: i64,
@@ -118,7 +117,6 @@ pub(crate) async fn retry_round_service(
     Ok(round)
 }
 
-#[derive(FromRow)]
 struct Round {
     id: Uuid,
     version: i64,
@@ -127,30 +125,16 @@ struct Round {
     completed_at: Option<DateTime<Utc>>,
 }
 
-#[derive(FromRow)]
 struct Item {
     ordinal: i32,
     card_id: Uuid,
     answered_by: Option<Uuid>,
     submitted: Option<serde_json::Value>,
-    #[sqlx(json(nullable))]
     result: Option<RoundResult>,
-    #[sqlx(json(nullable))]
     question: Option<CardContent>,
     marked: bool,
 }
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/study/card-rounds", post(start))
-        .route("/api/study/card-rounds/{id}", get(read))
-        .route("/api/study/card-rounds/{id}/answer", post(answer))
-        .route("/api/study/card-rounds/{id}/mark", post(mark))
-        .route("/api/study/card-rounds/{id}/advance", post(advance))
-        .route("/api/study/card-rounds/{id}/retry", post(retry))
-}
-
-#[utoipa::path(post, path="/api/study/card-rounds", operation_id="start_card_round", params(CardQuery), responses((status=201,body=PracticeRound),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn start(
     State(state): State<AppState>,
     Query(query): Query<CardQuery>,
@@ -162,68 +146,10 @@ pub(super) async fn start(
             "Practice rounds use a limit of 10 or 20 and no cursor",
         ));
     }
-    if let Some(library) = state.library() {
-        let round = sqlite::start(library, filters, limit).await?;
-        return Ok((StatusCode::CREATED, Json(round)));
+    {
+        let round = sqlite::start(state.library(), filters, limit).await?;
+        Ok((StatusCode::CREATED, Json(round)))
     }
-    search::prepare_game_plans(&state.pool, &filters).await?;
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    if let Some(deck) = filters.deck_id {
-        require_deck(&mut *tx, deck).await?;
-    }
-    let mut sql = QueryBuilder::<Postgres>::new("SELECT c.id FROM learning_cards c");
-    search::filters(&mut sql, &filters, filters.deck_id);
-    let cards: Vec<Uuid> = sql
-        .push(" ORDER BY random() LIMIT ")
-        .push_bind(limit)
-        .build_query_scalar()
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if cards.is_empty() {
-        return Err(ApiError::invalid("No cards match the practice filters"));
-    }
-    let id = Uuid::new_v4();
-    let round = sqlx::query_as("INSERT INTO card_practice_rounds(id) VALUES($1) RETURNING *")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    sqlx::query("INSERT INTO card_practice_items(round_id,pass,ordinal,card_id)
-                 SELECT $1,1,ordinality-1,card_id FROM unnest($2::uuid[]) WITH ORDINALITY AS cards(card_id,ordinality)")
-        .bind(id).bind(cards).execute(&mut *tx).await.map_err(anyhow::Error::from)?;
-    let snapshot = snapshot(&mut tx, round).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok((StatusCode::CREATED, Json(snapshot)))
-}
-
-async fn lock(connection: &mut PgConnection, id: Uuid) -> ApiResult<Round> {
-    sqlx::query_as("SELECT * FROM card_practice_rounds WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(connection)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(ApiError::missing)
-}
-
-async fn current(connection: &mut PgConnection, round: &Round) -> ApiResult<Option<Item>> {
-    Ok(sqlx::query_as(
-        "SELECT ordinal,card_id,answered_by,submitted,result,question,marked FROM card_practice_items
-                       WHERE round_id=$1 AND pass=$2 AND NOT advanced ORDER BY ordinal LIMIT 1",
-    )
-    .bind(round.id)
-    .bind(round.pass)
-    .fetch_optional(connection)
-    .await
-    .map_err(anyhow::Error::from)?)
-}
-
-async fn load_card(connection: &mut PgConnection, id: Uuid) -> ApiResult<Option<CardRow>> {
-    Ok(sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
-        .bind(id)
-        .fetch_optional(connection)
-        .await
-        .map_err(anyhow::Error::from)?)
 }
 
 /// The card of a transfer item, which keeps its question instead of a card.
@@ -241,67 +167,6 @@ fn question_card(id: Uuid, question: &CardContent) -> CardRow {
         tags: Vec::new(),
         tags_version: 0,
     }
-}
-
-async fn item_card(connection: &mut PgConnection, item: &Item) -> ApiResult<Option<CardRow>> {
-    if let Some(question) = &item.question {
-        return Ok(Some(question_card(item.card_id, question)));
-    }
-    load_card(connection, item.card_id).await
-}
-
-pub(super) async fn start_transfer(
-    mut tx: sqlx::Transaction<'_, Postgres>,
-    metadata: serde_json::Value,
-    questions: Vec<CardContent>,
-) -> ApiResult<Json<PracticeRound>> {
-    let round: Round =
-        sqlx::query_as("INSERT INTO card_practice_rounds(id,transfer) VALUES($1,$2) RETURNING *")
-            .bind(Uuid::new_v4())
-            .bind(metadata)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let mut sql = QueryBuilder::<Postgres>::new(
-        "INSERT INTO card_practice_items(round_id,pass,ordinal,card_id,question) ",
-    );
-    sql.push_values(
-        questions.into_iter().enumerate(),
-        |mut row, (index, question)| {
-            row.push_bind(round.id)
-                .push_bind(1_i16)
-                .push_bind(index as i32)
-                .push_bind(Uuid::new_v4())
-                .push_bind(sqlx::types::Json(question));
-        },
-    );
-    sql.build()
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    finish(tx, round).await
-}
-
-const RETRY_PREDICATE: &str = "(marked OR result#>>'{evaluation,verdict}'='error')";
-
-async fn snapshot(connection: &mut PgConnection, round: Round) -> ApiResult<PracticeRound> {
-    let item = current(connection, &round).await?;
-    let card = match &item {
-        Some(item) => item_card(connection, item).await?,
-        None => None,
-    };
-    let (total, index) = sqlx::query_as(
-        "SELECT count(*),count(*) FILTER (WHERE advanced) FROM card_practice_items WHERE round_id=$1 AND pass=$2",
-    ).bind(round.id).bind(round.pass).fetch_one(&mut *connection).await.map_err(anyhow::Error::from)?;
-    let summary = sqlx::query_as(&format!(
-        "SELECT count(*) FILTER (WHERE result#>>'{{evaluation,verdict}}'='error') AS errors,
-                count(*) FILTER (WHERE result#>>'{{evaluation,verdict}}' IN ('best','playable','forced')) AS correct,
-                count(*) FILTER (WHERE result IS NOT NULL AND result->>'evaluation' IS NULL) AS revealed,
-                count(*) FILTER (WHERE advanced AND result IS NULL) AS skipped,
-                count(*) FILTER (WHERE pass=1 AND {RETRY_PREDICATE}) AS retry_count
-         FROM card_practice_items WHERE round_id=$1 AND pass=$2"
-    )).bind(round.id).bind(round.pass).fetch_one(connection).await.map_err(anyhow::Error::from)?;
-    Ok(practice_round(&round, item, card, (total, index), summary))
 }
 
 /// The round `round` at its current item `item`, whose card is `card`, with
@@ -356,25 +221,6 @@ fn advance_notes(
     Ok((diagnosis, lesson.filter(|value| !value.trim().is_empty())))
 }
 
-async fn finish(
-    mut tx: sqlx::Transaction<'_, Postgres>,
-    round: Round,
-) -> ApiResult<Json<PracticeRound>> {
-    let needs_completion = round.transfer.is_some() && round.completed_at.is_none();
-    let snapshot = snapshot(&mut tx, round).await?;
-    if needs_completion && snapshot.pass == 1 && snapshot.index == snapshot.total {
-        sqlx::query(
-            "UPDATE card_practice_rounds SET completed_at=coalesce(completed_at,now()) WHERE id=$1",
-        )
-        .bind(snapshot.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(Json(snapshot))
-}
-
 fn check_version(round: &Round, version: i64) -> ApiResult<()> {
     if round.version != version {
         return Err(conflict("Practice round changed; reload it"));
@@ -382,31 +228,13 @@ fn check_version(round: &Round, version: i64) -> ApiResult<()> {
     Ok(())
 }
 
-async fn bump(connection: &mut PgConnection, round: Round, pass: i16) -> ApiResult<Round> {
-    Ok(sqlx::query_as(
-        "UPDATE card_practice_rounds SET version=version+1,pass=$2 WHERE id=$1 RETURNING *",
-    )
-    .bind(round.id)
-    .bind(pass)
-    .fetch_one(connection)
-    .await
-    .map_err(anyhow::Error::from)?)
-}
-
-#[utoipa::path(get,path="/api/study/card-rounds/{id}",operation_id="get_card_round",params(("id"=Uuid,Path)),responses((status=200,body=PracticeRound),(status=404,body=ErrorBody)),tag="Learning")]
 pub(super) async fn read(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<PracticeRound>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::read(library, id).await?));
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let round = lock(&mut tx, id).await?;
-    finish(tx, round).await
+    Ok(Json(sqlite::read(state.library(), id).await?))
 }
 
-#[utoipa::path(post,path="/api/study/card-rounds/{id}/answer",params(("id"=Uuid,Path)),request_body=RoundAnswer,responses((status=200,body=PracticeRound),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
 pub(super) async fn answer(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -418,174 +246,33 @@ pub(super) async fn answer(
         .map(serde_json::to_value)
         .transpose()
         .map_err(anyhow::Error::from)?;
-    if let Some(library) = state.library() {
-        return Ok(Json(
-            sqlite::answer(&state, library, id, body, submitted).await?,
-        ));
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let round = lock(&mut tx, id).await?;
-    let item = current(&mut tx, &round)
-        .await?
-        .ok_or_else(|| conflict("Practice pass is complete"))?;
-    if item.answered_by == Some(body.request_id) && item.submitted == submitted {
-        return finish(tx, round).await;
-    }
-    check_version(&round, body.version)?;
-    if item.result.is_some() {
-        return Err(conflict("This practice card was already answered"));
-    }
-    let card = item_card(&mut tx, &item)
-        .await?
-        .ok_or_else(ApiError::missing)?;
-    if card.version != body.card_version {
-        return Err(conflict("Card changed; reload it before answering"));
-    }
-    let content = card.decision().cloned();
-    if content.is_none() && body.answer.is_some() {
-        return Err(ApiError::invalid(
-            "Reveal this Anki card to view the answer",
-        ));
-    }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    if let Some(content) = &content {
-        crate::play::require_review_available(&state.pool, content.source.match_id).await?;
-    }
-    let evaluation = match (&content, &body.answer) {
-        (Some(content), Some(input)) => Some(evaluate_card(&state, content, input).await?),
-        _ => None,
-    };
-
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let round = lock(&mut tx, id).await?;
-    let item = current(&mut tx, &round)
-        .await?
-        .ok_or_else(|| conflict("Practice pass is complete"))?;
-    if item.answered_by == Some(body.request_id) && item.submitted == submitted {
-        return finish(tx, round).await;
-    }
-    check_version(&round, body.version)?;
-    if item.question.is_none() {
-        load_attempt_card(&mut *tx, item.card_id, body.card_version, true).await?;
-    }
-    if let Some(content) = &content {
-        crate::play::require_review_available_on(&mut *tx, content.source.match_id).await?;
-    }
-    let result = RoundResult {
-        answer: if let (Some(_), Some(content)) = (&item.question, content) {
-            question_answer(content)
-        } else {
-            card.answer(&mut tx).await?
-        },
-        evaluation,
-        submitted: body.answer,
-        confidence: body.confidence,
-    };
-    sqlx::query(
-        "UPDATE card_practice_items SET answered_by=$4,submitted=$5,result=$6
-                 WHERE round_id=$1 AND pass=$2 AND ordinal=$3",
-    )
-    .bind(id)
-    .bind(round.pass)
-    .bind(item.ordinal)
-    .bind(body.request_id)
-    .bind(submitted)
-    .bind(sqlx::types::Json(result))
-    .execute(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let pass = round.pass;
-    let round = bump(&mut tx, round, pass).await?;
-    finish(tx, round).await
+    Ok(Json(
+        sqlite::answer(&state, state.library(), id, body, submitted).await?,
+    ))
 }
 
-#[utoipa::path(post,path="/api/study/card-rounds/{id}/advance",params(("id"=Uuid,Path)),request_body=RoundAdvance,responses((status=200,body=PracticeRound),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Learning")]
 pub(super) async fn advance(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::advance(library, id, body).await?));
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let round = lock(&mut tx, id).await?;
-    check_version(&round, body.version)?;
-    let item = current(&mut tx, &round)
-        .await?
-        .ok_or_else(|| conflict("Practice pass is complete"))?;
-    let answered = item.result.is_some();
-    if !answered && item_card(&mut tx, &item).await?.is_some() {
-        return Err(conflict("Answer the practice card before advancing"));
-    }
-    let (diagnosis, lesson) = advance_notes(body.diagnosis, body.lesson)?;
-    sqlx::query("UPDATE card_practice_items SET advanced=true,marked=$4,diagnosis=$5,lesson=$6 WHERE round_id=$1 AND pass=$2 AND ordinal=$3")
-        .bind(id).bind(round.pass).bind(item.ordinal).bind(answered && (body.marked || item.marked))
-        .bind(diagnosis).bind(lesson)
-        .execute(&mut *tx).await.map_err(anyhow::Error::from)?;
-    let pass = round.pass;
-    let round = bump(&mut tx, round, pass).await?;
-    finish(tx, round).await
+    Ok(Json(sqlite::advance(state.library(), id, body).await?))
 }
 
-#[utoipa::path(post,path="/api/study/card-rounds/{id}/mark",params(("id"=Uuid,Path)),request_body=RoundAdvance,responses((status=200,body=PracticeRound),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Learning")]
 pub(super) async fn mark(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::mark(library, id, body).await?));
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let round = lock(&mut tx, id).await?;
-    check_version(&round, body.version)?;
-    let item = current(&mut tx, &round)
-        .await?
-        .filter(|item| round.pass == 1 && item.result.is_some())
-        .ok_or_else(|| conflict("Answer the card before marking it"))?;
-    sqlx::query(
-        "UPDATE card_practice_items SET marked=$4 WHERE round_id=$1 AND pass=$2 AND ordinal=$3",
-    )
-    .bind(id)
-    .bind(round.pass)
-    .bind(item.ordinal)
-    .bind(body.marked)
-    .execute(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let pass = round.pass;
-    let round = bump(&mut tx, round, pass).await?;
-    finish(tx, round).await
+    Ok(Json(sqlite::mark(state.library(), id, body).await?))
 }
 
-#[utoipa::path(post,path="/api/study/card-rounds/{id}/retry",params(("id"=Uuid,Path)),request_body=RoundVersion,responses((status=200,body=PracticeRound),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Learning")]
 pub(super) async fn retry(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<RoundVersion>,
 ) -> ApiResult<Json<PracticeRound>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::retry(library, id, body.version).await?));
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let round = lock(&mut tx, id).await?;
-    check_version(&round, body.version)?;
-    if round.pass != 1 || current(&mut tx, &round).await?.is_some() {
-        return Err(conflict("Finish the first pass before retrying"));
-    }
-    let inserted = sqlx::query(&format!(
-        "INSERT INTO card_practice_items(round_id,pass,ordinal,card_id,question)
-         SELECT round_id,2,row_number() OVER (ORDER BY ordinal)-1,card_id,question
-         FROM card_practice_items WHERE round_id=$1 AND pass=1 AND {RETRY_PREDICATE}"
+    Ok(Json(
+        sqlite::retry(state.library(), id, body.version).await?,
     ))
-    .bind(id)
-    .execute(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    if inserted.rows_affected() == 0 {
-        return Err(conflict("No practice cards to retry"));
-    }
-    let round = bump(&mut tx, round, 2).await?;
-    finish(tx, round).await
 }

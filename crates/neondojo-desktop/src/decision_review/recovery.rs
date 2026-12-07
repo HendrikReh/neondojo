@@ -174,13 +174,8 @@ impl Review {
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let suffix = if self.name == "SQLite" {
-            "neondojo-sqlite"
-        } else {
-            "neondojo-backup"
-        };
         let name = format!(
-            "NeonDojo-{}.{suffix}",
+            "NeonDojo-{}.neondojo-sqlite",
             chrono::Local::now().format("%Y-%m-%d-%H%M%S")
         );
         let picker = cx.prompt_for_new_path(&dir, Some(&name));
@@ -201,11 +196,7 @@ impl Review {
             multiple: false,
             prompt: Some(label("restore").into()),
         });
-        let detail = label(if self.name == "SQLite" {
-            "restoreSwitch"
-        } else {
-            "restoreReplace"
-        });
+        let detail = label("restoreSwitch");
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picker.await else {
                 return;

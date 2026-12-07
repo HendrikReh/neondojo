@@ -8,8 +8,7 @@ use std::future::Future;
 
 /// The stored format of a match. Its text value is the one in the database,
 /// the API and, except for `.txt` transcripts, the file extension.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MatchFormat {
     Mat,
     Sgf,
@@ -46,15 +45,6 @@ pub(crate) fn supported_extensions() -> String {
 
 /// Reads something from the bytes of a match file.
 type Read<T> = fn(&[u8]) -> Result<T>;
-
-/// Matches whose file can hold evaluations that count as decisions, see
-/// [`MatchFormat::supplies_decisions`].
-macro_rules! supplies_decisions_sql {
-    ($match_row:literal) => {
-        concat!($match_row, ".format IN ('xg','bgf','sgf')")
-    };
-}
-pub(crate) use supplies_decisions_sql;
 
 impl MatchFormat {
     #[cfg(test)]
@@ -175,46 +165,21 @@ impl From<String> for ConvertedMatch {
 mod tests {
     use super::*;
 
-    /// The formats a list like `IN ('xg', 'bgf')` names.
-    fn named(sql: &str) -> Vec<&str> {
-        let mut named: Vec<_> = sql
-            .split(['\'', '"'])
-            .filter(|part| MatchFormat::ALL.iter().any(|format| format.id() == *part))
+    #[test]
+    fn library_schema_accepts_the_supported_format_ids() {
+        let schema = include_str!("../library/schema_v1.sql");
+        let (_, definition) = schema
+            .split_once("matches_format_check CHECK (format IN (")
+            .unwrap();
+        let (formats, _) = definition.split_once("))").unwrap();
+        let actual: std::collections::BTreeSet<_> = formats
+            .split(',')
+            .map(|format| format.trim().trim_matches('\''))
             .collect();
-        named.sort_unstable();
-        named
-    }
-
-    fn ids(keep: impl Fn(MatchFormat) -> bool) -> Vec<&'static str> {
-        let mut ids: Vec<_> = MatchFormat::ALL
-            .into_iter()
-            .filter(|format| keep(*format))
-            .map(MatchFormat::id)
-            .collect();
-        ids.sort_unstable();
-        ids
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn the_database_accepts_and_indexes_the_same_formats(pool: sqlx::PgPool) {
-        let check: String = sqlx::query_scalar(
-            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='matches_format_check'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(named(&check), ids(|_| true));
-        let decisions =
-            ids(|format| format.supplies_decisions("checker") || format.supplies_decisions("cube"));
-        assert_eq!(named(supplies_decisions_sql!("m")), decisions);
-        for format in MatchFormat::ALL {
-            let stored: MatchFormat = sqlx::query_scalar("SELECT $1::text")
-                .bind(format.id())
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert_eq!(stored, format);
-        }
+        assert_eq!(
+            actual,
+            MatchFormat::ALL.into_iter().map(MatchFormat::id).collect()
+        );
     }
 
     #[test]

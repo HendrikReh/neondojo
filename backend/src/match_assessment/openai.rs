@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use utoipa::{PartialSchema, ToSchema};
 
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
@@ -22,11 +21,8 @@ const HTTP_STATUS_BYTES: usize = 4;
 
 /// Reasoning effort for the OpenAI Responses API. Compatible Chat Completions
 /// providers receive no reasoning setting.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum ReasoningEffort {
     Low,
     Medium,
@@ -104,10 +100,6 @@ impl AssessmentProvider {
 
     pub fn unavailable() -> Self {
         Self::new(None, None, None)
-    }
-
-    pub(crate) fn from_env(dotenv: &[u8]) -> Self {
-        Self::from_env_layers(&[dotenv])
     }
 
     pub(crate) fn from_env_layers<B: AsRef<[u8]>>(dotenvs: &[B]) -> Self {
@@ -214,7 +206,7 @@ fn report_schema() -> Value {
         "summary": string,
         "next_match_focus": string,
         "topics": list(object(json!({
-            "topic": TopicName::schema(), "observation":string,"evidence_refs":list(string.clone())
+            "topic": json!({"type": "string", "enum": TopicName::ALL}), "observation":string,"evidence_refs":list(string.clone())
         }))),
         "key_decisions": list(object(json!({
             "evidence_ref":string,"explanation":string,"next_question":string

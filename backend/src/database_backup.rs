@@ -1,47 +1,22 @@
-//! Portable, data-only backups of the application's PostgreSQL tables.
-mod archive;
-mod restore;
+//! Backup, inspection, and restore of the main SQLite library.
 
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::api::{ApiError, AppState};
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Query};
-use anyhow::{Context, Result};
-use axum::{
-    Router,
-    body::Body,
-    extract::State,
-    http::{HeaderMap, StatusCode, header},
-    response::IntoResponse,
-    routing::{get, post},
-};
+use anyhow::Result;
+use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool};
+use serde::Serialize;
 use std::{
     path::{Path as FsPath, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::{
-    fs::File,
-    sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch},
-};
-use utoipa::{
-    IntoParams, OpenApi, PartialSchema, ToSchema,
-    openapi::{KnownFormat, Object, RefOr, Schema, SchemaFormat, Type},
-};
+use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore, watch};
 
-const MEDIA_TYPE: &str = "application/vnd.neondojo.backup";
-const MAX_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
-const MAX_DATA_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-
-/// UTC export timestamp in a standard SQLite or PostgreSQL backup filename.
+/// UTC export timestamp in a standard SQLite backup filename.
 pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
     let basename = filename.strip_prefix("neondojo-")?;
-    let rest = basename
-        .strip_suffix(".neondojo-sqlite")
-        .or_else(|| basename.strip_suffix(".neondojo-backup"))?;
+    let rest = basename.strip_suffix(".neondojo-sqlite")?;
     let (date_part, time_part) = rest.rsplit_once('-')?;
     if date_part.len() != 10
         || time_part.len() != 6
@@ -60,78 +35,6 @@ pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> 
     ))
 }
 
-/// Derived read models and temporary progress. A restore clears them with the
-/// data they describe; they are never written to an archive.
-const DERIVED_TABLES: &[&str] = &[
-    "decision_index",
-    "decision_index_matches",
-    "native_analysis_revisions",
-    "imported_analysis_revisions",
-    "review_hits",
-    "review_hit_sets",
-    "engine_match_progress",
-];
-
-// Parent tables precede their children so foreign keys remain enforced. Host
-// installations and the benchmark machine identity belong to the destination.
-const TABLES: &[&str] = &[
-    "app_settings",
-    "opening_book_settings",
-    "configuration_profiles",
-    "configuration_state",
-    "databases",
-    "player_profiles",
-    "player_aliases",
-    "virtual_player_profiles",
-    "virtual_player_members",
-    "matches",
-    "analysis_selections",
-    "match_players",
-    "match_games",
-    "positions",
-    "match_moves",
-    "annotations",
-    "position_game_plans",
-    "saved_positions",
-    "position_filters",
-    "imported_analyses",
-    "imported_analysis_projections",
-    "decks",
-    "learning_preferences",
-    "mistake_practice_attempts",
-    "learning_cards",
-    "anki_media",
-    "anki_card_faces",
-    "anki_source_decks",
-    "learning_card_game_plans",
-    "deck_cards",
-    "learning_card_exports",
-    "score_practice_profiles",
-    "review_sessions",
-    "card_reviews",
-    "anki_received_reviews",
-    "anki_review_exports",
-    "anki_auto_sync",
-    "anki_sync_history",
-    "card_practice_rounds",
-    "card_practice_items",
-    "card_topics",
-    "transfer_practice_seen",
-    "benchmark_runs",
-    "jobs",
-    "job_events",
-    "match_analysis_games",
-    "move_analyses",
-    "match_analysis_timing",
-    "play_sessions",
-    "study_report_snapshots",
-    "match_assessments",
-    "similar_practice_summaries",
-    "engine_match_runs",
-    "engine_match_results",
-    "engine_match_game_checkpoints",
-];
-
 /// How long a restore waits for background work it cannot stop (see
 /// [`BackgroundWork`]) to finish before it answers that the database is busy.
 /// It only covers work between two short polls; no API request waits for it.
@@ -149,7 +52,6 @@ pub(crate) enum BackgroundWork {
     EngineDuel,
     AiAssessment,
     AnkiSync,
-    BrowseIndexes,
 }
 
 impl BackgroundWork {
@@ -159,7 +61,6 @@ impl BackgroundWork {
             Self::EngineDuel => "engine duel",
             Self::AiAssessment => "AI assessment",
             Self::AnkiSync => "Anki sync",
-            Self::BrowseIndexes => "browse index maintenance",
         }
     }
 }
@@ -311,93 +212,6 @@ impl Access {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    format: u32,
-    schema: String,
-    sequences: Vec<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    created_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, PartialEq, Eq, sqlx::FromRow)]
-struct Sequence {
-    name: String,
-    table_name: String,
-    column_name: String,
-}
-
-async fn schema(connection: &mut PgConnection) -> Result<String> {
-    let migrations: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT version, checksum FROM public._sqlx_migrations WHERE success ORDER BY version",
-    )
-    .fetch_all(connection)
-    .await?;
-    let mut digest = Sha256::new();
-    for (version, checksum) in migrations {
-        digest.update(version.to_be_bytes());
-        digest.update(checksum);
-    }
-    Ok(format!("{:x}", digest.finalize()))
-}
-
-fn identifier(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-fn relation(name: &str) -> String {
-    format!("public.{}", identifier(name))
-}
-
-async fn columns(connection: &mut PgConnection, table: &str) -> Result<String> {
-    let columns: Vec<String> = sqlx::query_scalar(
-        "SELECT attname::text FROM pg_attribute
-         WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attgenerated=''
-         ORDER BY attnum",
-    )
-    .bind(relation(table))
-    .fetch_all(connection)
-    .await?;
-    anyhow::ensure!(!columns.is_empty(), "Backup table has no columns");
-    Ok(columns
-        .iter()
-        .map(|name| identifier(name))
-        .collect::<Vec<_>>()
-        .join(","))
-}
-
-async fn sequences(connection: &mut PgConnection) -> Result<Vec<Sequence>> {
-    Ok(sqlx::query_as(
-        "SELECT s.relname::text AS name, t.relname::text AS table_name, a.attname::text AS column_name
-         FROM pg_depend d
-         JOIN pg_class s ON s.oid=d.objid AND s.relkind='S'
-         JOIN pg_class t ON t.oid=d.refobjid
-         JOIN pg_namespace n ON n.oid=t.relnamespace AND n.nspname='public' AND n.oid=s.relnamespace
-         JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=d.refobjsubid
-         WHERE d.classid='pg_class'::regclass AND d.refclassid='pg_class'::regclass
-           AND d.deptype IN ('a','i') AND t.relname::text=ANY($1)
-         ORDER BY s.relname::text COLLATE \"C\"",
-    )
-    .bind(TABLES)
-    .fetch_all(connection)
-    .await?)
-}
-
-async fn transfer_settings(connection: &mut PgConnection) -> Result<()> {
-    for statement in [
-        "SET LOCAL DateStyle TO 'ISO, YMD'",
-        "SET LOCAL IntervalStyle TO postgres",
-        "SET LOCAL TimeZone TO 'UTC'",
-        "SET LOCAL bytea_output TO hex",
-        "SET LOCAL extra_float_digits TO 3",
-        "SET LOCAL search_path TO pg_catalog, public",
-    ] {
-        sqlx::query(statement).execute(&mut *connection).await?;
-    }
-    Ok(())
-}
-
 fn busy() -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
@@ -405,121 +219,21 @@ fn busy() -> ApiError {
     )
 }
 
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/database-backup", get(export).post(import))
-        .route("/api/database-backup/events", get(restore_events))
-        .route("/api/database-backup/check", post(check))
-}
-
-// The archive is the raw request/response body.
-struct BackupFile;
-impl PartialSchema for BackupFile {
-    fn schema() -> RefOr<Schema> {
-        Object::builder()
-            .schema_type(Type::String)
-            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
-            .into()
-    }
-}
-impl ToSchema for BackupFile {}
-
-#[utoipa::path(get, path="/api/database-backup", operation_id="export_database_backup", responses(
-    (status=200, body=inline(BackupFile), content_type="application/vnd.neondojo.backup"),
-    (status=409, body=ErrorBody), (status=500, body=ErrorBody)
-), tag="Database backup")]
-async fn export(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    let permit = state
-        .backup
-        .transfer
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| busy())?;
-    let created_at = Utc::now();
-    let (file, length) = archive::export(&state.pool, created_at).await?;
-    let filename = format!(
-        "neondojo-{}.neondojo-backup",
-        created_at.format("%Y-%m-%d-%H%M%S")
-    );
-    let content = tokio_util::io::ReaderStream::with_capacity(file, 128 * 1024);
-    let content =
-        futures_util::stream::unfold((content, permit), |(mut stream, permit)| async move {
-            use futures_util::StreamExt;
-            stream.next().await.map(|chunk| (chunk, (stream, permit)))
-        });
-    Ok((
-        [
-            (header::CONTENT_TYPE, MEDIA_TYPE.to_owned()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{filename}\""),
-            ),
-            (header::CONTENT_LENGTH, length.to_string()),
-            (header::CACHE_CONTROL, "no-store".to_owned()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
-        ],
-        Body::from_stream(content),
-    ))
-}
-
-fn schema_mismatch() -> ApiError {
-    ApiError::invalid("Backup schema differs from this NeonDojo installation")
-}
-
-fn validate_sequences(manifest: &Manifest, count: usize) -> ApiResult<()> {
-    if manifest.sequences.len() != count
-        || manifest
-            .sequences
-            .iter()
-            .any(|&value| !(1..i64::MAX).contains(&value))
-    {
-        return Err(ApiError::invalid(
-            "Backup contains data that cannot be restored",
-        ));
-    }
-    Ok(())
-}
-
-async fn receive_backup(
-    state: &AppState,
-    headers: &HeaderMap,
-    body: Body,
-) -> ApiResult<(File, Arc<OwnedSemaphorePermit>)> {
-    if headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        != Some(MEDIA_TYPE)
-    {
-        return Err(ApiError(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "Select a NeonDojo backup file".into(),
-        ));
-    }
-    let permit = state
-        .backup
-        .transfer
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| busy())?;
-    let file = archive::receive(headers, body).await?;
-    Ok((file, Arc::new(permit)))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackupCompatibility {
     Compatible,
     IncompatibleSchema,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BackupCheck {
     pub status: BackupCompatibility,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contents: Option<BackupContents>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BackupContents {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<DateTime<Utc>>,
@@ -528,7 +242,7 @@ pub struct BackupContents {
     pub learning_cards: u64,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BackupTargetCounts {
     pub matches: i64,
     pub saved_positions: i64,
@@ -538,83 +252,7 @@ pub struct BackupTargetCounts {
 pub(crate) async fn read_target_counts_in(
     state: &AppState,
 ) -> Result<BackupTargetCounts, DomainError> {
-    if let Some(library) = state.library() {
-        return crate::library::backup::read_target_counts(library).await;
-    }
-    read_target_counts(&state.pool).await
-}
-
-pub(crate) async fn read_target_counts(pool: &PgPool) -> Result<BackupTargetCounts, DomainError> {
-    // One statement keeps all three counts on the same PostgreSQL snapshot.
-    let counts: BackupTargetCounts = sqlx::query_as(
-        "SELECT
-            (SELECT count(*) FROM matches WHERE NOT collection_only) AS matches,
-            (SELECT count(*) FROM saved_positions) AS saved_positions,
-            (SELECT count(*) FROM learning_cards) AS learning_cards",
-    )
-    .fetch_one(pool)
-    .await
-    .context("Counting backup destination contents")?;
-    Ok(counts)
-}
-
-#[utoipa::path(get, path="/api/database-backup/target-counts", operation_id="database_backup_target_counts",
-    responses((status=200, body=BackupTargetCounts), (status=503, body=ErrorBody),
-              (status=500, body=ErrorBody)),
-    tag="Database backup"
-)]
-pub(crate) async fn target_counts(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    let counts = read_target_counts_in(&state).await?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(counts)))
-}
-
-async fn open_backup_path(path: &FsPath) -> Result<File, DomainError> {
-    let file = File::open(path).await.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            DomainError::missing()
-        } else {
-            DomainError::invalid(format!("Cannot open backup file: {error}"))
-        }
-    })?;
-    let metadata = file
-        .metadata()
-        .await
-        .map_err(|error| DomainError::invalid(format!("Cannot read backup file: {error}")))?;
-    if !metadata.is_file() {
-        return Err(DomainError::invalid("Select a NeonDojo backup file"));
-    }
-    if metadata.len() > MAX_ARCHIVE_BYTES {
-        return Err(DomainError::payload_too_large(
-            "Backup exceeds the 16 GiB file limit",
-        ));
-    }
-    Ok(file)
-}
-
-async fn check_backup_file(
-    state: &AppState,
-    file: File,
-    permit: Arc<OwnedSemaphorePermit>,
-) -> Result<BackupCheck, DomainError> {
-    let mut connection = state
-        .pool
-        .acquire()
-        .await
-        .context("Accessing backup schema")?;
-    let fingerprint = schema(&mut connection).await?;
-    let sequence_count = sequences(&mut connection).await?.len();
-    drop(connection);
-    let checked = archive::check(file, fingerprint, permit).await?;
-    let status = if checked.compatible {
-        validate_sequences(&checked.manifest, sequence_count)?;
-        BackupCompatibility::Compatible
-    } else {
-        BackupCompatibility::IncompatibleSchema
-    };
-    Ok(BackupCheck {
-        status,
-        contents: checked.contents,
-    })
+    crate::library::backup::read_target_counts(state.library()).await
 }
 
 async fn drain_and_replace<F, Fut>(state: &AppState, replace: F) -> Result<(), DomainError>
@@ -662,28 +300,7 @@ where
     drop(admission);
     drop(drain);
     state.notify_database_restored();
-    state.wake_browse_full();
     Ok(())
-}
-
-async fn restore_backup_file(
-    state: &AppState,
-    file: File,
-    permit: Arc<OwnedSemaphorePermit>,
-) -> Result<(), DomainError> {
-    let mut connection = state
-        .pool
-        .acquire()
-        .await
-        .context("Accessing backup schema")?;
-    let fingerprint = schema(&mut connection).await?;
-    drop(connection);
-    let input = archive::prepare(file, fingerprint, permit.clone()).await?;
-    drain_and_replace(state, || async {
-        restore::replace(state, input).await?;
-        Ok(())
-    })
-    .await
 }
 
 pub(crate) async fn export_to_path(
@@ -697,7 +314,8 @@ pub(crate) async fn export_to_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     let created_at = Utc::now();
-    if let Some(library) = state.library_handle() {
+    {
+        let library = state.library_handle();
         let filename = format!(
             "neondojo-{}.neondojo-sqlite",
             created_at.format("%Y-%m-%d-%H%M%S")
@@ -717,23 +335,8 @@ pub(crate) async fn export_to_path(
         })
         .await
         .map_err(anyhow::Error::from)??;
-        return Ok(target);
+        Ok(target)
     }
-    let (file, _length) = archive::export(&state.pool, created_at).await?;
-    let filename = format!(
-        "neondojo-{}.neondojo-backup",
-        created_at.format("%Y-%m-%d-%H%M%S")
-    );
-    let target = if tokio::fs::metadata(destination)
-        .await
-        .is_ok_and(|metadata| metadata.is_dir())
-    {
-        destination.join(filename)
-    } else {
-        destination.to_path_buf()
-    };
-    crate::export_file::write(&target, file.into_std().await, "backup file").await?;
-    Ok(target)
 }
 
 pub(crate) async fn check_path(
@@ -746,15 +349,13 @@ pub(crate) async fn check_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
-    if state.library_handle().is_some() {
+    {
         let path = path.to_path_buf();
         let _permit = permit;
-        return tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
+        tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
             .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(anyhow::Error::from)?
     }
-    let file = open_backup_path(path).await?;
-    check_backup_file(state, file, Arc::new(permit)).await
 }
 
 pub(crate) async fn restore_path(
@@ -773,7 +374,8 @@ pub(crate) async fn restore_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
-    if let Some(library) = state.library_handle() {
+    {
+        let library = state.library_handle();
         let mut staged = library
             .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
             .await?;
@@ -782,7 +384,7 @@ pub(crate) async fn restore_path(
         let state = state.clone();
         // Once activation starts, the maintenance guard and staged generation
         // must outlive a caller that stops waiting for its result.
-        return tokio::spawn(async move {
+        tokio::spawn(async move {
             let _permit = permit;
             drain_and_replace(&state, || async {
                 library
@@ -793,203 +395,12 @@ pub(crate) async fn restore_path(
             .await
         })
         .await
-        .map_err(anyhow::Error::from)?;
+        .map_err(anyhow::Error::from)?
     }
-    let file = open_backup_path(path).await?;
-    restore_backup_file(state, file, Arc::new(permit)).await
 }
-
-#[utoipa::path(post, path="/api/database-backup/check", operation_id="check_database_backup",
-    request_body(content=inline(BackupFile), content_type="application/vnd.neondojo.backup"),
-    responses((status=200, body=BackupCheck), (status=408, body=ErrorBody), (status=409, body=ErrorBody),
-              (status=413, body=ErrorBody), (status=415, body=ErrorBody),
-              (status=422, body=ErrorBody), (status=500, body=ErrorBody)),
-    tag="Database backup"
-)]
-async fn check(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Body,
-) -> ApiResult<Json<BackupCheck>> {
-    let (file, permit) = receive_backup(&state, &headers, body).await?;
-    Ok(Json(check_backup_file(&state, file, permit).await?))
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in=Query)]
-struct RestoreQuery {
-    /// Explicitly replace the target database's application data.
-    replace: bool,
-}
-
-#[utoipa::path(post, path="/api/database-backup", operation_id="restore_database_backup", params(RestoreQuery),
-    request_body(content=inline(BackupFile), content_type="application/vnd.neondojo.backup"),
-    responses((status=204), (status=408, body=ErrorBody), (status=409, body=ErrorBody), (status=413, body=ErrorBody),
-              (status=415, body=ErrorBody), (status=422, body=ErrorBody), (status=500, body=ErrorBody)),
-    tag="Database backup"
-)]
-async fn import(
-    State(state): State<AppState>,
-    Query(query): Query<RestoreQuery>,
-    headers: HeaderMap,
-    body: Body,
-) -> ApiResult<StatusCode> {
-    if !query.replace {
-        return Err(ApiError::invalid(
-            "Replacing the target database must be confirmed",
-        ));
-    }
-    let (file, permit) = receive_backup(&state, &headers, body).await?;
-    restore_backup_file(&state, file, permit).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(get, path="/api/database-backup/events", responses((status=200, body=String, content_type="text/event-stream", description="Library refresh hints on connection, reconnection and committed database replacement.")), tag="Database backup")]
-async fn restore_events(State(state): State<AppState>) -> impl IntoResponse {
-    use axum::response::{
-        Sse,
-        sse::{Event, KeepAlive},
-    };
-    let mut restores = state.subscribe_database_restores();
-    let stream = async_stream::stream! {
-        loop {
-            yield Ok::<_, std::convert::Infallible>(Event::default().data("refresh"));
-            tokio::select! {
-                _ = state.shutdown.cancelled() => break,
-                changed = restores.changed() => if changed.is_err() { break },
-            }
-        }
-    };
-    Sse::new(stream).keep_alive(KeepAlive::default())
-}
-
-#[derive(OpenApi)]
-#[openapi(paths(export, check, import, target_counts, restore_events))]
-pub(crate) struct BackupDoc;
 
 #[cfg(test)]
 mod tests {
-    use super::TABLES;
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn restore_refuses_at_once_while_unstoppable_work_runs(pool: sqlx::PgPool) {
-        use super::BackgroundWork;
-        use crate::api::AppState;
-        use axum::{
-            body::{Body, to_bytes},
-            http::{Request, StatusCode, header},
-        };
-        use std::time::{Duration, Instant};
-        use tower::ServiceExt;
-        let state = AppState::new(pool, crate::engine::Engine::new("/unused".into()))
-            .with_restore_waits(Duration::from_millis(300), Duration::from_secs(60));
-        let app = crate::api::router(state.clone());
-        let archive = app
-            .clone()
-            .oneshot(
-                Request::get("/api/database-backup")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(archive.status(), StatusCode::OK);
-        let archive = to_bytes(archive.into_body(), 16 * 1024 * 1024)
-            .await
-            .unwrap();
-        let restore = |archive: axum::body::Bytes| {
-            app.clone().oneshot(
-                Request::post("/api/database-backup?replace=true")
-                    .header(header::CONTENT_TYPE, "application/vnd.neondojo.backup")
-                    .body(Body::from(archive))
-                    .unwrap(),
-            )
-        };
-        let duel = state
-            .backup
-            .try_background(BackgroundWork::EngineDuel)
-            .expect("database access");
-        // A polling worker that releases its access during the preflight wait
-        // does not block the restore's decision.
-        let poll = state
-            .backup
-            .try_background(BackgroundWork::AiAssessment)
-            .expect("database access");
-        let started = Instant::now();
-        let pending = tokio::spawn(restore(archive.clone()));
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !state.backup.background.lock().restoring {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the restore must close admission");
-        drop(poll);
-        // Neither new background work nor analysis jobs start meanwhile, but
-        // API requests are still served.
-        assert!(
-            state
-                .backup
-                .try_background(BackgroundWork::Benchmark)
-                .is_none()
-        );
-        assert!(state.backup.try_job().is_none());
-        let version = app
-            .clone()
-            .oneshot(Request::get("/api/version").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(version.status(), StatusCode::OK);
-        let response = tokio::time::timeout(Duration::from_secs(5), pending)
-            .await
-            .expect("the restore must not wait for the running duel")
-            .unwrap()
-            .unwrap();
-        assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        let body: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
-                .unwrap();
-        assert_eq!(
-            body["error"],
-            "Database is busy; retry the restore when current work finishes (engine duel running)"
-        );
-        // The refused restore reopens admission and leaves the API available.
-        let benchmark = state
-            .backup
-            .try_background(BackgroundWork::Benchmark)
-            .expect("admission reopens after the refused restore");
-        drop((duel, benchmark));
-        let response = restore(archive).await.unwrap();
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    }
-
-    #[test]
-    fn every_migrated_table_has_an_explicit_backup_policy() {
-        let migrator = sqlx::migrate!("./migrations");
-        let table_name =
-            regex::Regex::new(r"(?im)^CREATE TABLE (?:public\.)?([a-z_]+)\s*\(").unwrap();
-        let actual = migrator
-            .iter()
-            .flat_map(|migration| table_name.captures_iter(&migration.sql))
-            .map(|capture| capture[1].to_owned())
-            .collect::<std::collections::BTreeSet<_>>();
-        let mut covered = TABLES
-            .iter()
-            .map(|table| (*table).to_owned())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(covered.len(), TABLES.len());
-        // `engine_installations` held the retired Python NeonGammon's host
-        // path; it was never archived and migration 0113 drops it.
-        covered.extend(["engine_installations".into(), "benchmark_machine".into()]);
-        covered.extend(
-            super::DERIVED_TABLES
-                .iter()
-                .map(|table| (*table).to_owned()),
-        );
-        assert_eq!(actual, covered);
-    }
-
     #[tokio::test]
     async fn restore_signal_wakes_open_subscribers_and_stays_reusable() {
         let access = super::Access::default();

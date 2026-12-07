@@ -1256,7 +1256,7 @@ mod tests {
         use crate::decision_library::{ReviewFilter, ReviewKind, ReviewTarget};
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
-        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let library = DecisionLibrary(Library::open(path.clone()).await?);
         let first = library.import(wc2014()).await?;
         let id = first.played.match_uuid;
         library.save(&first, "Opening roll".into()).await?;
@@ -1350,7 +1350,7 @@ mod tests {
 
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite3");
-        let library = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let library = DecisionLibrary(Library::open(path).await?);
         let checker = library.import(wc2014()).await?;
         let mut cursor = None;
         let mut losses = Vec::new();
@@ -1421,8 +1421,7 @@ mod tests {
         };
 
         let directory = tempfile::tempdir()?;
-        let db =
-            DecisionLibrary::Sqlite(Library::open(directory.path().join("library.sqlite3")).await?);
+        let db = DecisionLibrary(Library::open(directory.path().join("library.sqlite3")).await?);
         db.import(wc2014()).await?;
         let errors = db
             .search_errors("Douglas Mayfield".into(), Some(ReviewKind::Checker), None)
@@ -1484,7 +1483,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite3");
         let archive = directory.path().join("practice.neondojo-sqlite");
-        let library = Arc::new(DecisionLibrary::sqlite_unchecked(path.clone()).await?);
+        let library = Arc::new(DecisionLibrary::sqlite(path.clone()).await?);
         let checker = library.import(wc2014()).await?;
         let cube = library
             .event(checker.neighbors.next_cube.context("WC2014 cube action")?)
@@ -1569,7 +1568,7 @@ mod tests {
         assert_eq!(snapshot.practice_history().await?, history);
         drop((library, restored, previous, snapshot));
 
-        let reopened = DecisionLibrary::sqlite_unchecked(path).await?;
+        let reopened = DecisionLibrary::sqlite(path).await?;
         assert_eq!(reopened.practice_history().await?, history);
         for (original, note) in [(checker, "Checker note"), (cube, "Cube note")] {
             let actual = reopened.event(original.played.id).await?;
@@ -1587,7 +1586,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
         let archive = directory.path().join("retained.neondojo-sqlite");
-        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let library = DecisionLibrary(Library::open(path.clone()).await?);
         let checker = library.import(wc2014()).await?;
         let id = checker.played.match_uuid;
         let cube = library.event(checker.neighbors.next_cube.unwrap()).await?;
@@ -1610,7 +1609,7 @@ mod tests {
         library.backup(archive.clone()).await?;
         drop(library);
 
-        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path.clone()).await?));
+        let library = Arc::new(DecisionLibrary(Library::open(path.clone()).await?));
         assert_retained_decisions(&library, &checker, &cube).await?;
         let (original, sgf, decisions, events, decision_count): (usize, usize, i64, i64, i32) =
             library_storage_counts(&path, id)?;
@@ -1631,7 +1630,7 @@ mod tests {
         assert_eq!(library.event(cube.played.id).await?.comment, edited);
         let (restored, _) = library.restore(archive).await?;
         drop((restored, library));
-        let reopened = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let reopened = DecisionLibrary(Library::open(path).await?);
         assert_retained_decisions(&reopened, &checker, &cube).await
     }
 
@@ -1697,7 +1696,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
         let archive = directory.path().join("edited.neondojo-sqlite");
-        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let library = DecisionLibrary(Library::open(path.clone()).await?);
         let checker = library.import(wc2014()).await?;
         let id = checker.played.match_uuid;
         let cube = library.event(checker.neighbors.next_cube.unwrap()).await?;
@@ -1731,7 +1730,7 @@ mod tests {
         library.backup(archive.clone()).await?;
         drop(library);
 
-        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path).await?));
+        let library = Arc::new(DecisionLibrary(Library::open(path).await?));
         assert_eq!(library.match_details(id).await?, saved);
         let mut cleared = saved.clone();
         cleared.display_name.clear();
@@ -1776,7 +1775,7 @@ mod tests {
         }
         tx.commit()?;
         drop(db);
-        let library = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let library = DecisionLibrary(Library::open(path).await?);
         for query in ["", "MÜLLER", "100%", "\"100%\""] {
             let first = library.matches(query.into(), None).await?;
             assert_eq!(first.items.len(), 25);
@@ -1795,7 +1794,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
         let archive = directory.path().join("bookmarks.neondojo-sqlite");
-        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path.clone()).await?));
+        let library = Arc::new(DecisionLibrary(Library::open(path.clone()).await?));
         let first = library.import(wc2014()).await?;
         let cube = library
             .event(first.neighbors.next_cube.context("First cube action")?)
@@ -1832,7 +1831,7 @@ mod tests {
         library.backup(archive.clone()).await?;
         drop(library);
 
-        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path).await?));
+        let library = Arc::new(DecisionLibrary(Library::open(path).await?));
         let reopened = library.event(cube.played.id).await?;
         assert!(reopened.saved);
         assert_eq!(reopened.analysis[0].source_move_no, 9);
@@ -1861,7 +1860,7 @@ mod tests {
     async fn stale_save_and_duplicate_import_preserve_late_note_after_reopen() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let library = DecisionLibrary(Library::open(path.clone()).await?);
         let first = library.import(wc2014()).await?;
         assert_eq!(first.count, 460);
         let late = library.decision(first.played.match_uuid, 459).await?;
@@ -1873,7 +1872,7 @@ mod tests {
         assert!(library.save(&late, "Stale draft".into()).await.is_err());
         assert_eq!(library.import(wc2014()).await?.played.id, first.played.id);
         drop(library);
-        let reopened = DecisionLibrary::Sqlite(Library::open(path).await?)
+        let reopened = DecisionLibrary(Library::open(path).await?)
             .reopen()
             .await?
             .unwrap();
@@ -1891,7 +1890,7 @@ mod tests {
     async fn cube_notes_distinguish_offer_from_response_and_recover_after_restart() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("cube.sqlite");
-        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let library = DecisionLibrary(Library::open(path.clone()).await?);
         let first = library.import(wc2014()).await?;
         let offer = library.event(first.neighbors.next_cube.unwrap()).await?;
         let response = library.event(offer.neighbors.next_cube.unwrap()).await?;
@@ -1912,7 +1911,7 @@ mod tests {
         assert_eq!(current.comment, "Double");
         assert_eq!(library.save(&current, "Updated double".into()).await?, 2);
         drop(library);
-        let library = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let library = DecisionLibrary(Library::open(path).await?);
         let recovered = library.reopen().await?.unwrap();
         assert_eq!(recovered.played.id, offer.played.id);
         assert_eq!(
@@ -2079,7 +2078,7 @@ mod tests {
     -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("delete_resume.sqlite");
-        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let library = DecisionLibrary(Library::open(path.clone()).await?);
 
         // Two active matches: annotate a saved decision on the newer match last,
         // then delete that match and assert reopen() falls back to the surviving match.
@@ -2138,7 +2137,7 @@ mod tests {
             [saved_checker_1.played.id.as_bytes()],
         )?;
         drop(db);
-        let reopened_lib = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let reopened_lib = DecisionLibrary(Library::open(path).await?);
         assert!(reopened_lib.reopen().await?.is_none());
         Ok(())
     }

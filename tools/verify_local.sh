@@ -10,9 +10,6 @@
 #   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
-# NEONDOJO_TEST_DATABASE_URL overrides the PostgreSQL maintenance database
-# (default: the Compose server on port 54329). It applies only to the test
-# commands, so later app launches keep their library connection.
 # TACHIAI_ORACLE_DIR overrides where --tachiai reads BGBlitz's results
 # (default: local-data/tachiai-oracle in the main checkout).
 set -euo pipefail
@@ -56,7 +53,6 @@ if [ "$in_place" = 1 ] && [ "$release" = 1 ]; then
   exit 2
 fi
 
-database_url="${NEONDOJO_TEST_DATABASE_URL:-postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres}"
 checkout="$(git rev-parse --show-toplevel)"
 # The main checkout holds local-data/, also when this runs from a worktree.
 main_checkout="$(dirname "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)")"
@@ -112,51 +108,15 @@ step() {
   printf '    %s: %ss\n' "$name" "$((SECONDS - t))"
 }
 
-check_database() {
-  local pg_isready
-  pg_isready="$(command -v pg_isready || echo "$(brew --prefix postgresql@16 2>/dev/null)/bin/pg_isready")"
-  if ! "$pg_isready" -q -d "$database_url"; then
-    echo "PostgreSQL is not reachable at the test URL. Start it with: docker compose up -d --wait db" >&2
-    echo "or set NEONDOJO_TEST_DATABASE_URL to a maintenance database whose role has CREATEDB." >&2
-    return 1
-  fi
-}
-
-check_openapi() {
-  local generated
-  generated="$root/target/local-desktop/verified-openapi.json"
-  cargo run --release --locked --quiet -p neondojo --example openapi > "$generated"
-  diff -u docs/openapi.json "$generated"
-}
-
-standalone_parity() {
-  local pg_bin run_dir
-  pg_bin="$(brew --prefix postgresql@16)/bin"
-  ./tools/with_standalone_sqlite.sh cargo build --locked --release \
-    --features standalone-sqlite --target-dir target/local-desktop \
-    -p neondojo-desktop --example decision_review_smoke
-  # Keep the PostgreSQL Unix socket address short.
-  run_dir="$(mktemp -d /tmp/neondojo-verify.XXXXXX)"
-  # Without a locale, PostgreSQL on macOS stops at startup ("postmaster became
-  # multithreaded"). Agents and background shells often have none.
-  if ! LC_ALL="${LC_ALL:-en_US.UTF-8}" python3 -B tools/perf/compare_decision_list.py --storage-only \
-      --pg-bin "$pg_bin" --work-dir "$run_dir/parity"; then
-    cat "$run_dir/parity/comparison.log" "$run_dir/parity/postgres.log" 2>/dev/null || true
-    rm -rf "$run_dir"
-    return 1
-  fi
-  rm -rf "$run_dir"
-}
-
 standalone_restore() {
-  ./tools/with_standalone_sqlite.sh cargo test --locked --release \
+  cargo test --locked --release \
     --target-dir target/local-desktop -p neondojo --lib decision_library::sqlite \
     -- --test-threads=1
 }
 
 standalone_gpui() {
-  ./tools/with_standalone_sqlite.sh cargo test --locked --release \
-    --features standalone-sqlite --target-dir target/local-desktop -p neondojo-desktop --lib \
+  cargo test --locked --release \
+    --target-dir target/local-desktop -p neondojo-desktop --lib \
     decision_review::tests:: -- --test-threads=1
 }
 
@@ -205,12 +165,15 @@ check_neongammon() {
       fi
     fi
   fi
-  env DATABASE_URL="$database_url" NEONDOJO_NEONGAMMON_ASSETS="$assets" \
-    cargo test --locked --release -p neondojo --test integration -- \
+  env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
+    cargo test --locked --release -p neondojo --test library_facade -- \
     neongammon::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
   env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
     cargo test --locked --release -p neondojo --lib -- \
     engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
+  env NEONDOJO_NEONGAMMON_ASSETS="$assets" RUST_MIN_STACK=16777216 \
+    cargo test --locked --release -p neondojo --lib \
+    runtime::tests::a_library_worker_runs_ -- --ignored --test-threads=1
 }
 
 # The workspace tests run TachiAI's oracle tests too, but those skip without
@@ -270,20 +233,24 @@ archive_release() (
 )
 
 echo "Verifying $label ($(rustc --version))"
-step "PostgreSQL test server" check_database
-step "cargo fmt" cargo fmt --all --check
+# Format every workspace member. --all also traverses external PureTD path dependencies.
+format_workspace() {
+  local packages=() name
+  while IFS= read -r name; do packages+=(-p "$name"); done < <(
+    cargo metadata --format-version 1 --no-deps --locked |
+      python3 -c 'import json, sys; data = json.load(sys.stdin); print(*(p["name"] for p in data["packages"] if p["id"] in data["workspace_members"]), sep="\n")'
+  )
+  test "${#packages[@]}" -gt 0 && cargo fmt --check "${packages[@]}"
+}
+step "cargo fmt" format_workspace
 step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
-step "Rust unit tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
-  cargo test --locked --release --workspace --lib --bins -- --test-threads=1
-step "Rust integration tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
-  cargo test --locked --release --workspace --test '*'
-step "Rust documentation tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
+step "Rust unit and integration tests" env RUST_MIN_STACK=16777216 \
+  cargo test --locked --release --workspace --tests -- --test-threads=1
+step "Rust documentation tests" env RUST_MIN_STACK=16777216 \
   cargo test --locked --release --workspace --doc
-step "OpenAPI document" check_openapi
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then
   step "Standalone bundle" ./tools/build_local_desktop.sh --standalone-sqlite --locked
-  step "Standalone WC2014 parity" standalone_parity
   step "Standalone SQLite integration" standalone_restore
   step "Standalone GPUI reviewer" standalone_gpui
 fi
@@ -297,7 +264,7 @@ if [ "$documentation" = 1 ]; then
   step "Handbook" check_documentation
 fi
 if [ "$release" = 1 ]; then
-  step "PostgreSQL desktop bundle" ./tools/build_local_desktop.sh --locked
+  step "SQLite desktop bundle" ./tools/build_local_desktop.sh --locked
   step "Release ZIPs and checksums" archive_release
 fi
 printf '\nAll checks passed for %s in %ss.\n' "$label" "$((SECONDS - started))"

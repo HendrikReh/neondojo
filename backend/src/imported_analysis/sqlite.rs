@@ -72,7 +72,7 @@ pub(crate) async fn match_summary(
     state: &AppState,
     id: Uuid,
 ) -> Result<ImportedAnalysisSummary, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .read(move |db| {
             review_blocked(db, id)?;
@@ -119,7 +119,7 @@ pub(crate) async fn position_records(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .read(move |db| {
             let match_id = db
@@ -142,7 +142,7 @@ pub(crate) async fn move_records(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .read(move |db| {
             let (match_id, game_no, move_no) = db

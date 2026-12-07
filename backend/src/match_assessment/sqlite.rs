@@ -5,13 +5,12 @@
 //! interrupted and takes the oldest queued job inside one write. Every
 //! transition of a claimed job fences on `(id, lease_token)`.
 
-use super::{AssessmentJob, Claimed, JobRow, LEASE_SECONDS, PROMPT_VERSION, ReasoningEffort};
-use crate::{
-    play::PlaySession,
-    sqlite_store::{
-        Store,
-        codec::{Id, Json, Micros},
-    },
+use super::{AssessmentJob, JobRow};
+use super::{Claimed, LEASE_SECONDS, PROMPT_VERSION, ReasoningEffort};
+use crate::play::PlaySession;
+use crate::sqlite_store::{
+    Store,
+    codec::{Id, Json, Micros},
 };
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -45,9 +44,7 @@ pub(super) async fn job(
                                 .as_deref()
                                 .and_then(ReasoningEffort::parse),
                             error_code: row.get(3)?,
-                            result: row
-                                .get::<_, Option<Json<_>>>(4)?
-                                .map(|result| sqlx::types::Json(result.0)),
+                            result: row.get::<_, Option<Json<_>>>(4)?.map(|result| result.0),
                         })
                     },
                 )

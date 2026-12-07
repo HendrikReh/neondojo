@@ -1,15 +1,5 @@
-use super::{
-    metadata::fixture,
-    recovery::{enter_note, note_field, save_note},
-};
-use anyhow::{Context as _, Result, ensure};
+use super::recovery::{enter_note, note_field, save_note};
 use gpui_kit::{App, Window, test::TestWindowExt};
-use neondojo::{
-    decision_library::DecisionLibrary,
-    domain_error::{DomainError, ErrorKind},
-};
-use std::path::PathBuf;
-use uuid::Uuid;
 
 const CHECKER_NOTE: &str = "Keep the opening checker play.";
 const CUBE_NOTE: &str = "Keep the opening-game double.";
@@ -125,57 +115,4 @@ fn check_decision(window: &Window, cube: bool) {
     );
     assert!(window.try_find("review-edit-match").is_none());
     assert!(window.try_find("nextCube").is_none());
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PostgresPlan {
-    source: Uuid,
-    checker: Uuid,
-    cube: Uuid,
-    checker_analysis: serde_json::Value,
-}
-
-pub(super) fn postgres(deleting: bool, plan: PathBuf) -> Result<()> {
-    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {
-        let db = DecisionLibrary::postgres(&std::env::var("DATABASE_URL")?).await?;
-        let DecisionLibrary::Postgres(core) = &db else { unreachable!() };
-        let facade = core.facade();
-        if deleting {
-            ensure!(db.matches(String::new(), None).await?.items.is_empty(), "Use a fresh disposable PostgreSQL library");
-            let (source, duplicate) = db.import_file(fixture()).await?;
-            ensure!(!duplicate, "Expected a fresh XG import");
-            let checker = db.decision(source, 0).await?;
-            let cube = db.event(checker.neighbors.next_cube.context("WC2014 cube action")?).await?;
-            db.save(&checker, CHECKER_NOTE.into()).await?;
-            db.save(&cube, CUBE_NOTE.into()).await?;
-            ensure!(!checker.analysis.is_empty() && !cube.analysis.is_empty());
-            let position = checker.played.position_uuid.context("Checker occurrence")?;
-            ensure!(facade.bookmark_position(position).await?.saved);
-            ensure!(cube.played.position_uuid.is_none(), "Expected a cube event without a checker bookmark target");
-            let error = facade.bookmark_position(cube.played.id).await.expect_err("Cube event must not be a PostgreSQL position bookmark target");
-            ensure!(error.kind == ErrorKind::NotFound);
-            let plan_data = PostgresPlan {
-                source, checker: checker.played.id, cube: cube.played.id,
-                checker_analysis: serde_json::to_value(checker.analysis)?,
-            };
-            db.delete_match(source).await?;
-            std::fs::write(plan, serde_json::to_vec(&plan_data)?)?;
-            println!("Deleted native PostgreSQL WC2014 with checker bookmarked and cube note saved");
-        } else {
-            let plan: PostgresPlan = serde_json::from_slice(&std::fs::read(plan)?)?;
-            ensure!(db.matches("WC2014".into(), None).await?.items.is_empty());
-            let error = facade.get_match(plan.source).await.expect_err("Original match must be deleted");
-            ensure!(error.kind == ErrorKind::NotFound);
-            let checker = db.event(plan.checker).await?;
-            ensure!(!checker.source_available && checker.comment == CHECKER_NOTE);
-            ensure!(format!("GNUbg   {}:{}", checker.played.position_id, checker.played.gnubg_match_id) == CHECKER_IDS);
-            ensure!(serde_json::to_value(checker.analysis)? == plan.checker_analysis);
-            let position = checker.played.position_uuid.context("Retained checker occurrence")?;
-            ensure!(facade.get_position_bookmark(position).await?.saved);
-            let error = db.event(plan.cube).await.expect_err("Unsaved cube must be deleted with the match");
-            ensure!(error.downcast_ref::<DomainError>().is_some_and(|error| error.kind == ErrorKind::NotFound));
-            println!("Native PostgreSQL restart kept the bookmarked checker note and analysis and removed the unbookmarked cube");
-        }
-        Ok(())
-    })
 }

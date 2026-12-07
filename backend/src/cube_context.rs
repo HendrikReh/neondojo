@@ -1,14 +1,10 @@
 //! Match context for a cube decision: away scores, cube state and the
 //! dead-cube take point from a match equity table.
 
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
 use crate::backgammon::ids::{Field, MatchId};
-use crate::json_errors::Json;
 pub use crate::practice::evaluation::CubeChances;
-use axum::{Router, extract::State, routing::post};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
-use utoipa::{OpenApi, ToSchema};
 
 const MET_JSON: &str = include_str!("met_kazaross_xg2.json");
 const MET_LENGTH: usize = 25;
@@ -83,7 +79,7 @@ fn match_take_point(away: [i32; 2], cube: i32, post_crawford: bool) -> Option<f6
     (range > 0.0).then(|| ((pass - lose) / range).clamp(0.0, 1.0))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TakePointBasis {
     /// 25 % in money play with a dead cube and no gammons.
@@ -92,7 +88,7 @@ pub enum TakePointBasis {
     MatchEquityTable,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TakePoint {
     /// Game winning chance the taker needs, from 0 to 1.
     pub value: f64,
@@ -101,7 +97,7 @@ pub struct TakePoint {
     pub table: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CubeContext {
     /// 0 is money play.
     pub match_length: i32,
@@ -199,18 +195,16 @@ pub fn cube_context(match_id: &str, doubler: i32) -> Result<CubeContext, String>
     })
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CubeContextRequest {
     /// GNUbg match ID of the decision; a pending offer keeps the previous cube value.
-    #[schema(min_length = 12, max_length = 12)]
     pub match_id: String,
     /// Absolute color of the player who doubles: 0 White, 1 Black.
-    #[schema(minimum = 0, maximum = 1)]
     pub doubler: i32,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CubeChancesRequest {
     /// The position of the cube decision, with its match context and the
@@ -219,56 +213,6 @@ pub struct CubeChancesRequest {
     /// True for take or pass, where the opponent doubled.
     pub response: bool,
 }
-
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/cube-context", post(context))
-        .route("/api/cube-chances", post(chances))
-}
-
-/// Calculate the cubeless chances of a cube decision whose saved analysis
-/// has none. The result names its own engine and depth and is not stored.
-#[utoipa::path(post, path = "/api/cube-chances", request_body = CubeChancesRequest,
-    responses((status = 200, body = CubeChances), (status = 422, body = ErrorBody),
-              (status = 429, body = ErrorBody), (status = 503, body = ErrorBody),
-              (status = 504, body = ErrorBody)),
-    tag = "Match analysis")]
-async fn chances(
-    State(state): State<AppState>,
-    request: Result<Json<CubeChancesRequest>, ApiError>,
-) -> ApiResult<Json<CubeChances>> {
-    let Json(request) = request.map_err(|_| ApiError::invalid("Invalid cube chances request"))?;
-    crate::practice::evaluation::cube_chances(&state, &request.position, request.response)
-        .await
-        .map(Json)
-}
-
-/// Describe the score, cube and take point of a cube decision.
-#[utoipa::path(post, path = "/api/cube-context", request_body = CubeContextRequest,
-    responses((status = 200, body = CubeContext), (status = 422, body = ErrorBody)),
-    tag = "Match analysis")]
-async fn context(
-    request: Result<Json<CubeContextRequest>, ApiError>,
-) -> ApiResult<Json<CubeContext>> {
-    let Json(request) = request.map_err(|_| ApiError::invalid("Invalid cube context request"))?;
-    cube_context(&request.match_id, request.doubler)
-        .map(Json)
-        .map_err(|message| ApiError::invalid(&message))
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(context, chances),
-    components(schemas(
-        CubeContextRequest,
-        CubeContext,
-        TakePoint,
-        TakePointBasis,
-        CubeChancesRequest,
-        CubeChances
-    ))
-)]
-pub struct CubeContextDoc;
 
 #[cfg(test)]
 mod tests {

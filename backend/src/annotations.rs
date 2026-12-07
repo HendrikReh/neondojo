@@ -1,22 +1,17 @@
 //! Personal plaintext Markdown notes and tags, addressed by imported target UUIDs.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Path, Query};
 use crate::search::literal_pattern;
 use anyhow::{Result, bail};
-use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Row};
 use std::collections::BTreeSet;
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum AnnotationKind {
     Match,
     Position,
@@ -45,7 +40,7 @@ impl AnnotationKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Annotation {
     /// Null for an existing target without a saved annotation.
     pub id: Option<Uuid>,
@@ -59,14 +54,14 @@ pub struct Annotation {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct AnnotationUpdate {
     pub tags: Vec<String>,
     pub comment: String,
     pub expected_version: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnnotationHit {
     pub id: Uuid,
     pub target_kind: AnnotationKind,
@@ -82,7 +77,7 @@ pub struct AnnotationHit {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AnnotationPage {
     pub items: Vec<AnnotationHit>,
     pub next_cursor: Option<Uuid>,
@@ -91,7 +86,7 @@ pub struct AnnotationPage {
     pub total: Option<i64>,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
 pub struct SearchQuery {
     /// Literal substring, 3–200 characters. Omit only when supplying an exact tag.
     pub q: Option<String>,
@@ -106,7 +101,7 @@ pub struct SearchQuery {
     pub database_id: Option<Uuid>,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Default, Deserialize)]
 pub struct TagQuery {
     /// Optional literal tag substring, at most 64 characters.
     pub q: Option<String>,
@@ -114,29 +109,6 @@ pub struct TagQuery {
     pub database_id: Option<Uuid>,
 }
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/api/matches/{id}/annotation",
-            get(get_match_annotation).put(put_match_annotation),
-        )
-        .route(
-            "/api/positions/{id}/annotation",
-            get(get_position_annotation).put(put_position_annotation),
-        )
-        .route(
-            "/api/games/{id}/annotation",
-            get(get_game_annotation).put(put_game_annotation),
-        )
-        .route(
-            "/api/moves/{id}/annotation",
-            get(get_move_annotation).put(put_move_annotation),
-        )
-        .route("/api/annotations/search", get(search_annotations))
-        .route("/api/tags", get(tags))
-}
-
-const ANNOTATION_COLUMNS: &str = "id,target_kind,target_id,tags,comment,version,updated_at";
 pub(crate) const MAX_TAGS: usize = 30;
 /// Joins an `annotations` row (`a`) to every target table that resolves back to
 /// its owning `match_uuid`.
@@ -147,127 +119,12 @@ pub(crate) const ANNOTATION_MATCH_UUID_EXPR: &str =
 /// Subquery `FROM … WHERE` joining `annotations` (`n`) to an outer `matches m`.
 pub(crate) const MATCH_ANNOTATION_EXISTS_FROM: &str = "FROM annotations n LEFT JOIN positions np ON np.id=n.position_uuid LEFT JOIN match_games ng ON ng.id=n.game_uuid LEFT JOIN match_moves nm ON nm.id=n.move_uuid WHERE coalesce(n.match_uuid,np.match_uuid,ng.match_uuid,nm.match_uuid)=m.id";
 
-/// Applies normalized add/remove tag edits to a match-level annotation within
-/// an open transaction, enforcing [`MAX_TAGS`].
-pub(crate) async fn update_match_tags(
-    tx: &mut sqlx::Transaction<'_, Postgres>,
-    match_id: Uuid,
-    add_tags: &[String],
-    remove_tags: &[String],
-) -> ApiResult<Result<(), &'static str>> {
-    let old: Option<(Uuid, Vec<String>)> =
-        sqlx::query_as("SELECT id,tags FROM annotations WHERE match_uuid=$1 FOR UPDATE")
-            .bind(match_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let mut tags = old
-        .as_ref()
-        .map(|(_, tags)| tags.iter().cloned().collect::<BTreeSet<_>>())
-        .unwrap_or_default();
-    for tag in remove_tags {
-        tags.remove(tag);
-    }
-    tags.extend(add_tags.iter().cloned());
-    if tags.len() > MAX_TAGS {
-        return Ok(Err("At most 30 tags per match"));
-    }
-    let tags = tags.into_iter().collect::<Vec<_>>();
-    if let Some((note_id, _)) = old {
-        sqlx::query(
-            "UPDATE annotations SET tags=$2,version=version+1,updated_at=now() WHERE id=$1",
-        )
-        .bind(note_id)
-        .bind(tags)
-        .execute(&mut **tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    } else {
-        sqlx::query("INSERT INTO annotations(id,match_uuid,tags,version) VALUES($1,$2,$3,1)")
-            .bind(Uuid::new_v4())
-            .bind(match_id)
-            .bind(tags)
-            .execute(&mut **tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-    }
-    Ok(Ok(()))
-}
-
-async fn target_exists(pool: &PgPool, kind: AnnotationKind, id: Uuid) -> Result<bool> {
-    let sql = match kind {
-        AnnotationKind::Match => "SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)",
-        AnnotationKind::Position => "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1)",
-        AnnotationKind::Game => "SELECT EXISTS(SELECT 1 FROM match_games WHERE id=$1)",
-        AnnotationKind::Move => "SELECT EXISTS(SELECT 1 FROM match_moves WHERE id=$1)",
-    };
-    Ok(sqlx::query_scalar(sql).bind(id).fetch_one(pool).await?)
-}
-
-/// Checker source events share the original position occurrence's annotation.
-/// Every other played event has its own independent note.
-async fn canonical_target(
-    pool: &PgPool,
-    kind: AnnotationKind,
-    id: Uuid,
-) -> Result<(AnnotationKind, Uuid)> {
-    if kind == AnnotationKind::Move {
-        let position: Option<Uuid> = sqlx::query_scalar(
-            "SELECT position_uuid FROM match_moves WHERE id=$1 AND kind='checker'",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .flatten();
-        if let Some(position) = position {
-            return Ok((AnnotationKind::Position, position));
-        }
-    }
-    Ok((kind, id))
-}
-
-/// Fetch notes for the learning/export pipeline.
-/// Existing unannotated targets return empty notes and version zero.
-pub async fn get_annotation(pool: &PgPool, kind: &str, id: Uuid) -> Result<Annotation> {
-    let (kind, id) = canonical_target(pool, AnnotationKind::parse(kind)?, id).await?;
-    if !target_exists(pool, kind, id).await? {
-        bail!("Annotation target not found");
-    }
-    load_annotation(pool, kind, id).await
-}
-
-async fn load_annotation(pool: &PgPool, kind: AnnotationKind, id: Uuid) -> Result<Annotation> {
-    let row = sqlx::query_as::<_, Annotation>(&format!(
-        "SELECT {ANNOTATION_COLUMNS} FROM annotations WHERE target_kind=$1 AND target_id=$2"
-    ))
-    .bind(kind.as_str())
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.unwrap_or(Annotation {
-        id: None,
-        target_kind: kind,
-        target_id: id,
-        tags: vec![],
-        comment: String::new(),
-        version: 0,
-        updated_at: None,
-    }))
-}
-
 pub(crate) async fn load_target_annotation(
     state: &AppState,
     kind: AnnotationKind,
     id: Uuid,
 ) -> Result<Annotation, DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::load(library, kind, id).await;
-    }
-    let (kind, id) = canonical_target(&state.pool, kind, id).await?;
-    if !target_exists(&state.pool, kind, id).await? {
-        return Err(DomainError::missing());
-    }
-    Ok(load_annotation(&state.pool, kind, id).await?)
+    sqlite::load(state.library(), kind, id).await
 }
 
 /// Fetch all saved position and move annotations belonging to one source game.
@@ -279,75 +136,7 @@ pub(crate) async fn load_game_move_annotations(
     if game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    if let Some(library) = state.library() {
-        return sqlite::game_moves(library, match_id, game_no).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM match_games WHERE match_uuid=$1 AND game_no=$2)",
-    )
-    .bind(match_id)
-    .bind(game_no)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    if !exists {
-        return Err(DomainError::missing());
-    }
-    let rows = sqlx::query_as::<_, Annotation>(&format!(
-        "SELECT {ANNOTATION_COLUMNS} FROM annotations
-         WHERE position_uuid IN (SELECT id FROM positions WHERE match_uuid=$1 AND game_no=$2)
-            OR move_uuid IN (SELECT id FROM match_moves WHERE match_uuid=$1 AND game_no=$2)
-         ORDER BY target_kind, target_id"
-    ))
-    .bind(match_id)
-    .bind(game_no)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(rows)
-}
-
-async fn get_target_annotation(
-    state: AppState,
-    kind: AnnotationKind,
-    id: Uuid,
-) -> ApiResult<Json<Annotation>> {
-    Ok(Json(load_target_annotation(&state, kind, id).await?))
-}
-
-#[utoipa::path(get, path="/api/matches/{id}/annotation", params(("id"=Uuid, Path)), responses((status=200,body=Annotation),(status=404,body=ErrorBody)), tag="Annotations")]
-async fn get_match_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Annotation>> {
-    get_target_annotation(state, AnnotationKind::Match, id).await
-}
-
-#[utoipa::path(get, path="/api/positions/{id}/annotation", params(("id"=Uuid, Path)), responses((status=200,body=Annotation),(status=404,body=ErrorBody)), tag="Annotations")]
-async fn get_position_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Annotation>> {
-    get_target_annotation(state, AnnotationKind::Position, id).await
-}
-
-#[utoipa::path(get, path="/api/games/{id}/annotation", params(("id"=Uuid, Path)), responses((status=200,body=Annotation),(status=404,body=ErrorBody)), tag="Annotations")]
-async fn get_game_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Annotation>> {
-    get_target_annotation(state, AnnotationKind::Game, id).await
-}
-
-#[utoipa::path(get, path="/api/moves/{id}/annotation", params(("id"=Uuid, Path)), responses((status=200,body=Annotation),(status=404,body=ErrorBody)), tag="Annotations")]
-async fn get_move_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Annotation>> {
-    get_target_annotation(state, AnnotationKind::Move, id).await
+    sqlite::game_moves(state.library(), match_id, game_no).await
 }
 
 pub(crate) fn normalize_tag(tag: &str) -> ApiResult<String> {
@@ -399,92 +188,7 @@ pub(crate) async fn save_target_annotation(
     id: Uuid,
     update: AnnotationUpdate,
 ) -> Result<Annotation, DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::save(library, kind, id, validate_update(update)?).await;
-    }
-    let (kind, id) = canonical_target(&state.pool, kind, id).await?;
-    let update = validate_update(update)?;
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Hold the parent alive while saving, including the first annotation insert.
-    let lock_sql = match kind {
-        AnnotationKind::Match => "SELECT id FROM matches WHERE id=$1 FOR KEY SHARE",
-        AnnotationKind::Position => "SELECT id FROM positions WHERE id=$1 FOR KEY SHARE",
-        AnnotationKind::Game => "SELECT id FROM match_games WHERE id=$1 FOR KEY SHARE",
-        AnnotationKind::Move => "SELECT id FROM match_moves WHERE id=$1 FOR KEY SHARE",
-    };
-    let target: Option<Uuid> = sqlx::query_scalar(lock_sql)
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if target.is_none() {
-        return Err(DomainError::missing());
-    }
-    let saved = if update.expected_version == 0 {
-        sqlx::query_as::<_, Annotation>(&format!("INSERT INTO annotations(id,match_uuid,position_uuid,game_uuid,move_uuid,tags,comment,version) VALUES($1,$2,$3,$4,$5,$6,$7,1) ON CONFLICT(target_kind,target_id) DO NOTHING RETURNING {ANNOTATION_COLUMNS}"))
-            .bind(Uuid::new_v4())
-            .bind(if kind == AnnotationKind::Match { Some(id) } else { None })
-            .bind(if kind == AnnotationKind::Position { Some(id) } else { None })
-            .bind(if kind == AnnotationKind::Game { Some(id) } else { None })
-            .bind(if kind == AnnotationKind::Move { Some(id) } else { None })
-            .bind(&update.tags).bind(&update.comment).fetch_optional(&mut *tx).await.map_err(anyhow::Error::from)?
-    } else {
-        sqlx::query_as::<_, Annotation>(&format!("UPDATE annotations SET tags=$1,comment=$2,version=version+1,updated_at=clock_timestamp() WHERE target_kind=$3 AND target_id=$4 AND version=$5 RETURNING {ANNOTATION_COLUMNS}"))
-            .bind(&update.tags).bind(&update.comment).bind(kind.as_str()).bind(id).bind(update.expected_version)
-            .fetch_optional(&mut *tx).await.map_err(anyhow::Error::from)?
-    };
-    let saved =
-        saved.ok_or_else(|| DomainError::conflict("Annotation changed; reload before saving"))?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(saved)
-}
-
-async fn put_target_annotation(
-    state: AppState,
-    kind: AnnotationKind,
-    id: Uuid,
-    payload: Result<Json<AnnotationUpdate>, ApiError>,
-) -> ApiResult<Json<Annotation>> {
-    let Json(update) = payload?;
-    Ok(Json(
-        save_target_annotation(&state, kind, id, update).await?,
-    ))
-}
-
-#[utoipa::path(put, path="/api/matches/{id}/annotation", params(("id"=Uuid, Path)), request_body=AnnotationUpdate, responses((status=200,body=Annotation),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Annotations")]
-async fn put_match_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    payload: Result<Json<AnnotationUpdate>, ApiError>,
-) -> ApiResult<Json<Annotation>> {
-    put_target_annotation(state, AnnotationKind::Match, id, payload).await
-}
-
-#[utoipa::path(put, path="/api/positions/{id}/annotation", params(("id"=Uuid, Path)), request_body=AnnotationUpdate, responses((status=200,body=Annotation),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Annotations")]
-async fn put_position_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    payload: Result<Json<AnnotationUpdate>, ApiError>,
-) -> ApiResult<Json<Annotation>> {
-    put_target_annotation(state, AnnotationKind::Position, id, payload).await
-}
-
-#[utoipa::path(put, path="/api/games/{id}/annotation", params(("id"=Uuid, Path)), request_body=AnnotationUpdate, responses((status=200,body=Annotation),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Annotations")]
-async fn put_game_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    payload: Result<Json<AnnotationUpdate>, ApiError>,
-) -> ApiResult<Json<Annotation>> {
-    put_target_annotation(state, AnnotationKind::Game, id, payload).await
-}
-
-#[utoipa::path(put, path="/api/moves/{id}/annotation", params(("id"=Uuid, Path)), request_body=AnnotationUpdate, responses((status=200,body=Annotation),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Annotations")]
-async fn put_move_annotation(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    payload: Result<Json<AnnotationUpdate>, ApiError>,
-) -> ApiResult<Json<Annotation>> {
-    put_target_annotation(state, AnnotationKind::Move, id, payload).await
+    sqlite::save(state.library(), kind, id, validate_update(update)?).await
 }
 
 fn limit(value: Option<i64>) -> ApiResult<i64> {
@@ -519,7 +223,8 @@ pub(crate) async fn run_search_annotations(
     }
     let limit = limit(query.limit)?;
     let offset = crate::search::page_offset(query.page, query.after.is_some(), limit)?;
-    if let Some(library) = state.library() {
+    {
+        let library = state.library();
         let search = sqlite::Search {
             pattern: (!q.is_empty()).then(|| literal_pattern(q)),
             tag,
@@ -529,79 +234,8 @@ pub(crate) async fn run_search_annotations(
             offset,
             limit,
         };
-        return sqlite::search(library, search).await;
+        sqlite::search(library, search).await
     }
-    let mut sql = QueryBuilder::<Postgres>::new("");
-    if offset.is_some() {
-        sql.push("WITH filtered AS NOT MATERIALIZED (");
-    }
-    sql.push("SELECT a.id,a.target_kind,a.target_id,m.id AS match_uuid,m.filename,m.white,m.black,coalesce(p.game_no,g.game_no,mv.game_no) AS game_no,coalesce(p.ply,mv.move_no) AS ply,a.tags,left(a.comment,300) AS comment_excerpt,a.updated_at FROM ")
-        .push(ANNOTATION_MATCH_JOIN_SQL)
-        .push(" JOIN matches m ON m.id=")
-        .push(ANNOTATION_MATCH_UUID_EXPR)
-        .push(" WHERE true");
-    if !q.is_empty() {
-        sql.push(" AND a.search_text LIKE ")
-            .push_bind(literal_pattern(q));
-    }
-    if let Some(database_id) = query.database_id {
-        sql.push(" AND m.database_id=").push_bind(database_id);
-    }
-    if let Some(tag) = tag {
-        sql.push(" AND a.tags @> ").push_bind(vec![tag]);
-    }
-    if let Some(kind) = query.kind {
-        sql.push(" AND a.target_kind=").push_bind(kind.as_str());
-    }
-    if let Some(after) = query.after {
-        sql.push(" AND a.id>").push_bind(after);
-    }
-    let (mut items, total) = if let Some(offset) = offset {
-        sql.push("), page AS (SELECT * FROM filtered ORDER BY id LIMIT ").push_bind(limit + 1)
-            .push(" OFFSET ").push_bind(offset)
-            .push(") SELECT page.*,totals.total FROM (SELECT count(*) AS total FROM filtered) totals LEFT JOIN page ON true ORDER BY page.id");
-        let rows = sql
-            .build()
-            .fetch_all(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?;
-        let total = rows[0].get::<i64, _>("total");
-        let items = rows
-            .iter()
-            .filter(|row| row.get::<Option<Uuid>, _>("id").is_some())
-            .map(AnnotationHit::from_row)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(anyhow::Error::from)?;
-        (items, Some(total))
-    } else {
-        sql.push(" ORDER BY a.id LIMIT ").push_bind(limit + 1);
-        (
-            sql.build_query_as::<AnnotationHit>()
-                .fetch_all(&state.pool)
-                .await
-                .map_err(anyhow::Error::from)?,
-            None,
-        )
-    };
-    let next_cursor = if items.len() > limit as usize {
-        items.pop();
-        items.last().map(|a| a.id)
-    } else {
-        None
-    };
-    Ok(AnnotationPage {
-        items,
-        next_cursor,
-        total,
-    })
-}
-
-#[utoipa::path(get, path="/api/annotations/search", params(SearchQuery), responses((status=200,body=AnnotationPage),(status=422,body=ErrorBody)), tag="Annotations")]
-async fn search_annotations(
-    State(state): State<AppState>,
-    Query(query): Query<SearchQuery>,
-) -> ApiResult<Json<AnnotationPage>> {
-    Ok(Json(run_search_annotations(&state, query).await?))
 }
 
 pub(crate) async fn list_annotation_tags(
@@ -610,44 +244,13 @@ pub(crate) async fn list_annotation_tags(
 ) -> Result<Vec<String>, DomainError> {
     let q = normalize_tag(query.q.as_deref().unwrap_or(""))?;
     let limit = limit(query.limit)?;
-    if let Some(library) = state.library() {
-        return sqlite::tags(library, literal_pattern(&q), limit, query.database_id).await;
+    {
+        sqlite::tags(
+            state.library(),
+            literal_pattern(&q),
+            limit,
+            query.database_id,
+        )
+        .await
     }
-    let tags = sqlx::query_scalar(&format!(
-        "SELECT DISTINCT tag FROM {ANNOTATION_MATCH_JOIN_SQL} JOIN matches m ON m.id={ANNOTATION_MATCH_UUID_EXPR} CROSS JOIN LATERAL unnest(a.tags) AS tag WHERE tag LIKE $1 AND ($3::uuid IS NULL OR m.database_id=$3) ORDER BY tag LIMIT $2"
-    ))
-        .bind(literal_pattern(&q)).bind(limit).bind(query.database_id).fetch_all(&state.pool).await.map_err(anyhow::Error::from)?;
-    Ok(tags)
 }
-
-#[utoipa::path(get, path="/api/tags", params(TagQuery), responses((status=200,body=Vec<String>),(status=422,body=ErrorBody)), tag="Annotations")]
-async fn tags(
-    State(state): State<AppState>,
-    Query(query): Query<TagQuery>,
-) -> ApiResult<Json<Vec<String>>> {
-    Ok(Json(list_annotation_tags(&state, query).await?))
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(
-        get_match_annotation,
-        get_position_annotation,
-        get_game_annotation,
-        get_move_annotation,
-        put_match_annotation,
-        put_position_annotation,
-        put_game_annotation,
-        put_move_annotation,
-        search_annotations,
-        tags
-    ),
-    components(schemas(
-        AnnotationKind,
-        Annotation,
-        AnnotationUpdate,
-        AnnotationHit,
-        AnnotationPage
-    ))
-)]
-pub struct AnnotationDoc;

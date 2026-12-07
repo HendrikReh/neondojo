@@ -7,34 +7,25 @@ use match_cards::MatchCardSource;
 use super::*;
 use crate::recurring_mistakes::MistakeReference;
 use crate::{
-    analysis_catalog::{self, SelectedAnalysis},
+    analysis_catalog::SelectedAnalysis,
     backgammon::ids::{self, decode_board},
     engine::Analysis,
     import::MatchFormat,
     move_assessments::after_play,
-    store,
 };
 use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
 
-/// [`store::get_job`] on the store `state` opens.
 async fn get_job(state: &AppState, id: Uuid) -> ApiResult<Option<crate::model::Job>> {
-    match state.library() {
-        Some(library) => sqlite::job(library, id).await,
-        None => Ok(store::get_job(&state.pool, id).await?),
-    }
+    sqlite::job(state.library(), id).await
 }
 
-/// [`analysis_catalog::resolve_selection`] on the store `state` opens.
 async fn resolve_selection(
     state: &AppState,
     match_id: Uuid,
     requested: Option<&str>,
 ) -> ApiResult<Option<SelectedAnalysis>> {
-    match state.library() {
-        Some(library) => sqlite::selection(library, match_id, requested.map(str::to_owned)).await,
-        None => analysis_catalog::resolve_selection(&state.pool, match_id, requested).await,
-    }
+    sqlite::selection(state.library(), match_id, requested.map(str::to_owned)).await
 }
 
 pub(super) async fn from_source(
@@ -95,11 +86,9 @@ async fn from_position(
     id: Uuid,
     request: &AddCards,
 ) -> ApiResult<Vec<CardContent>> {
-    let position = match state.library() {
-        Some(library) => sqlite::position(library, id).await?,
-        None => store::get_position(&state.pool, id).await?,
-    }
-    .ok_or_else(ApiError::missing)?;
+    let position = sqlite::position(state.library(), id)
+        .await?
+        .ok_or_else(ApiError::missing)?;
     if request.match_id.is_some_and(|m| m != position.match_uuid) {
         return Err(ApiError::invalid("match_id does not match this position"));
     }
@@ -127,97 +116,19 @@ async fn from_position(
     Ok(vec![card])
 }
 
-pub(crate) async fn saved_position_cards(
-    pool: &PgPool,
-    ids: &[Uuid],
-) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    pooled_position_cards(pool, ids, None, true).await
-}
-
-/// Card content of the occurrences `$1` from analysis `$2`, or from each
-/// match's effective selection, limited to saved positions when `$3`.
-/// OFFSET 0 keeps the selection and catalog lookups per match; joined
-/// directly, PostgreSQL may build the analysis catalog of the whole library.
-pub(crate) fn position_cards_sql() -> String {
-    format!(
-        "SELECT to_jsonb(p)||jsonb_build_object('cube_enabled',g.cube_enabled) AS position,m.white,m.black,m.format,c.analysis_id,c.engine,j.id AS job_id,j.kind AS job_kind,j.plies,j.result,
-                ma.data AS decision,ia.id AS imported_id,ia.data AS imported,to_jsonb(e) AS event
-         FROM positions p JOIN matches m ON m.id=p.match_uuid
-         LEFT JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no
-         LEFT JOIN LATERAL (SELECT effective.analysis_id FROM effective_analysis_selections effective WHERE effective.match_id=m.id OFFSET 0) selected ON true
-         LEFT JOIN LATERAL (SELECT catalog.analysis_id,catalog.engine,catalog.job_id,catalog.source FROM analysis_catalog_sources catalog WHERE catalog.match_id=m.id AND catalog.analysis_id=coalesce($2,selected.analysis_id) OFFSET 0) c ON true
-         LEFT JOIN jobs j ON j.id=c.job_id AND (j.kind='match' AND (j.game_no IS NULL OR j.game_no=p.game_no) OR j.kind='analysis' AND j.position_uuid=p.id)
-         LEFT JOIN LATERAL (SELECT data FROM move_analyses WHERE job_id=j.id AND position_uuid=p.id AND game_no=p.game_no AND kind='checker' ORDER BY id DESC LIMIT 1) ma ON true
-         LEFT JOIN LATERAL (SELECT id,data,source_move_no FROM primary_imported_analyses WHERE match_uuid=m.id AND position_uuid=p.id AND kind='checker' ORDER BY source_ordinal LIMIT 1) ia ON c.source='imported'
-         LEFT JOIN match_moves e ON e.match_uuid=m.id AND e.game_no=p.game_no AND e.move_no=ia.source_move_no AND e.position_uuid=p.id
-         WHERE p.id=ANY($1) AND (NOT $3 OR EXISTS(SELECT 1 FROM saved_positions s WHERE s.position_uuid=p.id)) AND {}",
-        crate::position_browser::SAVED_VISIBLE,
-    )
-}
-
 async fn position_cards(
     state: &AppState,
     ids: &[Uuid],
     requested: Option<&str>,
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    match state.library() {
-        Some(library) => {
-            Ok(
-                sqlite::position_cards(library, ids, requested.map(str::to_owned), saved_only)
-                    .await?,
-            )
-        }
-        None => pooled_position_cards(&state.pool, ids, requested, saved_only).await,
-    }
-}
-
-async fn pooled_position_cards(
-    pool: &PgPool,
-    ids: &[Uuid],
-    requested: Option<&str>,
-    saved_only: bool,
-) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    #[derive(FromRow)]
-    struct PgRow {
-        position: sqlx::types::Json<Position>,
-        white: String,
-        black: String,
-        format: MatchFormat,
-        analysis_id: Option<String>,
-        job_id: Option<Uuid>,
-        job_kind: Option<String>,
-        engine: Option<String>,
-        plies: Option<i32>,
-        result: Option<serde_json::Value>,
-        decision: Option<serde_json::Value>,
-        imported_id: Option<Uuid>,
-        imported: Option<serde_json::Value>,
-        event: Option<sqlx::types::Json<crate::move_catalog::StoredMove>>,
-    }
-    let rows = sqlx::query_as::<_, PgRow>(&position_cards_sql())
-        .bind(ids)
-        .bind(requested)
-        .bind(saved_only)
-        .fetch_all(pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    Ok(cards_of_rows(rows.into_iter().map(|row| CardRow {
-        position: row.position.0,
-        white: row.white,
-        black: row.black,
-        format: row.format,
-        analysis_id: row.analysis_id,
-        job_id: row.job_id,
-        job_kind: row.job_kind,
-        engine: row.engine,
-        plies: row.plies,
-        result: row.result,
-        decision: row.decision,
-        imported_id: row.imported_id,
-        imported: row.imported,
-        event: row.event.map(|event| event.0),
-    })))
+    Ok(sqlite::position_cards(
+        state.library(),
+        ids,
+        requested.map(str::to_owned),
+        saved_only,
+    )
+    .await?)
 }
 
 /// One occurrence with its chosen analysis, as either store reads it.
@@ -408,18 +319,15 @@ async fn imported_decision_cards(
     player: Option<i32>,
     ids: Option<&[Uuid]>,
 ) -> ApiResult<Vec<(Uuid, Result<CardContent, String>)>> {
-    let rows = match state.library() {
-        Some(library) => {
-            sqlite::imported_decision_rows(
-                library,
-                match_id,
-                game_no,
-                player,
-                ids.map(<[Uuid]>::to_vec),
-            )
-            .await?
-        }
-        None => imported_decision_rows(&state.pool, match_id, game_no, player, ids).await?,
+    let rows = {
+        sqlite::imported_decision_rows(
+            state.library(),
+            match_id,
+            game_no,
+            player,
+            ids.map(<[Uuid]>::to_vec),
+        )
+        .await?
     };
     if rows.len() > 200000 {
         return Err(ApiError::invalid(
@@ -449,73 +357,6 @@ pub(super) struct ImportedDecisionRow {
     pub(super) white: String,
     pub(super) black: String,
     pub(super) format: MatchFormat,
-}
-
-async fn imported_decision_rows(
-    pool: &PgPool,
-    match_id: Uuid,
-    game_no: Option<i32>,
-    player: Option<i32>,
-    ids: Option<&[Uuid]>,
-) -> ApiResult<Vec<ImportedDecisionRow>> {
-    #[derive(FromRow)]
-    struct Row {
-        cube_enabled: Option<bool>,
-        id: Uuid,
-        data: serde_json::Value,
-        event: Option<sqlx::types::Json<crate::move_catalog::StoredMove>>,
-        checker_ply: Option<i32>,
-        white: String,
-        black: String,
-        format: MatchFormat,
-    }
-    // Starting at the requested IDs bounds primary ranking to their source moves.
-    // Filtering the competing evaluations by ID before ranking would make a
-    // secondary evaluation look primary.
-    let rows = sqlx::query_as::<_, Row>(
-        "WITH selected AS (
-             SELECT ia.* FROM primary_imported_analyses ia WHERE $4::uuid[] IS NULL
-             UNION ALL
-             SELECT winner.* FROM imported_analyses requested
-             JOIN LATERAL (
-                 SELECT ia.* FROM primary_imported_analyses ia
-                 WHERE ia.match_uuid=requested.match_uuid AND ia.game_no=requested.game_no
-                   AND ia.source_move_no=requested.source_move_no
-             ) winner ON winner.id=requested.id
-             WHERE requested.id=ANY($4)
-         )
-         SELECT g.cube_enabled,ia.id,ia.data,to_jsonb(e) AS event,p.ply AS checker_ply,
-                m.white,m.black,m.format
-         FROM selected ia JOIN matches m ON m.id=ia.match_uuid
-         LEFT JOIN match_moves e ON e.match_uuid=ia.match_uuid AND e.game_no=ia.game_no
-             AND e.move_no=ia.source_move_no AND e.position_uuid IS NOT DISTINCT FROM ia.position_uuid
-         LEFT JOIN positions p ON p.id=e.position_uuid
-         JOIN match_games g ON g.match_uuid=ia.match_uuid AND g.game_no=ia.game_no
-         WHERE m.id=$1 AND NOT m.collection_only AND (g.cube_enabled OR ia.kind='checker')
-           AND ia.kind IN ('checker','cube') AND ($2::integer IS NULL OR ia.game_no=$2)
-           AND ($3::integer IS NULL OR e.player=$3)
-         ORDER BY ia.game_no,ia.source_move_no,ia.source_ordinal LIMIT 200001",
-    )
-    .bind(match_id)
-    .bind(game_no)
-    .bind(player)
-    .bind(ids)
-    .fetch_all(pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ImportedDecisionRow {
-            cube_enabled: row.cube_enabled,
-            id: row.id,
-            data: row.data,
-            event: row.event.map(|event| event.0),
-            checker_ply: row.checker_ply,
-            white: row.white,
-            black: row.black,
-            format: row.format,
-        })
-        .collect())
 }
 
 async fn from_match(state: &AppState, id: Uuid, request: &AddCards) -> ApiResult<Vec<CardContent>> {
@@ -635,21 +476,6 @@ fn prompt(kind: &str) -> &'static str {
         "cube_response" => "The cube has been offered. Take or pass?",
         _ => "What is the best checker play?",
     }
-}
-
-pub(super) async fn answer_on_connection(
-    connection: &mut sqlx::PgConnection,
-    id: Uuid,
-    c: &CardContent,
-) -> anyhow::Result<CardAnswer> {
-    let annotations: Vec<(Vec<String>, String)> = sqlx::query_as(
-        &format!("(SELECT a.tags,a.comment FROM learning_cards c JOIN annotations a ON {} WHERE c.id=$1 ORDER BY a.target_kind,a.id)
-                  UNION ALL SELECT tags,'' FROM learning_cards WHERE id=$1", super::search::NOTE_SCOPE),
-    )
-    .bind(id)
-    .fetch_all(connection)
-    .await?;
-    Ok(answer(c, annotations))
 }
 
 /// The answer to the card `c`, with the tags and comments of its notes and

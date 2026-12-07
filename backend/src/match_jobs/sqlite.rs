@@ -42,9 +42,7 @@ fn lease_until(now: DateTime<Utc>) -> Micros {
     Micros(now + chrono::Duration::from_std(LEASE).expect("the lease fits a duration"))
 }
 
-/// [`create_match_job_scoped`](crate::store::create_match_job_scoped)
-/// on a library: the active job of the same match, game scope, depth and
-/// engine, or a new queued one.
+/// Find an active job for this match, game scope, depth and engine, or queue a new one.
 pub(crate) async fn create_match_job(
     library: &Store,
     match_id: Uuid,
@@ -134,9 +132,8 @@ fn submit(
     .context("The active job")
 }
 
-/// [`latest_match_job_scoped`](crate::store::latest_match_job_scoped) on a
-/// library: the newest job of the match's current source in this game
-/// scope, optionally of one engine.
+/// Find the newest job for the current match source and game scope, optionally restricted to
+/// one engine.
 pub(crate) fn latest_match_job(
     db: &Connection,
     match_id: Uuid,
@@ -158,9 +155,8 @@ pub(crate) fn latest_match_job(
         .optional()?)
 }
 
-/// [`match_analysis_jobs_for_scope`](crate::store::match_analysis_jobs_for_scope)
-/// on a library. PostgreSQL's `DISTINCT ON` becomes the first row of each
-/// engine, depth, status and scope in the same order.
+/// Select the first job for each combination of engine, depth, status and scope in query
+/// order.
 pub(crate) fn comparison_runs(
     db: &Connection,
     match_id: Uuid,
@@ -232,8 +228,7 @@ pub(crate) fn game_positions(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// [`assert_lease`](super::assert_lease) inside a write, fenced by the claim
-/// alone as every library job write is: see [`crate::jobs::sqlite`].
+/// Check that the job still holds its claim inside the write transaction.
 fn assert_lease(tx: &WriteTx<'_>, id: Uuid, token: Uuid) -> Result<()> {
     let owns = tx
         .query_row(
@@ -546,8 +541,7 @@ pub(crate) struct MoveFilter {
     pub(crate) thresholds: ErrorThresholds,
 }
 
-/// [`move_analyses_with_thresholds`](crate::store::move_analyses_with_thresholds)
-/// on a library: a page of a job's saved decisions, graded by `thresholds`.
+/// Read a page of saved decisions and grade them with `thresholds`.
 pub(crate) fn move_page(db: &Connection, filter: &MoveFilter) -> Result<MoveAnalysisPage> {
     let mut values: Vec<Sql> = Vec::new();
     let mut bind = |value: Sql| {

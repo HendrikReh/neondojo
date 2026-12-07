@@ -521,9 +521,8 @@ fn checker_pips_counts_each_side_from_its_own_end() {
     assert_eq!(checker_pips(&board(points), 1), 73);
 }
 
-/// Imported analyses with and without usable values. The PostgreSQL parity
-/// test runs the same documents through `imported_analysis_has_values`.
-pub(super) fn analysis_documents() -> Vec<(serde_json::Value, bool)> {
+/// Imported analyses with and without usable values.
+fn analysis_documents() -> Vec<(serde_json::Value, bool)> {
     let placeholder = json!({
         "engine": "Unknown", "method": "unknown", "depth": null,
         "raw": {
@@ -597,12 +596,12 @@ fn analysis_has_values_needs_a_number_in_a_known_place() {
 /// that was rolled back.
 #[tokio::test]
 async fn notifications_leave_a_library_only_after_the_commit() -> Result<()> {
-    use super::parity::{MISSING_GNUBG, OnLibrary};
+    use super::test_support::{MISSING_GNUBG, OnLibrary};
     use crate::job_events::{JobEventKind, JobNotification};
 
     let on_library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let state = on_library.facade.state().clone();
-    let library = state.library().unwrap().clone();
+    let library = state.library().clone();
     let mut jobs = state.subscribe_job_updates();
     let restores = state.subscribe_database_restores();
     let job = Uuid::new_v4();

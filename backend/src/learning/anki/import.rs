@@ -1,15 +1,7 @@
 //! Import the structured decision model emitted by NeonDojo APKG exports.
 use super::super::*;
 use super::collection_file::{MAX_DB_BYTES, with_notes_table};
-use crate::json_errors::Multipart;
 use std::io::Cursor;
-
-#[derive(ToSchema)]
-#[allow(dead_code)]
-pub(in crate::learning) struct AnkiUpload {
-    #[schema(value_type=String, format=Binary)]
-    file: String,
-}
 
 async fn import_deck_apkg_bytes(
     state: &AppState,
@@ -79,39 +71,6 @@ pub(crate) async fn import_deck_apkg_from_path(
         crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
     })?;
     import_deck_apkg_bytes(state, id, axum::body::Bytes::from(bytes), permit).await
-}
-
-#[utoipa::path(post,path="/api/decks/{id}/import.apkg",params(("id"=Uuid,Path)),request_body(content=AnkiUpload,content_type="multipart/form-data"),responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
-pub(in crate::learning) async fn import(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Multipart(mut multipart): Multipart,
-) -> ApiResult<Json<AddCardsResult>> {
-    require_deck_in(&state, id).await?;
-    let permit = state
-        .anki_limits
-        .decision_imports
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| {
-            ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Two Anki imports are already in progress".into(),
-            )
-        })?;
-    let field = multipart
-        .next_field()
-        .await
-        .map_err(|e| ApiError(e.status(), e.body_text().into()))?
-        .filter(|field| field.name() == Some("file"))
-        .ok_or_else(|| ApiError::invalid("Select an Anki package"))?;
-    let bytes = field
-        .bytes()
-        .await
-        .map_err(|e| ApiError(e.status(), e.body_text().into()))?;
-    Ok(Json(
-        import_deck_apkg_bytes(&state, id, bytes, permit).await?,
-    ))
 }
 
 pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {

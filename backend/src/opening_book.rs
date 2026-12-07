@@ -1,19 +1,12 @@
 //! BackgammonDB's immutable, score-aware SQLite opening book.
 //! The wire format is documented at https://github.com/chalkstreamdev/bgdb-opening-book/blob/main/book-format.md.
 
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::engine::Candidate;
-use crate::json_errors::{Json, Path};
 use crate::model::Position;
 use anyhow::{Context, Result, ensure};
-use axum::{
-    Router,
-    extract::State,
-    routing::{get, post},
-};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path as FsPath};
-use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod keys;
@@ -26,14 +19,13 @@ use keys::CanonicalKey;
 use keys::canonical_keys;
 pub(crate) use lookup::LookupCache;
 pub use lookup::{lookup, lookup_with_rules};
-pub use routes::OpeningBookDoc;
 pub(crate) use routes::{
     check_book_path, check_xg_book_path, install_book_path, install_xg_book_path,
-    lookup_position_book, read_settings, routes, write_settings,
+    lookup_position_book, read_settings, write_settings,
 };
 use sqlite_book::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookConfig {
     pub version: i64,
     pub provider: String,
@@ -41,7 +33,7 @@ pub struct BookConfig {
     pub xg_path: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct BookConfigWrite {
     pub version: i64,
     pub provider: String,
@@ -50,7 +42,7 @@ pub struct BookConfigWrite {
     pub xg_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookContext {
     pub name: String,
     pub entries: i64,
@@ -59,7 +51,7 @@ pub struct BookContext {
     pub complete: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookStatus {
     pub available: bool,
     pub path: String,
@@ -73,14 +65,14 @@ pub struct BookStatus {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookSettings {
     pub config: BookConfig,
     pub status: BookStatus,
     pub xg_status: xg_book::XgBookStatus,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookProvenance {
     pub provider: String,
     pub engine: String,
@@ -94,20 +86,20 @@ pub struct BookProvenance {
     pub attribution: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookChecker {
     pub candidates: Vec<Candidate>,
     pub plies: Option<i32>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookCubeEquities {
     pub no_double: f64,
     pub double_take: f64,
     pub double_pass: f64,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookCube {
     pub probabilities: Vec<f64>,
     pub equities: BookCubeEquities,
@@ -123,7 +115,7 @@ pub enum BookLookupStatus {
     Unavailable,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookLookup {
     pub provider: String,
     pub hit: bool,
@@ -136,34 +128,21 @@ pub struct BookLookup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xg_position: Option<xg_book::XgPositionResult>,
     #[serde(skip)]
-    #[schema(ignore)]
     unavailable: bool,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
 pub struct BookPathRequest {
     pub path: String,
 }
 
 pub(crate) async fn load(state: &AppState) -> Result<BookConfig> {
     // A library gets its row and default paths at startup.
-    if let Some(library) = state.library() {
-        return library
-            .read(|db| Ok(crate::configuration::sqlite::book(db)?))
-            .await;
-    }
-    let pool = &state.pool;
-    sqlx::query("INSERT INTO opening_book_settings(singleton,path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
-        .bind(default_path()).execute(pool).await?;
-    sqlx::query("UPDATE opening_book_settings SET xg_path=$1 WHERE singleton=true AND xg_path=''")
-        .bind(xg_book::default_path())
-        .execute(pool)
-        .await?;
-    Ok(sqlx::query_as(
-        "SELECT version,provider,path,xg_path FROM opening_book_settings WHERE singleton=true",
-    )
-    .fetch_one(pool)
-    .await?)
+
+    state
+        .library()
+        .read(|db| Ok(crate::configuration::sqlite::book(db)?))
+        .await
 }
 
 const MAX_PAYLOAD: usize = 2 * 1024 * 1024;

@@ -336,13 +336,8 @@ pub(super) async fn remove(library: &Store, id: Uuid) -> Result<(), DomainError>
         .await
 }
 
-/// Fail every run left running when the library was last open, before this
-/// process starts its worker: a timing run cannot resume partial times.
-///
-/// PostgreSQL's [`recover_interrupted`](super::recover_interrupted) waits
-/// for a lease to expire, because another process may still hold it. A
-/// library has one owner, which its file lock guarantees, so a lease found
-/// at open belongs to a process that is gone.
+/// Fail timing runs left unfinished by the previous process. The exclusive file lock
+/// establishes that their worker has exited, and partial timings cannot be resumed.
 pub(crate) async fn recover_interrupted(library: &Store) -> Result<usize> {
     library
         .write(|tx| {
@@ -356,8 +351,7 @@ pub(crate) async fn recover_interrupted(library: &Store) -> Result<usize> {
         .await
 }
 
-/// [`release`](super::release) on a library: fail the run a stopping worker
-/// claimed with `token`.
+/// Fail the run held by the stopping worker’s claim token.
 pub(crate) async fn release(library: &Store, token: Uuid) -> Result<Option<Uuid>> {
     library
         .write(move |tx| {

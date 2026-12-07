@@ -165,7 +165,6 @@ fn linked_match(db: &Connection, session_id: Uuid) -> Result<Option<(Uuid, Uuid)
 /// library match and the match jobs it failed.
 pub(super) struct Persisted {
     pub(super) session: PlaySession,
-    pub(super) linked: Option<Uuid>,
     pub(super) invalidated_jobs: Vec<Uuid>,
 }
 
@@ -246,7 +245,6 @@ pub(super) async fn persist(
             }
             Ok(Persisted {
                 session: current,
-                linked,
                 invalidated_jobs,
             })
         })
@@ -375,7 +373,6 @@ pub(super) async fn transition(
         .await
 }
 
-/// [`reports::archive`] inside a library write.
 fn archive_report(tx: &WriteTx<'_>, session: &PlaySession, sgf: &str) -> Result<(Uuid, i64)> {
     let (id, game, snapshot) = reports::snapshot(session);
     let now = Micros(tx.now());
@@ -402,7 +399,6 @@ fn archive_report(tx: &WriteTx<'_>, session: &PlaySession, sgf: &str) -> Result<
     )?)
 }
 
-/// [`reports::prune_after_rewind`] inside a library write.
 fn prune_after_rewind(tx: &WriteTx<'_>, session: &PlaySession) -> Result<()> {
     let (condition, game) = match reports::pruned(session) {
         Pruned::Nothing => return Ok(()),
@@ -418,9 +414,7 @@ fn prune_after_rewind(tx: &WriteTx<'_>, session: &PlaySession) -> Result<()> {
     Ok(())
 }
 
-/// [`library::update_mode_metadata`] inside a library write. A bot match
-/// whose play mode changes gets its player catalog rebuilt, as PostgreSQL's
-/// `catalog_match_players` trigger does on `UPDATE OF play_mode`.
+/// Rebuild the player catalog when a bot match changes its play mode.
 fn update_mode_metadata(tx: &WriteTx<'_>, session: &PlaySession, id: Uuid) -> Result<()> {
     let assisted = library::assisted(session);
     if session.is_human_vs_human() {
@@ -447,7 +441,7 @@ fn update_mode_metadata(tx: &WriteTx<'_>, session: &PlaySession, id: Uuid) -> Re
     Ok(())
 }
 
-/// The stored text of a play mode: its serde name, as SQLx writes it.
+/// The stored text of a play mode: its serde name.
 fn play_mode_text(mode: super::PlayMode) -> Result<String> {
     serde_json::to_value(mode)?
         .as_str()
@@ -508,7 +502,6 @@ fn fail_match_jobs(tx: &WriteTx<'_>, id: Uuid) -> Result<Vec<Uuid>> {
     Ok(ids)
 }
 
-/// [`library::sync`] inside a library write.
 pub(super) fn sync(
     tx: &WriteTx<'_>,
     session: &PlaySession,
@@ -725,7 +718,6 @@ pub(super) fn sync(
     })
 }
 
-/// [`crate::move_catalog::trim_moves`] inside a library write.
 fn trim_moves(
     tx: &WriteTx<'_>,
     id: Uuid,

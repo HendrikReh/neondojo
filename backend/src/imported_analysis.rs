@@ -11,9 +11,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::json;
-use utoipa::{OpenApi, ToSchema};
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportedCandidate {
     pub rank: i32,
     pub notation: String,
@@ -27,7 +26,7 @@ pub struct ImportedCandidate {
     pub method: Option<String>,
     pub raw: Value,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportedAnalysisData {
     pub game_no: i32,
     pub source_move_no: i32,
@@ -476,7 +475,7 @@ pub(crate) fn extract_with_moves(
     }
     Ok((moves, result))
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportedAnalysisRecord {
     /// Original zero-based checker candidate slots with a saved XG rollout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -485,7 +484,6 @@ pub struct ImportedAnalysisRecord {
     pub cube_rollout: bool,
     /// Source contains recorded evaluation values; this does not imply comparable units.
     #[serde(default)]
-    #[schema(required = false)]
     pub evaluated: bool,
     pub id: uuid::Uuid,
     pub match_uuid: uuid::Uuid,
@@ -494,7 +492,7 @@ pub struct ImportedAnalysisRecord {
     #[serde(flatten)]
     pub data: ImportedAnalysisData,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportedAnalysisSummary {
     pub status: String,
     pub source_format: String,
@@ -504,83 +502,8 @@ pub struct ImportedAnalysisSummary {
     pub engines: Vec<String>,
     pub depths: Vec<String>,
 }
-use crate::api::{ApiResult, AppState, ErrorBody};
-use crate::json_errors::{Json, Path};
-use axum::{Router, extract::State, routing::get};
-use sqlx::{PgPool, Postgres, Transaction};
-use std::collections::HashMap;
+use crate::api::AppState;
 use uuid::Uuid;
-/// Persist in the same transaction as source bytes, games and checker positions.
-pub(crate) async fn insert_records(
-    tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    records: &[ImportedAnalysisData],
-) -> Result<()> {
-    let rows: Vec<(Uuid, i32, i32)> =
-        sqlx::query_as("SELECT id,game_no,ply FROM positions WHERE match_uuid=$1")
-            .bind(id)
-            .fetch_all(&mut **tx)
-            .await?;
-    let positions: HashMap<_, _> = rows.into_iter().map(|(id, g, p)| ((g, p), id)).collect();
-    for (batch, records) in records.chunks(500).enumerate() {
-        let mut q = sqlx::QueryBuilder::<Postgres>::new(
-            "INSERT INTO imported_analyses(id,match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) ",
-        );
-        q.push_values(records.iter().enumerate(), |mut q, (i, r)| {
-            q.push_bind(Uuid::new_v4())
-                .push_bind(id)
-                .push_bind(
-                    r.checker_ply
-                        .and_then(|p| positions.get(&(r.game_no, p)).copied()),
-                )
-                .push_bind((batch * 500 + i) as i32)
-                .push_bind(r.game_no)
-                .push_bind(r.source_move_no)
-                .push_bind(&r.kind)
-                .push_bind(serde_json::to_value(r).expect("source analysis is serializable"));
-        });
-        q.build().execute(&mut **tx).await?;
-    }
-    Ok(())
-}
-/// Copy immutable source records with new row and position identities.
-pub(crate) async fn copy_records(
-    tx: &mut Transaction<'_, Postgres>,
-    source: Uuid,
-    target: Uuid,
-    positions: &HashMap<Uuid, Uuid>,
-) -> Result<()> {
-    // One statement, so the revision trigger runs once for the copy.
-    let (old, new): (Vec<Uuid>, Vec<Uuid>) = positions.iter().map(|(o, n)| (*o, *n)).unzip();
-    sqlx::query("INSERT INTO imported_analyses(id,match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) SELECT gen_random_uuid(),$2,pm.new,a.source_ordinal,a.game_no,a.source_move_no,a.kind,a.data FROM imported_analyses a LEFT JOIN unnest($3::uuid[],$4::uuid[]) AS pm(old,new) ON pm.old=a.position_uuid WHERE a.match_uuid=$1 ORDER BY a.source_ordinal")
-        .bind(source).bind(target).bind(&old).bind(&new)
-        .execute(&mut **tx).await?;
-    Ok(())
-}
-pub async fn match_summary(pool: &PgPool, id: Uuid) -> Result<Option<ImportedAnalysisSummary>> {
-    let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
-    let format: Option<String> = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some(format) = format else {
-        return Ok(None);
-    };
-    let summary = match_summary_on(&mut tx, id, format).await?;
-    tx.commit().await?;
-    Ok(Some(summary))
-}
-
-async fn match_summary_on(
-    connection: &mut sqlx::PgConnection,
-    id: Uuid,
-    format: String,
-) -> Result<ImportedAnalysisSummary> {
-    let (count,checker,cube,engines,depths):(i64,i64,i64,Vec<String>,Vec<String>)=sqlx::query_as("SELECT count(*),count(*) FILTER(WHERE kind='checker'),count(*) FILTER(WHERE kind='cube'),coalesce(array_agg(DISTINCT data->>'engine') FILTER(WHERE data->>'engine' IS NOT NULL),'{}'::text[]),coalesce(array_agg(DISTINCT data->>'depth') FILTER(WHERE data->>'depth' IS NOT NULL),'{}'::text[]) FROM imported_analyses WHERE match_uuid=$1").bind(id).fetch_one(connection).await?;
-    Ok(ImportedAnalysisSummary::of(
-        format, count, checker, cube, engines, depths,
-    ))
-}
 
 impl ImportedAnalysisSummary {
     /// The summary of a match in `format` with `count` records, of which
@@ -609,69 +532,6 @@ impl ImportedAnalysisSummary {
             depths,
         }
     }
-}
-pub(crate) async fn selected_position_records(
-    executor: impl sqlx::PgExecutor<'_>,
-    match_id: Uuid,
-    position: Uuid,
-) -> Result<Vec<ImportedAnalysisRecord>> {
-    read_records(executor, match_id, Some(position), None, true).await
-}
-
-async fn records_where(
-    executor: impl sqlx::PgExecutor<'_>,
-    match_id: Uuid,
-    position: Option<Uuid>,
-    mov: Option<(i32, i32)>,
-) -> Result<Vec<ImportedAnalysisRecord>> {
-    read_records(executor, match_id, position, mov, false).await
-}
-
-async fn read_records(
-    executor: impl sqlx::PgExecutor<'_>,
-    match_id: Uuid,
-    position: Option<Uuid>,
-    mov: Option<(i32, i32)>,
-    primary: bool,
-) -> Result<Vec<ImportedAnalysisRecord>> {
-    let table = if primary {
-        "primary_imported_analyses"
-    } else {
-        "imported_analyses"
-    };
-    #[derive(sqlx::FromRow)]
-    struct RecordRow {
-        id: Uuid,
-        match_uuid: Uuid,
-        position_uuid: Option<Uuid>,
-        format: String,
-        has_original: bool,
-        data: Value,
-        evaluated: bool,
-    }
-    let sql = format!(
-        "SELECT a.id,a.match_uuid,a.position_uuid,m.format,octet_length(m.original)>0 AS has_original,a.data,imported_analysis_has_values(a.data) AS evaluated FROM {table} a JOIN matches m ON m.id=a.match_uuid WHERE a.match_uuid=$1 AND ($2::uuid IS NULL OR a.position_uuid=$2) AND ($3::integer IS NULL OR (a.game_no=$3 AND a.source_move_no=$4)) ORDER BY a.source_ordinal"
-    );
-    let rows: Vec<RecordRow> = sqlx::query_as(&sql)
-        .bind(match_id)
-        .bind(position)
-        .bind(mov.map(|m| m.0))
-        .bind(mov.map(|m| m.1))
-        .fetch_all(executor)
-        .await?;
-    rows.into_iter()
-        .map(|row| {
-            ImportedAnalysisRecord::read(
-                row.id,
-                row.match_uuid,
-                row.position_uuid,
-                row.format,
-                row.has_original,
-                row.data,
-                row.evaluated,
-            )
-        })
-        .collect()
 }
 
 impl ImportedAnalysisRecord {
@@ -707,131 +567,27 @@ impl ImportedAnalysisRecord {
         })
     }
 }
-pub async fn position_records(
-    pool: &PgPool,
-    id: Uuid,
-) -> Result<Option<Vec<ImportedAnalysisRecord>>> {
-    let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
-    let match_id: Option<Uuid> = sqlx::query_scalar("SELECT match_uuid FROM positions WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some(match_id) = match_id else {
-        return Ok(None);
-    };
-    let records = records_where(&mut *tx, match_id, Some(id), None).await?;
-    tx.commit().await?;
-    Ok(Some(records))
-}
 
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/api/imported-analyses/{id}/rollout",
-            get(rollout::get_rollout),
-        )
-        .route("/api/matches/{id}/imported-analysis", get(get_match))
-        .route("/api/positions/{id}/imported-analysis", get(get_position))
-        .route("/api/moves/{id}/imported-analysis", get(get_move))
-}
 pub(crate) async fn load_match_summary(
     s: &AppState,
     id: Uuid,
 ) -> Result<ImportedAnalysisSummary, crate::domain_error::DomainError> {
-    if s.library().is_some() {
-        return sqlite::match_summary(s, id).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    let format: String = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(crate::domain_error::DomainError::missing)?;
-    let summary = match_summary_on(&mut tx, id, format).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(summary)
-}
-
-#[utoipa::path(get,path="/api/matches/{id}/imported-analysis",operation_id="get_match_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=ImportedAnalysisSummary),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
-async fn get_match(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<ImportedAnalysisSummary>> {
-    Ok(Json(load_match_summary(&s, id).await?))
+    sqlite::match_summary(s, id).await
 }
 
 pub(crate) async fn load_position_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
-    if s.library().is_some() {
-        return sqlite::position_records(s, id).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    let match_id: Uuid = sqlx::query_scalar(
-        "SELECT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(crate::domain_error::DomainError::missing)?;
-    crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    let records = records_where(&mut *tx, match_id, Some(id), None).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(records)
-}
-
-#[utoipa::path(get,path="/api/positions/{id}/imported-analysis",operation_id="get_position_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
-async fn get_position(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Vec<ImportedAnalysisRecord>>> {
-    Ok(Json(load_position_records(&s, id).await?))
+    sqlite::position_records(s, id).await
 }
 
 pub(crate) async fn load_move_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
-    if s.library().is_some() {
-        return sqlite::move_records(s, id).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    let row: Option<(Uuid, i32, i32)> = sqlx::query_as(
-        "SELECT mm.match_uuid,mm.game_no,mm.move_no FROM match_moves mm WHERE mm.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let (match_id, game, mov) = row.ok_or_else(crate::domain_error::DomainError::missing)?;
-    crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    let records = records_where(&mut *tx, match_id, None, Some((game, mov))).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(records)
+    sqlite::move_records(s, id).await
 }
-
-#[utoipa::path(get,path="/api/moves/{id}/imported-analysis",operation_id="get_move_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
-async fn get_move(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<Vec<ImportedAnalysisRecord>>> {
-    Ok(Json(load_move_records(&s, id).await?))
-}
-#[derive(OpenApi)]
-#[openapi(
-    paths(get_match, get_position, get_move, rollout::get_rollout),
-    components(schemas(
-        ImportedAnalysisSummary,
-        ImportedAnalysisRecord,
-        ImportedAnalysisData,
-        ImportedCandidate
-    ))
-)]
-pub struct ImportedAnalysisDoc;
 
 #[cfg(test)]
 mod tests {

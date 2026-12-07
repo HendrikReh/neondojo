@@ -1,33 +1,29 @@
 //! Checker marks use the same selected, validated decisions as review and statistics.
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Path, Query};
 use crate::{
-    api::{ApiResult, AppState, ErrorBody},
+    api::AppState,
     engine::Analysis,
     match_analysis::Decision,
     model::{MoveSeverity, Position},
-    review_decisions::{load_all_review_on, require_cataloged_on},
 };
-use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize)]
 pub struct MoveAssessmentQuery {
     pub game_no: i32,
     pub analysis_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentSource {
     Native,
     Imported,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct MoveAssessment {
     pub position_id: Uuid,
     pub severity: MoveSeverity,
@@ -39,15 +35,12 @@ pub struct MoveAssessment {
     pub depth_plies: Option<i32>,
     pub job_id: Option<Uuid>,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct GameMoveAssessments {
     pub match_id: Uuid,
     pub game_no: i32,
     pub analysis_id: Option<String>,
     pub items: Vec<MoveAssessment>,
-}
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/matches/{id}/move-assessments", get(assessments))
 }
 pub(crate) async fn load_move_assessments(
     state: &AppState,
@@ -57,47 +50,7 @@ pub(crate) async fn load_move_assessments(
     if query.game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    if let Some(library) = state.library() {
-        return sqlite::move_assessments(library, id, query).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    require_cataloged_on(state, &mut tx, id).await?;
-    let selected =
-        crate::analysis_catalog::resolve_selection_on(&mut tx, id, query.analysis_id.as_deref())
-            .await?;
-    let analysis_id = selected.as_ref().map(|s| s.id());
-    let mut items = Vec::new();
-    if let Some(ref key) = analysis_id {
-        let rows = load_all_review_on(
-            &mut tx,
-            id,
-            key,
-            Some(query.game_no),
-            Some("checker".into()),
-        )
-        .await?;
-        items = checker_marks(rows);
-    } else {
-        // Still validate nonexistent games for an empty catalog.
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM match_games WHERE match_uuid=$1 AND game_no=$2)",
-        )
-        .bind(id)
-        .bind(query.game_no)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-        if !exists {
-            return Err(DomainError::missing());
-        }
-    }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(GameMoveAssessments {
-        match_id: id,
-        game_no: query.game_no,
-        analysis_id,
-        items,
-    })
+    sqlite::move_assessments(state.library(), id, query).await
 }
 
 /// The marks of the evaluated and forced checker plays among `rows`.
@@ -123,15 +76,6 @@ fn checker_marks(rows: Vec<crate::review_decisions::ReviewDecision>) -> Vec<Move
             })
         })
         .collect()
-}
-
-#[utoipa::path(get,path="/api/matches/{id}/move-assessments",params(("id"=Uuid,Path),MoveAssessmentQuery),responses((status=200,body=GameMoveAssessments),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Match analysis")]
-async fn assessments(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<MoveAssessmentQuery>,
-) -> ApiResult<Json<GameMoveAssessments>> {
-    Ok(Json(load_move_assessments(&state, id, query).await?))
 }
 
 pub(crate) fn rounded_loss(played: f64, best: f64) -> Option<f64> {
@@ -222,10 +166,3 @@ pub(crate) fn after_checker_play(
     crate::backgammon::expand_joined_play(&mut board, player, dice, &runs).ok()?;
     Some(board)
 }
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(assessments),
-    components(schemas(GameMoveAssessments, MoveAssessment, AssessmentSource))
-)]
-pub struct MoveAssessmentsDoc;

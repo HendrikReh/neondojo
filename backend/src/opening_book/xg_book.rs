@@ -10,9 +10,8 @@ use std::{
     sync::{Arc, Mutex},
     time::SystemTime,
 };
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XgBookStatus {
     pub available: bool,
     pub path: String,
@@ -23,7 +22,7 @@ pub struct XgBookStatus {
     pub license: String,
     pub error: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XgRollout {
     pub games: u32,
     pub standard_deviation: f64,
@@ -34,7 +33,7 @@ pub struct XgRollout {
     pub truncation: i32,
     pub duration_seconds: f64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XgEvaluation {
     pub record_index: i32,
     pub source_author: String,
@@ -51,7 +50,7 @@ pub struct XgEvaluation {
     pub native_probabilities: Vec<f64>,
     pub rollout: Option<XgRollout>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XgPositionResult {
     pub position_key: String,
     pub perspective: String,

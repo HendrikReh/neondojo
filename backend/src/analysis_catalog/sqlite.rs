@@ -76,7 +76,6 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<AnalysisCatalogEntry> {
     })
 }
 
-/// [`entry_on`](super::entry_on) on a library.
 fn entry_of(
     db: &Connection,
     match_id: Uuid,
@@ -102,7 +101,7 @@ pub(super) async fn list_catalog(
     query: AnalysisCatalogQuery,
     limit: i64,
 ) -> Result<AnalysisCatalogPage, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .read(move |db| {
             review_blocked(db, id)?;
@@ -186,7 +185,7 @@ pub(super) async fn delete_entry(
     analysis_id: String,
     source_revision: i64,
 ) -> Result<(), DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .write(move |tx| {
             let revision: i64 = tx
@@ -238,7 +237,6 @@ pub(super) async fn delete_entry(
             Ok(())
         })
         .await?;
-    state.wake_browse_match(id);
     Ok(())
 }
 
@@ -248,7 +246,7 @@ pub(super) async fn select_analysis(
     id: Uuid,
     request: AnalysisSelectionUpdate,
 ) -> Result<AnalysisSelection, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     let key = request.analysis_id.clone();
     library
         .write(move |tx| {
@@ -284,15 +282,13 @@ pub(super) async fn select_analysis(
             Ok(())
         })
         .await?;
-    state.wake_browse_match(id);
     Ok(AnalysisSelection {
         match_id: id,
         analysis_id: request.analysis_id,
     })
 }
 
-/// [`resolve_selection_on`](super::resolve_selection_on) on a library: the
-/// analysis `requested`, or the match's stored or automatic selection.
+/// Resolve the requested analysis or the match’s stored or automatic selection.
 pub(crate) fn resolve_selection(
     db: &Connection,
     match_id: Uuid,
@@ -375,7 +371,7 @@ pub(super) async fn position_result(
     id: Uuid,
     analysis_id: Option<String>,
 ) -> Result<Option<SelectedPositionAnalysis>, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     let position_with_rule = move |db: &Connection| -> Result<Position, DomainError> {
         let position = db
             .query_row(
@@ -473,7 +469,7 @@ pub(super) async fn position_jobs(
     id: Uuid,
     engine_id: Option<MatchAnalysisEngine>,
 ) -> Result<Vec<Job>, DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     let engine = engine_id.as_ref().map(|engine| engine.id().to_owned());
     library
         .read(move |db| {
@@ -504,7 +500,7 @@ pub(super) async fn remove_position_job(
     id: Uuid,
     job_id: Uuid,
 ) -> Result<(), DomainError> {
-    let library = state.library().expect("a library");
+    let library = state.library();
     library
         .write(move |tx| {
             let owner = tx

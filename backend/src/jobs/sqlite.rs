@@ -80,7 +80,6 @@ fn lease_until(now: DateTime<Utc>) -> Micros {
     Micros(now + chrono::Duration::from_std(LEASE).expect("the lease fits a duration"))
 }
 
-/// [`get_job`](crate::store::get_job) inside a read or write.
 pub(crate) fn get_job(db: &Connection, id: Uuid) -> Result<Option<Job>> {
     Ok(db
         .query_row(
@@ -91,8 +90,6 @@ pub(crate) fn get_job(db: &Connection, id: Uuid) -> Result<Option<Job>> {
         .optional()?)
 }
 
-/// [`jobs_with_review_status`](crate::store::jobs_with_review_status) on a
-/// library.
 pub(crate) fn jobs_with_review_status(
     db: &Connection,
     ids: &[Uuid],
@@ -116,8 +113,7 @@ pub(crate) fn jobs_with_review_status(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// [`events`](crate::store::events) on a library: the next 100 events of a
-/// job after event `after`.
+/// Read up to 100 events after the supplied event ID.
 pub(crate) fn events(db: &Connection, job_id: Uuid, after: i64) -> Result<Vec<JobEvent>> {
     Ok(db
         .prepare(
@@ -200,9 +196,7 @@ fn finished(tx: &WriteTx<'_>, job_id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// [`create_job`](crate::store::create_job) on a
-/// library: the active job of the same position, kind, depth and engine, or
-/// a new queued one.
+/// Reuse an active job with the same position, kind, depth and engine, or queue a new one.
 pub(crate) async fn create_position_job(
     library: &Store,
     position_id: Uuid,
@@ -347,15 +341,9 @@ fn recover_expired_in(tx: &WriteTx<'_>, all: bool, owned: &[Uuid]) -> Result<Vec
     Ok(expired.into_iter().map(|(id, _, _)| id).collect())
 }
 
-/// Recover every job left running when the library was last open, before
-/// this process starts its worker.
-///
-/// PostgreSQL's [`recover_expired`](super::recover_expired) waits for a
-/// lease to expire, because another process may still hold it. A library
-/// has one owner, which [`Library::open`](crate::library::Library::open)
-/// guarantees with its file lock, so a lease found at open belongs to a
-/// process that is gone. Each job is requeued at once, or failed after its
-/// third attempt, exactly as an expired lease would be.
+/// Recover running jobs before starting workers. The exclusive file lock guarantees that a
+/// claim found on open belongs to a previous process. Requeue the job immediately, or fail it
+/// after its third attempt.
 pub(crate) async fn recover_interrupted(library: &Store) -> Result<usize> {
     library
         .write(|tx| Ok(recover_expired_in(tx, true, &[])?.len()))
@@ -411,7 +399,6 @@ pub(crate) async fn claim(library: &Store, token: Uuid, owned: Vec<Uuid>) -> Res
         .await
 }
 
-/// [`release_leases`](super::release_leases) on a library.
 pub(crate) async fn release_leases(
     library: &Store,
     claims: Vec<(Uuid, Uuid)>,
@@ -511,7 +498,6 @@ pub(crate) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool
         .await
 }
 
-/// [`progress_once`](super::progress_once) on a library.
 pub(crate) async fn progress(library: &Store, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     library
         .write(move |tx| {

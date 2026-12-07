@@ -44,9 +44,7 @@ fn report_sources() -> String {
     )
 }
 
-/// The rows of one report page: every report of up to `limit + 1` groups
-/// after `cursor`, as [`report_rows`](super::report_rows) reads them on
-/// PostgreSQL.
+/// Read every report in up to `limit + 1` groups after `cursor`.
 pub(super) async fn report_rows(
     library: &Store,
     cursor: Option<Cursor>,

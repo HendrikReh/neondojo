@@ -30,8 +30,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// [`require_cataloged_on`](super::require_cataloged_on) on a library: the
-/// match exists and is reviewable.
+/// Require a cataloged, reviewable match.
 pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()> {
     let found = library
         .read(move |db| {
@@ -49,8 +48,8 @@ pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()
     Ok(())
 }
 
-/// [`load_all_review_on`](super::load_all_review_on) inside a library read.
-/// The caller has catalogued the match with [`require_cataloged`].
+/// Load all review decisions after the caller has cataloged the match with
+/// [`require_cataloged`].
 pub(crate) fn all_review(
     db: &Connection,
     id: Uuid,
@@ -145,8 +144,7 @@ fn hits_fingerprint(
     analysis_id: &str,
     job_id: Option<Uuid>,
 ) -> ApiResult<String> {
-    // PostgreSQL's `concat_ws` keeps empty parts; the SQLite the tests link
-    // drops them, so the parts are joined here. None of them is NULL.
+    // Join all five fields, including empty ones, to preserve existing hit fingerprints.
     let parts: [String; 5] = db.query_row(
         "SELECT CAST(m.source_revision AS TEXT), m.format,
              coalesce(n.revision, '0:0'),

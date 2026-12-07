@@ -1,9 +1,5 @@
-//! [`preserve`](super::preserve) on the SQLite library.
-//!
-//! The same moves as on PostgreSQL, in the same order, inside the caller's
-//! write. The library has one writer, so the row locks PostgreSQL takes
-//! against concurrent annotation saves and deletions are not needed. The
-//! rows PostgreSQL's triggers derive are written by [`derived`].
+//! Preserve saved positions while their source match changes or is deleted. The caller’s
+//! transaction also maintains the associated rows through [`derived`].
 
 use super::COLLECTION_DATABASE_ID;
 use crate::{
@@ -18,7 +14,6 @@ use uuid::Uuid;
 /// Rollout rules are read from a stored source file up to this size.
 const MAX_RULES_SOURCE: i64 = 32 * 1024 * 1024;
 
-/// [`saved_sources`](super::saved_sources) on the library.
 pub(crate) fn saved_sources(db: &Connection, sources: &[Uuid]) -> Result<Vec<Uuid>> {
     Ok(db
         .prepare(

@@ -148,43 +148,23 @@ pub struct PositionsUiPrefs {
     pub show_played: bool,
 }
 
-/// The store that owns a queued round. PostgreSQL credentials never enter UI state.
+/// The library that owns a queued round.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PracticeStore {
     Library(PathBuf),
-    Postgres {
-        host: String,
-        socket: Option<PathBuf>,
-        port: u16,
-        database: String,
-    },
+    /// Preserve unrecognized origins on save without replaying them into a library.
+    #[serde(untagged)]
+    Unrecognized(serde_json::Value),
 }
 
 impl PracticeStore {
-    pub fn postgres(options: &sqlx::postgres::PgConnectOptions) -> Self {
-        Self::Postgres {
-            host: options.get_host().to_owned(),
-            socket: options.get_socket().cloned(),
-            port: options.get_port(),
-            database: options
-                .get_database()
-                .unwrap_or(options.get_username())
-                .to_owned(),
-        }
-    }
-
     pub fn configured(bootstrap: &crate::app_context::ResolvedBootstrap) -> Option<Self> {
         if let Some(path) = &bootstrap.library {
             return Some(Self::Library(
                 path.canonicalize().unwrap_or_else(|_| path.clone()),
             ));
         }
-        bootstrap
-            .database_url
-            .parse()
-            .ok()
-            .as_ref()
-            .map(Self::postgres)
+        None
     }
 }
 
@@ -385,11 +365,21 @@ impl LocalUiState {
     /// Returns the NeonDojo application-support directory.
     ///
     /// On macOS this resolves to `~/Library/Application Support/NeonDojo`.
+    #[cfg(not(test))]
     pub fn app_support_dir() -> PathBuf {
         let base = dirs::data_local_dir()
             .or_else(dirs::config_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         base.join("NeonDojo")
+    }
+
+    #[cfg(test)]
+    pub fn app_support_dir() -> PathBuf {
+        static DIRECTORY: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        DIRECTORY
+            .get_or_init(|| tempfile::tempdir().expect("create isolated desktop test settings"))
+            .path()
+            .join("NeonDojo")
     }
 
     /// Returns the default application-support path for `ui-state.json`.
@@ -779,7 +769,6 @@ mod tests {
                 "configuration": { "schema_version": 1 }
             },
             "bootstrap": {
-                "database_url": "postgres://127.0.0.1:54329/neondojo",
                 "custom_themes_dir": "/tmp/custom-themes"
             }
         });
@@ -789,6 +778,14 @@ mod tests {
         assert_eq!(loaded.locale, "de");
         assert_eq!(loaded.board_theme, "walnut");
         assert_eq!(loaded.library.database_id, "db-1");
+    }
+
+    #[test]
+    fn unrecognized_practice_store_survives_without_matching_a_library() {
+        let raw = serde_json::json!({"OtherStore": {"database": "previous"}});
+        let store: PracticeStore = serde_json::from_value(raw.clone()).unwrap();
+        assert_ne!(store, PracticeStore::Library("previous".into()));
+        assert_eq!(serde_json::to_value(store).unwrap(), raw);
     }
 
     #[test]

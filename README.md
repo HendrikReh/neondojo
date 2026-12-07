@@ -13,7 +13,7 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 
 > **Name & architecture.** “Neon” is a nod to Arm’s Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in-process and is NeonDojo’s only user interface; the former React browser client has been removed ([maintenance decision](docs/reviews/gpui-client-retirement.md)).
 >
-> **Storage migration.** NeonDojo is moving from PostgreSQL to an embedded SQLite library. Today the main app stores matches, analyses, and study history in PostgreSQL, while [NeonDojo Standalone](#standalone-sqlite-decision-review) already reviews imported XG matches on SQLite with no database server. The main app is porting area by area; at cutover, a one-way transfer migrates existing PostgreSQL libraries into SQLite ([architecture](docs/development/architecture.md#storage-migration) · [port plan](docs/superpowers/plans/2026-12-03-sqlite-main-port.md)).
+> **Library storage.** NeonDojo keeps matches, analyses and study history in a local SQLite library. Both desktop apps use SQLite 3.51.3, bundled by the pinned `rusqlite` 0.39.0 dependency.
 
 [Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [Configuration](#configuration) · [User guide](docs/user-guide/README.md) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
 
@@ -24,21 +24,16 @@ Run the following commands from the repository root on an Apple Silicon Mac.
 ### Requirements
 
 - **Mac & toolchain:** Apple Silicon Mac running macOS 14 or later, Rust (tested with 1.100.1), and Xcode with the Metal toolchain for building the release `.app` bundle.
-- **Database (main app only):** Docker Compose for the bundled PostgreSQL 17 service, or an existing PostgreSQL database. NeonDojo Standalone runs on embedded SQLite and needs neither PostgreSQL nor Docker.
 - **NeonGammon — built in:** The default analysis and playing engine for new installations. Bundles the networks and bearoff database of NeonGammon 5.0.0 and runs its in-process Rust port (`crates/neongammon-engine`) with no Python setup. Supports 1–4 ply analysis, 1–3 ply play, **2-ply + Top-2**, opponent presets, rollouts, benchmarks, and duels. To build the app from source, extract the pinned NeonGammon 5.0.0 wheel's assets under `local-data/`. [NeonGammon](docs/neongammon-native.md#developer-setup)
 - **GNUbg:** Required for GNUbg analysis (1–5 ply), MAT conversion, and play rules (playing against GNUbg also requires its embedded Python module). Tested with GNUbg 1.08.003.
 - **TachiAI — optional:** NeonDojo’s native Rust port of BGBlitz’s evaluator (`crates/neondojo-tachiai`) for analysis, play, benchmarks, duels, and rollouts at 1–4 ply. NeonDojo does not ship BGBlitz’s weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) so TachiAI can read its `v6_192_nf` networks and Bebop bearoff database. [TachiAI](docs/reference/settings.md#tachiai)
 - **PureTD — optional:** Embedded Apple Silicon Rust engine (`puretd-search` / `puretd-nn`) for 1–3 ply analysis (PureTD 0–2 ply), bot play, engine duels, practice grading, play feedback, benchmarks, and all-core stratified variance-reduced position rollouts. Place the exported BGNV weights and `bg_bearoff_c.bin` in `local-data/puretd` or set `NEONDOJO_PURETD_HOME` (dev builds also detect a sibling `puretd/local-exports`). [PureTD](docs/reference/settings.md#puretd)
 
-### Database and engine
+### Library storage
 
-The main app stores its library in PostgreSQL. Start the bundled Compose service and wait for its health check (published on `127.0.0.1:54329` with data persisted in the `neondojo_postgres_data` volume):
+The main app uses `~/Library/Application Support/NeonDojo/library.sqlite3` by default. **File → Library File…** shows the current library and lets you create or open another file.
 
-```sh
-docker compose up -d --wait db
-```
-
-On first launch, NeonDojo initializes the schema in an empty database. To connect to an existing server or port, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launch, or enter the connection URI directly in the app’s reconnect prompt. [Connection troubleshooting](docs/user-guide/README.md#12-troubleshooting)
+If NeonDojo finds existing bootstrap settings without a selected file, it asks you to open or create a library. To bring in a Standalone library, use **Extras → Database backup → Import NeonDojo Standalone library**.
 
 ### Native macOS desktop app (GPUI)
 
@@ -58,7 +53,7 @@ After launching:
 
 ### Standalone SQLite decision review
 
-**NeonDojo Standalone** is the first desktop surface on embedded SQLite. It reviews imported XG matches from a single library file and needs neither PostgreSQL nor Docker. Build and open it with:
+**NeonDojo Standalone** reviews imported XG matches in its own SQLite library. Build and open it with the following commands.
 
 ```sh
 ./tools/build_local_desktop.sh --standalone-sqlite --locked
@@ -67,14 +62,14 @@ open "target/local-desktop/NeonDojo Standalone.app"
 
 The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. Pass `--sqlite-library /path/to/library.sqlite3` to the executable to open another file.
 
-- **Single-file and folder XG import:** Choose **Import XG…** (for example with the included [WC2014.xg](backend/tests/fixtures/WC2014.xg)) or **Import XG folder…** to import a directory tree recursively, skipping hidden files and reporting duplicates, failures, and unsupported files. [SQLite and PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md) · [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
+- **Single-file and folder XG import:** Choose **Import XG…** (for example with the included [WC2014.xg](backend/tests/fixtures/WC2014.xg)) or **Import XG folder…** to import a directory tree recursively, skipping hidden files and reporting duplicates, failures, and unsupported files. [Import catalog measurements](docs/reviews/sqlite-gpui-import-catalogs.md) · [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
 - **Checker & cube review with notes:** Step through checker plays (or jump with **Last** to game 10, ply 65 in WC2014) and cube actions (**Next cube** / **Previous cube**), inspect imported analyses, and save notes. Relaunching reopens the most recently saved note and its board. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
 - **Match decision list:** Open **Decisions** to browse checker plays and cube decisions in game order, filter by type, player, or **All errors**, and inspect **No double** pre-roll boards with dice hidden. [WC2014 decision list comparison](docs/reviews/sqlite-gpui-decision-list.md)
 - **Cross-library error search & practice:** Open **Error search** to rank one player’s imported checker and cube mistakes across the library by equity loss, then choose **Practice results** to replay the current page against imported XG evaluations and review daily accuracy in **Practice history**. [Library-wide error search comparison](docs/reviews/sqlite-gpui-error-search.md) · [WC2014 practice comparison](docs/reviews/sqlite-gpui-practice-results.md)
 - **Match library, editing & saved positions:** Search matches by filename or player (3+ characters), edit display name, played date (`YYYY-MM-DD`), and event via **Edit match details**, bookmark decisions in **Saved Positions**, and delete source matches while retaining saved positions and their notes. [Match edit verification](docs/reviews/sqlite-gpui-match-details.md) · [Match deletion comparison](docs/reviews/sqlite-gpui-match-deletion.md)
 - **Online backup & restore:** Choose **Back up…** to write a portable `.neondojo-sqlite` snapshot (even while a folder import is running), **Restore…** to validate and switch to a backup while keeping the prior library on disk, and **Switch to previous library** to toggle back. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
 
-To test the main-app areas already ported to the main SQLite store (settings, profiles, NeonGammon installation, opening-book settings), launch the main app against a library file with `tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- --main-library <path>`, or choose it under **File → Library File…**, which creates a library, opens one, or transfers the PostgreSQL library into a new file with progress and cancellation, and saves the choice as `library_path` in `~/Library/Application Support/NeonDojo/bootstrap.json`; unported areas report that the PostgreSQL store is closed. `--main-library` takes precedence over `library_path`.
+Pass `--main-library <path>` to the main desktop executable to override the library saved in `bootstrap.json` for one launch.
 
 ## Analyze your first match
 
@@ -109,39 +104,16 @@ NeonDojo supports `1710×1112`, `1920×1080`, `2560×1440`, `2560×1664`, `3008�
 
 ### Environment variables
 
-The command-line backend reads the process environment and `.env` in its working directory (copy [.env.example](.env.example) to `.env` as a starting point). The native app reads bootstrap settings and `~/Library/Application Support/NeonDojo/.env`, plus a checkout’s `.env` during development launches. [Native settings lookup](crates/neondojo-desktop/src/app_context.rs)
+The native app reads bootstrap settings and `~/Library/Application Support/NeonDojo/.env`, plus a checkout’s `.env` during development launches. [Native settings lookup](crates/neondojo-desktop/src/app_context.rs)
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo` | PostgreSQL library connection for the main app |
-| `NEONDOJO_DB_MAX_CONNECTIONS` | `32` | Connection pool limit per backend (`1`–`1000`); leave room within the server’s `max_connections` |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until saved in Settings (the native app also checks standard macOS binary directories) |
 | `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory from which optional TachiAI reads its `v6_192_nf` networks and Bebop bearoff database |
 | `NEONDOJO_PURETD_HOME` | unset (`local-data/puretd` or sibling `puretd/local-exports`) | Directory holding PureTD's exported BGNV weights and `bg_bearoff_c.bin` bearoff tables |
 | `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS, else `python3` | Interpreter for third-party Anki `.apkg` imports on PostgreSQL |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | API key for a local AnkiConnect add-on when required |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` | unset, `gpt-6.2-sol`, `high` | Environment fallback for optional AI assessments (`low`, `medium`, `high`, `xhigh`, or `max`) |
-| `NEONDOJO_BIND` | `127.0.0.1:8787` | Loopback HTTP listen address for the CLI backend (`localhost`, `127.0.0.1`, or `[::1]` only). [Local access](docs/development/api.md#local-access) |
-| `RUST_LOG` | `neondojo=info,tower_http=info` | Log filter for the command-line backend |
-
-Set `NEONDOJO_DB_PORT` to change the Compose host port (default `54329`) and update the app’s library connection to match. [Compose configuration](compose.yaml)
-
-## Command-line backend and REST API
-
-The native app is NeonDojo’s only user interface. The standalone `neondojo` binary serves the REST API, server-sent events, and OpenAPI schema on loopback for local tools and scripts (no web UI is served). The storage migration retires the REST API once the main app switches to SQLite. [Health](http://127.0.0.1:8787/api/health) · [OpenAPI](http://127.0.0.1:8787/api/openapi.json) · [API reference](docs/development/api.md)
-
-### Restart NeonDojo locally on port 8787
-
-1. Keep the existing library and `.env` (including any `DATABASE_URL` or `GNUBG_BIN` overrides), starting PostgreSQL if needed.
-2. Run `./tools/build_local_restart.sh` from the repository root and wait for it to print the compiled binary path before stopping the running service.
-3. Stop any running server with **Ctrl+C**, or find its PID with `lsof -nP -iTCP:8787 -sTCP:LISTEN`, verify it is `neondojo`, send `SIGTERM`, and wait for the port to close.
-4. Start the new binary from the repository root:
-
-   ```sh
-   NEONDOJO_BIND=127.0.0.1:8787 ./target/local-restart/neondojo
-   ```
-
-5. Verify health from another terminal with `curl --fail --silent --show-error http://127.0.0.1:8787/api/health` (`ok` confirms PostgreSQL and GNUbg; otherwise HTTP 503 `degraded`).
 
 ## Documentation
 
@@ -157,9 +129,9 @@ Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local veri
 | | [Settings, engines and profiles](docs/reference/settings.md) | Settings, engine installations and thread budgets, configuration profiles, custom board themes, and languages |
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmarks, engine duels, and database backup |
 | | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
-| Developers | [API reference](docs/development/api.md) | REST endpoints, local-access rules, and OpenAPI generation |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, PostgreSQL and GNUbg integration tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
-| | [Architecture and data](docs/development/architecture.md) | Repository layout, PostgreSQL-to-SQLite migration, SQLite stores, PostgreSQL schema baseline, match/position storage, and private demo data |
+| Developers | [API reference](docs/development/api.md) | In-process desktop backend and archived REST contract |
+| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite library and GNUbg tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
+| | [Architecture and data](docs/development/architecture.md) | Repository layout, SQLite library selection, stores and schemas, match/position storage, and private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md), and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens, and Lucide action icons |
 | | [NeonGammon](docs/neongammon-native.md) | The built-in NeonGammon engine, its bundled assets, verification, measurements, and the history of the retired Python engine |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Comparing engines under an equal CPU budget |

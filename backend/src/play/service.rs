@@ -1399,6 +1399,27 @@ mod tests {
     }
 
     #[test]
+    fn stored_sessions_before_manual_dice_and_take_backs_still_open() {
+        let id = Uuid::new_v4();
+        let mut state = crate::play::test_session_json(id, serde_json::json!({}));
+        let fields = state.as_object_mut().unwrap();
+        for field in [
+            "opponent",
+            "manual_dice",
+            "can_take_back",
+            "take_back_count",
+        ] {
+            fields.remove(field);
+        }
+        let stored: StoredPlaySession = serde_json::from_value(state).unwrap();
+        assert_eq!(stored.session.id, id);
+        assert_eq!(stored.session.opponent, PlayOpponent::Bot);
+        assert!(!stored.session.manual_dice);
+        assert!(!stored.session.can_take_back);
+        assert_eq!(stored.session.take_back_count, 0);
+    }
+
+    #[test]
     fn take_back_validation_presentation_and_checkpoint_restore() {
         let id = Uuid::new_v4();
         let make = |opponent: PlayOpponent, manual_dice: bool| -> PlaySession {

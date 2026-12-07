@@ -22,10 +22,6 @@ pub(crate) use anki::import::import_deck_apkg_from_path;
 pub use anki::review_sync::SyncResult;
 pub(crate) use anki::review_sync::sync_deck_service as sync_deck_with_anki_service;
 pub use anki::xg2anki::Xg2AnkiContext;
-#[cfg(test)]
-pub(crate) use anki::{
-    auto_sync::testing as anki_auto_sync, review_sync::testing as anki_review_sync,
-};
 pub use anki::{auto_sync::worker as anki_sync_worker, flashcards as anki_flashcards};
 mod attempts;
 mod card_writes;
@@ -49,7 +45,6 @@ pub(crate) use management::{
     add_deck_cards_service, delete_cards_service, list_duplicates_service, move_cards_service,
     remove_cards_service, resolve_duplicate_service,
 };
-mod queue;
 mod reviews;
 mod rounds;
 pub use rounds::{
@@ -77,10 +72,8 @@ pub(crate) use topics::{
 };
 mod transfer;
 use crate::practice::evaluation::{self, PracticeAnswer, PracticeEvaluation, SavedEvaluation};
-#[cfg(test)]
-pub(crate) use content::position_cards_sql;
+pub(crate) use content::saved_checker_move;
 pub(crate) use content::sqlite::saved_position_cards as saved_position_cards_on_library;
-pub(crate) use content::{saved_checker_move, saved_position_cards};
 pub use search::{
     CardBrowseContext, CardBrowseItem, CardDeck, CardKind, CardQuery, CardReviewState,
     CardTableSort,
@@ -97,25 +90,16 @@ use crate::{
     match_analysis::Decision,
     model::Position,
 };
-use axum::{
-    Router,
-    extract::State,
-    http::{StatusCode, header},
-    response::IntoResponse,
-    routing::{get, post, put},
-};
+use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
 use std::collections::{BTreeMap, BTreeSet};
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use attempts::*;
 pub(crate) use card_writes::card_signature_sql;
 use card_writes::*;
 use decks::*;
-pub use routes::{LearningDoc, daily_doc, routes};
 pub(crate) use routes::{
     add_cards_to_deck_service, add_decisions_to_deck_service, add_positions_to_deck_service,
     create_deck_service, delete_deck_service, export_deck_apkg_to_path_service,
@@ -125,25 +109,24 @@ pub(crate) use routes::{
 
 const MAX_CARDS: i64 = 1000;
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Deck {
     pub id: Uuid,
     pub name: String,
     /// Changes when the deck is renamed or gains memberships.
-    #[schema(minimum = 0)]
     pub version: i64,
     pub card_count: i64,
     pub due_count: i64,
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct StudyDeck {
     pub id: Uuid,
     pub name: String,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LearningSummary {
     pub card_count: i64,
     /// Every card whose due time has passed, including never-reviewed cards.
@@ -161,26 +144,23 @@ pub struct LearningSummary {
     /// Deck of the next card to study today.
     pub next_deck: Option<StudyDeck>,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateDeck {
     pub name: String,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RenameDeck {
     pub name: String,
-    #[schema(minimum = 0)]
     pub expected_version: i64,
 }
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
 pub struct DeleteDeckQuery {
-    #[param(minimum = 0)]
     pub expected_version: i64,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct AddCards {
     pub analysis_id: Option<String>,
     pub match_id: Option<Uuid>,
@@ -192,17 +172,16 @@ pub struct AddCards {
     #[serde(default)]
     pub tags: Vec<String>,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AddCardsResult {
     pub added: i64,
     pub updated: i64,
     pub total: i64,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AddPositions {
     /// Saved position UUIDs in selection order. Every occurrence receives an outcome.
-    #[schema(min_items = 1, max_items = 200)]
     pub position_ids: Vec<Uuid>,
 }
 impl AddPositions {
@@ -213,7 +192,7 @@ impl AddPositions {
         Ok(self.position_ids)
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PositionAddStatus {
     Added,
@@ -222,7 +201,7 @@ pub enum PositionAddStatus {
     AnalysisRequired,
     NotFound,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PositionAddItem {
     pub position_id: Uuid,
     pub status: PositionAddStatus,
@@ -231,7 +210,7 @@ pub struct PositionAddItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AddPositionsResult {
     pub added: i64,
     pub updated: i64,
@@ -239,12 +218,11 @@ pub struct AddPositionsResult {
     /// Outcomes in the same order as the request, including repeated UUIDs.
     pub items: Vec<PositionAddItem>,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AddDecisions {
     /// Analysed decisions in selection order, as decision search and recurring
     /// mistakes return them. Every occurrence receives an outcome.
-    #[schema(min_items = 1, max_items = 200)]
     pub decisions: Vec<crate::recurring_mistakes::MistakeReference>,
 }
 impl AddDecisions {
@@ -275,7 +253,7 @@ impl AddDecisions {
         Ok(self.decisions)
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionAddStatus {
     Added,
@@ -287,7 +265,7 @@ pub enum DecisionAddStatus {
     Unavailable,
     NotFound,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DecisionAddItem {
     pub reference: crate::recurring_mistakes::MistakeReference,
     pub status: DecisionAddStatus,
@@ -296,7 +274,7 @@ pub struct DecisionAddItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AddDecisionsResult {
     pub added: i64,
     pub updated: i64,
@@ -304,7 +282,7 @@ pub struct AddDecisionsResult {
     /// Outcomes in the same order as the request, including repeated references.
     pub items: Vec<DecisionAddItem>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardSource {
     /// Rules and original position identifier of an XG2Anki decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,7 +318,7 @@ impl CardSource {
         };
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardSolution {
     pub engine: String,
     pub plies: Option<i32>,
@@ -349,14 +327,14 @@ pub struct CardSolution {
     pub candidates: Vec<Candidate>,
     pub decision: Option<Decision>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardAnswer {
     pub solution: Option<CardSolution>,
     pub notes: String,
     pub tags: Vec<String>,
     pub played: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardQuestion {
     pub id: Uuid,
     pub version: i64,
@@ -371,14 +349,14 @@ pub struct CardQuestion {
     pub review_count: i32,
     pub tags_version: i64,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CardPage {
     pub items: Vec<CardBrowseItem>,
     pub next_cursor: Option<Uuid>,
     /// Matching cards before applying the cursor; a shared card appears once.
     pub total: i64,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ReviewCounts {
     pub total: i64,
     /// Due cards that have been reviewed before.
@@ -389,18 +367,18 @@ pub struct ReviewCounts {
     #[serde(default)]
     pub new_available: i64,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct NextCard {
     pub card: Option<CardQuestion>,
     pub counts: ReviewCounts,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_attempt: Option<AttemptedCard>,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct RevealCard {
     pub expected_version: i64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RatingIntervals {
     /// Seconds until due for each rating; Again and initial Hard use learning steps.
     pub again: i64,
@@ -408,7 +386,7 @@ pub struct RatingIntervals {
     pub good: i64,
     pub easy: i64,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RevealedCard {
     pub card_id: Uuid,
     pub version: i64,
@@ -416,7 +394,7 @@ pub struct RevealedCard {
     pub intervals: RatingIntervals,
     pub session_id: Uuid,
 }
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardAttemptRequest {
     pub expected_version: i64,
@@ -424,13 +402,13 @@ pub struct CardAttemptRequest {
     pub answer: PracticeAnswer,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AttemptedCard {
     pub revealed: RevealedCard,
     pub submitted: PracticeAnswer,
     pub evaluation: PracticeEvaluation,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rating {
     Again,
@@ -469,13 +447,13 @@ impl Rating {
         }
     }
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct ReviewCard {
     pub session_id: Uuid,
     pub request_id: Uuid,
     pub rating: Rating,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewResult {
     pub card_id: Uuid,
     pub version: i64,
@@ -485,7 +463,7 @@ pub struct ReviewResult {
     pub difficulty: f64,
     pub review_count: i32,
 }
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct ExportQuery {
     pub locale: Option<ConfigurationLocale>,
 }
@@ -527,11 +505,10 @@ impl CardPayload {
         }
     }
 }
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 struct CardRow {
     id: Uuid,
     version: i64,
-    #[sqlx(json)]
     payload: CardPayload,
     due_at: DateTime<Utc>,
     review_count: i32,
@@ -591,13 +568,6 @@ impl CardRow {
         }
     }
 
-    async fn answer(&self, connection: &mut sqlx::PgConnection) -> anyhow::Result<CardAnswer> {
-        let Some(content) = self.decision() else {
-            return Ok(self.anki_answer());
-        };
-        content::answer_on_connection(connection, self.id, content).await
-    }
-
     /// The answer to a rendered Anki card: its tags.
     fn anki_answer(&self) -> CardAnswer {
         CardAnswer {
@@ -609,22 +579,11 @@ impl CardRow {
     }
 }
 
-#[derive(FromRow)]
 struct AttemptRow {
     session_id: Uuid,
     request_id: Uuid,
-    #[sqlx(json)]
     submitted: PracticeAnswer,
-    #[sqlx(json)]
     evaluation: PracticeEvaluation,
-}
-
-#[derive(FromRow)]
-struct DueCardRow {
-    #[sqlx(flatten)]
-    card: CardRow,
-    #[sqlx(json(nullable))]
-    active_attempt: Option<AttemptData>,
 }
 
 #[derive(Deserialize)]

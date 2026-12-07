@@ -6,24 +6,19 @@ pub(crate) mod store;
 pub(crate) mod validation;
 
 use crate::api::{ApiError, AppState, ErrorBody};
-use crate::json_errors::Json;
 use axum::{
-    Router,
-    extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 macro_rules! string_enum {
     ($name:ident { $($variant:ident => $value:tt),+ $(,)? }) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         pub enum $name { $(#[serde(rename=$value)] $variant),+ }
     };
 }
@@ -56,7 +51,7 @@ pub(crate) use neondojo_rules::options::{
 };
 
 /// Inclusive lower bounds of the four grades, measured in normalized equity.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ErrorThresholds {
     pub questionable: f64,
@@ -94,28 +89,6 @@ impl ErrorThresholds {
         ]
     }
 
-    /// Classify a stored move row with the same bounds as live feedback.
-    /// The caller supplies the loss and availability expressions from its query.
-    pub(crate) fn push_classification<'a>(
-        self,
-        sql: &mut sqlx::QueryBuilder<'a, sqlx::Postgres>,
-        loss: &str,
-        status: &str,
-    ) {
-        sql.push("CASE WHEN COALESCE(")
-            .push(status)
-            .push(", '') NOT IN ('forced','unavailable') THEN CASE");
-        for (grade, minimum) in self.bands() {
-            sql.push(" WHEN ")
-                .push(loss)
-                .push(" >= ")
-                .push_bind(minimum)
-                .push(" THEN ")
-                .push_bind(grade.as_str());
-        }
-        sql.push(" ELSE 'none' END ELSE 'none' END");
-    }
-
     /// Grades a finite normalized equity loss using the configured inclusive boundaries.
     pub fn classify(self, loss: f64) -> crate::model::MoveSeverity {
         if !loss.is_finite() {
@@ -142,7 +115,7 @@ string_enum!(ConfigurationBoardView { Before=>"before", Arrows=>"arrows", After=
 string_enum!(ConfigurationBookProvider { Off=>"off", Automatic=>"automatic", Backgammondb=>"backgammondb", Xg=>"xg" });
 string_enum!(ConfigurationSortDirection { Asc=>"asc", Desc=>"desc" });
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileConfiguration {
     pub schema_version: i32,
@@ -157,14 +130,14 @@ pub struct ProfileConfiguration {
     pub annotations: ConfigurationAnnotations,
     pub review: ConfigurationReview,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationGeneral {
     pub player_name: String,
     pub locale: ConfigurationLocale,
     pub play_sounds: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAnalysis {
     pub engine: ConfigurationEngine,
@@ -173,7 +146,7 @@ pub struct ConfigurationAnalysis {
     pub search_filter: ConfigurationSearchFilter,
     pub error_thresholds: ErrorThresholds,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationPlay {
     pub engine: ConfigurationEngine,
@@ -193,7 +166,7 @@ fn default_move_preview_arrow_opacity() -> i32 {
     neondojo_rules::options::move_preview_arrow_opacity_bounds().2
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAppearance {
     pub ui_theme: ConfigurationUiTheme,
@@ -232,14 +205,14 @@ pub struct ConfigurationAppearance {
     #[serde(default)]
     pub analysis_notes_board_width: Option<i32>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationBook {
     pub provider: ConfigurationBookProvider,
     pub path: String,
     pub xg_path: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationLibraryFilters {
     pub q: String,
@@ -258,7 +231,7 @@ pub struct ConfigurationLibraryFilters {
     pub match_points_min: String,
     pub match_points_max: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationLibrary {
     pub database_id: String,
@@ -269,7 +242,7 @@ pub struct ConfigurationLibrary {
     pub column_order: Vec<String>,
     pub column_widths: Option<BTreeMap<String, i32>>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationPositions {
     #[serde(serialize_with = "serialize_position_definition")]
@@ -288,7 +261,7 @@ fn serialize_position_definition<S: serde::Serializer>(
     }
     value.serialize(serializer)
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationCardFilters {
     pub q: String,
@@ -303,13 +276,13 @@ pub struct ConfigurationCardFilters {
     pub kind: String,
     pub status: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationGeneration {
     pub min_loss: f64,
     pub player: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationLearning {
     pub deck_id: String,
@@ -321,7 +294,7 @@ impl ConfigurationLearning {
         matches!(self.deck_id.as_str(), "__all__" | "__without_deck__")
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAnnotationFilters {
     pub q: String,
@@ -330,12 +303,12 @@ pub struct ConfigurationAnnotationFilters {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAnnotations {
     pub filters: Option<ConfigurationAnnotationFilters>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationReview {
     pub player: String,
@@ -344,7 +317,7 @@ pub struct ConfigurationReview {
     pub errors_only: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigurationProfile {
     pub id: Uuid,
     pub name: String,
@@ -353,13 +326,13 @@ pub struct ConfigurationProfile {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigurationDifference {
     pub path: String,
     pub saved: Value,
     pub current: Value,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigurationState {
     pub revision: i64,
     pub active_profile: ConfigurationProfile,
@@ -369,14 +342,13 @@ pub struct ConfigurationState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<ConfigurationProfile>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigurationIssue {
     pub path: String,
     pub code: String,
     pub message: String,
     /// The engine an `engine_unavailable` issue is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
     pub engine: Option<ConfigurationEngine>,
 }
 /// A configuration error always has a `code` and `issues`.
@@ -428,27 +400,6 @@ impl ConfigurationError {
         )
     }
 }
-impl From<sqlx::Error> for ConfigurationError {
-    fn from(error: sqlx::Error) -> Self {
-        if error
-            .as_database_error()
-            .is_some_and(|e| e.is_unique_violation())
-        {
-            Self::new(
-                StatusCode::CONFLICT,
-                "duplicate_name",
-                "A profile with this name already exists",
-            )
-        } else {
-            tracing::error!(?error, "Configuration database operation failed");
-            Self::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                "Configuration could not be saved",
-            )
-        }
-    }
-}
 impl From<rusqlite::Error> for ConfigurationError {
     fn from(error: rusqlite::Error) -> Self {
         let duplicate = matches!(
@@ -474,12 +425,6 @@ impl From<rusqlite::Error> for ConfigurationError {
 }
 impl From<anyhow::Error> for ConfigurationError {
     fn from(error: anyhow::Error) -> Self {
-        if crate::api::store_closed(&error) {
-            return Self(
-                StatusCode::SERVICE_UNAVAILABLE,
-                crate::api::STORE_CLOSED.into(),
-            );
-        }
         tracing::error!(?error, "Configuration operation failed");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -498,85 +443,28 @@ impl IntoResponse for ConfigurationError {
         ApiError::from(self).into_response()
     }
 }
-pub(crate) fn payload<T>(value: std::result::Result<Json<T>, ApiError>) -> Result<T> {
-    value
-        .map(|Json(v)| v)
-        .map_err(|e| ConfigurationError::invalid("configuration", e.1.error))
-}
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateConfiguration {
     pub expected_revision: i64,
     pub configuration: ProfileConfiguration,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreConfiguration {
     pub expected_state_revision: i64,
     pub expected_profile_revision: i64,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ConfigurationAvailability {
     pub revision: i64,
     pub valid: bool,
     pub issues: Vec<ConfigurationIssue>,
 }
 
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/api/configuration",
-            get(get_configuration).put(put_configuration),
-        )
-        .route(
-            "/api/configuration/restore-profile",
-            post(restore_configuration),
-        )
-        .route(
-            "/api/configuration/availability",
-            get(configuration_availability),
-        )
-}
 pub(crate) async fn availability(app: &AppState) -> Result<ConfigurationAvailability> {
-    if let Some(library) = app.library() {
-        return sqlite::availability(app, library).await;
-    }
-    let mut tx = store::begin(app).await?;
-    let current = store::state(&mut tx).await?;
-    let issues =
-        validation::resources(app, &mut tx, &current.current_configuration, true, true).await?;
-    tx.commit().await?;
-    Ok(ConfigurationAvailability {
-        revision: current.revision,
-        valid: issues.is_empty(),
-        issues,
-    })
-}
-
-#[utoipa::path(get,path="/api/configuration/availability",responses((status=200,body=ConfigurationAvailability),(status=409,body=ErrorBody)),tag="Configuration")]
-async fn configuration_availability(
-    State(app): State<AppState>,
-) -> Result<Json<ConfigurationAvailability>> {
-    Ok(Json(availability(&app).await?))
-}
-#[utoipa::path(get,path="/api/configuration",responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody)),tag="Configuration")]
-async fn get_configuration(State(state): State<AppState>) -> Result<Json<ConfigurationState>> {
-    Ok(Json(store::read(&state).await?))
-}
-#[utoipa::path(put,path="/api/configuration",request_body=UpdateConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
-async fn put_configuration(
-    State(state): State<AppState>,
-    input: std::result::Result<Json<UpdateConfiguration>, ApiError>,
-) -> Result<Json<ConfigurationState>> {
-    Ok(Json(store::update(&state, payload(input)?).await?))
-}
-#[utoipa::path(post,path="/api/configuration/restore-profile",request_body=RestoreConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
-async fn restore_configuration(
-    State(state): State<AppState>,
-    input: std::result::Result<Json<RestoreConfiguration>, ApiError>,
-) -> Result<Json<ConfigurationState>> {
-    Ok(Json(store::restore(&state, payload(input)?).await?))
+    sqlite::availability(app, app.library()).await
 }
 
 pub fn differences(
@@ -615,28 +503,6 @@ pub fn differences(
     );
     result
 }
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(
-        get_configuration,
-        put_configuration,
-        restore_configuration,
-        configuration_availability
-    ),
-    components(schemas(
-        ProfileConfiguration,
-        ErrorThresholds,
-        ConfigurationState,
-        ConfigurationProfile,
-        ConfigurationDifference,
-        ConfigurationIssue,
-        UpdateConfiguration,
-        RestoreConfiguration,
-        ConfigurationAvailability
-    ))
-)]
-pub struct ConfigurationDoc;
 
 #[cfg(test)]
 mod tests {

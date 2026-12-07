@@ -103,18 +103,20 @@ impl DecisionLibrary {
         };
         let match_id = played.match_uuid;
         let game_no = played.game_no;
-        let cube_enabled = match self {
-            Self::Sqlite(db) => db.read(move |db| {
-                let games: String = db.query_row("SELECT games FROM matches WHERE id=? AND collection_only=0",
-                    [match_id.as_bytes()], |row| row.get(0))?;
-                Ok(serde_json::from_str::<Vec<MatchGame>>(&games)?.into_iter()
-                    .find(|game| game.game_no == game_no).and_then(|game| game.cube_enabled))
-            }).await?,
-            Self::Postgres(core) => sqlx::query_scalar(
-                "SELECT g.cube_enabled FROM match_games g JOIN matches m ON m.id=g.match_uuid
-                 WHERE g.match_uuid=$1 AND g.game_no=$2 AND m.format='xg' AND NOT m.collection_only",
-            ).bind(match_id).bind(game_no).fetch_one(&core.state().pool).await?,
-        };
+        let cube_enabled = self
+            .0
+            .read(move |db| {
+                let games: String = db.query_row(
+                    "SELECT games FROM matches WHERE id=? AND collection_only=0",
+                    [match_id.as_bytes()],
+                    |row| row.get(0),
+                )?;
+                Ok(serde_json::from_str::<Vec<MatchGame>>(&games)?
+                    .into_iter()
+                    .find(|game| game.game_no == game_no)
+                    .and_then(|game| game.cube_enabled))
+            })
+            .await?;
         let Some(projected) = imported_projection::project(
             &record,
             &source,
@@ -166,10 +168,7 @@ impl DecisionLibrary {
         };
         // The standalone library has no analysis settings and grades with the
         // default thresholds, as its error search does.
-        let thresholds = match self {
-            Self::Sqlite(_) => crate::configuration::ErrorThresholds::default(),
-            Self::Postgres(core) => evaluation::practice_thresholds(core.state()).await?,
-        };
+        let thresholds = crate::configuration::ErrorThresholds::default();
         Ok(Some(ImportedPracticeQuestion {
             position: projected.position,
             kind,
@@ -193,7 +192,8 @@ impl DecisionLibrary {
     ) -> Result<Option<PracticeEvaluation>, DomainError> {
         let day = Local::now().date_naive();
         let evaluation = question.check(answer)?;
-        if let (Self::Sqlite(db), Some(evaluation)) = (self, &evaluation) {
+        if let Some(evaluation) = &evaluation {
+            let db = &self.0;
             let player = usize::try_from(question.position.player)
                 .ok()
                 .and_then(|index| question.players.get(index))
@@ -220,9 +220,7 @@ impl DecisionLibrary {
 
     /// The latest 500 day-and-player groups, ordered newest day first.
     pub async fn practice_history(&self) -> Result<Vec<PracticeHistoryDay>> {
-        let Self::Sqlite(db) = self else {
-            anyhow::bail!("Practice history in the reviewer requires standalone SQLite");
-        };
+        let db = &self.0;
         db.practice_history().await
     }
 

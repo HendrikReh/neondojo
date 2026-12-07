@@ -1,11 +1,10 @@
-//! The settings area through [`BackendFacade`], on a SQLite library alone and
-//! compared with PostgreSQL.
+//! Settings and profiles through [`BackendFacade`] on temporary SQLite libraries.
 
 use super::*;
 use crate::{
     domain_error::{DomainError, ErrorKind},
     facade::BackendFacade,
-    library::parity::{self, MISSING_GNUBG, Transcript},
+    library::test_support::{self, MISSING_GNUBG, Transcript},
     opening_book::BookConfigWrite,
     profiles::{
         ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
@@ -14,7 +13,6 @@ use crate::{
     },
     settings::{self, AppSettings},
 };
-use sqlx::PgPool;
 
 fn base() -> ProfileConfiguration {
     let fixture: Value = serde_json::from_str(include_str!(
@@ -745,8 +743,7 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
 }
 
 /// A save whose second projection fails leaves the configuration and the
-/// settings as they were. The router test
-/// `a_failure_in_the_second_projection_rolls_back_the_first` covers PostgreSQL.
+/// settings as they were.
 async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
     initialized(facade, t, base()).await;
     let state = facade.get_configuration().await.unwrap();
@@ -754,7 +751,6 @@ async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
     facade
         .state()
         .library()
-        .unwrap()
         .write(|tx| -> anyhow::Result<()> {
             tx.execute_batch(
                 "CREATE TRIGGER reject_book BEFORE UPDATE ON opening_book_settings
@@ -784,7 +780,7 @@ async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
 
 #[tokio::test]
 async fn a_failed_projection_rolls_back_on_a_library() {
-    parity::on_library(
+    test_support::on_library(
         MISSING_GNUBG,
         AppState::assuming_resources,
         rollback_scenario,
@@ -794,12 +790,12 @@ async fn a_failed_projection_rolls_back_on_a_library() {
 
 #[tokio::test]
 async fn configuration_on_a_library() {
-    parity::on_library(MISSING_GNUBG, |state| state, configuration_scenario).await;
+    test_support::on_library(MISSING_GNUBG, |state| state, configuration_scenario).await;
 }
 
 #[tokio::test]
 async fn profiles_on_a_library() {
-    parity::on_library(
+    test_support::on_library(
         MISSING_GNUBG,
         AppState::assuming_resources,
         profiles_scenario,
@@ -809,28 +805,7 @@ async fn profiles_on_a_library() {
 
 #[tokio::test]
 async fn host_settings_on_a_library() {
-    parity::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn configuration_matches_postgres(pool: PgPool) {
-    parity::compare(pool, MISSING_GNUBG, |state| state, configuration_scenario).await;
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn profiles_match_postgres(pool: PgPool) {
-    parity::compare(
-        pool,
-        MISSING_GNUBG,
-        AppState::assuming_resources,
-        profiles_scenario,
-    )
-    .await;
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn host_settings_match_postgres(pool: PgPool) {
-    parity::compare(pool, MISSING_GNUBG, |state| state, host_settings_scenario).await;
+    test_support::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
 }
 
 /// The profile scenario with the real engine checks, and a settings save
@@ -861,9 +836,9 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
     assert!(availability.valid, "{:?}", availability.issues);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires GNUbg"]
-async fn profiles_with_engine_checks_match_postgres(pool: PgPool) {
-    let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());
-    parity::compare(pool, &gnubg, |state| state, native_scenario).await;
+#[tokio::test]
+#[ignore = "requires a configured GNUbg installation"]
+async fn native_profile_checks_on_a_library() {
+    let path = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());
+    test_support::on_library(&path, |state| state, native_scenario).await;
 }

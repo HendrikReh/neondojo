@@ -1,9 +1,7 @@
 use super::sqlite;
-use crate::jobs::JobStore;
+
 use crate::play::engine_match::{GameCheckpoint, SavedGame};
 use anyhow::{Context, Result, ensure};
-use futures_util::TryStreamExt;
-use sqlx::PgExecutor;
 use uuid::Uuid;
 
 /// One stored game of a unit: its number, the SGF bytes it keeps from the
@@ -54,39 +52,14 @@ impl Restore {
     }
 }
 
-pub(super) async fn load<'e>(
-    db: impl PgExecutor<'e>,
-    id: Uuid,
-    index: i32,
-) -> Result<Option<SavedGame>> {
-    let mut rows = sqlx::query_as::<_, StoredGame>(
-        "SELECT game_number,sgf_prefix_bytes,sgf_suffix,state FROM engine_match_game_checkpoints
-         WHERE run_id=$1 AND unit_index=$2 ORDER BY game_number",
-    )
-    .bind(id)
-    .bind(index)
-    .fetch(db);
-    let mut restore = Restore::default();
-    while let Some(row) = rows.try_next().await? {
-        restore.push(row)?;
-    }
-    Ok(restore.finish())
-}
-
-/// [`load`] on `store`.
 pub(super) async fn load_in(
-    store: JobStore<'_>,
+    store: &'_ crate::sqlite_store::Store,
     id: Uuid,
     index: i32,
 ) -> Result<Option<SavedGame>> {
-    match store {
-        JobStore::Postgres(pool) => load(pool, id, index).await,
-        JobStore::Library(library) => {
-            library
-                .read(move |db| sqlite::load_checkpoint(db, id, index))
-                .await
-        }
-    }
+    store
+        .read(move |db| sqlite::load_checkpoint(db, id, index))
+        .await
 }
 
 /// A game's checkpoint as written: its number, prefix, tail and state.
@@ -98,7 +71,7 @@ pub(super) struct Checkpoint {
 }
 
 pub(super) fn save<'a>(
-    store: JobStore<'a>,
+    store: &'a crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     index: i32,
@@ -117,23 +90,7 @@ pub(super) fn save<'a>(
             suffix,
             payload: payload?,
         };
-        let saved = match store {
-            JobStore::Postgres(pool) => sqlx::query(
-                "WITH owned AS MATERIALIZED (
-                    SELECT id,lease_until FROM engine_match_runs
-                    WHERE id=$1 AND lease_token=$2 AND status='running' AND completed_matches=$3 FOR UPDATE
-                 )
-                 INSERT INTO engine_match_game_checkpoints (run_id,unit_index,game_number,sgf_prefix_bytes,sgf_suffix,state)
-                 SELECT id,$3,$4,$5,$6,$7 FROM owned WHERE lease_until>clock_timestamp()",
-            )
-            .bind(id).bind(token).bind(index).bind(checkpoint.game).bind(checkpoint.prefix)
-            .bind(checkpoint.suffix).bind(checkpoint.payload)
-            .execute(pool).await?
-            .rows_affected() == 1,
-            JobStore::Library(library) => {
-                sqlite::save_checkpoint(library, id, token, index, checkpoint).await?
-            }
-        };
+        let saved = { sqlite::save_checkpoint(store, id, token, index, checkpoint).await? };
         ensure!(saved, "Duel game checkpoint lost its lease");
         Ok(())
     }

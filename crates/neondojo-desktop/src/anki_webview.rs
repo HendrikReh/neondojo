@@ -941,7 +941,7 @@ trait AnkiWebViewHost {
 /// Uses `gpui_kit::NativeView` for proper Metal paint-order compositing,
 /// modal/popover occlusion, scroll-container clipping, and reserved global/FSRS
 /// keyboard shortcuts. Falls back to a clean, testable GPUI card-face container
-/// in headless tests (`#[gpui_kit::test]`) or when disconnected from PostgreSQL.
+/// in headless tests (`#[gpui_kit::test]`) or when the library is closed.
 pub struct AnkiCardFaceView {
     request: Option<AnkiCardFaceRequest>,
     visible: bool,

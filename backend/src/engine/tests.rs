@@ -559,30 +559,20 @@ mod benchmark_gate_tests {
             release_rx.await.unwrap();
         }));
         entered_rx.await.unwrap();
-        use tower::ServiceExt;
-        let app = crate::api::router(crate::api::AppState::new(
-            sqlx::PgPool::connect_lazy("postgres://unused").unwrap(),
-            Engine::new("/missing-engine".into()),
-        ));
-        let response = tokio::time::timeout(
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let request =
+            serde_json::from_value(serde_json::json!({"human_player":0, "match_length":5}))
+                .unwrap();
+        let err = tokio::time::timeout(
             Duration::from_secs(1),
-            app.oneshot(
-                axum::http::Request::post("/api/play/sessions")
-                    .header("content-type", "application/json")
-                    .body(axum::body::Body::from(
-                        r#"{"human_player":0,"match_length":5}"#,
-                    ))
-                    .unwrap(),
-            ),
+            library.facade.create_play_session(request),
         )
         .await
         .expect("Play startup waited on the benchmark writer")
-        .unwrap();
-        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
-        let body = axum::body::to_bytes(response.into_body(), 2048)
-            .await
-            .unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("benchmark"));
+        .unwrap_err();
+        assert_eq!(err.kind, crate::domain_error::ErrorKind::Conflict);
+        assert!(err.body.error.contains("benchmark"));
         let normal = Engine::new("/missing-engine".into());
         let waiting = normal.version();
         tokio::pin!(waiting);

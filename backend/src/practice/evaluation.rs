@@ -17,38 +17,30 @@ use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PracticeAnswer {
-    Checker {
-        #[schema(max_items = 4)]
-        steps: Vec<PlayStep>,
-    },
-    CubeOffer {
-        action: CubeOfferAction,
-    },
-    CubeResponse {
-        action: CubeResponseAction,
-    },
+    Checker { steps: Vec<PlayStep> },
+    CubeOffer { action: CubeOfferAction },
+    CubeResponse { action: CubeResponseAction },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CubeOfferAction {
     NoDouble,
     Double,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CubeResponseAction {
     Take,
     Drop,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PracticeVerdict {
     Best,
@@ -57,7 +49,7 @@ pub enum PracticeVerdict {
     Forced,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PracticeProvenanceKind {
     Stored,
@@ -65,14 +57,14 @@ pub enum PracticeProvenanceKind {
     Forced,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PracticeProvenance {
     pub kind: PracticeProvenanceKind,
     pub engine: Option<String>,
     pub plies: Option<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PracticeEvaluation {
     pub verdict: PracticeVerdict,
     pub chosen: String,
@@ -745,21 +737,15 @@ pub(crate) async fn evaluate_with_snapshot(
 /// The error thresholds of **Settings → Analysis**, which also decide when a
 /// practice answer counts as an error.
 pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresholds> {
-    if let Some(library) = state.library() {
-        return library
-            .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
-            .await;
-    }
-    crate::configuration::store::error_thresholds(&state.pool).await
+    state
+        .library()
+        .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
+        .await
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
-    let rule = match state.library() {
-        Some(library) => {
-            crate::store::matches_sqlite::evaluation_cube_rule(library, position).await?
-        }
-        None => crate::store::evaluation_cube_rule(&state.pool, position).await?,
-    };
+    let rule =
+        { crate::store::matches_sqlite::evaluation_cube_rule(state.library(), position).await? };
     rule.native_cube_enabled()
         .map_err(|error| ApiError::invalid(error.to_string()))
 }
@@ -803,12 +789,11 @@ pub(crate) async fn require_cube_game(state: &AppState, position: &Position) -> 
 }
 
 /// Cubeless chances of a saved cube decision, for the player who decides.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CubeChances {
     pub engine: String,
     pub plies: i32,
     /// Win, gammon and backgammon chances, then the three losing chances.
-    #[schema(min_items = 6, max_items = 6)]
     pub probabilities: [f64; 6],
 }
 
@@ -931,18 +916,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn neongammon_study_answers_do_not_wait_for_a_game_analysis() {
-        let pool = sqlx::PgPool::connect_lazy("postgres://unused").unwrap();
-        let state = AppState::new(pool, Engine::new("/unused".into()));
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let state = library.facade.state();
         let snapshot = crate::engines::unstartable_engine(2);
         let analysis = crate::engines::hold_general_worker().await;
         let start = Instant::now();
-        let answer =
-            with_practice_engine(&state, Some((2, snapshot)), |engine, plies| async move {
-                let checker = position(0, [3, 1]);
-                let board = after_play(&checker, "8/5 6/5").unwrap();
-                fresh_checker(engine, plies, &checker, &board, ErrorThresholds::default()).await
-            })
-            .await;
+        let answer = with_practice_engine(state, Some((2, snapshot)), |engine, plies| async move {
+            let checker = position(0, [3, 1]);
+            let board = after_play(&checker, "8/5 6/5").unwrap();
+            fresh_checker(engine, plies, &checker, &board, ErrorThresholds::default()).await
+        })
+        .await;
         drop(analysis);
         // It reached its own worker, which this profile cannot start.
         assert_eq!(answer.err().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);

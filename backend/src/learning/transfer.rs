@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 mod sqlite;
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransferRequest {
     pub player: String,
@@ -15,10 +15,9 @@ pub struct TransferRequest {
     pub follow_up: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct TransferSummary {
     pub id: Uuid,
-    #[sqlx(json)]
     pub scope: TransferRequest,
     pub completed_at: DateTime<Utc>,
     pub scored: i64,
@@ -45,11 +44,6 @@ pub(crate) async fn transfer_history_service(
     Ok(rows)
 }
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/api/study/transfer-rounds", get(history).post(start))
-}
-
-#[utoipa::path(post,path="/api/study/transfer-rounds",operation_id="start_transfer_round",request_body=TransferRequest,responses((status=201,body=rounds::PracticeRound),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn start(
     State(state): State<AppState>,
     Json(mut body): Json<TransferRequest>,
@@ -61,64 +55,13 @@ pub(super) async fn start(
     {
         return Err(ApiError::invalid("Choose a valid exact player name"));
     }
-    if let Some(library) = state.library() {
+    {
         let (player, candidates, trained) =
-            sqlite::candidates(library, body.player.clone(), body.database_id).await?;
+            sqlite::candidates(state.library(), body.player.clone(), body.database_id).await?;
         let questions = questions(candidates, &player, &body, &trained);
-        let round = sqlite::start(library, body, questions).await?;
-        return Ok((StatusCode::CREATED, Json(round)));
+        let round = sqlite::start(state.library(), body, questions).await?;
+        Ok((StatusCode::CREATED, Json(round)))
     }
-    let player = crate::player_scope::names(&state.pool, &body.player).await?;
-    let candidates = source::load(&state.pool, body.database_id, None, Some(&player)).await?;
-    // Filtering and validating candidates reads no seen list, so it runs
-    // outside the transaction that holds the selection lock.
-    let candidate_matches: Vec<_> = candidates
-        .iter()
-        .map(|row| row.question.position.match_uuid)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let trained_matches: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
-        "SELECT DISTINCT (payload#>>'{source,match_id}')::uuid FROM learning_cards
-         WHERE (payload#>>'{source,match_id}')::uuid=ANY($1)",
-    )
-    .bind(candidate_matches)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .into_iter()
-    .collect();
-    let questions = questions(candidates, &player, &body, &trained_matches);
-    let signatures: Vec<_> = questions.iter().map(card_signature).collect();
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Concurrent starts must not pick the same unseen positions: hold the
-    // lock from reading the seen list until this round's positions are
-    // recorded. Only transfer starts write that list.
-    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::TRANSFER_PRACTICE_SELECTION)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let seen: HashSet<String> = sqlx::query_scalar(
-        "SELECT signature FROM transfer_practice_seen WHERE signature=ANY($1)
-         UNION SELECT signature FROM learning_cards WHERE signature=ANY($1)",
-    )
-    .bind(signatures)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?
-    .into_iter()
-    .collect();
-    let selected = choose(questions, seen, body.kind)?;
-    let selected_signatures: Vec<_> = selected.iter().map(card_signature).collect();
-    sqlx::query("INSERT INTO transfer_practice_seen(signature) SELECT unnest($1::text[])")
-        .bind(selected_signatures)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let metadata = serde_json::to_value(body).map_err(anyhow::Error::from)?;
-    Ok((
-        StatusCode::CREATED,
-        rounds::start_transfer(tx, metadata, selected).await?,
-    ))
 }
 
 /// The questions of the candidates `candidates` in the request's scope,
@@ -218,25 +161,8 @@ fn choose(
     Ok(selected)
 }
 
-#[utoipa::path(get,path="/api/study/transfer-rounds",operation_id="list_transfer_rounds",responses((status=200,body=Vec<TransferSummary>)),tag="Learning")]
 pub(super) async fn history(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<TransferSummary>>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::history(library).await?));
-    }
-    let rows = sqlx::query_as("SELECT r.id,r.transfer AS scope,r.completed_at,
-        greatest(0,extract(epoch FROM r.completed_at - r.started_at)::bigint) AS duration_seconds,
-        count(*) FILTER (WHERE i.result#>>'{evaluation,verdict}' IN ('best','playable','error')) AS scored,
-        count(*) FILTER (WHERE i.result#>>'{evaluation,verdict}' IN ('best','playable')) AS correct,
-        count(*) FILTER (WHERE i.result->>'evaluation' IS NULL) AS revealed,
-        count(*) FILTER (WHERE i.result->>'confidence'='false') AS unsure,
-        coalesce(array_agg(i.lesson ORDER BY i.ordinal) FILTER (WHERE i.lesson IS NOT NULL), '{}') AS lessons,
-        avg((i.result#>>'{evaluation,equity_loss}')::double precision)
-            FILTER (WHERE i.result#>>'{evaluation,verdict}' IN ('best','playable','error')) AS mean_loss
-        FROM card_practice_rounds r JOIN card_practice_items i ON i.round_id=r.id AND i.pass=1
-        WHERE r.transfer IS NOT NULL AND r.completed_at IS NOT NULL
-        GROUP BY r.id ORDER BY r.completed_at DESC LIMIT 100")
-        .fetch_all(&state.pool).await.map_err(anyhow::Error::from)?;
-    Ok(Json(rows))
+    Ok(Json(sqlite::history(state.library()).await?))
 }

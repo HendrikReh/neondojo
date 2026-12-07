@@ -1,22 +1,14 @@
 //! Reproducible engine timing; independent of the match library. Saved runs
 //! are immutable snapshots that the user may delete once they are finished.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::api::{ApiError, ApiResult, AppState};
 use crate::domain_error::DomainError;
 use crate::engine::{GnubgMoveFilter, resolve_binary_async};
 use crate::engines::EngineId;
-use crate::json_errors::{Json, Path};
 use crate::sqlite_store::codec::Micros;
 use anyhow::Context;
-use axum::{
-    Router,
-    extract::State,
-    http::StatusCode,
-    routing::{delete, get, post},
-};
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, types::Json as SqlJson};
-use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 pub mod estimate;
@@ -25,14 +17,14 @@ mod play_latency;
 mod runner;
 pub(crate) mod sqlite;
 use play_latency::PlayBenchmarkReference;
-pub use runner::{recover_interrupted, run_one};
+pub use runner::run_one;
 pub(crate) use runner::{release_in, run_with_token};
 pub const REFERENCE_SGF: &str = include_str!("benchmarks/reference.sgf");
 // Workload for the immutable wc2014-v1 protocol, verified against the bundled SGF.
 const REFERENCE_CHECKER_COUNTS: [i32; 10] = [8, 11, 30, 9, 46, 76, 57, 83, 75, 65];
 const REFERENCE_SHA256: &str = "d9d0336c686b0be4d69b4ac548c756bf6e2d41541739c258ba6a6cfdd5641b77";
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Machine {
     pub id: Uuid,
     pub name: String,
@@ -42,7 +34,7 @@ pub struct Machine {
     pub logical_cpus: Option<i32>,
     pub memory_bytes: Option<i64>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BenchmarkProtocol {
     pub id: String,
     pub game_timeout_seconds: Option<i32>,
@@ -123,12 +115,12 @@ fn known_protocol_id(
 ) -> bool {
     id == reference_for(engine, plies, move_filter).protocol.id
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct PlayBenchmarkRequest {
     pub engine_id: String,
     pub plies: i32,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchmarkReference {
     pub id: String,
     pub version: i32,
@@ -151,32 +143,27 @@ pub fn reference() -> BenchmarkReference {
         protocol: protocol(),
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchmarkEngines {
     pub engine: crate::settings::EngineSnapshot,
     pub rules_version: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchmarkRun {
-    #[sqlx(json(nullable))]
     pub engine_snapshot: Option<BenchmarkEngines>,
     pub id: Uuid,
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
-    #[sqlx(json)]
     pub machine: Machine,
     pub engine_id: String,
     pub engine_name: String,
     pub engine_version: String,
     pub engine_path: String,
     pub plies: i32,
-    #[sqlx(json(nullable))]
     pub reference: Option<BenchmarkReference>,
-    #[sqlx(json(nullable))]
     pub protocol: Option<BenchmarkProtocol>,
-    #[sqlx(json(nullable))]
     pub play_reference: Option<PlayBenchmarkReference>,
     /// Cold NeonGammon worker initialization, outside the warm pipeline timer.
     pub startup_elapsed_ms: Option<f64>,
@@ -188,43 +175,23 @@ pub struct BenchmarkRun {
     pub completed_turns: i32,
     pub error: Option<String>,
 }
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct BenchmarkRequest {
     pub engine_id: String,
     pub plies: Vec<i32>,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct BenchmarkStatus {
     pub active: bool,
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct BenchmarkHistory {
     pub runs: Vec<BenchmarkRun>,
     pub active: bool,
 }
 
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .merge(estimate::routes())
-        .route("/api/benchmarks", get(history).post(create))
-        .route("/api/benchmarks/play", post(create_play))
-        .route("/api/benchmarks/reference", get(get_reference))
-        .route("/api/benchmarks/status", get(status))
-        .route("/api/benchmarks/{id}", delete(remove))
-        .route("/api/benchmarks/{id}/cancel", post(cancel))
-}
 pub(crate) async fn list_history(state: &AppState) -> Result<BenchmarkHistory, DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(library.read(sqlite::history).await?);
-    }
-    let runs: Vec<BenchmarkRun> = sqlx::query_as(
-        "SELECT * FROM benchmark_runs ORDER BY created_at DESC,queue_no DESC LIMIT 1000",
-    )
-    .fetch_all(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let active = has_active_run(&state.pool).await?;
-    Ok(BenchmarkHistory { runs, active })
+    Ok(state.library().read(sqlite::history).await?)
 }
 
 pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, DomainError> {
@@ -232,28 +199,14 @@ pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, Dom
     Ok(BenchmarkStatus { active })
 }
 
-#[utoipa::path(get, path="/api/benchmarks/reference", responses((status=200,body=BenchmarkReference)),tag="Benchmark")]
-async fn get_reference() -> Json<BenchmarkReference> {
-    Json(reference())
-}
-#[utoipa::path(get, path="/api/benchmarks", operation_id="list_benchmarks", responses((status=200,body=BenchmarkHistory)),tag="Benchmark")]
-async fn history(State(state): State<AppState>) -> ApiResult<Json<BenchmarkHistory>> {
-    Ok(Json(list_history(&state).await?))
-}
-#[utoipa::path(get,path="/api/benchmarks/status",responses((status=200,body=BenchmarkStatus)),tag="Benchmark")]
-async fn status(State(state): State<AppState>) -> ApiResult<Json<BenchmarkStatus>> {
-    Ok(Json(read_status(&state).await?))
-}
-
 /// Whether the worker has a run to start. A lone expired row also needs a
 /// worker to record its failure.
 pub(crate) async fn needs_worker(state: &AppState) -> anyhow::Result<bool> {
-    if let Some(library) = state.library() {
-        let now = Micros(Utc::now());
-        return library.read(move |db| sqlite::needs_worker(db, now)).await;
-    }
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND (lease_until IS NULL OR lease_until<=now())))")
-        .fetch_one(&state.pool).await?)
+    let now = Micros(Utc::now());
+    state
+        .library()
+        .read(move |db| sqlite::needs_worker(db, now))
+        .await
 }
 
 /// The version a running benchmark verified for the engine at `path`, on
@@ -263,24 +216,7 @@ pub(crate) async fn running_engine_version_in(
     state: &AppState,
     path: &str,
 ) -> anyhow::Result<Option<String>> {
-    match state.library() {
-        Some(library) => {
-            let run = library.read(sqlite::running_engine).await?;
-            running_version(run, path).await
-        }
-        None => running_engine_version(&state.pool, path).await,
-    }
-}
-
-pub(crate) async fn running_engine_version(
-    pool: &sqlx::PgPool,
-    path: &str,
-) -> anyhow::Result<Option<String>> {
-    let run: Option<(String, String, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT engine_path,engine_version,engine_snapshot FROM benchmark_runs WHERE status='running' AND lease_until>now() LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await?;
+    let run = state.library().read(sqlite::running_engine).await?;
     running_version(run, path).await
 }
 
@@ -365,28 +301,6 @@ pub(crate) async fn start_play_benchmark(
     Ok(run)
 }
 
-#[utoipa::path(post, path="/api/benchmarks", operation_id="create_benchmark", request_body=BenchmarkRequest,responses((status=202,body=Vec<BenchmarkRun>),(status=422,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
-async fn create(
-    State(state): State<AppState>,
-    Json(request): Json<BenchmarkRequest>,
-) -> ApiResult<(StatusCode, Json<Vec<BenchmarkRun>>)> {
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(start_analysis_benchmarks(&state, request).await?),
-    ))
-}
-
-#[utoipa::path(post, path="/api/benchmarks/play", request_body=Option<PlayBenchmarkRequest>, responses((status=202,body=BenchmarkRun),(status=422,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
-async fn create_play(
-    State(state): State<AppState>,
-    payload: Option<Json<PlayBenchmarkRequest>>,
-) -> ApiResult<(StatusCode, Json<BenchmarkRun>)> {
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(start_play_benchmark(&state, payload.map(|payload| payload.0)).await?),
-    ))
-}
-
 enum Workload {
     Analysis(Vec<i32>),
     Play(i32),
@@ -394,30 +308,11 @@ enum Workload {
 
 /// Whether a benchmark holds a live lease, and with it the engines.
 pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
-    if let Some(library) = state.library() {
-        return library.read(sqlite::has_live_run).await;
-    }
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='running' AND lease_until>now())",
-    )
-    .fetch_one(&state.pool)
-    .await?)
+    state.library().read(sqlite::has_live_run).await
 }
 
-/// [`has_active_run`] on the store `state` runs on.
 async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
-    match state.library() {
-        Some(library) => library.read(|db| Ok(sqlite::has_active(db)?)).await,
-        None => has_active_run(&state.pool).await,
-    }
-}
-
-async fn has_active_run<'e, E: sqlx::PgExecutor<'e>>(executor: E) -> anyhow::Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND lease_until>now()))",
-    )
-    .fetch_one(executor)
-    .await?)
+    state.library().read(|db| Ok(sqlite::has_active(db)?)).await
 }
 
 async fn enqueue(
@@ -516,7 +411,8 @@ async fn enqueue(
         prepared.push((depth, analysis, play, version, path, saved_snapshot));
     }
     let engine_name = EngineId::require(engine_id)?.display_name();
-    if let Some(library) = state.library() {
+    {
+        let library = state.library();
         let machine = machine::snapshot_in(library).await?;
         let runs = prepared
             .into_iter()
@@ -543,46 +439,15 @@ async fn enqueue(
         for run in &runs {
             state.notify_benchmark_update(run.id);
         }
-        return Ok(runs);
+        Ok(runs)
     }
-    let machine = machine::snapshot(&state.pool).await?;
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::BENCHMARK_CLAIM)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if has_active_run(&mut *tx).await? {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            sqlite::ALREADY_RUNNING.into(),
-        ));
-    }
-    let mut runs = Vec::new();
-    for (plies, analysis, play, version, path, saved_snapshot) in prepared {
-        let run: BenchmarkRun = sqlx::query_as("INSERT INTO benchmark_runs(id,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,play_reference,engine_snapshot) VALUES($1,$2,$10,$11,$3,$4,$5,$6,$7,$8,$9,$12) RETURNING *")
-            .bind(Uuid::new_v4()).bind(SqlJson(&machine)).bind(&version).bind(&path).bind(plies)
-            .bind(analysis.as_ref().map(SqlJson)).bind(analysis.as_ref().map(|reference| SqlJson(&reference.protocol)))
-            .bind(analysis.as_ref().map(|_| REFERENCE_SGF)).bind(play.as_ref().map(SqlJson))
-            .bind(engine_id).bind(engine_name).bind(&saved_snapshot)
-            .fetch_one(&mut *tx).await.map_err(anyhow::Error::from)?;
-        runs.push(run);
-    }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    state.wake.notify_one();
-    for run in &runs {
-        state.notify_benchmark_update(run.id);
-    }
-    Ok(runs)
 }
 
 pub(crate) async fn cancel_benchmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<BenchmarkRun, DomainError> {
-    let run: Option<BenchmarkRun> = match state.library() {
-        Some(library) => sqlite::cancel(library, id).await?,
-        None => sqlx::query_as("UPDATE benchmark_runs SET status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END, finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END WHERE id=$1 RETURNING *")
-            .bind(id).fetch_optional(&state.pool).await.map_err(anyhow::Error::from)?,
-    };
+    let run: Option<BenchmarkRun> = sqlite::cancel(state.library(), id).await?;
     state.wake.notify_one();
     let run = run.ok_or_else(DomainError::missing)?;
     state.notify_benchmark_update(run.id);
@@ -590,171 +455,14 @@ pub(crate) async fn cancel_benchmark(
 }
 
 pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    if let Some(library) = state.library() {
-        sqlite::remove(library, id).await?;
-        state.notify_benchmark_update(id);
-        return Ok(());
-    }
-    let deleted = sqlx::query(
-        "DELETE FROM benchmark_runs WHERE id=$1 AND status NOT IN ('queued','running')",
-    )
-    .bind(id)
-    .execute(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .rows_affected();
-    if deleted > 0 {
-        state.notify_benchmark_update(id);
-        return Ok(());
-    }
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE id=$1)")
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?;
-    Err(if exists {
-        DomainError::conflict(sqlite::CANCEL_FIRST)
-    } else {
-        DomainError::missing()
-    })
-}
-
-#[utoipa::path(post,path="/api/benchmarks/{id}/cancel",operation_id="cancel_benchmark",params(("id"=Uuid,Path)),responses((status=200,body=BenchmarkRun),(status=404,body=ErrorBody)),tag="Benchmark")]
-async fn cancel(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<BenchmarkRun>> {
-    Ok(Json(cancel_benchmark(&state, id).await?))
-}
-/// Deletes one finished run from the history. Queued and running runs must be
-/// cancelled first so the worker never loses the row it is measuring. Analysis
-/// timings that used the run keep their copied average (`ON DELETE SET NULL`).
-#[utoipa::path(delete,path="/api/benchmarks/{id}",operation_id="delete_benchmark",params(("id"=Uuid,Path)),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
-async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    remove_benchmark(&state, id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-#[derive(OpenApi)]
-#[openapi(
-    paths(get_reference, history, status, create, create_play, remove, cancel),
-    components(schemas(
-        Machine,
-        BenchmarkProtocol,
-        BenchmarkReference,
-        BenchmarkRun,
-        BenchmarkEngines,
-        PlayBenchmarkReference,
-        BenchmarkRequest,
-        PlayBenchmarkRequest,
-        BenchmarkHistory,
-        BenchmarkStatus
-    ))
-)]
-pub struct BenchmarkDoc;
-
-/// Record on PostgreSQL a completed analysis benchmark of an engine
-/// installation on this machine, as a run would finish it, measuring
-/// `average_move_ms` per checker move.
-#[cfg(test)]
-pub(crate) async fn seed_completed_run(
-    pool: &sqlx::PgPool,
-    engine_id: &str,
-    version: &str,
-    path: &str,
-    plies: i32,
-    average_move_ms: f64,
-) {
-    let reference = reference_for(engine_id, plies, None);
-    sqlx::query("INSERT INTO benchmark_runs(id,status,started_at,finished_at,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,completed_games,analyzed_moves,total_elapsed_ms,average_move_ms) VALUES($1,'completed',now(),now(),$2,$3,$3,$4,$5,$6,$7,$8,$9,10,460,$10,$11)")
-        .bind(Uuid::new_v4())
-        .bind(sqlx::types::Json(machine::snapshot(pool).await.unwrap()))
-        .bind(engine_id)
-        .bind(version)
-        .bind(path)
-        .bind(plies)
-        .bind(sqlx::types::Json(&reference))
-        .bind(sqlx::types::Json(&reference.protocol))
-        .bind(REFERENCE_SGF)
-        .bind(average_move_ms * f64::from(reference.total_moves))
-        .bind(average_move_ms)
-        .execute(pool)
-        .await
-        .unwrap();
-}
-
-/// The analysis and play references a run of `engine_id` at `plies`
-/// records, for seeds that queue runs without the engines' checks.
-#[cfg(test)]
-pub(crate) fn seed_references(
-    engine_id: &str,
-    plies: i32,
-) -> (BenchmarkReference, serde_json::Value) {
-    let analysis = reference_for(
-        engine_id,
-        plies,
-        GnubgMoveFilter::for_analysis(engine_id, plies),
-    );
-    let play =
-        serde_json::to_value(play_latency::reference_for(engine_id, plies).unwrap()).unwrap();
-    (analysis, play)
+    sqlite::remove(state.library(), id).await?;
+    state.notify_benchmark_update(id);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::PgPool;
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn running_version_recognizes_rules_aliases_and_rejects_unrelated_missing_paths(
-        pool: PgPool,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let rules = dir.path().join("rules");
-        let alias = dir.path().join("rules-link");
-        std::fs::write(&rules, b"").unwrap();
-        std::os::unix::fs::symlink(&rules, &alias).unwrap();
-        sqlx::query(
-            "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
-                engine_version,engine_path,plies,reference,protocol,reference_sgf,engine_snapshot)
-             VALUES($1,'running',now()+interval '1 hour','{}','neongammon','NeonGammon',
-                'saved engine','NeonGammon',1,'{}','{}','',$2)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(serde_json::json!({"engine":{"gnubg_path":rules},"rules_version":"saved rules"}))
-        .execute(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            running_engine_version(&pool, alias.to_str().unwrap())
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("saved rules")
-        );
-
-        std::fs::remove_file(&rules).unwrap();
-        assert_eq!(
-            running_engine_version(&pool, "NeonGammon")
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("saved engine")
-        );
-        assert_eq!(
-            running_engine_version(&pool, rules.to_str().unwrap())
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("saved rules")
-        );
-        assert_eq!(
-            running_engine_version(&pool, alias.to_str().unwrap())
-                .await
-                .unwrap(),
-            None
-        );
-    }
 
     #[test]
     fn versioned_workload_matches_the_reference_sgf() {

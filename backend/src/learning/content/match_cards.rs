@@ -3,7 +3,6 @@ use crate::import::sgf::GameContext;
 use std::sync::Arc;
 
 /// One saved decision of a match analysis, as either store reads it.
-#[derive(FromRow)]
 pub(super) struct DecisionRow {
     pub(super) position_uuid: Option<Uuid>,
     pub(super) game_no: i32,
@@ -11,7 +10,6 @@ pub(super) struct DecisionRow {
 }
 
 /// The analysed match of a [`MatchCardSource`], as either store reads it.
-#[derive(FromRow)]
 pub(super) struct MatchSource {
     pub(super) sgf: String,
     pub(super) white: String,
@@ -41,23 +39,11 @@ impl MatchCardSource {
             ));
         }
         let match_id = job.match_uuid.context("Match job lacks match UUID")?;
-        let source = match state.library() {
-            Some(library) => super::sqlite::match_source(library, match_id, id).await?,
-            None => sqlx::query_as::<_, MatchSource>(
-            "SELECT m.sgf, m.white, m.black,
-                    ARRAY(SELECT game_no FROM match_games WHERE match_uuid=m.id) AS catalog_games,
-                    (SELECT engine FROM analysis_catalog_sources WHERE match_id=m.id AND job_id=$2) AS engine
-             FROM matches m WHERE m.id=$1 AND NOT m.collection_only",
-        )
-        .bind(match_id)
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?,
-        }
-        .ok_or_else(|| {
-            ApiError::invalid("The source match was removed; add its saved positions instead")
-        })?;
+        let source = super::sqlite::match_source(state.library(), match_id, id)
+            .await?
+            .ok_or_else(|| {
+                ApiError::invalid("The source match was removed; add its saved positions instead")
+            })?;
         let replay = tokio::task::spawn_blocking(move || {
             crate::import::sgf::parse_sgf_with_context(&source.sgf).map(|(_, games)| games)
         })
@@ -100,20 +86,7 @@ impl MatchCardSource {
                 return Err(ApiError::invalid("game_no is outside this match"));
             }
         }
-        let rows = match state.library() {
-            Some(library) => super::sqlite::decision_rows(library, self.job_id, game_no).await?,
-            None => sqlx::query_as::<_, DecisionRow>(
-                "SELECT ma.position_uuid,ma.game_no,ma.data FROM move_analyses ma
-             JOIN match_analysis_games c ON c.job_id=ma.job_id AND c.game_no=ma.game_no
-             WHERE ma.job_id=$1 AND ($2::integer IS NULL OR ma.game_no=$2)
-             ORDER BY ma.game_no,ma.decision_no LIMIT 200001",
-            )
-            .bind(self.job_id)
-            .bind(game_no)
-            .fetch_all(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?,
-        };
+        let rows = { super::sqlite::decision_rows(state.library(), self.job_id, game_no).await? };
         if rows.len() > 200000 {
             return Err(ApiError::invalid(
                 "Analysis exceeds supported decision count",

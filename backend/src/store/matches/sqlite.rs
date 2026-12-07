@@ -5,6 +5,10 @@
 //! PostgreSQL derives in triggers ([`crate::library::derived`]).
 
 use super::MatchImport;
+use crate::api::PositionQuery;
+use crate::domain_error::DomainError;
+use crate::model::{DiceStats, PositionPage};
+use crate::sqlite_store::sql::{Sql, uuid};
 use crate::{
     import::{ImportedMatch, sgf::SourceMove},
     imported_analysis::ImportedAnalysisData,
@@ -384,7 +388,6 @@ pub(crate) fn position(row: &Row<'_>, at: usize) -> rusqlite::Result<crate::mode
     })
 }
 
-/// [`get_position`](super::get_position) inside a read.
 pub(crate) fn get_position(db: &Connection, id: Uuid) -> Result<Option<crate::model::Position>> {
     Ok(db
         .query_row(
@@ -395,7 +398,6 @@ pub(crate) fn get_position(db: &Connection, id: Uuid) -> Result<Option<crate::mo
         .optional()?)
 }
 
-/// [`evaluation_cube_rule`](super::evaluation_cube_rule) on a library.
 pub(crate) async fn evaluation_cube_rule(
     library: &Store,
     position: &crate::model::Position,
@@ -422,40 +424,196 @@ pub(crate) async fn evaluation_cube_rule(
     super::cube_rule(position, row)
 }
 
-/// [`game_catalog`](super::game_catalog) on a library: the games of a match,
-/// or `None` for a missing match.
+/// List the games in a match. A missing match returns `None`.
 pub(crate) async fn game_catalog(
     library: &Store,
     match_id: Uuid,
 ) -> Result<Option<Vec<MatchGame>>> {
-    library
-        .read(move |db| -> Result<Option<Vec<MatchGame>>> {
-            let exists: bool = db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1)",
-                [Id(match_id)],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Ok(None);
-            }
-            Ok(Some(
-                db.prepare(
-                    "SELECT game_no, position_count, white_score, black_score, crawford, cube_enabled
+    library.read(move |db| catalog(db, match_id)).await
+}
+
+fn catalog(db: &Connection, match_id: Uuid) -> Result<Option<Vec<MatchGame>>> {
+    let exists: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1)",
+        [Id(match_id)],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
+    Ok(Some(
+        db.prepare(
+            "SELECT game_no, position_count, white_score, black_score, crawford, cube_enabled
                      FROM match_games WHERE match_uuid = ?1 ORDER BY game_no",
-                )?
-                .query_map([Id(match_id)], |row| {
-                    Ok(MatchGame {
-                        game_no: row.get(0)?,
-                        position_count: row.get(1)?,
-                        white_score: row.get(2)?,
-                        black_score: row.get(3)?,
-                        crawford: row.get(4)?,
-                        cube_enabled: row.get(5)?,
-                        result: None,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?,
-            ))
+        )?
+        .query_map([Id(match_id)], |row| {
+            Ok(MatchGame {
+                game_no: row.get(0)?,
+                position_count: row.get(1)?,
+                white_score: row.get(2)?,
+                black_score: row.get(3)?,
+                crawford: row.get(4)?,
+                cube_enabled: row.get(5)?,
+                result: None,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?,
+    ))
+}
+
+fn source_sgf(db: &Connection, id: Uuid) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT sgf FROM matches WHERE id = ?1 AND NOT collection_only",
+        [Id(id)],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+pub(crate) async fn match_games(library: &Store, id: Uuid) -> Result<Vec<MatchGame>, DomainError> {
+    let (games, sgf) = library
+        .read(move |db| -> Result<_, DomainError> {
+            crate::play::require_review_available_sqlite(db, id)?;
+            let games = catalog(db, id)?.ok_or_else(DomainError::missing)?;
+            Ok((games, source_sgf(db, id)?))
+        })
+        .await?;
+    Ok(super::apply_game_results(games, sgf).await?)
+}
+
+pub(crate) async fn match_sgf(library: &Store, id: Uuid) -> Result<String, DomainError> {
+    library
+        .read(move |db| {
+            crate::play::require_review_available_sqlite(db, id)?;
+            source_sgf(db, id)?.ok_or_else(DomainError::missing)
         })
         .await
+}
+
+pub(crate) async fn import_warnings(
+    library: &Store,
+    id: Uuid,
+) -> Result<Vec<ImportWarning>, DomainError> {
+    library
+        .read(move |db| {
+            crate::play::require_review_available_sqlite(db, id)?;
+            db.query_row(
+                "SELECT import_warnings FROM matches WHERE id = ?1",
+                [Id(id)],
+                |row| {
+                    row.get::<_, Json<Vec<ImportWarning>>>(0)
+                        .map(|warnings| warnings.0)
+                },
+            )
+            .optional()?
+            .ok_or_else(DomainError::missing)
+        })
+        .await
+}
+
+pub(crate) async fn positions(
+    library: &Store,
+    query: PositionQuery,
+) -> Result<PositionPage, DomainError> {
+    library
+        .read(move |db| {
+            if let Some(id) = query.match_id {
+                crate::play::require_review_available_sqlite(db, id)?;
+            }
+            let cursor = query
+                .after
+                .map(|id| -> Result<_, DomainError> {
+                    let cursor = get_position(db, id)?
+                        .ok_or_else(|| DomainError::invalid("Unknown cursor"))?;
+                    if let Some(database_id) = query.database_id {
+                        let belongs: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM matches WHERE id = ?1 AND database_id = ?2)",
+                    params![Id(cursor.match_uuid), Id(database_id)], |row| row.get(0)
+                )?;
+                        if !belongs {
+                            return Err(DomainError::invalid(
+                                "Cursor does not match the database filter",
+                            ));
+                        }
+                    }
+                    query.check_cursor(&cursor)?;
+                    Ok(cursor)
+                })
+                .transpose()?;
+            let page_limit = query.page_limit()?;
+            let mut sql = Sql::default();
+            sql.push(&format!(
+                "SELECT {POSITION} FROM positions p WHERE NOT EXISTS(
+            SELECT 1 FROM play_sessions live WHERE live.library_match_id = p.match_uuid AND {})",
+                crate::play::ACTIVE_COMPETITION_SQLITE
+            ));
+            if let Some(id) = query.match_id {
+                let var = sql.bind(uuid(id));
+                sql.push(&format!(" AND p.match_uuid = {var}"));
+            }
+            if let Some(id) = query.database_id {
+                let var = sql.bind(uuid(id));
+                sql.push(&format!(
+                    " AND p.match_uuid IN (SELECT id FROM matches WHERE database_id = {var})"
+                ));
+            }
+            if let Some(game) = query.game_no {
+                let var = sql.bind(game);
+                sql.push(&format!(" AND p.game_no = {var}"));
+            }
+            if let Some(id) = query.position_id {
+                let var = sql.bind(id);
+                sql.push(&format!(" AND p.position_id = {var}"));
+            }
+            let order = if query.match_id.is_some() {
+                "p.ordinal"
+            } else {
+                "p.id"
+            };
+            if let Some(cursor) = cursor {
+                let var = if query.match_id.is_some() {
+                    sql.bind(cursor.ordinal)
+                } else {
+                    sql.bind(uuid(cursor.id))
+                };
+                sql.push(&format!(" AND {order} > {var}"));
+            }
+            let var = sql.bind(page_limit + 1);
+            sql.push(&format!(" ORDER BY {order} LIMIT {var}"));
+            let mut stmt = db.prepare(&sql.text)?;
+            let mut items = stmt
+                .query_map(rusqlite::params_from_iter(sql.params), |row| {
+                    position(row, 0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let next_cursor = if items.len() > page_limit as usize {
+                items.pop();
+                items.last().map(|position| position.id)
+            } else {
+                None
+            };
+            Ok(PositionPage { items, next_cursor })
+        })
+        .await
+}
+
+pub(crate) async fn dice_stats(
+    library: &Store,
+    id: Uuid,
+    game: Option<i32>,
+) -> Result<DiceStats, DomainError> {
+    library.read(move |db| {
+        crate::play::require_review_available_sqlite(db, id)?;
+        let mut sql = Sql::default();
+        let match_id = sql.bind(uuid(id));
+        sql.push(&format!("SELECT min(die1, die2), max(die1, die2), count(*) FROM positions WHERE match_uuid = {match_id}"));
+        if let Some(game) = game {
+            let var = sql.bind(game);
+            sql.push(&format!(" AND game_no = {var}"));
+        }
+        sql.push(" GROUP BY 1, 2");
+        let mut stmt = db.prepare(&sql.text)?;
+        let counts = stmt.query_map(rusqlite::params_from_iter(sql.params), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(super::dice_distribution(&counts))
+    }).await
 }

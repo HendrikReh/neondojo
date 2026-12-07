@@ -11,10 +11,9 @@ use crate::{
     model::Position,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Xg2AnkiContext {
     pub xgid: String,
     /// The GNUbg Match ID carries Jacoby and Crawford. These two XGID rules

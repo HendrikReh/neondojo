@@ -11,14 +11,10 @@
 //!
 //! The record itself is defined once, by the database function
 //! `played_record_fingerprint`, and stored in `matches.played_record_fingerprint`.
-use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
-use crate::databases::{DatabaseMatch, database_matches};
-use crate::json_errors::{Json, Query};
+use crate::api::{ApiError, ApiResult, AppState};
+use crate::databases::DatabaseMatch;
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
-use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
@@ -28,7 +24,7 @@ const MAX_GROUPS: i64 = 100;
 /// Listed members per group; `match_count` reports the full size.
 pub const MAX_GROUP_ITEMS: i32 = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DuplicateMatchKind {
     /// Every member was imported from a byte-identical original file.
@@ -38,7 +34,7 @@ pub enum DuplicateMatchKind {
     SameMoves,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DuplicateMatchGroup {
     pub kind: DuplicateMatchKind,
     /// Number of matches in the group, including any beyond `items`.
@@ -47,7 +43,7 @@ pub struct DuplicateMatchGroup {
     pub items: Vec<DatabaseMatch>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DuplicateMatchPage {
     pub groups: Vec<DuplicateMatchGroup>,
     pub next_cursor: Option<String>,
@@ -57,8 +53,7 @@ pub struct DuplicateMatchPage {
     pub total_matches: i64,
 }
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Default, Deserialize)]
 pub struct DuplicateMatchQuery {
     /// Compare only matches in this database; omitted compares all library
     /// databases. Paused Matches and saved-position context are never included.
@@ -69,45 +64,6 @@ pub struct DuplicateMatchQuery {
     pub limit: Option<i64>,
 }
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/library/duplicates", get(duplicate_matches))
-}
-
-#[utoipa::path(get, path="/api/library/duplicates", params(DuplicateMatchQuery), responses((status=200, body=DuplicateMatchPage), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Databases")]
-async fn duplicate_matches(
-    State(state): State<AppState>,
-    Query(q): Query<DuplicateMatchQuery>,
-) -> ApiResult<Json<DuplicateMatchPage>> {
-    Ok(Json(find_in(&state, q).await?))
-}
-
-/// One page of duplicate groups with the totals over all pages. Binds the
-/// Paused Matches database, the optional scope, the listed members per group,
-/// the cursor and the page size plus one. `matches_played_record_idx`
-/// (migration 0094) delivers the library matches in group order.
-const GROUPS: &str = "WITH grouped AS (
-        SELECT min(m.match_no) AS first_match_no,
-               (array_agg(m.id ORDER BY m.match_no))[1:$3::int] AS ids,
-               count(*) AS match_count,
-               count(DISTINCT m.sha256)=1 AS identical_files
-        FROM matches m JOIN databases d ON d.id=m.database_id
-        WHERE NOT m.collection_only AND NOT d.collection_only AND m.database_id<>$1
-          AND ($2::uuid IS NULL OR m.database_id=$2)
-          AND m.played_record_fingerprint IS NOT NULL
-        GROUP BY m.match_length,m.played_record_fingerprint
-        HAVING count(*)>1
-    ), counted AS (
-        SELECT *,count(*) OVER () AS total_groups,
-               (sum(match_count) OVER ())::bigint AS total_matches
-        FROM grouped
-    )
-    SELECT first_match_no,ids,match_count,identical_files,total_groups,total_matches
-    FROM counted
-    WHERE $4::bigint IS NULL OR first_match_no>$4
-    ORDER BY first_match_no
-    LIMIT $5";
-
-#[derive(sqlx::FromRow)]
 struct GroupRow {
     first_match_no: i64,
     ids: Vec<Uuid>,
@@ -117,38 +73,8 @@ struct GroupRow {
     total_matches: i64,
 }
 
-pub async fn find(pool: &PgPool, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
-    let (limit, after) = page_request(&q)?;
-    if let Some(id) = q.database_id {
-        crate::databases::require_library_database(pool, id).await?;
-    }
-    // The played record is stored per match by the database function
-    // `played_record_fingerprint` (migration 0086), refreshed on every write to
-    // positions; grouping reads only the matches table.
-    let rows: Vec<GroupRow> = sqlx::query_as(GROUPS)
-        .bind(PAUSED_MATCHES_DATABASE_ID)
-        .bind(q.database_id)
-        .bind(MAX_GROUP_ITEMS)
-        .bind(after)
-        .bind(limit + 1)
-        .fetch_all(pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let ids: Vec<Uuid> = rows
-        .iter()
-        .take(limit as usize)
-        .flat_map(|row| row.ids.iter().copied())
-        .collect();
-    let members = database_matches(pool, &ids).await?;
-    Ok(page(rows, limit, members))
-}
-
-/// [`find`] on the store `state` runs on.
 pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
-    match state.library() {
-        Some(library) => sqlite::find(library, q).await,
-        None => find(&state.pool, q).await,
-    }
+    sqlite::find(state.library(), q).await
 }
 
 /// The page size and the cursor of a request.
@@ -201,29 +127,3 @@ fn page(rows: Vec<GroupRow>, limit: i64, members: Vec<DatabaseMatch>) -> Duplica
         total_matches,
     }
 }
-
-/// Support for the ignored large-library performance test: the plan of the
-/// first page's group query with the parameters [`find`] binds.
-#[doc(hidden)]
-pub async fn explain_groups(
-    pool: &PgPool,
-    database_id: Option<Uuid>,
-) -> anyhow::Result<serde_json::Value> {
-    Ok(
-        sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {GROUPS}"))
-            .bind(PAUSED_MATCHES_DATABASE_ID)
-            .bind(database_id)
-            .bind(MAX_GROUP_ITEMS)
-            .bind(None::<i64>)
-            .bind(DEFAULT_GROUPS + 1)
-            .fetch_one(pool)
-            .await?,
-    )
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(duplicate_matches),
-    components(schemas(DuplicateMatchKind, DuplicateMatchGroup, DuplicateMatchPage))
-)]
-pub struct DuplicateMatchesDoc;

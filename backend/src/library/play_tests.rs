@@ -1,5 +1,4 @@
-//! Play sessions and their library matches on PostgreSQL and on a new
-//! library: the answers of every call and the rows they leave behind.
+//! Play sessions and their matches in the SQLite library.
 //!
 //! Nothing here starts an engine. The scenario saves sessions and the SGF
 //! their native engine would have written at the store level, and calls the
@@ -11,8 +10,8 @@
 //! keeps and prunes its game reports; copies block a resume.
 
 use super::{
-    actions_tests::{rows_on_library, rows_on_postgres},
-    parity::{self, MISSING_GNUBG, Transcript},
+    actions_tests::rows_on_library,
+    test_support::{self, MISSING_GNUBG, Transcript},
 };
 use crate::{
     api::AppState,
@@ -23,7 +22,6 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -69,45 +67,28 @@ fn session(id: Uuid, human: bool, length: i32) -> PlaySession {
     .unwrap()
 }
 
-fn pg(id: Uuid) -> String {
-    format!("'{id}'")
-}
-
 fn lib(id: Uuid) -> String {
     format!("x'{}'", id.simple())
 }
 
-/// Run the statements `postgres` or `library` on the store `state` uses.
-pub(super) async fn exec(state: &AppState, postgres: String, library: String) {
-    match state.library() {
-        Some(store) => store
-            .write(move |tx| -> anyhow::Result<()> { Ok(tx.execute_batch(&library)?) })
-            .await
-            .unwrap_or_else(|error| panic!("{error}")),
-        None => {
-            sqlx::raw_sql(&postgres)
-                .execute(&state.pool)
-                .await
-                .unwrap_or_else(|error| panic!("{postgres}: {error}"));
-        }
-    }
+pub(super) async fn exec(state: &AppState, sql: String) {
+    state
+        .library()
+        .write(move |tx| -> anyhow::Result<()> { Ok(tx.execute_batch(&sql)?) })
+        .await
+        .unwrap();
 }
-
-/// The rows of `postgres` or `library`, each a JSON array as text.
-pub(super) async fn rows(state: &AppState, postgres: &str, library: &'static str) -> Vec<Value> {
-    match state.library() {
-        Some(store) => store
-            .read(move |db| -> anyhow::Result<_> { Ok(rows_on_library(db, library)?) })
-            .await
-            .unwrap_or_else(|error| panic!("{library}: {error}")),
-        None => rows_on_postgres(&state.pool, postgres).await,
-    }
+pub(super) async fn rows(state: &AppState, sql: &'static str) -> Vec<Value> {
+    state
+        .library()
+        .read(move |db| -> anyhow::Result<_> { Ok(rows_on_library(db, sql)?) })
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
 }
 
 /// Record under `name` which jobs' and matches' analysis revisions changed since
-/// `seen`, and remember the current ones: each store writes its own tokens.
-/// Without a name only remember them: raw seed rows leave revisions on
-/// PostgreSQL alone.
+/// `seen`, and remember the current ones.
+/// Without a name only remember the revisions.
 async fn revisions(
     state: &AppState,
     t: &mut Transcript,
@@ -116,8 +97,6 @@ async fn revisions(
 ) {
     let mut current = rows(
         state,
-        "SELECT json_build_array('job ' || job_id::text, revision)::text
-         FROM native_analysis_revisions ORDER BY job_id",
         "SELECT json_array('job ' || nd_uuid(job_id), revision) FROM native_analysis_revisions
          ORDER BY job_id",
     )
@@ -125,9 +104,6 @@ async fn revisions(
     current.extend(
         rows(
             state,
-            "SELECT json_build_array('match ' || m.filename, r.revision)::text
-             FROM imported_analysis_revisions r JOIN matches m ON m.id = r.match_id
-             ORDER BY m.filename COLLATE \"C\"",
             "SELECT json_array('match ' || m.filename, r.revision)
              FROM imported_analysis_revisions r JOIN matches m ON m.id = r.match_id
              ORDER BY m.filename",
@@ -148,15 +124,10 @@ async fn revisions(
     }
 }
 
-/// The tables a play write leaves behind, on PostgreSQL and on a library.
-const TABLES: [(&str, &str, &str); 14] = [
+/// The tables a play write leaves behind, in the library.
+const TABLES: [(&str, &str); 14] = [
     (
         "sessions",
-        "SELECT json_build_array(s.id::text, s.version, s.library_match_id::text,
-             s.library_archived, s.paused_from_database_id::text, s.native_id, s.sgf,
-             s.state->>'phase', (s.state->>'version')::bigint, s.state->>'library_match_id',
-             s.state->>'study_report_id')::text
-         FROM play_sessions s ORDER BY s.id",
         "SELECT json_array(nd_uuid(s.id), s.version, nd_uuid(s.library_match_id),
              json(iif(s.library_archived, 'true', 'false')), nd_uuid(s.paused_from_database_id),
              s.native_id, s.sgf, s.state ->> 'phase', CAST(s.state ->> 'version' AS INTEGER),
@@ -165,13 +136,6 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "matches",
-        "SELECT json_build_array(m.filename, m.format, m.sha256, m.white, m.black,
-             m.match_length, m.position_count, m.database_id::text, m.result_state,
-             m.white_score, m.black_score, m.metadata_version, m.source_revision, m.play_mode,
-             m.play_assisted, m.play_human_side, m.player_source_platform,
-             m.played_on = m.created_at::date, encode(m.played_record_fingerprint, 'hex'),
-             convert_from(m.original, 'UTF8') = m.sgf, m.sgf)::text
-         FROM matches m ORDER BY m.filename COLLATE \"C\"",
         "SELECT json_array(m.filename, m.format, m.sha256, m.white, m.black,
              m.match_length, m.position_count, nd_uuid(m.database_id), m.result_state,
              m.white_score, m.black_score, m.metadata_version, m.source_revision, m.play_mode,
@@ -185,20 +149,12 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "positions",
-        "SELECT json_build_array(m.filename, p.id::text, p.ordinal, p.game_no, p.ply, p.player, p.dice,
-             p.position_id, p.gnubg_match_id, p.notation)::text
-         FROM positions p JOIN matches m ON m.id = p.match_uuid
-         ORDER BY m.filename COLLATE \"C\", p.ordinal",
         "SELECT json_array(m.filename, nd_uuid(p.id), p.ordinal, p.game_no, p.ply, p.player,
              json_array(p.die1, p.die2), p.position_id, p.gnubg_match_id, p.notation)
          FROM positions p JOIN matches m ON m.id = p.match_uuid ORDER BY m.filename, p.ordinal",
     ),
     (
         "games",
-        "SELECT json_build_array(m.filename, g.game_no, g.position_count, g.white_score,
-             g.black_score, g.crawford, g.cube_enabled)::text
-         FROM match_games g JOIN matches m ON m.id = g.match_uuid
-         ORDER BY m.filename COLLATE \"C\", g.game_no",
         "SELECT json_array(m.filename, g.game_no, g.position_count, g.white_score,
              g.black_score, json(iif(g.crawford, 'true', 'false')),
              json(CASE g.cube_enabled WHEN 1 THEN 'true' WHEN 0 THEN 'false' END))
@@ -206,11 +162,6 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "moves",
-        "SELECT json_build_array(m.filename, e.id::text, e.game_no, e.move_no, e.kind, e.player,
-             e.notation, (SELECT ordinal FROM positions WHERE id = e.position_uuid), e.dice,
-             e.position_id, e.gnubg_match_id)::text
-         FROM match_moves e JOIN matches m ON m.id = e.match_uuid
-         ORDER BY m.filename COLLATE \"C\", e.game_no, e.move_no",
         "SELECT json_array(m.filename, nd_uuid(e.id), e.game_no, e.move_no, e.kind, e.player,
              e.notation,
              (SELECT ordinal FROM positions WHERE id = e.position_uuid),
@@ -220,18 +171,12 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "players",
-        "SELECT json_build_array(m.filename, p.side, a.platform, a.name)::text
-         FROM match_players p JOIN matches m ON m.id = p.match_id
-         JOIN player_aliases a ON a.id = p.alias_id ORDER BY m.filename COLLATE \"C\", p.side",
         "SELECT json_array(m.filename, p.side, a.platform, a.name)
          FROM match_players p JOIN matches m ON m.id = p.match_id
          JOIN player_aliases a ON a.id = p.alias_id ORDER BY m.filename, p.side",
     ),
     (
         "jobs",
-        "SELECT json_build_array(j.id::text, j.status, j.error, j.progress,
-             j.lease_token IS NULL, j.total_games, j.completed_games)::text
-         FROM jobs j ORDER BY j.id",
         "SELECT json_array(nd_uuid(j.id), j.status, j.error, j.progress,
              json(iif(j.lease_token IS NULL, 'true', 'false')), j.total_games,
              j.completed_games)
@@ -239,16 +184,11 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "job events",
-        "SELECT json_build_array(e.job_id::text, e.event, e.data)::text
-         FROM job_events e ORDER BY e.job_id, e.id",
         "SELECT json_array(nd_uuid(e.job_id), e.event, json(e.data))
          FROM job_events e ORDER BY e.job_id, e.id",
     ),
     (
         "timing",
-        "SELECT json_build_array(t.job_id::text, t.active_started_at IS NULL,
-             t.active_elapsed_ms::bigint)::text
-         FROM match_analysis_timing t ORDER BY t.job_id",
         "SELECT json_array(nd_uuid(t.job_id),
              json(iif(t.active_started_at IS NULL, 'true', 'false')),
              CAST(t.active_elapsed_ms AS INTEGER))
@@ -256,20 +196,12 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "analyses",
-        "SELECT json_build_array(a.job_id::text, a.decision_no,
-             (SELECT ordinal FROM positions WHERE id = a.position_uuid))::text
-         FROM move_analyses a ORDER BY a.job_id, a.decision_no",
         "SELECT json_array(nd_uuid(a.job_id), a.decision_no,
              (SELECT ordinal FROM positions WHERE id = a.position_uuid))
          FROM move_analyses a ORDER BY a.job_id, a.decision_no",
     ),
     (
         "reports",
-        "SELECT json_build_array(r.session_id::text, r.game_no, r.library_match_id::text,
-             r.id = r.session_id, (r.state->>'version')::bigint, r.state->>'phase',
-             r.state->'review_game_no', r.state->>'study_report_id' = r.id::text,
-             r.state->'review' IS NOT NULL, r.sgf)::text
-         FROM study_report_snapshots r ORDER BY r.session_id, r.game_no",
         "SELECT json_array(nd_uuid(r.session_id), r.game_no, nd_uuid(r.library_match_id),
              json(iif(r.id = r.session_id, 'true', 'false')),
              CAST(r.state ->> 'version' AS INTEGER), r.state ->> 'phase',
@@ -280,10 +212,6 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "imported analyses",
-        "SELECT json_build_array(m.filename, a.source_ordinal, a.game_no,
-             (SELECT ordinal FROM positions WHERE id = a.position_uuid))::text
-         FROM imported_analyses a JOIN matches m ON m.id = a.match_uuid
-         ORDER BY m.filename COLLATE \"C\", a.source_ordinal",
         "SELECT json_array(m.filename, a.source_ordinal, a.game_no,
              (SELECT ordinal FROM positions WHERE id = a.position_uuid))
          FROM imported_analyses a JOIN matches m ON m.id = a.match_uuid
@@ -291,26 +219,20 @@ const TABLES: [(&str, &str, &str); 14] = [
     ),
     (
         "review hits",
-        "SELECT json_build_array(m.filename, h.analysis_id)::text
-         FROM review_hit_sets h JOIN matches m ON m.id = h.match_id
-         ORDER BY m.filename COLLATE \"C\", h.analysis_id",
         "SELECT json_array(m.filename, h.analysis_id)
          FROM review_hit_sets h JOIN matches m ON m.id = h.match_id
          ORDER BY m.filename, h.analysis_id",
     ),
     (
         "decision index",
-        "SELECT json_build_array(m.filename)::text
-         FROM decision_index_matches d JOIN matches m ON m.id = d.match_id
-         ORDER BY m.filename COLLATE \"C\"",
         "SELECT json_array(m.filename)
          FROM decision_index_matches d JOIN matches m ON m.id = d.match_id ORDER BY m.filename",
     ),
 ];
 
 async fn tables(state: &AppState, t: &mut Transcript, label: &str) {
-    for (name, postgres, library) in TABLES {
-        let found = rows(state, postgres, library).await;
+    for (name, library) in TABLES {
+        let found = rows(state, library).await;
         t.step::<Vec<Value>>(&format!("{name} {label}"), Ok(found))
             .unwrap();
     }
@@ -318,8 +240,8 @@ async fn tables(state: &AppState, t: &mut Transcript, label: &str) {
 
 /// The session and match rows alone.
 async fn sessions_and_matches(state: &AppState, t: &mut Transcript, label: &str) {
-    for (name, postgres, library) in &TABLES[..2] {
-        let found = rows(state, postgres, library).await;
+    for (name, library) in &TABLES[..2] {
+        let found = rows(state, library).await;
         t.step::<Vec<Value>>(&format!("{name} {label}"), Ok(found))
             .unwrap();
     }
@@ -341,10 +263,10 @@ async fn scrubbed_tables(state: &AppState, t: &mut Transcript, label: &str) {
             _ => {}
         }
     }
-    for (name, postgres, library) in TABLES {
-        let mut found = rows(state, postgres, library).await;
+    for (name, library) in TABLES {
+        let mut found = rows(state, library).await;
         found.iter_mut().for_each(|row| scrub(row, &ids, &hash));
-        // Random ids order the rows differently on each store: order them
+        // Random IDs vary across runs: order them
         // by everything else.
         found.sort_by_cached_key(|row| ids.replace_all(&row.to_string(), "").into_owned());
         t.step::<Vec<Value>>(&format!("{name} {label}"), Ok(found))
@@ -362,17 +284,8 @@ async fn seed_analyses(state: &AppState) {
         (QUEUED, "match", "queued", 0, 0),
         (ROLLOUT, "rollout", "queued", 0, 0),
     ];
-    let mut postgres = String::new();
     let mut library = String::new();
     for (job, kind, status, progress, completed) in jobs {
-        postgres += &format!(
-            "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, total_games,
-                 completed_games, engine_config, engine_snapshot)
-             SELECT {}, library_match_id, '{kind}', 2, '{status}', {progress}, 1, {completed},
-                 '{status}', '{SNAPSHOT}'::jsonb FROM play_sessions WHERE id = {};",
-            pg(job),
-            pg(BOT)
-        );
         library += &format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, total_games,
                  completed_games, engine_config, engine_snapshot, created_at, updated_at,
@@ -385,24 +298,6 @@ async fn seed_analyses(state: &AppState) {
             lib(BOT)
         );
     }
-    postgres += &format!(
-        "UPDATE jobs SET lease_token = {lease} WHERE id = {running};
-         INSERT INTO job_events (job_id, event, data)
-         VALUES ({running}, 'running', '{{\"status\": \"running\"}}'),
-                ({running}, 'progress', '{{\"progress\": 40}}');
-         INSERT INTO match_analysis_timing (job_id, total_moves, completed_moves, lease_token,
-             attempt, active_elapsed_ms, active_started_at)
-         VALUES ({running}, 10, 4, {lease}, 1, 1500, now());
-         INSERT INTO move_analyses (job_id, position_uuid, game_no, decision_no, player, kind,
-             equity_loss, data)
-         SELECT {completed}, p.id, 1, p.ordinal + 1, p.player, 'checker', 0.1, '{{}}'
-         FROM positions p JOIN play_sessions s ON s.library_match_id = p.match_uuid
-         WHERE s.id = {bot};",
-        lease = pg(LEASE),
-        running = pg(RUNNING),
-        completed = pg(COMPLETED),
-        bot = pg(BOT),
-    );
     library += &format!(
         "UPDATE jobs SET lease_token = {lease} WHERE id = {running};
          INSERT INTO job_events (job_id, event, data, created_at)
@@ -421,7 +316,7 @@ async fn seed_analyses(state: &AppState) {
         completed = lib(COMPLETED),
         bot = lib(BOT),
     );
-    exec(state, postgres, library).await;
+    exec(state, library).await;
 }
 
 /// Seed what a rewind of the bot match to one event drops or detaches: an
@@ -454,12 +349,7 @@ async fn seed_tail(state: &AppState) {
             },
         )
     };
-    exec(
-        state,
-        sql(pg, "gen_random_uuid()", ""),
-        sql(lib, "randomblob(16)", ", 0"),
-    )
-    .await;
+    exec(state, sql(lib, "randomblob(16)", ", 0")).await;
 }
 
 /// Seed a second game of the money session's match, with an imported
@@ -486,23 +376,13 @@ async fn seed_second_game(state: &AppState) {
             money = id(MONEY),
         )
     };
-    exec(
-        state,
-        sql(pg, "gen_random_uuid()", ""),
-        sql(lib, "randomblob(16)", ", 0"),
-    )
-    .await;
+    exec(state, sql(lib, "randomblob(16)", ", 0")).await;
 }
 
 /// Delete the library match of `session`.
 async fn detach(state: &AppState, session: Uuid) {
     exec(
         state,
-        format!(
-            "DELETE FROM matches WHERE id =
-                 (SELECT library_match_id FROM play_sessions WHERE id = {})",
-            pg(session)
-        ),
         format!(
             "DELETE FROM matches WHERE id =
                  (SELECT library_match_id FROM play_sessions WHERE id = {})",
@@ -522,15 +402,6 @@ async fn copy(state: &AppState, session: Uuid, database: Option<Uuid>, filename:
         state,
         format!(
             "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
-                 position_count, original, sgf, database_id)
-             SELECT gen_random_uuid(), '{filename}', 'sgf', m.sha256, m.white, m.black,
-                 m.match_length, 0, m.original, m.sgf, {}
-             FROM matches m JOIN play_sessions s ON s.library_match_id = m.id WHERE s.id = {}",
-            into(pg),
-            pg(session)
-        ),
-        format!(
-            "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
                  position_count, original, sgf, database_id, created_at, match_no)
              SELECT randomblob(16), '{filename}', 'sgf', m.sha256, m.white, m.black,
                  m.match_length, 0, m.original, m.sgf, {}, 0,
@@ -546,7 +417,6 @@ async fn copy(state: &AppState, session: Uuid, database: Option<Uuid>, filename:
 async fn delete_copy(state: &AppState, filename: &str) {
     exec(
         state,
-        format!("DELETE FROM matches WHERE filename = '{filename}'"),
         format!("DELETE FROM matches WHERE filename = '{filename}'"),
     )
     .await;
@@ -733,12 +603,6 @@ async fn human_match(facade: &BackendFacade, t: &mut Transcript) -> Option<PlayR
         format!(
             "UPDATE matches SET database_id = {} WHERE id =
                  (SELECT library_match_id FROM play_sessions WHERE id = {})",
-            pg(BOT_DATABASE_ID),
-            pg(HUMAN)
-        ),
-        format!(
-            "UPDATE matches SET database_id = {} WHERE id =
-                 (SELECT library_match_id FROM play_sessions WHERE id = {})",
             lib(BOT_DATABASE_ID),
             lib(HUMAN)
         ),
@@ -901,7 +765,7 @@ async fn money_session(facade: &BackendFacade, t: &mut Transcript, review: Optio
             id(MONEY)
         )
     };
-    exec(state, to_unsorted(pg), to_unsorted(lib)).await;
+    exec(state, to_unsorted(lib)).await;
     t.step(
         "pause money from unsorted",
         facade.pause_play_session(MONEY, 8).await,
@@ -929,13 +793,6 @@ async fn measuring_benchmark(facade: &BackendFacade, t: &mut Transcript) {
     exec(
         state,
         format!(
-            "INSERT INTO benchmark_runs ({columns}) VALUES ({}, 900, 'running', now(), now(), \
-             '{{}}', 'neongammon', 'NeonGammon', 'test', 'unused', 1, \
-             '{{\"total_turns\": 1}}', {}, now() + interval '1 hour')",
-            pg(run),
-            pg(token)
-        ),
-        format!(
             "INSERT INTO benchmark_runs ({columns}) VALUES ({}, 900, 'running', \
              CAST(unixepoch('subsec') * 1000000 AS INTEGER), \
              CAST(unixepoch('subsec') * 1000000 AS INTEGER), '{{}}', 'neongammon', \
@@ -954,7 +811,6 @@ async fn measuring_benchmark(facade: &BackendFacade, t: &mut Transcript) {
     .ok();
     exec(
         state,
-        format!("DELETE FROM benchmark_runs WHERE id = {}", pg(run)),
         format!("DELETE FROM benchmark_runs WHERE id = {}", lib(run)),
     )
     .await;
@@ -1014,9 +870,9 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript) {
     );
 }
 
-#[sqlx::test]
-async fn play_sessions_match_postgres(pool: PgPool) {
-    parity::compare(pool, MISSING_GNUBG, |state| state, scenario).await;
+#[tokio::test]
+async fn play_sessions_sqlite_facade_scenario() {
+    test_support::on_library(MISSING_GNUBG, |state| state, scenario).await;
 }
 
 /// Play `actions` in session `id`, each at the version the last answer
@@ -1061,8 +917,7 @@ async fn play(
     }
 }
 
-/// Real play with GNU Backgammon on both stores: manual dice keep the two
-/// runs alike. A Human vs Human match moves, doubles, takes back, pauses,
+/// Real play with GNU Backgammon and manual dice. A Human vs Human match moves, doubles, takes back, pauses,
 /// resigns and starts its next game; a bot match plays, pauses, is forfeited
 /// and reviewed.
 async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
@@ -1154,9 +1009,9 @@ async fn engine_scenario(facade: &BackendFacade, t: &mut Transcript) {
     assert!(refused.is_empty(), "{refused:#?}");
 }
 
-#[sqlx::test]
+#[tokio::test]
 #[ignore = "requires native GNUbg in GNUBG_BIN"]
-async fn play_with_gnubg_matches_postgres(pool: PgPool) {
+async fn play_with_gnubg_on_a_library() {
     let gnubg = std::env::var("GNUBG_BIN").unwrap_or("gnubg".into());
-    parity::compare(pool, &gnubg, |state| state, engine_scenario).await;
+    test_support::on_library(&gnubg, |state| state, engine_scenario).await;
 }

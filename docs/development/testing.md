@@ -2,34 +2,18 @@
 
 ## Verification
 
-Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). NeonDojo is [moving its storage from PostgreSQL to embedded SQLite](architecture.md#storage-migration), and the store decides what a Rust test needs. [SQLite tests](#sqlite-tests) create temporary library files and run without a database server. Every area that has not been ported keeps its PostgreSQL tests, so start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
+Run the default tests from the repository root. Storage tests create temporary SQLite libraries. Cargo builds SQLite 3.51.3 through the pinned `rusqlite` 0.39.0 dependency for development, tests and both packaged apps.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
-cargo test -p neondojo --lib decision_library::  # standalone SQLite library, no database server
-./tools/build_local_desktop.sh --locked  # release macOS GPUI NeonDojo.app bundle
-./tools/build_local_desktop.sh --standalone-sqlite --locked  # NeonDojo Standalone.app with SQLite 3.51.3
-python3 -m unittest discover -s tools -p 'test_*.py'
+cargo test --locked --workspace
+tools/build_local_desktop.sh --locked
 ```
-
-After changing an API contract, [regenerate the OpenAPI document with Cargo](api.md#api-reference).
-
-All integration tests in [`backend/tests/`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests) link into one test binary, `integration`. Each file is a module of [`backend/tests/integration.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/integration.rs), and Cargo's automatic test discovery is off, so add a `mod` line there for a new test file; the test `every_test_file_is_a_module` fails until you do. Select a file's tests by its module path:
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration position_browser::
-```
-
-The filter matches substrings, so `play::` also selects `neongammon_play::` and `settings::` also selects `neongammon_settings::`. Exclude those with `--skip neongammon_play::` or `--skip neongammon_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon](../neongammon-native.md#engine-behavior).
-
-[cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
 ### Local verification
 
-Run verification on the Apple Silicon Mac used to build and run NeonDojo. Use a PostgreSQL maintenance database with a role that has `CREATEDB`. The default is the local Compose service on port 54329. Set `NEONDOJO_TEST_DATABASE_URL` to use a separate test server.
+Run verification on the Apple Silicon Mac used to build and run NeonDojo.
 
 ```sh
 tools/verify_local.sh
@@ -39,9 +23,9 @@ tools/verify_local.sh --in-place
 
 By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build outputs under `target/` and reuses the handbook builder’s ignored `.cache/` directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
 
-The default checks cover formatting, workspace Clippy with warnings denied, workspace Rust tests against PostgreSQL, the checked-in OpenAPI document, and Python tool tests. The script prints the tested commit, Rust toolchain, and elapsed time. Run the opt-in engine and corpus tests that apply to the change separately.
+The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.
 
-`--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
+`--standalone` also builds the signed decision reviewer and runs its SQLite integration and GPUI checks.
 
 `--neongammon` runs NeonGammon on the pinned 5.0.0 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 5.0.0 wheel](../neongammon-native.md#parity-with-the-500-wheel)
 
@@ -67,7 +51,7 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
-A successful run includes the `--standalone`, `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
+A successful run includes the `--standalone`, `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the main SQLite app and standalone decision reviewer, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
 cd "/path/to/printed-release-directory"
@@ -97,7 +81,7 @@ local-data/docs-venv/bin/zensical build --clean --strict
 local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
-The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all 35 screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+The checker verifies links, anchors, images, logo, favicon, links to repository files, and the static header repository label and release version (`zensical.toml` `project.extra.release_version`, kept in sync with `Cargo.toml`) in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all published screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 #### Publish to GitHub Pages
 
@@ -120,101 +104,32 @@ When GitHub Actions is disabled, `tools/publish_docs.sh` temporarily enables it 
 | --- | --- | --- |
 | Nothing external | Runs | No attribute |
 | A SQLite library file | Runs; the test creates the file in a temporary directory | No attribute; `#[test]`, `#[tokio::test]` or `#[gpui_kit::test]` |
-| PostgreSQL only | Runs; needs `DATABASE_URL` | `#[sqlx::test]` |
 | GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets | Skipped | `#[ignore = "requires …"]` naming the resource |
 
-Mark a test `#[ignore]` only for a resource beyond a SQLite library file or PostgreSQL and name that resource in the reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. Pure checks of OpenAPI or of fixed reference data need no database; use `#[test]` and `api::ApiDoc::openapi()` for them. Shared HTTP helpers for the integration tests are in [`backend/tests/support/mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/support/mod.rs); a test module uses them with `use crate::support;`.
+Name the required external resource in an ignored test’s reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. The SQLite facade integration tests use temporary libraries managed by [their test harness](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/native/main.rs).
 
 ### SQLite tests
 
-Tests of SQLite storage are unit tests next to the code. Each one creates its library in a `tempfile` directory, so the tests need neither `DATABASE_URL` nor a server and leave the user's library alone. Write them as `#[test]` or `#[tokio::test]`. Only a parity test, which also runs the scenario on PostgreSQL, is a `#[sqlx::test]`.
+Run storage unit tests and the typed facade integration tests directly with Cargo.
 
 ```sh
-cargo test -p neondojo --lib decision_library::
+cargo test --locked -p neondojo --lib sqlite_store::
+cargo test --locked -p neondojo --lib library::
+cargo test --locked -p neondojo --test library_facade
 ```
 
-The command runs the tests of the [standalone library](architecture.md#standalone-sqlite-library) in `backend/src/decision_library/sqlite.rs` and `sqlite/backup.rs`. They cover import and duplicate imports, paging and search, notes and saved positions across a restart, match deletion, schema upgrades of existing libraries, the reader pool and WAL checkpoints, the library lock, and backup, restore and switching between library generations. The [main-app store](architecture.md#main-app-sqlite-store) has its tests in the same form: `cargo test -p neondojo --lib sqlite_store::` for the store and `cargo test -p neondojo --lib library::` for the main library, its lock and its schema. The second filter also selects `decision_library::` and the PostgreSQL transfer tests under `library::transfer::`, which need the [PostgreSQL test server](#postgresql-test-server).
+The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, backup and restore, and import from Standalone. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
-**SQLite version.** A plain Cargo command links the SQLite 3.46.0 bundled with `rusqlite`. Both desktop bundles ship SQLite 3.51.3. Main-library startup, File menu operations, and Standalone refuse older versions before writing. Storage tests can explicitly allow the older bundled version in temporary libraries. [`tools/with_standalone_sqlite.sh`](https://github.com/HendrikReh/neondojo/blob/main/tools/with_standalone_sqlite.sh) runs a command with the pinned 3.51.3 archive linked instead. `tools/verify_local.sh --standalone` uses it for the library suite and for the live reviewer test in `neondojo-desktop`, which imports an XG fixture into a temporary library, navigates, saves and reopens it without opening a window. To run the two suites on their own:
+To test the [Standalone reviewer](architecture.md#standalone-sqlite-library), run its library and GPUI cases. They import into temporary files, check duplicates, paging and search, reopen notes and saved positions, and exercise backup, restore and library generations.
 
 ```sh
-./tools/with_standalone_sqlite.sh cargo test --locked --release --target-dir target/local-desktop \
-  -p neondojo --lib decision_library::sqlite -- --test-threads=1
-./tools/with_standalone_sqlite.sh cargo test --locked --release --features standalone-sqlite \
-  --target-dir target/local-desktop -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
+cargo test --locked -p neondojo --lib decision_library::
+cargo test --locked -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
 ```
-
-**Parity with PostgreSQL.** An area switches stores only after SQLite returns the same result as PostgreSQL on the same input. For the standalone reviewer, comparison scripts in [`tools/perf/`](https://github.com/HendrikReh/neondojo/tree/main/tools/perf), such as `compare_decision_list.py`, `compare_match_library.py` and `compare_library_restore.py`, run the same workflow on a SQLite library and on a disposable native PostgreSQL cluster started from the binaries passed with `--pg-bin`, and compare the results. `tools/verify_local.sh --standalone` runs `compare_decision_list.py --storage-only` on all 738 WC2014 decisions. The reports of the earlier comparisons are the `sqlite-gpui-*.md` files in [`docs/reviews/`](https://github.com/HendrikReh/neondojo/tree/main/docs/reviews). For the main-app port, a ported area writes its behavior as scenarios over `BackendFacade` and runs them through [`library::parity`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/parity.rs). `on_library` runs a scenario on a new library without a server. `compare` also runs it on PostgreSQL and requires the same recorded answers, with new ids numbered and times blanked; it needs the [PostgreSQL test server](#postgresql-test-server). The settings area in [`configuration/sqlite_tests.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/configuration/sqlite_tests.rs) is the model:
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --lib configuration::sqlite_tests::
-```
-
-The opt-in `profiles_with_engine_checks_match_postgres` repeats the profile scenario with the real GNUbg checks; add `-- --ignored` and set `GNUBG_BIN` when `gnubg` is not on the `PATH`. The area's router-driven tests keep testing the REST API on PostgreSQL until it is retired.
-
-**Query plans.** For a search or index change on SQLite, run `EXPLAIN QUERY PLAN` on representative data and report dataset size and selectivity, as the PostgreSQL measurements below do. Those measurements stay the reference for an area until it is ported.
-
-**Disposable library.** For a manual check, start the standalone app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path of an XG file as the next argument to import it on launch. For an upgrade test, use a copy of an older library and omit the XG argument. `--sqlite-version` prints the linked SQLite version. To check a ported area of the main app, start it on a new library file with `tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- --main-library /path/to/library.sqlite3`; areas that have not moved report that the PostgreSQL store is closed.
-
-### PostgreSQL test server
-
-The areas that have not been ported keep their `#[sqlx::test]` cases until they move to SQLite. A ported area keeps its router-driven tests on PostgreSQL until the REST API is retired.
-
-Start PostgreSQL with `docker compose up -d --wait db` or use a dedicated test server. Give the test process a maintenance database URL and a role with `CREATEDB`. This example uses the Compose role and port. The assignment applies only to the Cargo command, so the next app launch uses its usual library connection.
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
-```
-
-SQLx creates a database for each test and keeps its bookkeeping in the maintenance database’s `_sqlx_test` schema. Without an explicit URL, a test can load the library URL from the checkout’s `.env`. A failed test leaves its database for inspection. Tests with the same Rust module and function name use the same database name. Run those tests sequentially on one server or give concurrent runs separate PostgreSQL servers.
-
-### PostgreSQL and GNUbg integration tests
-
-The ignored tests need a native engine or other local resources in addition to the [PostgreSQL test server](#postgresql-test-server). Set `GNUBG_BIN` if GNUbg is outside `PATH`. Native analysis needs the neural-network weights, and native play tests also need GNUbg's embedded Python support. `--ignored` runs only the ignored tests; `--include-ignored` runs them together with the default suite.
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test --workspace -- --ignored --nocapture --skip all_local_game_files_import_atomically_and_deduplicate
-```
-
-Use `cargo test -p neondojo --test integration <module>:: -- --ignored --nocapture` for the tests of an affected file. Integration coverage includes import and deduplication, game catalogs and older matches, scope-bound cursors, SSE replay, worker claims and lease recovery, Dice Distribution, and native checker and cube analysis. The reference match exercises 10 games and 460 moves. Native depth tests check actual 4- and 5-ply GNUbg engine output (`settings::`) and 3- and 5-ply opening candidates (`match_analysis::`), plus game and match exports. Parser tests compare XG positions with the same match imported from MAT through GNUbg.
-
-The search performance test (`search_performance::`) builds 50,000 synthetic matches and 250,000 positions in an isolated database. It uses `EXPLAIN (ANALYZE, BUFFERS)` to verify a GIN trigram index for a selective player-name search and a B-tree index for an exact Position ID search. Each query returns one row. On November 8, 2026, the warm test queries took 0.279 ms and 0.036 ms respectively in PostgreSQL. These measurements cover database execution only.
-
-The saved-position browser performance test (`cargo test -p neondojo --lib position_browser::browse_performance -- --ignored --nocapture`) lives beside the private query builder in `backend/src/position_browser/browse_performance.rs`. It builds 10,000 matches in 10 databases (200 of them collection-only copies), 450,000 positions, 7,000 native match analyses with 315,000 checker decisions, 180,000 imported analyses with cached projections and 22,500 saved positions (5%), 296 of them (1.3%) in the database used for the scoped filter. It runs `EXPLAIN (ANALYZE, BUFFERS)` on the page queries with `jit = off`, as the application pool does. It checks that sorts and filters without analysis read analysis rows only for the page, that the database filter uses `matches_effective_database_idx`, and that the card content of 100 saved positions does not build the analysis catalog of the whole library. On November 22, 2026, warm database execution of a 25-row page took, before and after the change in the same run: default sort 685 → 44 ms, page 400 1,078 → 55 ms, database filter 119 → 6 ms, cursor page 69 → 42 ms, loss sort 1,511 → 860 ms, loss sort in the scoped database 120 → 43 ms, and card content 386 → 16 ms. The **Ready** filter went from 604 to 720 ms, because it needs the analysis selection of every saved match in scope. These measurements cover database execution only.
-
-On November 26, 2026, the read-only imported-projection freshness check on that fixture took 4.18 ms for one database (296 saved positions) and 147.80 ms for the whole collection (22,500 saved positions). These are PostgreSQL execution times from `EXPLAIN (ANALYZE, BUFFERS)` with JIT off and all projections current. The page query and HTTP transport run separately.
-
-`search_performance::decision_search_stays_index_bound_on_a_large_library` loads [`decision_search_library.sql`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/decision_search_library.sql): 10,000 matches in four databases, 600,000 positions and 399,000 decision-index rows whose fingerprints are current. The player Hero has 5,000 matches (3,500 with a native match analysis, 1,000 with imported analysis, 500 unanalyzed) and 94,500 indexed decisions (23.7 %); 31,571 of them (7.9 %) meet the default loss of 0.05, and 215 (0.05 %) are also cube offers at cube 4. For each warm request it explains the production statements with the handler's parameters and checks the plans: the read-only freshness check includes pending legacy catalogs, finds Hero's matches through the `lower(btrim(...))` name indexes and reads position analyses only for the 500 unanalyzed matches, and the count and page use `decision_index_player_loss` without scanning the table, joining `matches` only for a database filter and reading only the 50 returned hits. On November 22, 2026, with JIT off as in the application, PostgreSQL execution times before → after migration `0093` on the same data were: legacy-catalog check 9.1 + 7.6 → 0.03 + 0.02 ms; freshness check 231 → 83 ms (2,500 matches of one database: 115 → 36 ms); first page 53 → 0.2 ms; selective page 39 → 1.0 ms; page in one database 44 → 0.4 ms; page at offset 90,000 131 → 33 ms; count 7.5 → 4.0 ms, selective count 39 → 3.0 ms, count in one database 5.5 → 6.5 ms. Planning the freshness check takes 6 ms instead of 4 ms. The earlier values come from the previous statements run with `PREPARE`/`EXPLAIN EXECUTE` on an identical dataset. They cover database execution only, not API or UI latency.
-
-On November 25, 2026, the two 10,000-match fixtures above were retained in disposable databases on PostgreSQL 17.12. The production queries ran with JIT off, alternating the schema at `d93796a` and [migration 0096](https://github.com/HendrikReh/neondojo/blob/main/backend/migrations/0096_analysis_selection_probes.sql) three times each on the same data. Each value below is the median warm database execution time or the number of shared buffer hits plus reads in `EXPLAIN (ANALYZE, BUFFERS)`. The readiness and loss queries fetch 25 rows and one lookahead row. Both fixtures returned identical effective selections in a bidirectional `EXCEPT ALL` comparison.
-
-| Query and selectivity | Time before | Time after | Buffers before | Buffers after |
-| --- | ---: | ---: | ---: | ---: |
-| Decision Search freshness, Hero's 5,000 matches | 86.35 ms | 80.88 ms | 180,639 | 177,959 |
-| Decision Search freshness, Hero's 2,500 matches in one database | 36.44 ms | 34.36 ms | 58,990 | 52,426 |
-| Saved Positions, Ready, 12,960 of 22,500 saved positions | 484.60 ms | 410.69 ms | 477,239 | 438,882 |
-| Saved Positions, loss sort, 22,500 saved positions | 470.71 ms | 410.90 ms | 477,284 | 438,927 |
-
-The loss-sort runs varied from 468 to 516 ms before the change and 405 to 542 ms after it. The buffer totals for each query were identical across all three runs of each schema.
-
-The baseline planner already removed the catalog's decision counts and imported engine/depth aggregation from selection. For Hero, the native eligibility check read one decision for each of 3,500 jobs. The completeness check counted three game checkpoints per job. The import check probed 1,500 matches, visiting 42,000 index entries for 1,000 matching imports. Its new partial index returns at most one qualifying entry per probe and takes 3,001 buffers versus 5,681 for the previous bitmap/heap scan. Automatic position fallback still makes 30,000 indexed job probes for the 500 unanalyzed matches. This accounts for 60,000 buffers in both plans.
-
-The Ready query looked up the explicit selection once for each of 10,000 matches. The covering index reduced those probes from 29,925 to 20,001 buffers. On the 200 explicitly selected imports, the analysis ID prefix also avoided 9,000 native job probes. The full ID and source revision still determine which selection is valid. On this fixture the import index occupied 1,296 KiB for 180,000 imported analyses and the covering index occupied 40 KiB for 200 selections. Inserting the same 10,000 fixture analyses into temporary copies with all other production indexes took 24.4 ms before and 32.9 ms with the partial index, median of three warm pairs. This isolates row and index insertion. The temporary copies omit foreign keys, triggers and WAL, and the measurement excludes parsing and the rest of the import workflow.
-
-`search_performance::duplicate_finder_and_active_job_checks_use_indexes_on_a_large_library` builds 10,000 library matches in two databases with 100,000 positions. 1,000 pairs (2,000 matches, 20 %) share a played record, 250 of the pairs in the second database (2,500 matches). The jobs table holds 14,000 finished jobs and 10 active ones (0.07 %), none in the second database. With JIT off, it checks that the first page of `GET /api/library/duplicates` reads `matches_played_record_idx` without scanning `matches`, that the active-job check before deleting matches reads only the active jobs through `jobs_active_claim`, and that lease recovery and the job claim use `jobs_active_claim`. On November 23, 2026, warm PostgreSQL execution before → after migration `0094` on the same data was: duplicate groups 12.8 → 8.0 ms (1,385 → 247 shared buffers), in one database 3.9 → 2.0 ms (1,382 → 244 buffers); the active-job check 0.04 → 0.03 ms for one match and 0.09 → 0.08 ms for the 2,500 matches of a database (23 → 22 buffers); lease recovery 0.06 → 0.04 ms and the claim 0.9 → 0.7 ms (50 → 48 buffers). Planning took under 0.6 ms in every case. These measurements cover database execution only, not API or UI latency.
-
-In the default PostgreSQL suite, `review_decisions::review_query_plans_use_the_current_page_parameters` also checks that paginated match review queries keep parameter-specific query plans rather than caching a generic prepared statement across filters and page modes.
 
 ### NeonGammon checker rollout reference
 
-The test needs the NeonGammon assets, which a checkout finds automatically. It runs both checker comparisons through the local job worker on NeonGammon and checks the equity gaps against the published 3.2.2 reference intervals. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
-```
+These historical measurements compare two checker plays against the published [NeonGammon #54 reference intervals](https://github.com/HendrikReh/neongammon/issues/54).
 
 The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. The values were recorded with the retired Python engine, NeonGammon 4.0.0. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
 
@@ -279,13 +194,6 @@ cargo test --release -p neondojo-tachiai --test rollout
 
 The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs bit for bit: every candidate, count, mean, match winning chance and variance, at 1–3 ply, with and without truncation, variance reduction and the cube, cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.
 
-The job path, from the request to the saved lines, runs through the local worker with the installed weights:
-
-```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-  cargo test -p neondojo --test integration position_rollouts::tachiai_rolls_out -- --ignored
-```
-
 ### GNUbg executable verification
 
 On macOS, point `GNUBG_BIN` at a native GNUbg binary with its evaluation weights available. This opt-in benchmark measures the executable identity check on its own and the complete version and 1-ply position probe with and without a saved engine version.
@@ -306,21 +214,13 @@ The pinned path launches the executable it verified and resolves the configured 
 
 ### Optional local import corpus
 
-The corpus test reads `games/xg`, `games/mat`, and `games/bgf` by default. Set `NEONDOJO_GAMES_DIR` to use a different parent directory. It sends the files through the multipart API in its own SQLx test database and skips when the local files are absent.
+The MAT corpus test normalizes each file under `games/mat` with GNUbg and parses the resulting SGF. Set `NEONDOJO_GAMES_DIR` to the parent of another `mat` directory and `GNUBG_BIN` to select the executable. The test skips if the directory is absent.
 
 ```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-NEONDOJO_CORPUS_REPORT=/tmp/neondojo-import-results.json \
-  cargo test -p neondojo --test integration import_corpus:: -- --ignored --nocapture
+cargo test --locked -p neondojo --test library_facade mat_corpus:: -- --ignored --nocapture
 ```
 
-The `mat_corpus` tests replay each file in `games/mat` through GNUbg and check that it normalizes to strictly replayable SGF. They need GNUbg but no database.
-
-```sh
-cargo test -p neondojo --test integration mat_corpus:: -- --ignored --nocapture
-```
-
-The November 8, 2026 rerun imported 33 of 42 files and rejected nine XG tournament transcripts. On November 20, 2026, after the importer started resolving their irregularities, 41 of 41 local XG files imported. The earlier 37-of-37 result used a different corpus with 17 distinct contents and 20 recognized duplicates. The corpus test requires every supplied file to pass. See the [import corpus report](../import-corpus-results.md).
+Use the main app’s folder import with a disposable SQLite library to exercise a mixed-format corpus. The [historical import reports](../import-corpus-results.md) record the file counts, duplicates and import failures observed with earlier builds.
 
 ### Anki package fidelity
 
@@ -355,18 +255,17 @@ The full snapshot additionally records note GUIDs and field hashes, note types w
 
 ### User guide screenshots
 
-The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with **Graphite**, **Dark** and **BGBlitz X22**. Use a disposable PostgreSQL library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures). Import the BGBlitz archive through **Settings → Board** and keep the checker set, cube and dice on **Match board**.
+The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with **Graphite**, **Dark** and **BGBlitz X22**. Use a disposable SQLite library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures). Import the BGBlitz archive through **Settings → Board** and keep the checker set, cube and dice on **Match board**.
 
 Capture the native window at a consistent size. Crop to the relevant controls, convert the captures to WebP and update the numbered legends and image descriptions when the controls move. Use the existing filenames so guide links stay valid. Run the [documentation site checks](#documentation-site) after replacing images.
 
 ### Native play tests
 
-With PostgreSQL running and `DATABASE_URL` set as described under [Verification](#verification), run the native integration suite. SQLx creates isolated test databases. The tests cover complete matches, both colors, saved engine settings, forced passes including rolls on which both players dance, cube offers and responses, gammons and backgammons, Crawford and post-Crawford games, SGF replay, concurrent actions, and failure recovery.
+Run the play-session scenario on a temporary SQLite library. The second test exercises opening rolls, moves, pause, resume, forfeit and review with GNUbg.
 
 ```sh
-DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
-GNUBG_BIN=/absolute/path/to/gnubg \
-  cargo test -p neondojo --test integration play:: -- --ignored --skip neongammon_play::
+cargo test --locked -p neondojo --lib play_sessions_sqlite_facade_scenario
+GNUBG_BIN=/absolute/path/to/gnubg cargo test --locked -p neondojo --lib play_with_gnubg_on_a_library -- --ignored
 ```
 
 ### Engine Duel process reuse

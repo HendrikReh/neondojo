@@ -77,7 +77,6 @@ fn local_review(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalReview> {
     })
 }
 
-/// [`reconcile`](super::reconcile) on the library.
 pub(super) async fn reconcile(
     library: &Store,
     deck_id: Uuid,
@@ -200,7 +199,6 @@ pub(super) async fn reconcile(
         .await
 }
 
-/// [`seed_unrated`](super::seed_unrated) on the library.
 fn seed_unrated(tx: &WriteTx<'_>, cards: &[Uuid], arrived: &[Uuid]) -> ApiResult<()> {
     let reviews = tx
         .prepare(

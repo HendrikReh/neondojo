@@ -1,15 +1,9 @@
 //! Resolve an original XG attachment without changing the retained analysis.
 use super::{AppState, ImportedAnalysisData, MatchFormat};
 use crate::{
-    api::{ApiResult, ErrorBody},
-    database_pool::begin_read_snapshot,
     domain_error::DomainError,
     import::{XgRolloutDetail, decode_xg_rollout, xg_rollout_stream},
-    json_errors::{Json, Path, Query},
 };
-use axum::extract::State;
-use serde::Deserialize;
-use utoipa::IntoParams;
 use uuid::Uuid;
 
 /// One validated archive member per runtime, bounded by the importer's 64 MiB
@@ -36,13 +30,6 @@ impl ImportedAnalysisData {
     }
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub(super) struct RolloutQuery {
-    /// Zero-based candidate slot in the original file. Omit for cube decisions.
-    candidate_slot: Option<u8>,
-}
-
 pub(crate) async fn load(
     state: &AppState,
     analysis_id: Uuid,
@@ -50,37 +37,7 @@ pub(crate) async fn load(
 ) -> Result<XgRolloutDetail, DomainError> {
     // Waiting requests must not pin a pool of connections during inflation.
     let mut cached = state.xg_rollouts.0.lock().await;
-    if let Some(library) = state.library() {
-        return load_from_library(library, &mut cached, analysis_id, candidate_slot).await;
-    }
-    let mut tx = begin_read_snapshot(&state.pool).await?;
-    let (match_id, format, digest, data): (Uuid, MatchFormat, String, sqlx::types::Json<ImportedAnalysisData>) =
-        sqlx::query_as("SELECT m.id,m.format,m.sha256,a.data FROM imported_analyses a JOIN matches m ON m.id=a.match_uuid WHERE a.id=$1")
-        .bind(analysis_id)
-        .fetch_optional(&mut *tx)
-        .await.map_err(anyhow::Error::from)?
-        .ok_or_else(DomainError::missing)?;
-    crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    if format != MatchFormat::Xg {
-        return Err(DomainError::invalid(
-            "Rollout details require the original XG match",
-        ));
-    }
-    let index = data.xg_rollout_index(candidate_slot).ok_or_else(|| {
-        DomainError::invalid("No rollout is attached to this XG decision or candidate")
-    })?;
-    if cached.as_ref().is_some_and(|entry| entry.digest == digest) {
-        tx.commit().await.map_err(anyhow::Error::from)?;
-    } else {
-        let original: Vec<u8> = sqlx::query_scalar("SELECT original FROM matches WHERE id=$1")
-            .bind(match_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-        tx.commit().await.map_err(anyhow::Error::from)?;
-        inflate(&mut cached, digest, original).await?;
-    }
-    decode(&cached, index, &data.kind)
+    load_from_library(state.library(), &mut cached, analysis_id, candidate_slot).await
 }
 
 /// The rollout record `index` of a decision of `kind` in the cached archive.
@@ -173,13 +130,4 @@ async fn load_from_library(
         inflate(cached, digest, original).await?;
     }
     decode(cached, index, &data.kind)
-}
-
-#[utoipa::path(get,path="/api/imported-analyses/{id}/rollout",params(("id"=Uuid,Path),RolloutQuery),responses((status=200,body=XgRolloutDetail),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Imported analysis")]
-pub(super) async fn get_rollout(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<RolloutQuery>,
-) -> ApiResult<Json<XgRolloutDetail>> {
-    Ok(Json(load(&state, id, query.candidate_slot).await?))
 }

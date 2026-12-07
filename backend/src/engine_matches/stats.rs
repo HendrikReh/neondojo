@@ -1,8 +1,7 @@
 use super::{DiceMode, DuelFormat, MatchResult};
 use serde::Serialize;
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SeriesStatistics {
     pub wins_a: i32,
     pub wins_b: i32,
@@ -19,7 +18,7 @@ pub struct SeriesStatistics {
 }
 
 /// Results of cubeless money blocks over the counted blocks.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MoneyStatistics {
     pub games: i64,
     /// Net points per game from A's perspective, between −3 and 3.
@@ -31,7 +30,7 @@ pub struct MoneyStatistics {
 }
 
 /// Games won by one side, by value.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GameOutcomes {
     pub single: i64,
     pub gammon: i64,
@@ -50,7 +49,7 @@ impl From<[i64; 3]> for GameOutcomes {
 
 /// Engine work per checker turn. CPU time covers all engine threads; both
 /// include cube decisions but exclude process startup, replay and checks.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SideCostSummary {
     /// Counted matches with a measurement for this side.
     pub measured_matches: i32,

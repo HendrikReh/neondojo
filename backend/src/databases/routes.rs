@@ -2,31 +2,8 @@ use super::*;
 use crate::domain_error::DomainError;
 use std::path::{Path as FsPath, PathBuf};
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/databases", get(list_databases).post(create_database))
-        .route(
-            "/api/databases/{id}",
-            axum::routing::put(update_database).delete(delete_database),
-        )
-        .route(
-            "/api/databases/{id}/matches",
-            axum::routing::delete(clear_database),
-        )
-        .route("/api/library/matches", get(library_matches))
-        .route(
-            "/api/matches/{id}/metadata",
-            get(get_metadata).put(update_metadata).patch(patch_metadata),
-        )
-        .route("/api/library/actions", post(actions))
-        .route("/api/library/export", post(export))
-}
-
 pub(crate) async fn list_databases_service(state: &AppState) -> Result<Vec<Database>, DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(sqlite::list(library).await?);
-    }
-    Ok(list_library_databases(&state.pool).await?)
+    Ok(sqlite::list(state.library()).await?)
 }
 
 pub(crate) async fn create_database_service(
@@ -34,10 +11,7 @@ pub(crate) async fn create_database_service(
     w: DatabaseWrite,
 ) -> Result<Database, DomainError> {
     validate_database(&w)?;
-    if let Some(library) = state.library() {
-        return Ok(sqlite::create(library, w.name.trim(), &w.description).await?);
-    }
-    Ok(insert_database(&state.pool, w.name.trim(), &w.description).await?)
+    Ok(sqlite::create(state.library(), w.name.trim(), &w.description).await?)
 }
 
 pub(crate) async fn update_database_service(
@@ -50,10 +24,7 @@ pub(crate) async fn update_database_service(
         .version
         .filter(|v| *v > 0)
         .ok_or_else(|| DomainError::invalid("version is required"))?;
-    if let Some(library) = state.library() {
-        return Ok(sqlite::rename(library, id, w.name.trim(), &w.description, version).await?);
-    }
-    Ok(write_database(&state.pool, id, w.name.trim(), &w.description, version).await?)
+    Ok(sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await?)
 }
 
 pub(crate) async fn delete_database_service(
@@ -85,10 +56,7 @@ async fn remove(
     version: i64,
     removal: DatabaseRemoval,
 ) -> Result<(), DomainError> {
-    match state.library() {
-        Some(library) => sqlite::remove(library, id, version, removal).await?,
-        None => remove_database_content(&state.pool, id, version, removal).await?,
-    };
+    sqlite::remove(state.library(), id, version, removal).await?;
     Ok(())
 }
 
@@ -117,11 +85,9 @@ pub(crate) async fn update_metadata_service(
     {
         return Err(DomainError::invalid("Invalid match metadata"));
     }
-    match state.library() {
-        Some(library) => sqlite::write_match_metadata(library, id, w).await?,
-        None => write_match_metadata(&state.pool, id, w).await?,
+    {
+        sqlite::write_match_metadata(state.library(), id, w).await?
     }
-    state.wake_browse_match(id);
     Ok(match_row(state, id).await?)
 }
 
@@ -167,14 +133,12 @@ pub(crate) async fn apply_actions_service(
             results.push(action_item(id, "skipped", None, None));
             continue;
         }
-        let outcome = match state.library() {
-            Some(library) => {
-                let a = a.clone();
-                library
-                    .write(move |tx| actions::sqlite::action_one(tx, &a, id))
-                    .await
-            }
-            None => action_one(&state.pool, &a, id).await,
+        let outcome = {
+            let a = a.clone();
+            state
+                .library()
+                .write(move |tx| actions::sqlite::action_one(tx, &a, id))
+                .await
         };
         results.push(match outcome {
             Ok(item) => item,
@@ -199,18 +163,11 @@ pub(crate) async fn apply_actions_service(
             }
         })
     }
-    state.wake_browse_matches(
-        results
-            .iter()
-            .flat_map(|item| [Some(item.match_id), item.created_id])
-            .flatten(),
-    );
     Ok(ActionResponse { results })
 }
 
 struct ExportArtifact {
     filename: String,
-    content_type: &'static str,
     bytes: Vec<u8>,
 }
 
@@ -225,12 +182,8 @@ async fn build_export_service(
     if r.match_ids.iter().any(|id| !seen.insert(*id)) {
         return Err(DomainError::invalid("Duplicate match IDs are not allowed"));
     }
-    let sources = match state.library() {
-        Some(library) => {
-            sqlite::load_export_sources(library, r.match_ids.clone(), r.format).await?
-        }
-        None => load_export_sources(&state.pool, &r.match_ids, r.format).await?,
-    };
+    let sources =
+        { sqlite::load_export_sources(state.library(), r.match_ids.clone(), r.format).await? };
     let files = match sources {
         ExportSources::Files(files) => files,
         ExportSources::Xg(sources) => {
@@ -272,7 +225,7 @@ async fn build_export_service(
     };
     let mut files = files.into_iter();
     let first = files.next().ok_or_else(DomainError::missing)?;
-    let (filename, bytes, content_type) = if files.len() == 0 {
+    let (filename, bytes, _content_type) = if files.len() == 0 {
         let (id, name, data) = first;
         if data.len() > MAX_EXPORT_UNCOMPRESSED_BYTES {
             return Err(DomainError::invalid(format!(
@@ -289,11 +242,7 @@ async fn build_export_service(
         let bytes = build_zip_archive(entries, MAX_EXPORT_UNCOMPRESSED_BYTES).await?;
         ("matches.zip".into(), bytes, "application/zip")
     };
-    Ok(ExportArtifact {
-        filename,
-        content_type,
-        bytes,
-    })
+    Ok(ExportArtifact { filename, bytes })
 }
 
 const MAX_EXPORT_UNCOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
@@ -352,121 +301,6 @@ pub(crate) async fn export_to_path_service(
     crate::export_file::write(&target, Cursor::new(artifact.bytes), "library export").await?;
     Ok(target)
 }
-
-#[utoipa::path(get,path="/api/databases",responses((status=200,body=[Database])),tag="Databases")]
-pub(super) async fn list_databases(State(s): State<AppState>) -> ApiResult<Json<Vec<Database>>> {
-    Ok(Json(list_databases_service(&s).await?))
-}
-
-#[utoipa::path(post,path="/api/databases",request_body=DatabaseWrite,responses((status=201,body=Database),(status=422,body=ErrorBody)),tag="Databases")]
-pub(super) async fn create_database(
-    State(s): State<AppState>,
-    Json(w): Json<DatabaseWrite>,
-) -> ApiResult<(StatusCode, Json<Database>)> {
-    Ok((
-        StatusCode::CREATED,
-        Json(create_database_service(&s, w).await?),
-    ))
-}
-
-#[utoipa::path(put,path="/api/databases/{id}",params(("id"=Uuid,Path)),request_body=DatabaseWrite,responses((status=200,body=Database),(status=409,body=ErrorBody)),tag="Databases")]
-pub(super) async fn update_database(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(w): Json<DatabaseWrite>,
-) -> ApiResult<Json<Database>> {
-    Ok(Json(update_database_service(&s, id, w).await?))
-}
-
-#[utoipa::path(delete,path="/api/databases/{id}",params(("id"=Uuid,Path),DatabaseDelete),responses((status=204),(status=409,body=ErrorBody)),tag="Databases")]
-pub(super) async fn delete_database(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(q): Query<DatabaseDelete>,
-) -> ApiResult<StatusCode> {
-    delete_database_service(&s, id, q.version, q.delete_matches).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(delete,path="/api/databases/{id}/matches",params(("id"=Uuid,Path),DatabaseVersion),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Databases")]
-pub(super) async fn clear_database(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(q): Query<DatabaseVersion>,
-) -> ApiResult<StatusCode> {
-    clear_database_service(&s, id, q.version).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(get,path="/api/library/matches",params(LibraryQuery),responses((status=200,body=LibraryPage),(status=422,body=ErrorBody)),tag="Databases")]
-pub(super) async fn library_matches(
-    State(s): State<AppState>,
-    Query(q): Query<LibraryQuery>,
-) -> ApiResult<Json<LibraryPage>> {
-    Ok(Json(browse_in(&s, q).await?))
-}
-
-#[utoipa::path(get,path="/api/matches/{id}/metadata",params(("id"=Uuid,Path)),responses((status=200,body=DatabaseMatch),(status=404,body=ErrorBody)),tag="Databases")]
-pub(super) async fn get_metadata(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<DatabaseMatch>> {
-    Ok(Json(get_metadata_service(&s, id).await?))
-}
-
-#[utoipa::path(put,path="/api/matches/{id}/metadata",params(("id"=Uuid,Path)),request_body=MetadataWrite,responses((status=200,body=DatabaseMatch),(status=409,body=ErrorBody)),tag="Databases")]
-pub(super) async fn update_metadata(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(w): Json<MetadataWrite>,
-) -> ApiResult<Json<DatabaseMatch>> {
-    Ok(Json(update_metadata_service(&s, id, w).await?))
-}
-
-#[utoipa::path(patch,path="/api/matches/{id}/metadata",params(("id"=Uuid,Path)),request_body=MetadataWrite,responses((status=200,body=DatabaseMatch),(status=409,body=ErrorBody)),tag="Databases")]
-pub(super) async fn patch_metadata(
-    State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(w): Json<MetadataWrite>,
-) -> ApiResult<Json<DatabaseMatch>> {
-    Ok(Json(update_metadata_service(&s, id, w).await?))
-}
-
-#[utoipa::path(post,path="/api/library/actions",request_body=LibraryAction,responses((status=200,body=ActionResponse),(status=409,body=ErrorBody,description="Target is reserved for paused sessions"),(status=422,body=ErrorBody)),tag="Databases")]
-pub(super) async fn actions(
-    State(s): State<AppState>,
-    Json(a): Json<LibraryAction>,
-) -> ApiResult<Json<ActionResponse>> {
-    Ok(Json(apply_actions_service(&s, a).await?))
-}
-
-#[utoipa::path(post,path="/api/library/export",request_body=ExportRequest,responses((status=200,description="Original, SGF or XG file, or a ZIP for multiple matches",content_type="application/octet-stream"),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Databases")]
-pub(super) async fn export(
-    State(s): State<AppState>,
-    Json(r): Json<ExportRequest>,
-) -> ApiResult<Response> {
-    let artifact = build_export_service(&s, r).await?;
-    let disposition = format!(
-        "attachment; filename=\"{}\"",
-        artifact
-            .filename
-            .chars()
-            .map(|c| if c.is_ascii() { c } else { '_' })
-            .collect::<String>()
-    );
-    Ok((
-        [
-            (header::CONTENT_TYPE, artifact.content_type.to_string()),
-            (header::CONTENT_DISPOSITION, disposition),
-        ],
-        artifact.bytes,
-    )
-        .into_response())
-}
-
-#[derive(OpenApi)]
-#[openapi(paths(list_databases,create_database,update_database,delete_database,clear_database,library_matches,get_metadata,update_metadata,patch_metadata,actions,export),components(schemas(Database,DatabaseWrite,DatabaseMatch,LibraryOccurrence,LibraryPage,MetadataWrite,LibraryAction,LibraryActionErrorCode,ActionItem,ActionResponse,ExportRequest,ExportFormat)),tags((name="Databases",description="Independent match databases and library management")))]
-pub struct DatabaseDoc;
 
 #[cfg(test)]
 mod tests {

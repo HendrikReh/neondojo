@@ -140,16 +140,6 @@ pub(crate) async fn send_deck_service(
     Ok(())
 }
 
-#[utoipa::path(post,path="/api/decks/{id}/send-to-anki",params(("id"=Uuid,Path)),request_body=ExportQuery,responses((status=204),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=502,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
-pub(in crate::learning) async fn send(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Json(query): Json<ExportQuery>,
-) -> ApiResult<StatusCode> {
-    send_deck_service(&state, id, query).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 fn package_request(path: &FilePath, key: Option<&str>) -> anyhow::Result<Value> {
     let path = path
         .to_str()

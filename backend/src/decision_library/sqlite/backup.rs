@@ -975,7 +975,7 @@ mod tests {
         let root = directory.path().join("library.sqlite3");
         let archive = directory.path().join("notes.neondojo-sqlite");
         let invalid = directory.path().join("invalid.neondojo-sqlite");
-        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(root.clone()).await?));
+        let library = Arc::new(DecisionLibrary(Library::open(root.clone()).await?));
         assert!(!library.can_switch_previous());
         assert!(library.switch_previous().await.is_err());
         assert!(Library::open(root.clone()).await.is_err());
@@ -1004,7 +1004,7 @@ mod tests {
         drop(restored);
         drop(library);
 
-        let reopened = DecisionLibrary::Sqlite(Library::open(root.clone()).await?);
+        let reopened = DecisionLibrary(Library::open(root.clone()).await?);
         assert_eq!(
             reopened.reopen().await?.context("Reopened note")?.comment,
             "Cube note"
@@ -1045,7 +1045,7 @@ mod tests {
         let archive = directory.path().join("analyzed.neondojo-sqlite");
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg");
 
-        let library = DecisionLibrary::Sqlite(Library::open(root.clone()).await?);
+        let library = DecisionLibrary(Library::open(root.clone()).await?);
         let first = library.import(fixture).await?;
         library.save(&first, "Before ANALYZE".into()).await?;
         drop(library);
@@ -1061,7 +1061,7 @@ mod tests {
         assert!(stat_tables >= 1, "expected ANALYZE to create sqlite_stat1");
         drop(db);
 
-        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(root.clone()).await?));
+        let library = Arc::new(DecisionLibrary(Library::open(root.clone()).await?));
         library.backup(archive.clone()).await?;
 
         let current = library.event(first.played.id).await?;

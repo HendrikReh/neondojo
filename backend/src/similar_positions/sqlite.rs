@@ -125,7 +125,6 @@ fn points(board: &Board) -> Vec<i32> {
     board.0.iter().map(|count| i32::from(*count)).collect()
 }
 
-/// [`nearest`](super::nearest) on a library.
 fn nearest(
     db: &Connection,
     filter: &Filter,
@@ -151,7 +150,6 @@ fn nearest(
     }
 }
 
-/// [`scan`](super::scan) on a library.
 fn scan(
     db: &Connection,
     filter: &Filter,

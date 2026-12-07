@@ -3,21 +3,13 @@ mod source;
 pub(crate) mod sqlite;
 mod worker;
 
-use crate::{
-    api::{ApiResult, AppState, ErrorBody},
-    domain_error::DomainError,
-    engines::EngineId,
-    json_errors::{Json, Query},
-    model::Job,
-};
-use axum::{Router, extract::State, http::StatusCode, routing::get};
+use crate::{api::AppState, domain_error::DomainError, engines::EngineId, model::Job};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 pub(crate) use worker::execute;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RolloutSubject {
     Checker,
@@ -51,7 +43,7 @@ impl RolloutSubject {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, IntoParams, ToSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutTargetQuery {
     pub position_id: Option<Uuid>,
@@ -60,7 +52,7 @@ pub struct RolloutTargetQuery {
     pub subject: Option<RolloutSubject>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRolloutRequest {
     pub position_id: Option<Uuid>,
@@ -68,13 +60,10 @@ pub struct CreateRolloutRequest {
     pub subject: RolloutSubject,
     pub boards: Vec<Vec<i32>>,
     /// Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.
-    #[schema(minimum = 1, maximum = 2)]
     pub decision_plies: Option<i32>,
     /// Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
-    #[schema(minimum = 36, maximum = 20736)]
     pub trials: i32,
     /// Null plays through the end of each trial game.
-    #[schema(minimum = 1, maximum = 24)]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
     /// The engine that rolls out: `neongammon` (NeonGammon, the default), `tachiai` or `puretd`.
@@ -99,20 +88,20 @@ impl CreateRolloutRequest {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RolloutChoice {
     pub notation: String,
     pub board: Vec<i32>,
     pub played: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RolloutTargetView {
     pub choices: Vec<RolloutChoice>,
     pub jobs: Vec<Job>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RolloutLine {
     pub label: String,
     pub board: Option<Vec<i32>>,
@@ -123,7 +112,7 @@ pub struct RolloutLine {
     pub probabilities: Option<Vec<f64>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalRolloutResult {
     pub subject: RolloutSubject,
     pub occurrence_id: Uuid,
@@ -174,26 +163,7 @@ pub(crate) async fn target(
     } else {
         RolloutSubject::Cube
     });
-    let (source, jobs) = match state.library() {
-        Some(library) => sqlite::target(library, query, subject).await?,
-        None => {
-            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-            let source = source::resolve(&mut tx, query).await?;
-            let jobs = sqlx::query_as(
-                "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
-                AND result->>'occurrence_id'=$2 AND result->'subject'=$3
-                ORDER BY created_at DESC,id DESC LIMIT 50",
-            )
-            .bind(source.match_uuid)
-            .bind(source.occurrence_id.to_string())
-            .bind(sqlx::types::Json(subject))
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
-            tx.commit().await.map_err(anyhow::Error::from)?;
-            (source, jobs)
-        }
-    };
+    let (source, jobs) = sqlite::target(state.library(), query, subject).await?;
     Ok(RolloutTargetView {
         choices: tokio::task::spawn_blocking(move || source.choices())
             .await
@@ -227,16 +197,8 @@ pub(crate) async fn submit(
         move_id: request.move_id,
         subject: Some(request.subject),
     };
-    let (source, (beaver, max_cube_value)) = match state.library() {
-        Some(library) => sqlite::source_with_rules(library, query).await?,
-        None => {
-            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-            let source = source::resolve(&mut tx, query).await?;
-            let rules = source.rules(&mut tx).await?;
-            tx.commit().await.map_err(anyhow::Error::from)?;
-            (source, rules)
-        }
-    };
+    let (source, (beaver, max_cube_value)) =
+        { sqlite::source_with_rules(state.library(), query).await? };
     let result =
         tokio::task::spawn_blocking(move || source.prepare(request, beaver, max_cube_value))
             .await
@@ -256,33 +218,7 @@ pub(crate) async fn submit(
     } else if let Some(puretd) = snapshot.puretd.as_mut() {
         puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
-    let job = match state.library() {
-        Some(library) => sqlite::enqueue(library, query, result, snapshot).await?,
-        None => {
-            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-            // Engine verification runs outside the parent lock. Retake FOR SHARE on the
-            // match and verify the target occurrence still exists so append-only live
-            // play turns (which advance source_revision without mutating prior turns)
-            // keep earlier occurrences rollout-eligible.
-            let match_exists: Option<Uuid> =
-                sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR SHARE")
-                    .bind(result.match_uuid)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(anyhow::Error::from)?;
-            if match_exists.is_none()
-                || !source::occurrence_exists(&mut tx, query, result.match_uuid).await?
-            {
-                return Err(DomainError::conflict(
-                    "The source match changed during rollout submission",
-                ));
-            }
-            crate::play::require_review_available_on(&mut *tx, result.match_uuid).await?;
-            let job = enqueue_rollout(&mut tx, &result, &snapshot).await?;
-            tx.commit().await.map_err(anyhow::Error::from)?;
-            job
-        }
-    };
+    let job = { sqlite::enqueue(state.library(), query, result, snapshot).await? };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
@@ -308,84 +244,6 @@ async fn verify_neongammon_rollouts(
     }
     Ok(())
 }
-
-async fn enqueue_rollout(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    result: &LocalRolloutResult,
-    snapshot: &crate::settings::EngineSnapshot,
-) -> anyhow::Result<Job> {
-    let canonical_key = rollout_fingerprint(result, snapshot, 0)?;
-    loop {
-        if let Some(job) = sqlx::query_as(
-            "SELECT * FROM jobs WHERE kind='rollout' AND status IN ('queued','running')
-             AND engine_config=$1 ORDER BY created_at,id LIMIT 1",
-        )
-        .bind(&canonical_key)
-        .fetch_optional(&mut **tx)
-        .await?
-        {
-            return Ok(job);
-        }
-        let inserted = sqlx::query_as::<_, Job>(
-            "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,engine_config,engine_snapshot,result)
-             VALUES ($1,$2,$3,'rollout',$4,'queued',$5,$6,$7)
-             ON CONFLICT(engine_config) WHERE kind='rollout' AND status IN ('queued','running')
-             DO NOTHING RETURNING *",
-        )
-        .bind(Uuid::new_v4())
-        .bind(result.match_uuid)
-        .bind(result.source_revision)
-        .bind(result.checker_plies)
-        .bind(&canonical_key)
-        .bind(sqlx::types::Json(snapshot))
-        .bind(sqlx::types::Json(result))
-        .fetch_optional(&mut **tx)
-        .await?;
-        if let Some(job) = inserted {
-            sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'queued',$2)")
-                .bind(job.id)
-                .bind(serde_json::json!({"status":"queued","progress":0}))
-                .execute(&mut **tx)
-                .await?;
-            return Ok(job);
-        }
-    }
-}
-
-pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/rollouts", get(read_target).post(create))
-}
-
-#[utoipa::path(get,path="/api/rollouts",params(RolloutTargetQuery),responses((status=200,body=RolloutTargetView),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
-async fn read_target(
-    State(state): State<AppState>,
-    Query(query): Query<RolloutTargetQuery>,
-) -> ApiResult<Json<RolloutTargetView>> {
-    Ok(Json(target(&state, query).await?))
-}
-
-#[utoipa::path(post,path="/api/rollouts",operation_id="create_rollout",request_body=CreateRolloutRequest,responses((status=202,body=Job),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
-async fn create(
-    State(state): State<AppState>,
-    Json(request): Json<CreateRolloutRequest>,
-) -> ApiResult<(StatusCode, Json<Job>)> {
-    Ok((StatusCode::ACCEPTED, Json(submit(&state, request).await?)))
-}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(read_target, create),
-    components(schemas(
-        CreateRolloutRequest,
-        RolloutTargetQuery,
-        RolloutTargetView,
-        RolloutChoice,
-        RolloutSubject,
-        LocalRolloutResult,
-        RolloutLine
-    ))
-)]
-pub struct RolloutDoc;
 
 pub(crate) fn rollout_fingerprint(
     result: &LocalRolloutResult,
@@ -464,63 +322,5 @@ mod tests {
             rollout_fingerprint(&a, &snapshot, 0).unwrap(),
             rollout_fingerprint(&b, &snapshot, 0).unwrap()
         );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn resubmission_deduplicates_active_rollouts_and_preserves_checkpoints(
-        pool: sqlx::PgPool,
-    ) {
-        let (mut request, snapshot) = rollout_request_fixture();
-        let sgf = "(;GM[6]FF[4]PW[A]PB[B]MI[length:5][ws:0][bs:0];W[31hefe])";
-        let saved = crate::store::import_match(
-            &pool,
-            "rollout.sgf",
-            "sgf",
-            sgf.as_bytes(),
-            sgf,
-            &crate::import::parse_sgf(sgf).unwrap(),
-        )
-        .await
-        .unwrap();
-        request.match_uuid = saved.r#match.id;
-        request.occurrence_id = Uuid::new_v4();
-        request.source_revision = 7;
-        let submit = |request: LocalRolloutResult| {
-            let pool = &pool;
-            let snapshot = &snapshot;
-            async move {
-                let mut tx = pool.begin().await.unwrap();
-                let job = enqueue_rollout(&mut tx, &request, snapshot).await.unwrap();
-                tx.commit().await.unwrap();
-                job
-            }
-        };
-        let initial = submit(request.clone()).await;
-        request.source_revision = 9;
-        assert_eq!(submit(request.clone()).await.id, initial.id);
-        sqlx::query("UPDATE jobs SET status='running',progress=50,result=jsonb_set(result,'{lines}',$2) WHERE id=$1")
-            .bind(initial.id).bind(serde_json::json!([{"label":"first checkpoint"}])).execute(&pool).await.unwrap();
-        let (a, b) = tokio::join!(submit(request.clone()), submit(request.clone()));
-        assert_eq!((a.id, b.id), (initial.id, initial.id));
-        assert_eq!(a.progress, 50);
-        assert_eq!(a.result.unwrap()["lines"][0]["label"], "first checkpoint");
-        let event_count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM job_events WHERE job_id=$1")
-                .bind(initial.id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(event_count, 1);
-        let mut other = request.clone();
-        other.seed += 1;
-        assert_ne!(submit(other).await.id, initial.id);
-        sqlx::query("UPDATE jobs SET status='completed' WHERE id=$1")
-            .bind(initial.id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let (a, b) = tokio::join!(submit(request.clone()), submit(request));
-        assert_ne!(a.id, initial.id);
-        assert_eq!(a.id, b.id);
     }
 }

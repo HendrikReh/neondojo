@@ -2,24 +2,20 @@
 //! validated decisions as review; unknown depth and missing coverage stay absent.
 use super::{GameAnalysisStatistics, PlayerErrorBreakdown};
 use crate::domain_error::DomainError;
-use crate::json_errors::{Json, Path, Query};
 use crate::{
-    analysis_catalog::{SelectedAnalysis, resolve_selection_on},
-    api::{ApiError, ApiResult, AppState, ErrorBody},
+    api::{ApiError, ApiResult, AppState},
     model::{
         MatchAnalysisSummary, MatchGame, PerformanceRatingSummary, PlayerAnalysisSummary, Position,
     },
     review_decisions::ReviewDecision,
 };
-use axum::{Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 mod sqlite;
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct CatalogAnalysisSummary {
     pub engine: String,
     pub plies: Option<i32>,
@@ -46,7 +42,7 @@ impl From<MatchAnalysisSummary> for CatalogAnalysisSummary {
         }
     }
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct CatalogGameStatistics {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_cube_rule_reanalysis: bool,
@@ -72,7 +68,7 @@ impl From<GameAnalysisStatistics> for CatalogGameStatistics {
         }
     }
 }
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 pub struct MatchAnalysisStatistics {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_cube_rule_reanalysis: bool,
@@ -81,14 +77,10 @@ pub struct MatchAnalysisStatistics {
     pub games: Vec<CatalogGameStatistics>,
     pub error_breakdown: Option<[PlayerErrorBreakdown; 2]>,
 }
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in=Query)]
+#[derive(Debug, Default, Deserialize)]
 pub struct CatalogStatisticsQuery {
     pub analysis_id: Option<String>,
     pub game_no: Option<i32>,
-}
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/matches/{id}/analysis-statistics", get(statistics))
 }
 
 async fn summarize_native_entry(
@@ -130,47 +122,6 @@ struct ImportedStatsInputs {
     source_games: Vec<MatchGame>,
     positions: Vec<Position>,
     explicit_cubes: Vec<(i32, i64)>,
-}
-
-async fn load_imported_inputs_on(
-    tx: &mut sqlx::PgConnection,
-    id: Uuid,
-    key: &str,
-    game_no: Option<i32>,
-) -> ApiResult<ImportedStatsInputs> {
-    let source_games = crate::store::match_games_on(&mut *tx, id).await?;
-    if game_no.is_some_and(|n| !source_games.iter().any(|g| g.game_no == n)) {
-        return Err(ApiError::missing());
-    }
-    let rows =
-        crate::review_decisions::load_all_review_on(&mut *tx, id, key, game_no, None).await?;
-    let source_games: Vec<_> = source_games
-        .into_iter()
-        .filter(|g| game_no.is_none_or(|n| n == g.game_no))
-        .collect();
-    let positions: Vec<Position> = sqlx::query_as(
-        "SELECT * FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2) ORDER BY ordinal LIMIT 100001",
-    )
-    .bind(id)
-    .bind(game_no)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    supported_positions(positions.len())?;
-    let explicit_cubes: Vec<(i32, i64)> = sqlx::query_as(
-        "SELECT game_no,count(*) FROM match_moves WHERE match_uuid=$1 AND kind='cube' AND ($2::integer IS NULL OR game_no=$2) GROUP BY game_no",
-    )
-    .bind(id)
-    .bind(game_no)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    Ok(ImportedStatsInputs {
-        rows,
-        source_games,
-        positions,
-        explicit_cubes,
-    })
 }
 
 /// The most positions imported statistics summarize; a read asks for one
@@ -338,49 +289,9 @@ pub(crate) async fn load_match_statistics(
     if query.game_no.is_some_and(|g| g <= 0) {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    if let Some(library) = state.library() {
-        return sqlite::match_statistics(state, library, id, query).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if !exists {
-        return Err(DomainError::missing());
-    }
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    let selected = resolve_selection_on(&mut tx, id, query.analysis_id.as_deref()).await?;
-    let analysis_id = selected.as_ref().map(|s| s.id());
-    if let Some(SelectedAnalysis::Job(job)) = &selected
-        && job.kind == "match"
-    {
-        tx.commit().await.map_err(anyhow::Error::from)?;
-        return Ok(summarize_native_entry(state, job.id, analysis_id, query.game_no).await?);
-    }
-    // A single-position result has no match statistics, even if it contains a loss.
-    if !matches!(selected, Some(SelectedAnalysis::Imported { .. })) {
-        tx.commit().await.map_err(anyhow::Error::from)?;
-        return Ok(no_statistics(analysis_id));
-    }
-    let key = analysis_id.as_deref().ok_or_else(DomainError::missing)?;
-    let inputs = load_imported_inputs_on(&mut tx, id, key, query.game_no).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    let data = tokio::task::spawn_blocking(move || summarize_imported_entry(analysis_id, inputs))
-        .await
-        .map_err(anyhow::Error::from)??;
-    Ok(data)
+    sqlite::match_statistics(state, state.library(), id, query).await
 }
 
-#[utoipa::path(get,path="/api/matches/{id}/analysis-statistics",operation_id="get_match_analysis_statistics",params(("id"=Uuid,Path),CatalogStatisticsQuery),responses((status=200,body=MatchAnalysisStatistics),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Match analysis")]
-async fn statistics(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<CatalogStatisticsQuery>,
-) -> ApiResult<Json<MatchAnalysisStatistics>> {
-    Ok(Json(load_match_statistics(&state, id, query).await?))
-}
 fn accumulate_errors(errors: &mut [PlayerErrorBreakdown; 2], d: &crate::match_analysis::Decision) {
     let p = &mut errors[d.player as usize];
     let c = if d.kind == "checker" {
@@ -396,9 +307,3 @@ fn accumulate_errors(errors: &mut [PlayerErrorBreakdown; 2], d: &crate::match_an
         _ => {}
     }
 }
-#[derive(OpenApi)]
-#[openapi(
-    paths(statistics),
-    components(schemas(MatchAnalysisStatistics, CatalogAnalysisSummary, CatalogGameStatistics))
-)]
-pub struct CatalogStatisticsDoc;

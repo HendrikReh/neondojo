@@ -1,4 +1,4 @@
-//! Prepare the same played events and immutable source analyses as the PostgreSQL importer.
+//! Prepare played events and immutable source analyses for the decision reviewer.
 use super::error_search::{self, ErrorProjection};
 use crate::{imported_analysis::extract_with_moves, model::MatchGame, move_catalog::StoredMove};
 use anyhow::{Context, Result};

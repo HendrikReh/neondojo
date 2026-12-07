@@ -40,7 +40,7 @@ fn saved_visible() -> String {
 
 const SQLITE_NAME: &str = "nd_lower(coalesce(nullif(m.display_name, ''), m.filename))";
 
-/// [`NATIVE_SOLUTION`] for the move analysis `chosen`.
+/// The native solution for the selected move analysis.
 const NATIVE_SOLUTION_SQLITE: &str = "trim(coalesce(CAST(chosen.data->>'best' AS TEXT), '')) <> ''
     AND ((chosen.data->>'evaluation_status' = 'forced' AND chosen.equity_loss = 0
             AND json_type(chosen.data, '$.equity_loss') IN ('integer', 'real')
@@ -49,11 +49,8 @@ const NATIVE_SOLUTION_SQLITE: &str = "trim(coalesce(CAST(chosen.data->>'best' AS
             AND json_type(chosen.data, '$.played_equity') IN ('integer', 'real')
             AND json_type(chosen.data, '$.best_equity') IN ('integer', 'real')))";
 
-/// CTEs that add each saved row's chosen analysis to the position ids of the
-/// query `input`, as the CTE `name` with the columns `id`, `job_id`,
-/// `imported_id`, `engine`, `plies`, `depth`, `equity_loss` and
-/// `card_ready`: [`push_native_analysis`], [`LOSS`] and [`READY`] on a
-/// library.
+/// Build the analysis CTE for the position IDs in `input`. Each row includes the analysis
+/// source, engine, depth, equity loss and card readiness.
 fn analysis_ctes(name: &str, input: &str) -> String {
     let revision = crate::imported_analysis::projections::REVISION;
     format!(
@@ -113,8 +110,8 @@ fn analysis_ctes(name: &str, input: &str) -> String {
     )
 }
 
-/// [`table_sort_expression`] on a library, for a row `p` of match `m` in
-/// collection `d` with game `g` and analysis `x`.
+/// Build a sort expression for position `p`, match `m`, database `d`, game `g` and analysis
+/// `x`.
 fn sort_expression(sort: PositionBrowserSort) -> String {
     match sort {
         PositionBrowserSort::Match => SQLITE_NAME.into(),
@@ -170,9 +167,8 @@ fn text_filter(sql: &mut Sql, column: &str, text: &Option<String>) {
     }
 }
 
-/// The CTE `filtered` of [`push_browse_query`] on a library: the sort keys
-/// of every saved row the filters keep, preceded by the analysis CTE
-/// `ranking` when the sort or a filter reads it.
+/// Build the filtered position IDs and sort keys. Include the analysis ranking CTE when
+/// filtering or sorting needs it.
 fn filtered(filters: &PositionFilterDefinition) -> Sql {
     let ranks_analysis = filters.sort == PositionBrowserSort::Loss
         || filters.analysis_state.is_some()

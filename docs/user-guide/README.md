@@ -1,6 +1,6 @@
 # NeonDojo User Guide
 
-Use NeonDojo on your Mac to play against an engine, review matches, and practice decisions from your own games. Your PostgreSQL library holds the matches, notes, and study history. If you request an AI assessment, NeonDojo sends the game and decision data needed for that report to your configured provider. [AI assessment](../reference/study.md#ai-assessment)
+Use NeonDojo on your Mac to play against an engine, review matches, and practice decisions from your own games. Your SQLite library holds the matches, notes, and study history. If you request an AI assessment, NeonDojo sends the game and decision data needed for that report to your configured provider. [AI assessment](../reference/study.md#ai-assessment)
 
 The chapters follow the workspaces in the macOS app. The screenshots show the native app with the Graphite interface theme in Dark mode and the BGBlitz X22 board. The [feature reference](../index.md#feature-reference) covers rules, limits, and engine behavior in detail.
 
@@ -697,22 +697,21 @@ Details: [Engine duels](../reference/extras.md#engine-duels)
 
 ### Database backup
 
-![Database backup with Export backup and Restore backup](images/extras-backup.webp)
-
-- Choose **Export backup** and a location for the `.neondojo-backup` file. It holds the library, including the original match files, saved analyses, notes, profiles, and study history.
-- On the destination Mac, **Choose backup file** opens a preview. Select **Review database replacement** to compare the two libraries. **Replace database** overwrites the destination library. Export it first if you want to keep a copy. The destination keeps its local engine installations and opening-book paths.
+- Choose **Export backup** and a location for the `.neondojo-sqlite` snapshot. It holds the library, including the original match files, saved analyses, notes, profiles, and study history.
+- On the destination Mac, **Choose backup file** opens a preview. Select **Review database replacement** to compare the two libraries. **Replace database** makes the restored snapshot the active library. Export it first if you want to keep a copy. The destination keeps its local engine installations and opening-book paths.
+- To add a Standalone library or snapshot, choose **Import NeonDojo Standalone library**. Its decisions are added to the open main library.
 
 ```mermaid
 sequenceDiagram
   participant U as You
   participant B as NeonDojo
   U->>B: Choose backup file
-  B->>B: Check the archive and compare its schema
+  B->>B: Check the SQLite snapshot and its schema
   B-->>U: Preview: creation time, matches, positions, flashcards
   U->>B: Review database replacement
   B-->>U: Compare backup counts with current counts (Difference column)
   U->>B: Replace database
-  B->>B: Check again and restore in one transaction
+  B->>B: Validate and activate the restored library generation
   B-->>U: Success, then reload NeonDojo
 ```
 
@@ -871,7 +870,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 
 | Symptom | What to check |
 | --- | --- |
-| NeonDojo cannot connect to the library | Start PostgreSQL. If you use the bundled database, run `docker compose up -d --wait db` from the checkout. In the connection banner choose **Try again**, check the database name and port in the URI, then choose **Try again** to reconnect. [Database setup](https://github.com/HendrikReh/neondojo/blob/main/README.md#database-and-engine) |
+| NeonDojo cannot open the library | Check that the selected file is on a connected local volume and close any other NeonDojo instance using it. Open **File → Library File…** to select the existing file. |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
 | NeonGammon is unavailable or a preset is disabled | NeonGammon runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source extract the NeonGammon 5.0.0 assets and rebuild. Presets need NeonGammon to be available. [NeonGammon](../neongammon-native.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
 | TachiAI is unavailable | TachiAI reads its weights from BGBlitz. Install BGBlitz in `/Applications/BGBlitz`, or set `NEONDOJO_BGBLITZ_HOME` to its folder before starting NeonDojo. [TachiAI](../reference/settings.md#tachiai) |
@@ -882,7 +881,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | *Apply* reports a conflict | Another window saved newer settings. Note the changes you want to keep, choose **Load latest and discard draft**, then edit the current settings and apply again. |
 | A benchmark is running and other work waits | This is intended. Engine work resumes when the benchmark finishes or is cancelled. |
 
-For installation and server details, see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). Detailed behavior is described in the [reference](../index.md#feature-reference).
+For installation and library selection, see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). Detailed behavior is described in the [reference](../index.md#feature-reference).
 
 ---
 

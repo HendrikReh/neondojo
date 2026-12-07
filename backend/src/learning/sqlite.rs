@@ -91,7 +91,6 @@ fn read_deck(db: &Connection, id: Uuid, now: DateTime<Utc>) -> ApiResult<Deck> {
     .ok_or_else(ApiError::missing)
 }
 
-/// [`require_deck`](super::require_deck) on the library.
 pub(super) async fn require_deck(library: &Store, id: Uuid) -> ApiResult<()> {
     library
         .read(move |db| {
@@ -109,7 +108,6 @@ pub(super) async fn require_deck(library: &Store, id: Uuid) -> ApiResult<()> {
         .await
 }
 
-/// [`lock_deck_version`](super::lock_deck_version) inside a write.
 fn check_deck_version(tx: &WriteTx<'_>, id: Uuid, expected_version: i64) -> ApiResult<()> {
     if expected_version < 0 {
         return Err(ApiError::invalid("expected_version must be nonnegative"));
@@ -126,7 +124,6 @@ fn check_deck_version(tx: &WriteTx<'_>, id: Uuid, expected_version: i64) -> ApiR
     Ok(())
 }
 
-/// [`check_deck_capacity`](super::check_deck_capacity) inside a write.
 pub(in crate::learning) fn check_deck_capacity(tx: &WriteTx<'_>, deck_id: Uuid) -> ApiResult<i64> {
     let total: i64 = tx.query_row(
         "SELECT count(*) FROM deck_cards WHERE deck_id = ?1",
@@ -150,7 +147,6 @@ pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResu
     Ok(())
 }
 
-/// [`list_decks`](super::list_decks) on the library.
 pub(super) async fn list_decks(library: &Store) -> ApiResult<Vec<Deck>> {
     library
         .read(|db| {
@@ -162,7 +158,6 @@ pub(super) async fn list_decks(library: &Store) -> ApiResult<Vec<Deck>> {
         .await
 }
 
-/// [`insert_deck`](super::insert_deck) on the library.
 pub(super) async fn insert_deck(library: &Store, name: String) -> ApiResult<Deck> {
     library
         .write(move |tx| {
@@ -177,7 +172,6 @@ pub(super) async fn insert_deck(library: &Store, name: String) -> ApiResult<Deck
         .await
 }
 
-/// [`update_deck`](super::update_deck) on the library.
 pub(super) async fn update_deck(
     library: &Store,
     id: Uuid,
@@ -196,8 +190,8 @@ pub(super) async fn update_deck(
         .await
 }
 
-/// [`remove_deck`](super::remove_deck) on the library. Memberships cascade;
-/// cards, reviews and saved positions stay.
+/// Deleting a deck removes its memberships. Cards, reviews and saved positions stay in the
+/// library.
 pub(super) async fn remove_deck(library: &Store, id: Uuid, expected_version: i64) -> ApiResult<()> {
     library
         .write(move |tx| {
@@ -208,7 +202,6 @@ pub(super) async fn remove_deck(library: &Store, id: Uuid, expected_version: i64
         .await
 }
 
-/// [`update_card`](super::topics::update_card) inside a write.
 fn update_card_tags(
     tx: &WriteTx<'_>,
     card: &mut CardTags,

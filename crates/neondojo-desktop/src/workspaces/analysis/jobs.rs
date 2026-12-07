@@ -1167,7 +1167,7 @@ where
 }
 
 /// Patches a tracked [`Job`] in place from a live `JobEvent` without hitting
-/// PostgreSQL (`get_job`). Uses monotonic `last_event_id` filtering and never
+/// the library (`get_job`). Uses monotonic `last_event_id` filtering and never
 /// drops terminal events by timestamp. Returns `true` if any visible field changed.
 pub(super) fn apply_job_event_progress(
     job: &mut Job,

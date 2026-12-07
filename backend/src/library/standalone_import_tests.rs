@@ -1,4 +1,4 @@
-use super::parity::{MISSING_GNUBG, OnLibrary};
+use super::test_support::{MISSING_GNUBG, OnLibrary};
 use crate::{
     annotations::{AnnotationKind, SearchQuery},
     databases::LibraryQuery,
@@ -34,7 +34,7 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
     let standalone_dir = tempfile::tempdir()?;
     let standalone_path = standalone_dir.path().join("standalone.sqlite3");
     let standalone_backup = standalone_dir.path().join("standalone.neondojo-sqlite");
-    let standalone = Arc::new(DecisionLibrary::sqlite_unchecked(standalone_path.clone()).await?);
+    let standalone = Arc::new(DecisionLibrary::sqlite(standalone_path.clone()).await?);
 
     // Full match #1: WC2014 with edited match details, checker note, cube note,
     // bookmarked checker position, bookmarked cube move (skipped on main), and practice attempt.
@@ -295,7 +295,7 @@ async fn standalone_import_rejects_missing_foreign_main_and_unsupported_version(
 async fn retained_cube_only_hosts_keep_the_move_and_note_once() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("standalone.sqlite3");
-    let source = DecisionLibrary::sqlite_unchecked(path.clone()).await?;
+    let source = DecisionLibrary::sqlite(path.clone()).await?;
     let checker = source.import(xg_rollout()).await?;
     let cube = source
         .event(checker.neighbors.next_cube.context("cube move")?)
@@ -347,7 +347,7 @@ async fn retained_cube_only_hosts_keep_the_move_and_note_once() -> Result<()> {
 async fn standalone_selector_errors_cannot_import_old_root_attempts() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("study.sqlite3");
-    drop(DecisionLibrary::sqlite_unchecked(root.clone()).await?);
+    drop(DecisionLibrary::sqlite(root.clone()).await?);
     let selector = dir.path().join("study.sqlite3.current");
     let generation = Uuid::new_v4().to_string();
     let selected_dir = dir
@@ -370,7 +370,7 @@ async fn standalone_selector_errors_cannot_import_old_root_attempts() -> Result<
     }
     fs::create_dir_all(&selected_dir)?;
     let selected = selected_dir.join("library.sqlite3");
-    drop(DecisionLibrary::sqlite_unchecked(selected.clone()).await?);
+    drop(DecisionLibrary::sqlite(selected.clone()).await?);
     fs::write(&selector, format!("{generation}\nroot\n"))?;
     let attempts = [
         ("best", "6/4", 1, 0.0),
