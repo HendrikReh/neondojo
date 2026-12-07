@@ -8,15 +8,15 @@ use crate::{
     configuration::ConfigurationLocale,
     learning::{
         self, AddCards, AddCardsResult, AddDeckCards, AddDeckCardsResult, AnkiCardFaceParts,
-        AnkiConnectStatus, AnkiImportReport, AnkiMediaBlob, AnkiSyncHistoryEntry, AttemptedCard,
-        AutoSyncSettings, CardAnswer, CardAttemptRequest, CardBrowseItem, CardPage, CardQuery,
-        CardSuggestions, CardTags, CardTopic, CreateDeck, Deck, DeleteCards, DuplicatePage,
-        DuplicateQuery, EditCardTags, ExportQuery, ImportedAnkiDeck, LearningPreferences,
-        LearningSummary, LinkedAnkiDeck, MoveCards, MoveCardsResult, NextCard, PipAnswer,
-        PipResult, PracticeRound, RemoveCards, RenameDeck, ResolveDuplicate, RevealedCard,
-        ReviewCard, ReviewResult, RoundAdvance, RoundAnswer, SaveCardTopic, SaveSuggestions,
-        ScoreAnswer, ScorePractice, SuggestionQuery, SyncAction, SyncActionRequest,
-        SyncAttemptResult, SyncResult, TransferRequest, TransferSummary,
+        AnkiConnectStatus, AnkiImportReport, AnkiMediaBlob, AnkiReimportPolicy,
+        AnkiSyncHistoryEntry, AttemptedCard, AutoSyncSettings, CardAnswer, CardAttemptRequest,
+        CardBrowseItem, CardPage, CardQuery, CardSuggestions, CardTags, CardTopic, CreateDeck,
+        Deck, DeleteCards, DuplicatePage, DuplicateQuery, EditCardTags, ExportQuery,
+        ImportedAnkiDeck, LearningPreferences, LearningSummary, LinkedAnkiDeck, MoveCards,
+        MoveCardsResult, NextCard, PipAnswer, PipResult, PracticeRound, RemoveCards, RenameDeck,
+        ResolveDuplicate, RevealedCard, ReviewCard, ReviewResult, RoundAdvance, RoundAnswer,
+        SaveCardTopic, SaveSuggestions, ScoreAnswer, ScorePractice, SuggestionQuery, SyncAction,
+        SyncActionRequest, SyncAttemptResult, SyncResult, TransferRequest, TransferSummary,
     },
     match_assessment::{self, AssessmentState},
     model::MatchSummary,
@@ -627,9 +627,19 @@ impl BackendFacade {
         path: &'a Path,
         with_progress: bool,
     ) -> FacadeFuture<'a, AnkiImportReport> {
+        self.import_anki_package_with_policy(path, with_progress, AnkiReimportPolicy::Update)
+    }
+
+    /// Merge a package into the selected library using the requested GUID conflict rule.
+    pub fn import_anki_package_with_policy<'a>(
+        &'a self,
+        path: &'a Path,
+        with_progress: bool,
+        policy: AnkiReimportPolicy,
+    ) -> FacadeFuture<'a, AnkiImportReport> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::import_anki_package_from_path(&self.state, path, with_progress).await
+            learning::import_anki_package_from_path(&self.state, path, with_progress, policy).await
         })
     }
 

@@ -165,8 +165,10 @@ def check_native_import(package, reference, mode="--notes-only"):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reference.json"
             path.write_text(json.dumps(reference), encoding="utf-8")
-            subprocess.run([executable, mode, package, path], check=True,
-                           env={**os.environ, "NEONDOJO_ANKI_PYTHON": str(path.parent / "no-anki")})
+            env = {**os.environ, "NEONDOJO_ANKI_PYTHON": str(path.parent / "no-anki")}
+            if mode == "--review":
+                env["PATH"] = str(path.parent / "no-executables")
+            subprocess.run([Path(executable).resolve(), mode, package, path], check=True, env=env)
 
 
 class ComparisonTests(unittest.TestCase):
@@ -242,6 +244,66 @@ class ReferenceTests(unittest.TestCase):
                     self.assertCountEqual([c["kind"] for c in reference["xg2anki"].values()],
                                           ["checker", "checker", "cube_response", "cube_offer"])
                     check_native_import(root / name, reference, "--xg2anki-play")
+
+    @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
+    def test_reimport_conflict_choices_against_anki(self):
+        from anki.collection import Collection, ExportAnkiPackageOptions
+        from anki.import_export_pb2 import ImportAnkiPackageRequest, ImportAnkiPackageOptions
+        from anki.lang import set_lang
+
+        set_lang("en")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def export(col, name, stamp):
+                col.db.execute("UPDATE notes SET mod=?", stamp)
+                col.export_anki_package(out_path=str(root / name), limit=None,
+                                        options=ExportAnkiPackageOptions(with_media=False))
+            with closing(Collection(str(root / "source.anki2"))) as col:
+                model = col.models.new("Conflict fixture")
+                for name in ("Prompt", "Local"):
+                    col.models.add_field(model, col.models.new_field(name))
+                template = col.models.new_template("Card")
+                template.update(qfmt="{{Prompt}}", afmt="answer to {{Prompt}}")
+                col.models.add_template(model, template)
+                col.models.add(model)
+                note = col.new_note(model)
+                note["Prompt"], note["Local"] = "original", "my field"
+                col.add_note(note, col.decks.id("Conflict fixture"))
+                export(col, "first.apkg", 1700000000)
+                note["Prompt"] = "revised"
+                col.update_note(note)
+                export(col, "updated.apkg", 1700000200)
+                model = note.note_type()
+                col.models.remove_field(model, model["flds"][1])
+                col.models.add_field(model, col.models.new_field("Incoming"))
+                model["tmpls"][0]["qfmt"] = "{{Prompt}} / {{Incoming}}"
+                col.models.update_dict(model)
+                note = col.get_note(note.id)
+                note["Incoming"] = "new field"
+                col.update_note(note)
+                col.db.execute("UPDATE notetypes SET mtime_secs=mtime_secs+60 WHERE id=?", model["id"])
+                # Anki advances the destination note timestamp when merging schemas.
+                # Place this revision after that merge to exercise the newer-field path.
+                export(col, "changed-type.apkg", int(time.time()) + 600)
+            for mode in ("update", "keep", "merge"):
+                with self.subTest(mode=mode), closing(Collection(str(root / f"{mode}.anki2"))) as oracle:
+                    database = root / f"{mode}.sqlite"
+                    packages = ["first.apkg", "updated.apkg", "first.apkg"]
+                    if mode == "merge":
+                        packages.append("changed-type.apkg")
+                    for name in packages:
+                        package = root / name
+                        oracle.import_anki_package(ImportAnkiPackageRequest(package_path=str(package),
+                            options=ImportAnkiPackageOptions(merge_notetypes=mode == "merge",
+                                update_notes=2 if mode == "keep" else 0,
+                                update_notetypes=2 if mode == "keep" else 0)))
+                        subprocess.run([os.environ["NEONDOJO_ANKI_FIDELITY"], "--reimport", database, mode, package],
+                                       check=True)
+                        (cid,) = oracle.find_cards("")
+                        face = oracle.get_card(cid).render_output()
+                        with closing(sqlite3.connect(database)) as db:
+                            self.assertEqual(db.execute("SELECT front,back FROM anki_card_faces").fetchall(),
+                                             [(face.question_text, face.answer_text)], (mode, name))
 
     def test_native_review_against_anki_scheduler(self):
         self.assertEqual(ANKI_VERSION, "25.9.4")

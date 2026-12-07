@@ -594,6 +594,15 @@ impl Render for StudyTabView {
                                 ws.update(cx, |w, cx| w.prompt_and_import_apkg(Some(id), false, cx))
                             }
                         }),
+                        on_set_reimport_policy: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |policy, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.flashcards.as_mut(cx).reimport_policy = policy;
+                                    cx.notify();
+                                })
+                            }
+                        }),
                         on_import_external_apkg: Rc::new({
                             let ws = ws_entity.clone();
                             move |progress, _, cx| {

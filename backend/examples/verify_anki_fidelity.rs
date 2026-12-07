@@ -218,6 +218,24 @@ async fn main() -> Result<()> {
     {
         return xg2anki::display_faces(Path::new(package), Path::new(output)).await;
     }
+    if let [flag, database, mode, package] = args.as_slice()
+        && flag == "--reimport"
+    {
+        use neondojo::learning::AnkiReimportPolicy;
+        let policy = match mode.to_str() {
+            Some("update") => AnkiReimportPolicy::Update,
+            Some("keep") => AnkiReimportPolicy::KeepMine,
+            Some("merge") => AnkiReimportPolicy::MergeNoteTypes,
+            _ => anyhow::bail!("Expected update, keep or merge"),
+        };
+        let runtime =
+            CoreRuntime::start(CoreConfig::on_library(Path::new(database).into())).await?;
+        runtime
+            .facade()
+            .import_anki_package_with_policy(Path::new(package), false, policy)
+            .await?;
+        return runtime.shutdown().await;
+    }
     let (package, reference, mode) = match args.as_slice() {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),

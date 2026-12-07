@@ -86,6 +86,7 @@ async fn import_package_file_inner(
     package: std::path::PathBuf,
     permit: tokio::sync::OwnedSemaphorePermit,
     with_progress: bool,
+    policy: AnkiReimportPolicy,
 ) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
     let inspected = package.clone();
     let (directory, inspection, _permit) =
@@ -108,7 +109,7 @@ async fn import_package_file_inner(
     let (rendered, source) = result.map_err(|e| {
         crate::domain_error::DomainError::invalid(format!("Cannot import this Anki package: {e:#}"))
     })?;
-    super::sqlite::save_rendered_package(library, rendered, Some(source))
+    super::sqlite::save_rendered_package_with_policy(library, rendered, Some(source), policy)
         .await
         .map_err(|error| {
             if error.is::<rusqlite::Error>() {
@@ -125,6 +126,7 @@ pub(crate) async fn import_anki_package_from_path(
     state: &AppState,
     path: &FilePath,
     with_progress: bool,
+    policy: AnkiReimportPolicy,
 ) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
     let metadata = tokio::fs::metadata(path).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -158,7 +160,7 @@ pub(crate) async fn import_anki_package_from_path(
     tokio::fs::copy(path, &package).await.map_err(|error| {
         crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
     })?;
-    import_package_file_inner(state, directory, package, permit, with_progress).await
+    import_package_file_inner(state, directory, package, permit, with_progress, policy).await
 }
 
 pub(super) const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;

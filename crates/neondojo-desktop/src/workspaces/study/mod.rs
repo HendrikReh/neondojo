@@ -1741,6 +1741,7 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
+        let policy = self.flashcards.read(cx).reimport_policy;
         self.importing_packages = true;
         self.flashcards.as_mut(cx).transfer_busy = true;
         let locale = current_locale(cx);
@@ -1787,7 +1788,7 @@ impl StudyWorkspace {
                                 .await
                                 .map(|_| None)
                         } else {
-                            f.import_anki_package_report(&p, with_progress)
+                            f.import_anki_package_with_policy(&p, with_progress, policy)
                                 .await
                                 .map(|r| Some(r.counts))
                         }

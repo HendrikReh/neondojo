@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use neondojo::{
-    learning::{AddDeckCards, Rating, ReviewCard},
+    learning::{AddDeckCards, Rating, ReviewCard, Side},
     runtime::CoreRuntime,
 };
 use rusqlite::Connection;
@@ -154,6 +154,13 @@ async fn run_trace(
             ensure!(
                 previous == Some(card.id),
                 "step {index}: wrong learning card"
+            );
+        }
+        for side in [Side::Front, Side::Back] {
+            let face = facade.get_anki_card_face_parts(card.id, side).await?;
+            ensure!(
+                !face.reviewer_body().is_empty(),
+                "Missing imported reviewer face"
             );
         }
         let reveal = facade.reveal_fsrs_card(card.id, card.version).await?;
