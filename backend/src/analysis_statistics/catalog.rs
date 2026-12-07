@@ -289,7 +289,7 @@ pub(crate) async fn load_match_statistics(
     if query.game_no.is_some_and(|g| g <= 0) {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    { sqlite::match_statistics(state, state.library(), id, query).await }
+    sqlite::match_statistics(state, state.library(), id, query).await
 }
 
 fn accumulate_errors(errors: &mut [PlayerErrorBreakdown; 2], d: &crate::match_analysis::Decision) {

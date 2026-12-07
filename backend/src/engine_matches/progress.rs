@@ -140,7 +140,7 @@ async fn store(
     token: Uuid,
     progress: LiveProgress,
 ) {
-    let write = async { { sqlite::store_progress(store, id, token, progress).await } };
+    let write = async { sqlite::store_progress(store, id, token, progress).await };
     match tokio::time::timeout(WRITE_TIMEOUT, write).await {
         Ok(Ok(true)) => {
             if let Some(tx) = updates {

@@ -35,7 +35,7 @@ pub(crate) async fn search_saved_positions(
         ));
     }
     let offset = crate::search::page_offset(page, after.is_some(), limit)?;
-    { sqlite::search(s.library(), filters, after, limit, offset).await }
+    sqlite::search(s.library(), filters, after, limit, offset).await
 }
 
 fn anchor_missing() -> crate::domain_error::DomainError {

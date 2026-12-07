@@ -198,16 +198,14 @@ async fn checkpoint(
     saved: &LocalRolloutResult,
     percent: i32,
 ) -> Result<()> {
-    {
-        super::sqlite::checkpoint(
-            state.library(),
-            id,
-            token,
-            serde_json::to_value(saved)?,
-            percent,
-        )
-        .await
-    }
+    super::sqlite::checkpoint(
+        state.library(),
+        id,
+        token,
+        serde_json::to_value(saved)?,
+        percent,
+    )
+    .await
 }
 
 /// A TachiAI rollout: BGBlitz's, in one engine call. The plays share their

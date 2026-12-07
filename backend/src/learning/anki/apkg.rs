@@ -140,7 +140,7 @@ pub(super) fn build(deck_id: Uuid, name: &str, cards: &[ExportCard]) -> anyhow::
                 card.structured,
             ],
         )?;
-        // Exports intentionally contain new Anki cards; local FSRS history remains in PostgreSQL.
+        // Exports intentionally contain new Anki cards; local FSRS history stays in the library.
         tx.execute(
             "INSERT INTO cards VALUES(?1,?2,?3,0,?4,-1,0,0,?5,0,0,0,0,0,0,0,0,'')",
             params![cid, nid, did, timestamp, index + 1],

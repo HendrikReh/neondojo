@@ -65,7 +65,7 @@ pub(crate) async fn load_position_result(
     id: Uuid,
     analysis_id: Option<&str>,
 ) -> Result<Option<SelectedPositionAnalysis>, DomainError> {
-    { super::sqlite::position_result(state, id, analysis_id.map(str::to_owned)).await }
+    super::sqlite::position_result(state, id, analysis_id.map(str::to_owned)).await
 }
 
 impl SelectedPositionAnalysis {
@@ -160,7 +160,7 @@ pub(crate) async fn list_position_jobs(
     id: Uuid,
     engine_id: Option<MatchAnalysisEngine>,
 ) -> Result<Vec<Job>, DomainError> {
-    { super::sqlite::position_jobs(state, id, engine_id).await }
+    super::sqlite::position_jobs(state, id, engine_id).await
 }
 
 pub(crate) async fn remove_position_job(
@@ -168,5 +168,5 @@ pub(crate) async fn remove_position_job(
     id: Uuid,
     job_id: Uuid,
 ) -> Result<(), DomainError> {
-    { super::sqlite::remove_position_job(state, id, job_id).await }
+    super::sqlite::remove_position_job(state, id, job_id).await
 }

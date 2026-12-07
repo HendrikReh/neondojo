@@ -4,9 +4,6 @@
 //! closure that runs inside `BEGIN IMMEDIATE` on that thread and commits when
 //! it returns `Ok`. Reads run on a bounded pool of read-only connections, each
 //! inside its own snapshot. Nothing holds a transaction across an `.await`.
-//!
-//! This is the storage foundation for the port from PostgreSQL. The areas that
-//! move onto it are tracked in `docs/superpowers/plans/2026-12-03-sqlite-main-port.md`.
 
 pub mod codec;
 pub mod functions;

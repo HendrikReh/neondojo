@@ -91,7 +91,7 @@ async fn match_scope(state: &AppState, id: Uuid) -> ApiResult<MatchScope> {
 /// The completed native analysis of the match `id`: whether it has one,
 /// and its decisions.
 async fn native_match(state: &AppState, id: Uuid) -> ApiResult<(bool, Vec<SourceDecision>)> {
-    { recurring_mistakes::sqlite::load_native_match(state.library(), id).await }
+    recurring_mistakes::sqlite::load_native_match(state.library(), id).await
 }
 
 /// The decisions of the player `name`'s matches in the database `database`.
@@ -100,10 +100,8 @@ async fn player_history(
     database: Uuid,
     name: String,
 ) -> ApiResult<Vec<SourceDecision>> {
-    {
-        let library = state.library();
-        recurring_mistakes::sqlite::load(library, Some(database), None, Some(vec![name])).await
-    }
+    let library = state.library();
+    recurring_mistakes::sqlite::load(library, Some(database), None, Some(vec![name])).await
 }
 
 /// The card of each signature in `signatures`, and whether the deck
@@ -113,7 +111,7 @@ async fn existing(
     deck_id: Uuid,
     signatures: Vec<String>,
 ) -> ApiResult<HashMap<String, (Uuid, bool)>> {
-    { sqlite::existing(state.library(), deck_id, signatures).await }
+    sqlite::existing(state.library(), deck_id, signatures).await
 }
 
 struct Eligible {

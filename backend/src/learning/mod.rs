@@ -47,7 +47,6 @@ pub(crate) use management::{
     add_deck_cards_service, delete_cards_service, list_duplicates_service, move_cards_service,
     remove_cards_service, resolve_duplicate_service,
 };
-mod queue;
 mod reviews;
 mod rounds;
 pub use rounds::{

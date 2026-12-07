@@ -27,9 +27,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::sync::{OwnedRwLockReadGuard, broadcast};
 use uuid::Uuid;
 
-/// Explicit `Send` boxed future returned by `BackendFacade` methods so
-/// downstream crates (such as `neondojo-desktop`) never trip over cross-crate
-/// SQLx HRTB `Send` inference.
+/// Sendable future returned by in-process desktop operations.
 pub type FacadeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, DomainError>> + Send + 'a>>;
 
 /// Explicit `Send + 'static` job-event stream returned by

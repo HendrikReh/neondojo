@@ -291,18 +291,16 @@ pub(crate) async fn search_decisions_sorted_service(
     q: DecisionSearchQuery,
     sort: DecisionSearchSort,
 ) -> Result<DecisionSearchPage, crate::domain_error::DomainError> {
-    {
-        let library = s.library();
-        let mut search = Search::validated(q)?;
-        search.sort = sort;
-        let (items, total, search) = super::sqlite::search(library, search).await?;
-        Ok(DecisionSearchPage {
-            items,
-            total,
-            page: search.page,
-            limit: search.limit,
-        })
-    }
+    let library = s.library();
+    let mut search = Search::validated(q)?;
+    search.sort = sort;
+    let (items, total, search) = super::sqlite::search(library, search).await?;
+    Ok(DecisionSearchPage {
+        items,
+        total,
+        page: search.page,
+        limit: search.limit,
+    })
 }
 
 #[cfg(test)]

@@ -91,22 +91,20 @@ pub(crate) fn analysis_job_slots(configured: Option<i32>) -> usize {
 
 /// [`load_analysis_job_slots`] on the store `state` runs on.
 pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Result<usize> {
-    {
-        let configured: Option<Option<i32>> = state
-            .library()
-            .read(|db| -> anyhow::Result<_> {
-                use rusqlite::OptionalExtension as _;
-                Ok(db
-                    .query_row(
-                        "SELECT parallel_analysis_jobs FROM app_settings WHERE singleton = 1",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .optional()?)
-            })
-            .await?;
-        Ok(analysis_job_slots(configured.flatten()))
-    }
+    let configured: Option<Option<i32>> = state
+        .library()
+        .read(|db| -> anyhow::Result<_> {
+            use rusqlite::OptionalExtension as _;
+            Ok(db
+                .query_row(
+                    "SELECT parallel_analysis_jobs FROM app_settings WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await?;
+    Ok(analysis_job_slots(configured.flatten()))
 }
 
 fn default_bearoff_direction() -> String {
@@ -225,16 +223,14 @@ impl EngineSnapshot {
 }
 
 async fn load_row(state: &AppState) -> anyhow::Result<SavedSettings> {
-    {
-        let library = state.library();
-        let (settings, gnubg_version) = library
-            .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
-            .await?;
-        Ok(SavedSettings {
-            settings,
-            _gnubg_version: gnubg_version,
-        })
-    }
+    let library = state.library();
+    let (settings, gnubg_version) = library
+        .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
+        .await?;
+    Ok(SavedSettings {
+        settings,
+        _gnubg_version: gnubg_version,
+    })
 }
 pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
     Ok(load_row(state).await?.settings)
@@ -243,12 +239,10 @@ pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
 pub(crate) async fn load_play_settings(
     state: &AppState,
 ) -> anyhow::Result<(AppSettings, crate::configuration::ErrorThresholds)> {
-    {
-        state
-            .library()
-            .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
-            .await
-    }
+    state
+        .library()
+        .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
+        .await
 }
 
 pub(crate) async fn clamp_background_neongammon_threads(requested: u32) -> u32 {
@@ -650,19 +644,17 @@ pub(crate) async fn store_settings(
     settings: AppSettings,
     version: String,
 ) -> Result<AppSettings, DomainError> {
-    {
-        state
-            .library()
-            .write(move |tx| {
-                if sqlite::settings(tx)?.0.version != settings.version {
-                    return Err(conflict().into());
-                }
-                sqlite::save_app(tx, &settings)?;
-                sqlite::save_host_settings(tx, &settings, &version)?;
-                Ok(sqlite::settings(tx)?.0)
-            })
-            .await
-    }
+    state
+        .library()
+        .write(move |tx| {
+            if sqlite::settings(tx)?.0.version != settings.version {
+                return Err(conflict().into());
+            }
+            sqlite::save_app(tx, &settings)?;
+            sqlite::save_host_settings(tx, &settings, &version)?;
+            Ok(sqlite::settings(tx)?.0)
+        })
+        .await
 }
 
 fn conflict() -> ApiError {

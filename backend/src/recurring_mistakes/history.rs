@@ -52,7 +52,7 @@ pub(super) async fn record(
     row: &SourceDecision,
     evaluation: &PracticeEvaluation,
 ) -> ApiResult<()> {
-    { super::sqlite::record_attempt(state.library(), row, evaluation).await }
+    super::sqlite::record_attempt(state.library(), row, evaluation).await
 }
 
 #[derive(Serialize)]

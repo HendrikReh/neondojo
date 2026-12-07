@@ -1483,7 +1483,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite3");
         let archive = directory.path().join("practice.neondojo-sqlite");
-        let library = Arc::new(DecisionLibrary::sqlite_unchecked(path.clone()).await?);
+        let library = Arc::new(DecisionLibrary::sqlite(path.clone()).await?);
         let checker = library.import(wc2014()).await?;
         let cube = library
             .event(checker.neighbors.next_cube.context("WC2014 cube action")?)
@@ -1568,7 +1568,7 @@ mod tests {
         assert_eq!(snapshot.practice_history().await?, history);
         drop((library, restored, previous, snapshot));
 
-        let reopened = DecisionLibrary::sqlite_unchecked(path).await?;
+        let reopened = DecisionLibrary::sqlite(path).await?;
         assert_eq!(reopened.practice_history().await?, history);
         for (original, note) in [(checker, "Checker note"), (cube, "Cube note")] {
             let actual = reopened.event(original.played.id).await?;

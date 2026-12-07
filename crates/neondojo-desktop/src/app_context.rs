@@ -991,10 +991,9 @@ mod tests {
         let resolve = || resolve_bootstrap_with_lookups(&config_path, &[], |_| None, |_| None);
         let mut ctx = DesktopAppContext::new(resolve());
         let path = ctx.bootstrap.library.clone().unwrap();
-        let runtime =
-            CoreRuntime::start(ctx.bootstrap.to_core_config().unwrap().allow_test_sqlite())
-                .await
-                .unwrap();
+        let runtime = CoreRuntime::start(ctx.bootstrap.to_core_config().unwrap())
+            .await
+            .unwrap();
         ctx.remember_default_library().unwrap();
         runtime.shutdown().await.unwrap();
         assert_eq!(
@@ -1004,8 +1003,7 @@ mod tests {
             Some(&path)
         );
         std::fs::rename(&path, dir.path().join("moved.sqlite3")).unwrap();
-        let restart =
-            CoreRuntime::start(resolve().to_core_config().unwrap().allow_test_sqlite()).await;
+        let restart = CoreRuntime::start(resolve().to_core_config().unwrap()).await;
         assert!(restart.is_err());
         assert!(!path.exists());
     }

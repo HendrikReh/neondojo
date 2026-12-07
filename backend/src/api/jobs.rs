@@ -73,22 +73,18 @@ pub(crate) async fn submit_position_job(
 
 /// A position on the store `state` runs on.
 pub(crate) async fn position_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Position>> {
-    {
-        state
-            .library()
-            .read(move |db| store::matches_sqlite::get_position(db, id))
-            .await
-    }
+    state
+        .library()
+        .read(move |db| store::matches_sqlite::get_position(db, id))
+        .await
 }
 
 /// A job on the store `state` runs on.
 pub(crate) async fn job_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Job>> {
-    {
-        state
-            .library()
-            .read(move |db| crate::jobs::sqlite::get_job(db, id))
-            .await
-    }
+    state
+        .library()
+        .read(move |db| crate::jobs::sqlite::get_job(db, id))
+        .await
 }
 
 pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
@@ -208,22 +204,18 @@ impl AppState {
 
 /// The next 100 events of a job on the store `state` runs on.
 async fn events_in(state: &AppState, id: Uuid, after: i64) -> anyhow::Result<Vec<JobEvent>> {
-    {
-        state
-            .library()
-            .read(move |db| crate::jobs::sqlite::events(db, id, after))
-            .await
-    }
+    state
+        .library()
+        .read(move |db| crate::jobs::sqlite::events(db, id, after))
+        .await
 }
 
 /// The id of a job's last event on the store `state` runs on.
 async fn last_event_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<i64>> {
-    {
-        state
-            .library()
-            .read(move |db| crate::jobs::sqlite::last_event(db, id))
-            .await
-    }
+    state
+        .library()
+        .read(move |db| crate::jobs::sqlite::last_event(db, id))
+        .await
 }
 
 pub(crate) async fn watch_job_events_checked(

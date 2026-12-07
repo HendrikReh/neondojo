@@ -35,7 +35,7 @@ pub(crate) async fn run_with_token(state: &AppState, token: Uuid) -> Result<bool
     // Keep the measurement state on the heap as it passes through the engine gate.
     let measurement = Box::pin(measure(state, &run, token));
     let watch = async {
-        { worker_lease::watch_library(Owner::Benchmark, store, run.id, token, claimed_at).await }
+        worker_lease::watch_library(Owner::Benchmark, store, run.id, token, claimed_at).await
     };
     let result = tokio::select! {
         result = benchmark_exclusive(measurement) => result,

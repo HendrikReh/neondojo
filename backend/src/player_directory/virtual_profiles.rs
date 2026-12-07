@@ -123,12 +123,10 @@ pub(crate) async fn get_virtual_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    {
-        state
-            .library()
-            .read(move |db| sqlite::details(db, id))
-            .await
-    }
+    state
+        .library()
+        .read(move |db| sqlite::details(db, id))
+        .await
 }
 
 pub(crate) async fn rename_virtual_service(
@@ -138,7 +136,7 @@ pub(crate) async fn rename_virtual_service(
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     let name = virtual_name(name)?;
-    { sqlite::rename(state.library(), id, name.to_owned(), version).await }
+    sqlite::rename(state.library(), id, name.to_owned(), version).await
 }
 
 pub(crate) async fn delete_virtual_service(
@@ -155,7 +153,7 @@ pub(crate) async fn add_virtual_member_service(
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    { sqlite::add_member(state.library(), id, profile_id, version).await }
+    sqlite::add_member(state.library(), id, profile_id, version).await
 }
 
 pub(crate) async fn remove_virtual_member_service(
@@ -164,7 +162,7 @@ pub(crate) async fn remove_virtual_member_service(
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    { sqlite::remove_member(state.library(), id, profile_id, version).await }
+    sqlite::remove_member(state.library(), id, profile_id, version).await
 }
 
 pub(crate) async fn get_my_profile_service(

@@ -17,8 +17,6 @@ pub use history::{MistakePracticeDay, MistakePracticeHistory};
 mod imported;
 pub(crate) mod imported_projection;
 mod index;
-#[doc(hidden)]
-pub mod query_plans;
 mod search;
 pub(crate) use search::search_decisions_sorted_service;
 pub use search::{
@@ -257,7 +255,7 @@ pub(crate) async fn list_mistakes_service(
 ) -> Result<Mistakes, crate::domain_error::DomainError> {
     let player = q.player.as_deref().map(validate_player).transpose()?;
     let loss = validate_loss(q.min_loss)?;
-    { sqlite::mistakes(s.library(), q, player, loss).await }
+    sqlite::mistakes(s.library(), q, player, loss).await
 }
 
 pub(crate) async fn list_unanalyzed_matches_service(

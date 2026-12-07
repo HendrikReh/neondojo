@@ -25,7 +25,7 @@ pub(crate) async fn create_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<PositionBookmark, crate::domain_error::DomainError> {
-    { sqlite::create(state.library(), id).await }
+    sqlite::create(state.library(), id).await
 }
 
 pub(crate) async fn delete_bookmark(

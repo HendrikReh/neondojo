@@ -19,12 +19,10 @@ pub(crate) async fn import_source(
     warnings: Vec<ImportWarning>,
     database_id: Uuid,
 ) -> Result<ImportResponse> {
-    {
-        let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
-            .await?
-            .with_warnings(warnings);
-        sqlite::insert_match_import(state.library(), database_id, prepared).await
-    }
+    let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
+        .await?
+        .with_warnings(warnings);
+    sqlite::insert_match_import(state.library(), database_id, prepared).await
 }
 
 /// [`get_match`] on the store `state` runs on.

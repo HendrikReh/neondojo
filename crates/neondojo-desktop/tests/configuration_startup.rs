@@ -8,7 +8,7 @@ async fn new_library_starts_with_the_standard_profile() {
     let path = folder.path().join("library.sqlite3");
     let mut seen = None;
     for _ in 0..2 {
-        let runtime = CoreRuntime::start(CoreConfig::on_library(path.clone()).allow_test_sqlite())
+        let runtime = CoreRuntime::start(CoreConfig::on_library(path.clone()))
             .await
             .unwrap();
         let facade = runtime.facade();

@@ -5,11 +5,7 @@ use gpui_kit::{
     App, Window,
     test::{TestQueryExt, TestWindowExt},
 };
-use neondojo_desktop::{
-    assets::NeonAssets,
-    decision_review::{self, Storage},
-    local_state::LocalUiState,
-};
+use neondojo_desktop::{assets::NeonAssets, decision_review, local_state::LocalUiState};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -63,9 +59,9 @@ fn main() -> Result<()> {
         .init();
     println!(
         "Review SQLite runtime {}",
-        neondojo::decision_library::sqlite_version()
+        neondojo::sqlite_store::sqlite_version()
     );
-    let storage = Storage::Sqlite(PathBuf::from(&args[1]));
+    let storage = PathBuf::from(&args[1]);
     match args[0].to_str() {
         Some("practice-native") => {
             ensure!(
@@ -259,7 +255,7 @@ fn main() -> Result<()> {
 }
 
 fn run_smoke(
-    storage: Storage,
+    storage: PathBuf,
     source: Option<PathBuf>,
     mut stage: u8,
     mut advance: impl FnMut(&mut u8, &mut Window, &mut App) -> bool + 'static,

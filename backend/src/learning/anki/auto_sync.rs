@@ -250,11 +250,9 @@ pub(in crate::learning) async fn history(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<AnkiSyncHistoryEntry>>> {
-    {
-        Ok(Json(
-            sqlite::history(state.library(), id, HISTORY_LIMIT).await?,
-        ))
-    }
+    Ok(Json(
+        sqlite::history(state.library(), id, HISTORY_LIMIT).await?,
+    ))
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -412,7 +410,7 @@ async fn link(
     profile: String,
     key: String,
 ) -> ApiResult<Option<AutoSyncSettings>> {
-    { sqlite::link(state.library(), id, profile, key).await }
+    sqlite::link(state.library(), id, profile, key).await
 }
 
 /// Checks the active Anki collection only when at least one deck is enabled.
@@ -565,17 +563,15 @@ async fn finish_in(
     problem: Option<SyncProblem>,
     error: Option<&ApiError>,
 ) -> ApiResult<SyncAttemptResult> {
-    {
-        sqlite::finish(
-            state.library(),
-            claimed,
-            outcome,
-            problem,
-            detail(error),
-            HISTORY_LIMIT,
-        )
-        .await
-    }
+    sqlite::finish(
+        state.library(),
+        claimed,
+        outcome,
+        problem,
+        detail(error),
+        HISTORY_LIMIT,
+    )
+    .await
 }
 
 /// [`claim`] on the store `state` opens.
@@ -585,7 +581,7 @@ async fn claim_in(
     requested: Option<Uuid>,
     retry: Retry,
 ) -> ApiResult<Option<ClaimedSync>> {
-    { sqlite::claim(state.library(), key.to_owned(), requested, retry).await }
+    sqlite::claim(state.library(), key.to_owned(), requested, retry).await
 }
 
 // The claim excludes other tracked runs for this link. Subtracting its starting

@@ -56,16 +56,14 @@ pub(super) async fn submit_card_attempt(
     id: Uuid,
     body: CardAttemptRequest,
 ) -> ApiResult<AttemptedCard> {
-    {
-        use super::reviews::sqlite::{AttemptStart, finish_attempt, start_attempt};
-        let row = match start_attempt(state.library(), id, body.clone()).await? {
-            AttemptStart::Done(attempted) => return Ok(*attempted),
-            AttemptStart::Evaluate(row) => row,
-        };
-        let card = row
-            .decision()
-            .expect("an attempt is evaluated for a decision");
-        let evaluation = evaluate_card(state, card, &body.answer).await?;
-        finish_attempt(state.library(), id, body, evaluation).await
-    }
+    use super::reviews::sqlite::{AttemptStart, finish_attempt, start_attempt};
+    let row = match start_attempt(state.library(), id, body.clone()).await? {
+        AttemptStart::Done(attempted) => return Ok(*attempted),
+        AttemptStart::Evaluate(row) => row,
+    };
+    let card = row
+        .decision()
+        .expect("an attempt is evaluated for a decision");
+    let evaluation = evaluate_card(state, card, &body.answer).await?;
+    finish_attempt(state.library(), id, body, evaluation).await
 }

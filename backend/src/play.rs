@@ -11,7 +11,6 @@ mod pause;
 mod repo;
 mod reports;
 mod review_gate;
-mod routes;
 mod rules_process;
 mod service;
 mod sqlite;

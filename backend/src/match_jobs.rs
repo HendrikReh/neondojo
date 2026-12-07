@@ -123,8 +123,8 @@ pub(crate) async fn execute(
     Ok(serde_json::to_value(summary)?)
 }
 
-pub(crate) async fn checkpoint<'a>(
-    store: &'a crate::sqlite_store::Store,
+pub(crate) async fn checkpoint(
+    store: &crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     game: &AnalyzedGame,

@@ -3909,7 +3909,7 @@ mod tests {
             .await
             .unwrap();
         let refused = neondojo::runtime::CoreRuntime::start(
-            neondojo::runtime::CoreConfig::on_library(path.clone()).allow_test_sqlite(),
+            neondojo::runtime::CoreConfig::on_library(path.clone()),
         )
         .await
         .err()
@@ -3975,8 +3975,7 @@ mod tests {
             .close()
             .await
             .unwrap();
-        language_survives_restarts(|| bootstrap.to_core_config().unwrap().allow_test_sqlite())
-            .await;
+        language_survives_restarts(|| bootstrap.to_core_config().unwrap()).await;
     }
 
     /// Start the core twice the way the app does: the first start creates the

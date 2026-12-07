@@ -316,8 +316,8 @@ pub(crate) async fn estimate_match_analysis(
 }
 
 /// Shared read-only compatibility lookup. Callers supply their saved engine basis.
-pub(crate) async fn matching_benchmark<'a>(
-    store: &'a crate::sqlite_store::Store,
+pub(crate) async fn matching_benchmark(
+    store: &crate::sqlite_store::Store,
     engine_id: &str,
     path: &str,
     version: &str,

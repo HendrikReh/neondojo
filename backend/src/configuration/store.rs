@@ -114,13 +114,13 @@ pub(crate) async fn update(
     state_ref: &AppState,
     input: UpdateConfiguration,
 ) -> Result<ConfigurationState> {
-    { super::sqlite::update(state_ref, state_ref.library(), input).await }
+    super::sqlite::update(state_ref, state_ref.library(), input).await
 }
 pub(crate) async fn restore(
     state_ref: &AppState,
     input: RestoreConfiguration,
 ) -> Result<ConfigurationState> {
-    { super::sqlite::restore(state_ref, state_ref.library(), input).await }
+    super::sqlite::restore(state_ref, state_ref.library(), input).await
 }
 
 #[cfg(test)]

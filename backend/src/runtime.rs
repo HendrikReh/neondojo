@@ -27,7 +27,6 @@ pub struct CoreConfig {
     pub anki_connect_key: Option<String>,
     /// Optional Python interpreter path for rendering imported Anki packages.
     pub anki_python: Option<PathBuf>,
-    check_sqlite_version: bool,
 }
 
 impl CoreConfig {
@@ -41,17 +40,9 @@ impl CoreConfig {
         Self::on(Storage::ExistingLibrary(path))
     }
 
-    /// Exercise library behavior in tests linked to Cargo's older bundled SQLite.
-    #[doc(hidden)]
-    pub fn allow_test_sqlite(mut self) -> Self {
-        self.check_sqlite_version = false;
-        self
-    }
-
     fn on(storage: Storage) -> Self {
         Self {
             storage,
-            check_sqlite_version: true,
             gnubg_binary: "gnubg".into(),
             desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
@@ -108,13 +99,8 @@ impl Drop for CoreRuntime {
     }
 }
 
-async fn open_storage(
-    storage: Storage,
-    check_sqlite_version: bool,
-) -> Result<crate::library::Library> {
-    if check_sqlite_version {
-        crate::sqlite_store::ensure_supported_sqlite()?;
-    }
+async fn open_storage(storage: Storage) -> Result<crate::library::Library> {
+    crate::sqlite_store::ensure_supported_sqlite()?;
     let library = match storage {
         Storage::Library(path) => crate::library::Library::open(path).await?,
         Storage::ExistingLibrary(path) => crate::library::Library::open_existing(path).await?,
@@ -127,7 +113,7 @@ async fn open_storage(
 }
 
 async fn init_state(config: CoreConfig) -> Result<api::AppState> {
-    let library = open_storage(config.storage, config.check_sqlite_version).await?;
+    let library = open_storage(config.storage).await?;
     let engine = Engine::new(config.gnubg_binary);
     match engine.version().await {
         Ok(version) => tracing::info!(%version, "Local engine ready"),
@@ -222,7 +208,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
         let config = || {
-            let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
+            let mut config = CoreConfig::on_library(library.clone());
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             config
         };
@@ -267,7 +253,7 @@ mod tests {
         let workers = crate::engines::hold_workers().await;
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
-        let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
+        let mut config = CoreConfig::on_library(library.clone());
         config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
         let runtime = CoreRuntime::start(config).await.unwrap();
         let facade = runtime.facade();
@@ -335,7 +321,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
         let config = || {
-            let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
+            let mut config = CoreConfig::on_library(library.clone());
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             config
         };
@@ -473,7 +459,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library.sqlite3");
         let config = || {
-            let mut config = CoreConfig::on_library(library.clone()).allow_test_sqlite();
+            let mut config = CoreConfig::on_library(library.clone());
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             config
         };

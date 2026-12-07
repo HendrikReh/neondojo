@@ -12,7 +12,7 @@ pub(crate) async fn create_deck_service(
     body: CreateDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
-    { Ok(super::sqlite::insert_deck(state.library(), name.to_owned()).await?) }
+    Ok(super::sqlite::insert_deck(state.library(), name.to_owned()).await?)
 }
 
 pub(crate) async fn rename_deck_service(
@@ -34,10 +34,8 @@ pub(crate) async fn delete_deck_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<(), crate::domain_error::DomainError> {
-    {
-        super::sqlite::remove_deck(state.library(), id, expected_version).await?;
-        Ok(())
-    }
+    super::sqlite::remove_deck(state.library(), id, expected_version).await?;
+    Ok(())
 }
 
 pub(crate) async fn add_cards_to_deck_service(
@@ -264,7 +262,7 @@ pub(crate) async fn reveal_card_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<RevealedCard, crate::domain_error::DomainError> {
-    { Ok(reviews::sqlite::reveal(state.library(), id, expected_version).await?) }
+    Ok(reviews::sqlite::reveal(state.library(), id, expected_version).await?)
 }
 
 pub(crate) async fn submit_card_attempt_service(
@@ -280,7 +278,7 @@ pub(crate) async fn review_card_service(
     id: Uuid,
     body: ReviewCard,
 ) -> Result<ReviewResult, crate::domain_error::DomainError> {
-    { Ok(reviews::sqlite::rate(state.library(), id, body).await?) }
+    Ok(reviews::sqlite::rate(state.library(), id, body).await?)
 }
 
 pub(crate) async fn export_deck_apkg_to_path_service(

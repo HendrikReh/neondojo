@@ -69,11 +69,9 @@ pub(crate) async fn store_progress(
     token: Uuid,
     shown: LiveProgress,
 ) -> bool {
-    {
-        sqlite::store_progress(state.library(), id, token, shown)
-            .await
-            .unwrap()
-    }
+    sqlite::store_progress(state.library(), id, token, shown)
+        .await
+        .unwrap()
 }
 
 /// Commit unit `index` of the series `id`, played from `source`, for `token`.

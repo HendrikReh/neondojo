@@ -165,7 +165,7 @@ pub(crate) async fn delete_analysis_entry(
     if source_revision < 0 {
         return Err(DomainError::invalid("Source revision must be nonnegative"));
     }
-    { sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await }
+    sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await
 }
 
 pub(crate) async fn select_analysis(

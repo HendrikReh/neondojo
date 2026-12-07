@@ -11,7 +11,7 @@ pub(crate) async fn create_database_service(
     w: DatabaseWrite,
 ) -> Result<Database, DomainError> {
     validate_database(&w)?;
-    { Ok(sqlite::create(state.library(), w.name.trim(), &w.description).await?) }
+    Ok(sqlite::create(state.library(), w.name.trim(), &w.description).await?)
 }
 
 pub(crate) async fn update_database_service(
@@ -24,7 +24,7 @@ pub(crate) async fn update_database_service(
         .version
         .filter(|v| *v > 0)
         .ok_or_else(|| DomainError::invalid("version is required"))?;
-    { Ok(sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await?) }
+    Ok(sqlite::rename(state.library(), id, w.name.trim(), &w.description, version).await?)
 }
 
 pub(crate) async fn delete_database_service(
@@ -56,9 +56,7 @@ async fn remove(
     version: i64,
     removal: DatabaseRemoval,
 ) -> Result<(), DomainError> {
-    {
-        sqlite::remove(state.library(), id, version, removal).await?
-    };
+    sqlite::remove(state.library(), id, version, removal).await?;
     Ok(())
 }
 

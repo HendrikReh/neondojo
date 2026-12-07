@@ -202,13 +202,11 @@ pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, Dom
 /// Whether the worker has a run to start. A lone expired row also needs a
 /// worker to record its failure.
 pub(crate) async fn needs_worker(state: &AppState) -> anyhow::Result<bool> {
-    {
-        let now = Micros(Utc::now());
-        state
-            .library()
-            .read(move |db| sqlite::needs_worker(db, now))
-            .await
-    }
+    let now = Micros(Utc::now());
+    state
+        .library()
+        .read(move |db| sqlite::needs_worker(db, now))
+        .await
 }
 
 /// The version a running benchmark verified for the engine at `path`, on
@@ -218,10 +216,8 @@ pub(crate) async fn running_engine_version_in(
     state: &AppState,
     path: &str,
 ) -> anyhow::Result<Option<String>> {
-    {
-        let run = state.library().read(sqlite::running_engine).await?;
-        running_version(run, path).await
-    }
+    let run = state.library().read(sqlite::running_engine).await?;
+    running_version(run, path).await
 }
 
 /// The version `run` verified for the engine at `path`: its own engine's,
@@ -312,12 +308,12 @@ enum Workload {
 
 /// Whether a benchmark holds a live lease, and with it the engines.
 pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
-    { state.library().read(sqlite::has_live_run).await }
+    state.library().read(sqlite::has_live_run).await
 }
 
 /// [`has_active_run`] on the store `state` runs on.
 async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
-    { state.library().read(|db| Ok(sqlite::has_active(db)?)).await }
+    state.library().read(|db| Ok(sqlite::has_active(db)?)).await
 }
 
 async fn enqueue(
@@ -460,11 +456,9 @@ pub(crate) async fn cancel_benchmark(
 }
 
 pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    {
-        sqlite::remove(state.library(), id).await?;
-        state.notify_benchmark_update(id);
-        Ok(())
-    }
+    sqlite::remove(state.library(), id).await?;
+    state.notify_benchmark_update(id);
+    Ok(())
 }
 
 /// Record on PostgreSQL a completed analysis benchmark of an engine

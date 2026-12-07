@@ -20,7 +20,7 @@ pub(crate) async fn list_series(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SeriesPage, DomainError> {
-    { Ok(sqlite::list(state.library(), before, PAGE_SIZE).await?) }
+    Ok(sqlite::list(state.library(), before, PAGE_SIZE).await?)
 }
 
 pub(crate) async fn create_series(
@@ -202,28 +202,22 @@ pub(crate) async fn series_details(
 }
 
 pub(crate) async fn cancel_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
-    {
-        let series = sqlite::cancel(state.library(), id).await?;
-        state.notify_engine_match_update(series.id);
-        Ok(series)
-    }
+    let series = sqlite::cancel(state.library(), id).await?;
+    state.notify_engine_match_update(series.id);
+    Ok(series)
 }
 
 pub(crate) async fn resume_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
-    {
-        let series = sqlite::resume(state.library(), id).await?;
-        state.duel_wake.notify_one();
-        state.notify_engine_match_update(series.id);
-        Ok(series)
-    }
+    let series = sqlite::resume(state.library(), id).await?;
+    state.duel_wake.notify_one();
+    state.notify_engine_match_update(series.id);
+    Ok(series)
 }
 
 pub(crate) async fn delete_series(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    {
-        delete_on_library(state.library(), id).await?;
-        state.notify_engine_match_update(id);
-        Ok(())
-    }
+    delete_on_library(state.library(), id).await?;
+    state.notify_engine_match_update(id);
+    Ok(())
 }
 
 /// [`delete_series`] on a library: read the stopped series and its saved

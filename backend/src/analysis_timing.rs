@@ -141,8 +141,8 @@ pub(crate) async fn load_remaining_time(
     }
 }
 
-pub(crate) async fn initialize<'a>(
-    store: &'a crate::sqlite_store::Store,
+pub(crate) async fn initialize(
+    store: &crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     engine: &crate::engines::AnalysisEngine,
@@ -179,14 +179,12 @@ pub(crate) async fn initialize<'a>(
         .await;
     }
 }
-pub(crate) async fn start_game<'a>(
-    store: &'a crate::sqlite_store::Store,
+pub(crate) async fn start_game(
+    store: &crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
 ) -> Result<()> {
-    {
-        return crate::match_jobs::sqlite::start_game(store, job, token).await;
-    }
+    return crate::match_jobs::sqlite::start_game(store, job, token).await;
 }
 /// Persist only a monotonic duration; wall-clock timestamps are ownership/start
 /// metadata and never become elapsed analysis time. Run concurrently with work
@@ -195,8 +193,8 @@ pub(crate) async fn start_game<'a>(
 /// lease is lost. A sample that fails, for example because no database
 /// connection is free, is only logged: the estimate misses one sample, and the
 /// lease heartbeat decides whether the job still owns its lease.
-pub(crate) async fn sample_until_lease_lost<'a>(
-    store: &'a crate::sqlite_store::Store,
+pub(crate) async fn sample_until_lease_lost(
+    store: &crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     started: std::time::Instant,
@@ -216,15 +214,13 @@ pub(crate) async fn sample_until_lease_lost<'a>(
 
 /// Save the running game's elapsed time. Returns `false` when the job no
 /// longer owns its lease.
-pub(crate) async fn sample_game<'a>(
-    store: &'a crate::sqlite_store::Store,
+pub(crate) async fn sample_game(
+    store: &crate::sqlite_store::Store,
     job: &Job,
     token: Uuid,
     elapsed_ms: f64,
 ) -> Result<bool> {
-    {
-        return crate::match_jobs::sqlite::sample_game(store, job, token, elapsed_ms).await;
-    }
+    return crate::match_jobs::sqlite::sample_game(store, job, token, elapsed_ms).await;
 }
 
 #[cfg(test)]

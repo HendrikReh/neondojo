@@ -99,7 +99,7 @@ pub(super) fn tags(values: Vec<String>) -> ApiResult<BTreeSet<String>> {
 }
 
 pub(super) async fn suggest_tags(State(state): State<AppState>) -> ApiResult<Json<Vec<String>>> {
-    { Ok(Json(super::sqlite::suggest_tags(state.library()).await?)) }
+    Ok(Json(super::sqlite::suggest_tags(state.library()).await?))
 }
 
 pub(super) async fn edit_tags(
@@ -147,7 +147,7 @@ pub(super) fn next_tags(
 }
 
 pub(super) async fn list_topics(State(state): State<AppState>) -> ApiResult<Json<Vec<CardTopic>>> {
-    { Ok(Json(super::sqlite::list_topics(state.library()).await?)) }
+    Ok(Json(super::sqlite::list_topics(state.library()).await?))
 }
 
 pub(super) async fn save_topic(
@@ -174,8 +174,6 @@ pub(super) async fn delete_topic(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
-    {
-        super::sqlite::delete_topic(state.library(), id).await?;
-        Ok(StatusCode::NO_CONTENT)
-    }
+    super::sqlite::delete_topic(state.library(), id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

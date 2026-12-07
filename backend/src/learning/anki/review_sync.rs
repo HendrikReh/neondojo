@@ -230,7 +230,7 @@ async fn linked(state: &AppState, id: Uuid, link: Uuid) -> ApiResult<bool> {
 
 /// Count `sent` reviews towards the link `link` of the deck `id`.
 async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
-    { sqlite::count_sent(state.library(), id, link, sent).await }
+    sqlite::count_sent(state.library(), id, link, sent).await
 }
 
 impl Collection {
@@ -349,16 +349,14 @@ async fn reconcile_in(
     remote: &HashMap<i64, RemoteReview>,
     auto_link: Option<Uuid>,
 ) -> ApiResult<(usize, Vec<OutgoingReview>)> {
-    {
-        sqlite::reconcile(
-            state.library(),
-            deck_id,
-            matched.clone(),
-            remote.clone(),
-            auto_link,
-        )
-        .await
-    }
+    sqlite::reconcile(
+        state.library(),
+        deck_id,
+        matched.clone(),
+        remote.clone(),
+        auto_link,
+    )
+    .await
 }
 
 /// Where a sync's review ids may fall: from the first local review's time

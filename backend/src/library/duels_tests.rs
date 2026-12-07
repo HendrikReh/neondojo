@@ -993,8 +993,7 @@ async fn the_library_runtime_claims_queued_engine_duels() {
     use std::time::Duration;
 
     let folder = tempfile::tempdir().unwrap();
-    let mut config =
-        CoreConfig::on_library(folder.path().join("duels.sqlite3")).allow_test_sqlite();
+    let mut config = CoreConfig::on_library(folder.path().join("duels.sqlite3"));
     config.gnubg_binary = MISSING_GNUBG.to_owned();
     let runtime = CoreRuntime::start(config).await.unwrap();
     let state = runtime.state();

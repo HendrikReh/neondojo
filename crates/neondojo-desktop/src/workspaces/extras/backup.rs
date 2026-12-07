@@ -1430,7 +1430,7 @@ mod tests {
         // Build a real Standalone library and boot the main app runtime on a SQLite library.
         let handle = cx.update(|cx| TokioBridge::handle(cx));
         let (runtime, facade) = handle.block_on(async {
-            let standalone = DecisionLibrary::sqlite_unchecked(standalone_lib.clone())
+            let standalone = DecisionLibrary::sqlite(standalone_lib.clone())
                 .await
                 .expect("open standalone library");
             let checker = standalone.import(wc2014).await.expect("import WC2014");
@@ -1445,7 +1445,7 @@ mod tests {
             drop(standalone);
 
             let runtime = Arc::new(
-                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()).allow_test_sqlite())
+                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()))
                     .await
                     .expect("start main sqlite runtime"),
             );

@@ -221,9 +221,7 @@ pub(super) async fn preview(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<CardAnswer>> {
-    {
-        Ok(Json(
-            super::reviews::sqlite::preview(state.library(), id).await?,
-        ))
-    }
+    Ok(Json(
+        super::reviews::sqlite::preview(state.library(), id).await?,
+    ))
 }

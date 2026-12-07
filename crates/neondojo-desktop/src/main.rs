@@ -1,20 +1,20 @@
 fn main() -> anyhow::Result<()> {
     neondojo_desktop::diagnostics::init_desktop_logging("neondojo=info");
 
-    use neondojo_desktop::decision_review::{self, Storage};
+    use neondojo_desktop::decision_review;
     let mut args = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"));
     let storage = match args.next().as_deref().and_then(|s| s.to_str()) {
         Some("--sqlite-version") => {
-            println!("{}", neondojo::decision_library::sqlite_version());
+            println!("{}", neondojo::sqlite_store::sqlite_version());
             return Ok(());
         }
-        Some("--sqlite-library") => Some(Storage::Sqlite(
+        Some("--sqlite-library") => Some(
             args.next()
                 .ok_or_else(|| anyhow::anyhow!("--sqlite-library requires a database path"))?
                 .into(),
-        )),
+        ),
         Some("--main-library") => {
             let library: std::path::PathBuf = args
                 .next()
@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("Application Support directory unavailable"))?
                 .join("NeonDojo Standalone");
             std::fs::create_dir_all(&directory)?;
-            Some(Storage::Sqlite(directory.join("library.sqlite3")))
+            Some(directory.join("library.sqlite3"))
         }
         None => None,
         Some(arg) => anyhow::bail!("Unknown argument {arg}"),

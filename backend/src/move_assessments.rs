@@ -50,7 +50,7 @@ pub(crate) async fn load_move_assessments(
     if query.game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    { sqlite::move_assessments(state.library(), id, query).await }
+    sqlite::move_assessments(state.library(), id, query).await
 }
 
 /// The marks of the evaluated and forced checker plays among `rows`.

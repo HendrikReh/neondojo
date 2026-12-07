@@ -22,7 +22,7 @@ pub(crate) async fn create_saved_filter(
 ) -> Result<SavedPositionFilter, crate::domain_error::DomainError> {
     let name = validate_name(input.name)?;
     let definition = input.definition.validate()?;
-    { super::sqlite::create(s.library(), name, definition).await }
+    super::sqlite::create(s.library(), name, definition).await
 }
 
 pub(crate) async fn update_saved_filter(
@@ -37,7 +37,7 @@ pub(crate) async fn update_saved_filter(
             "expected_version must be positive",
         ));
     }
-    { super::sqlite::update(s.library(), id, name, definition, input.expected_version).await }
+    super::sqlite::update(s.library(), id, name, definition, input.expected_version).await
 }
 
 pub(crate) async fn delete_saved_filter(
@@ -50,5 +50,5 @@ pub(crate) async fn delete_saved_filter(
             "expected_version must be positive",
         ));
     }
-    { super::sqlite::delete(s.library(), id, expected_version).await }
+    super::sqlite::delete(s.library(), id, expected_version).await
 }

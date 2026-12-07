@@ -139,13 +139,13 @@ impl BackendFacade {
         Box::pin(async move { database_backup::export_to_path(&self.state, destination).await })
     }
 
-    /// Inspects a local `.neondojo-backup` archive directly from disk using
+    /// Inspects a local `.neondojo-sqlite` archive directly from disk using
     /// `state.backup.transfer` concurrency protection.
     pub fn check_backup_path<'a>(&'a self, path: &'a Path) -> FacadeFuture<'a, BackupCheck> {
         Box::pin(async move { database_backup::check_path(&self.state, path).await })
     }
 
-    /// Restores a local `.neondojo-backup` archive directly from disk, taking
+    /// Restores a local `.neondojo-sqlite` archive directly from disk, taking
     /// the exclusive restore admission and request-drain write lock.
     pub fn restore_backup_path<'a>(
         &'a self,

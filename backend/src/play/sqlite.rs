@@ -445,7 +445,7 @@ fn update_mode_metadata(tx: &WriteTx<'_>, session: &PlaySession, id: Uuid) -> Re
     Ok(())
 }
 
-/// The stored text of a play mode: its serde name, as SQLx writes it.
+/// The stored text of a play mode: its serde name.
 fn play_mode_text(mode: super::PlayMode) -> Result<String> {
     serde_json::to_value(mode)?
         .as_str()

@@ -136,7 +136,7 @@ pub(crate) async fn load_game_move_annotations(
     if game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
     }
-    { sqlite::game_moves(state.library(), match_id, game_no).await }
+    sqlite::game_moves(state.library(), match_id, game_no).await
 }
 
 pub(crate) fn normalize_tag(tag: &str) -> ApiResult<String> {
@@ -188,7 +188,7 @@ pub(crate) async fn save_target_annotation(
     id: Uuid,
     update: AnnotationUpdate,
 ) -> Result<Annotation, DomainError> {
-    { sqlite::save(state.library(), kind, id, validate_update(update)?).await }
+    sqlite::save(state.library(), kind, id, validate_update(update)?).await
 }
 
 fn limit(value: Option<i64>) -> ApiResult<i64> {

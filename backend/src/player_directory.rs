@@ -223,12 +223,10 @@ pub(crate) async fn get_player_details_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<PlayerDetails, DomainError> {
-    {
-        state
-            .library()
-            .read(move |db| sqlite::details(db, id))
-            .await
-    }
+    state
+        .library()
+        .read(move |db| sqlite::details(db, id))
+        .await
 }
 
 #[derive(Default)]
@@ -359,7 +357,7 @@ pub(crate) async fn update_player_service(
 ) -> Result<PlayerDetails, DomainError> {
     let first_name = clean_name(&body.first_name, 120)?.to_owned();
     let last_name = clean_name(&body.last_name, 120)?.to_owned();
-    { sqlite::update(state.library(), id, first_name, last_name, body.version).await }
+    sqlite::update(state.library(), id, first_name, last_name, body.version).await
 }
 
 fn stale() -> ApiError {

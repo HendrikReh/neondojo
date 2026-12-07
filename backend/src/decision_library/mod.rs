@@ -20,10 +20,6 @@ pub use practice::{ImportedPracticeQuestion, PracticeHistoryDay};
 pub use review::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow, ReviewTarget};
 pub(crate) use sqlite::selected_library_path;
 
-pub fn sqlite_version() -> &'static str {
-    rusqlite::version()
-}
-
 pub struct DecisionLibrary(sqlite::Library);
 
 #[derive(Clone, Debug)]
@@ -101,19 +97,7 @@ fn checked_query(query: String) -> Result<String> {
 
 impl DecisionLibrary {
     pub async fn sqlite(path: PathBuf) -> Result<Self> {
-        ensure!(
-            rusqlite::version_number() >= 3_051_003,
-            "Standalone review requires SQLite 3.51.3 or later. Build with --standalone-sqlite (linked SQLite {})",
-            sqlite_version()
-        );
-        Self::sqlite_unchecked(path).await
-    }
-
-    /// Opens an on-disk SQLite library without requiring the packaged 3.51.3+
-    /// standalone SQLite build (used by in-repo GPUI tests against Cargo's
-    /// linked SQLite).
-    #[doc(hidden)]
-    pub async fn sqlite_unchecked(path: PathBuf) -> Result<Self> {
+        crate::sqlite_store::ensure_supported_sqlite()?;
         Ok(Self(sqlite::Library::open(path).await?))
     }
 

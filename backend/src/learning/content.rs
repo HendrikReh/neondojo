@@ -27,7 +27,7 @@ async fn resolve_selection(
     match_id: Uuid,
     requested: Option<&str>,
 ) -> ApiResult<Option<SelectedAnalysis>> {
-    { sqlite::selection(state.library(), match_id, requested.map(str::to_owned)).await }
+    sqlite::selection(state.library(), match_id, requested.map(str::to_owned)).await
 }
 
 pub(super) async fn from_source(
@@ -124,15 +124,13 @@ async fn position_cards(
     requested: Option<&str>,
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    {
-        Ok(sqlite::position_cards(
-            state.library(),
-            ids,
-            requested.map(str::to_owned),
-            saved_only,
-        )
-        .await?)
-    }
+    Ok(sqlite::position_cards(
+        state.library(),
+        ids,
+        requested.map(str::to_owned),
+        saved_only,
+    )
+    .await?)
 }
 
 /// One occurrence with its chosen analysis, as either store reads it.

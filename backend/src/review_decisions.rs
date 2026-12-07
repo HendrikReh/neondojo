@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 mod hits;
 mod projection;
-mod routes;
 pub(crate) mod sqlite;
 use hits::*;
 use projection::*;

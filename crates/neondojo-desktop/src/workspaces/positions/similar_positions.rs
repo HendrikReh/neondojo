@@ -1993,7 +1993,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("A.sqlite3");
         let b = dir.path().join("B.sqlite3");
-        let open = |path| CoreRuntime::start(CoreConfig::on_library(path).allow_test_sqlite());
+        let open = |path| CoreRuntime::start(CoreConfig::on_library(path));
         let mut local = LocalUiState::default();
         let round = summary();
         // Keep unidentified rounds from older versions until their origin can be established.

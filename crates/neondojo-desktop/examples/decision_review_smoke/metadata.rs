@@ -5,7 +5,7 @@ use super::{
 use anyhow::{Result, ensure};
 use gpui_kit::{App, Window, test::TestWindowExt};
 use neondojo::decision_library::DecisionLibrary;
-use neondojo_desktop::decision_review::{BackupReviewTo, RestoreReviewFrom, Storage};
+use neondojo_desktop::decision_review::{BackupReviewTo, RestoreReviewFrom};
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -197,7 +197,7 @@ fn replace(window: &mut Window, cx: &mut App, id: &'static str, text: &str) {
     window.input(text, cx);
 }
 
-pub(super) fn bench(storage: Storage, folder: PathBuf) -> Result<()> {
+pub(super) fn bench(storage: PathBuf, folder: PathBuf) -> Result<()> {
     let mut files = std::fs::read_dir(folder)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<std::io::Result<Vec<_>>>()?;
@@ -213,9 +213,7 @@ pub(super) fn bench(storage: Storage, folder: PathBuf) -> Result<()> {
         .enable_all()
         .build()?
         .block_on(async {
-            let db = Arc::new(match storage {
-                Storage::Sqlite(path) => DecisionLibrary::sqlite(path).await?,
-            });
+            let db = Arc::new(DecisionLibrary::sqlite(storage).await?);
             let (id, _) = db.import_file(fixture()).await?;
             let mut details = db.match_details(id).await?;
             details.tournament = Some(EVENT.into());

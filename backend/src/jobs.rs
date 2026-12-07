@@ -406,8 +406,8 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     }
 }
 
-pub(crate) async fn with_heartbeat<'a>(
-    leases: &'a crate::sqlite_store::Store,
+pub(crate) async fn with_heartbeat(
+    leases: &crate::sqlite_store::Store,
     id: Uuid,
     token: Uuid,
     execution: impl std::future::Future<Output = Result<Value>>,

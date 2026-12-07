@@ -1,4 +1,4 @@
-//! Portable, data-only backups of the application's PostgreSQL tables.
+//! Backup, inspection, and restore of the main SQLite library.
 
 use crate::api::{ApiError, AppState};
 use crate::domain_error::DomainError;
@@ -13,12 +13,10 @@ use std::{
 };
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore, watch};
 
-/// UTC export timestamp in a standard SQLite or PostgreSQL backup filename.
+/// UTC export timestamp in a standard SQLite backup filename.
 pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> {
     let basename = filename.strip_prefix("neondojo-")?;
-    let rest = basename
-        .strip_suffix(".neondojo-sqlite")
-        .or_else(|| basename.strip_suffix(".neondojo-backup"))?;
+    let rest = basename.strip_suffix(".neondojo-sqlite")?;
     let (date_part, time_part) = rest.rsplit_once('-')?;
     if date_part.len() != 10
         || time_part.len() != 6
@@ -36,9 +34,6 @@ pub fn parse_backup_filename_timestamp(filename: &str) -> Option<DateTime<Utc>> 
         Utc,
     ))
 }
-
-// Parent tables precede their children so foreign keys remain enforced. Host
-// installations and the benchmark machine identity belong to the destination.
 
 /// How long a restore waits for background work it cannot stop (see
 /// [`BackgroundWork`]) to finish before it answers that the database is busy.
@@ -259,7 +254,7 @@ pub struct BackupTargetCounts {
 pub(crate) async fn read_target_counts_in(
     state: &AppState,
 ) -> Result<BackupTargetCounts, DomainError> {
-    { crate::library::backup::read_target_counts(state.library()).await }
+    crate::library::backup::read_target_counts(state.library()).await
 }
 
 async fn drain_and_replace<F, Fut>(state: &AppState, replace: F) -> Result<(), DomainError>

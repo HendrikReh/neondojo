@@ -4538,7 +4538,7 @@ async fn stale_catalog_selection_reloads_checker_and_cube_rows_from_the_fallback
     let dir = tempdir().unwrap();
     let handle = cx.update(|cx| TokioBridge::handle(cx));
     let (rt, summary, game, position) = handle.block_on(async {
-        let config = CoreConfig::on_library(dir.path().join("library.sqlite3")).allow_test_sqlite();
+        let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
         let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg");

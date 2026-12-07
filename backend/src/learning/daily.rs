@@ -39,11 +39,9 @@ pub(super) fn local_day_start() -> DateTime<Utc> {
 pub(crate) async fn read_preferences(
     state: &AppState,
 ) -> Result<LearningPreferences, crate::domain_error::DomainError> {
-    {
-        let library = state.library();
-        let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
-        Ok(LearningPreferences { new_cards_per_day })
-    }
+    let library = state.library();
+    let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
+    Ok(LearningPreferences { new_cards_per_day })
 }
 
 pub(crate) async fn write_preferences(

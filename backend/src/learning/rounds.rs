@@ -256,7 +256,7 @@ pub(super) async fn advance(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
-    { Ok(Json(sqlite::advance(state.library(), id, body).await?)) }
+    Ok(Json(sqlite::advance(state.library(), id, body).await?))
 }
 
 pub(super) async fn mark(
@@ -264,7 +264,7 @@ pub(super) async fn mark(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
-    { Ok(Json(sqlite::mark(state.library(), id, body).await?)) }
+    Ok(Json(sqlite::mark(state.library(), id, body).await?))
 }
 
 pub(super) async fn retry(
@@ -272,9 +272,7 @@ pub(super) async fn retry(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundVersion>,
 ) -> ApiResult<Json<PracticeRound>> {
-    {
-        Ok(Json(
-            sqlite::retry(state.library(), id, body.version).await?,
-        ))
-    }
+    Ok(Json(
+        sqlite::retry(state.library(), id, body.version).await?,
+    ))
 }

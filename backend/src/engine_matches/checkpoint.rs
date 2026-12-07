@@ -58,11 +58,9 @@ pub(super) async fn load_in(
     id: Uuid,
     index: i32,
 ) -> Result<Option<SavedGame>> {
-    {
-        store
-            .read(move |db| sqlite::load_checkpoint(db, id, index))
-            .await
-    }
+    store
+        .read(move |db| sqlite::load_checkpoint(db, id, index))
+        .await
 }
 
 /// A game's checkpoint as written: its number, prefix, tail and state.

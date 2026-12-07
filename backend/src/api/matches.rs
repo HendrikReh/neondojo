@@ -277,5 +277,5 @@ pub(crate) async fn get_match_dice(
 ) -> Result<DiceStats, DomainError> {
     crate::play::require_review_available_in(state, id).await?;
     validate_game(state, id, game_no).await?;
-    { store::matches_sqlite::dice_stats(state.library(), id, game_no).await }
+    store::matches_sqlite::dice_stats(state.library(), id, game_no).await
 }

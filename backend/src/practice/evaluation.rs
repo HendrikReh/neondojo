@@ -683,12 +683,10 @@ pub(crate) async fn evaluate_with_snapshot(
 /// The error thresholds of **Settings → Analysis**, which also decide when a
 /// practice answer counts as an error.
 pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresholds> {
-    {
-        state
-            .library()
-            .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
-            .await
-    }
+    state
+        .library()
+        .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
+        .await
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
