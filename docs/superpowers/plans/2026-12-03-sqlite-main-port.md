@@ -826,8 +826,8 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 
 ### 9. Cutover
 
-- [ ] The packaged app opens the SQLite library by default. Verify every workspace in the bundle and run the transfer on the real library.
-- [ ] Release version 1: set `SCHEMA.latest_unreleased` to false in `library/mod.rs`. Later schema changes become version 2 and onward.
+- [x] The packaged app opens the SQLite library by default. Verify every workspace in the bundle and run the transfer on the real library.
+- [x] Release version 1: set `SCHEMA.latest_unreleased` to false in `library/mod.rs`. Later schema changes become version 2 and onward.
 - [ ] Delete the PostgreSQL arms, `AppState.pool`, SQLx, `backend/migrations/`, `schema_migrations.rs`, `database_backup*`, `database_pool.rs`, `advisory_locks.rs`, the Axum routers, `utoipa`, `docs/openapi.json`, the Compose database and the standalone feature flag.
 - [ ] `rusqlite` 0.39, removal of the SQLite link wrapper, and updated README, AGENTS files, architecture, testing and API docs.
 
