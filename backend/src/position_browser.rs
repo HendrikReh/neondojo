@@ -12,8 +12,6 @@ use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 mod browse;
-#[cfg(test)]
-mod browse_performance;
 mod filters;
 mod routes;
 mod sqlite;

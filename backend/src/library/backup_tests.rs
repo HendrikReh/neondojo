@@ -113,7 +113,7 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
         None,
     )
@@ -738,7 +738,7 @@ async fn restore_refuses_while_unstoppable_work_runs_and_prunes_generations() ->
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
         None,
     )
@@ -829,7 +829,7 @@ async fn cancelled_restore_finishes_publication_under_maintenance() -> Result<()
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
         None,
     )

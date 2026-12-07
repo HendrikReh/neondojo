@@ -403,34 +403,6 @@ pub(crate) async fn restore_path(
 
 #[cfg(test)]
 mod tests {
-    use super::TABLES;
-
-    #[test]
-    fn every_migrated_table_has_an_explicit_backup_policy() {
-        let migrator = sqlx::migrate!("./tests/fixtures/postgres/migrations");
-        let table_name =
-            regex::Regex::new(r"(?im)^CREATE TABLE (?:public\.)?([a-z_]+)\s*\(").unwrap();
-        let actual = migrator
-            .iter()
-            .flat_map(|migration| table_name.captures_iter(&migration.sql))
-            .map(|capture| capture[1].to_owned())
-            .collect::<std::collections::BTreeSet<_>>();
-        let mut covered = TABLES
-            .iter()
-            .map(|table| (*table).to_owned())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(covered.len(), TABLES.len());
-        // `engine_installations` held the retired Python NeonGammon's host
-        // path; it was never archived and migration 0113 drops it.
-        covered.extend(["engine_installations".into(), "benchmark_machine".into()]);
-        covered.extend(
-            super::DERIVED_TABLES
-                .iter()
-                .map(|table| (*table).to_owned()),
-        );
-        assert_eq!(actual, covered);
-    }
-
     #[tokio::test]
     async fn restore_signal_wakes_open_subscribers_and_stays_reusable() {
         let access = super::Access::default();

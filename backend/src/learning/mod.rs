@@ -20,10 +20,6 @@ pub(crate) use anki::flashcards::{
 pub(crate) use anki::import::import_deck_apkg_from_path;
 pub use anki::review_sync::SyncResult;
 pub(crate) use anki::review_sync::sync_deck_service as sync_deck_with_anki_service;
-#[cfg(test)]
-pub(crate) use anki::{
-    auto_sync::testing as anki_auto_sync, review_sync::testing as anki_review_sync,
-};
 pub use anki::{auto_sync::worker as anki_sync_worker, flashcards as anki_flashcards};
 mod attempts;
 mod card_writes;
@@ -73,8 +69,6 @@ pub(crate) use topics::{
 };
 mod transfer;
 use crate::practice::evaluation::{self, PracticeAnswer, PracticeEvaluation, SavedEvaluation};
-#[cfg(test)]
-pub(crate) use content::position_cards_sql;
 pub(crate) use content::saved_checker_move;
 pub(crate) use content::sqlite::saved_position_cards as saved_position_cards_on_library;
 pub use search::{

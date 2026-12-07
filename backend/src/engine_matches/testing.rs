@@ -1,7 +1,6 @@
-//! The worker's store steps on the store a state runs on, for parity tests
-//! that drive them without an engine.
+//! Engine duel worker operations for library tests.
 
-use super::{LiveProgress, checkpoint, progress, runner, sqlite};
+use super::{LiveProgress, checkpoint, runner, sqlite};
 use crate::api::AppState;
 use anyhow::Result;
 use serde_json::json;
@@ -125,5 +124,5 @@ pub(crate) async fn run_one(state: &AppState, gnubg: &str) -> Result<bool> {
 pub(crate) async fn watch(state: &AppState, id: Uuid, token: Uuid) -> Result<()> {
     let owner = crate::worker_lease::Owner::EngineDuel;
     let renewed = tokio::time::Instant::now();
-    { crate::worker_lease::watch_library(owner, state.library(), id, token, renewed).await }
+    crate::worker_lease::watch_library(owner, state.library(), id, token, renewed).await
 }

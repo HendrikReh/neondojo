@@ -862,18 +862,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn neongammon_study_answers_do_not_wait_for_a_game_analysis() {
-        let pool = sqlx::PgPool::connect_lazy("postgres://unused").unwrap();
-        let state = AppState::new(pool, Engine::new("/unused".into()));
+        let library =
+            crate::library::test_support::OnLibrary::open("/missing/gnubg", |state| state).await;
+        let state = library.facade.state();
         let snapshot = crate::engines::unstartable_engine(2);
         let analysis = crate::engines::hold_general_worker().await;
         let start = Instant::now();
-        let answer =
-            with_practice_engine(&state, Some((2, snapshot)), |engine, plies| async move {
-                let checker = position(0, [3, 1]);
-                let board = after_play(&checker, "8/5 6/5").unwrap();
-                fresh_checker(engine, plies, &checker, &board, ErrorThresholds::default()).await
-            })
-            .await;
+        let answer = with_practice_engine(state, Some((2, snapshot)), |engine, plies| async move {
+            let checker = position(0, [3, 1]);
+            let board = after_play(&checker, "8/5 6/5").unwrap();
+            fresh_checker(engine, plies, &checker, &board, ErrorThresholds::default()).await
+        })
+        .await;
         drop(analysis);
         // It reached its own worker, which this profile cannot start.
         assert_eq!(answer.err().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);

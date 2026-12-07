@@ -1,6 +1,4 @@
 #[cfg(unix)]
-mod lease;
-#[cfg(unix)]
 mod worker_lifetime;
 
 use super::dice;
@@ -253,11 +251,6 @@ use super::{
     SideCostSummary, runner::match_plan, student_t_975, summarize,
 };
 use crate::play::engine_match::DuelUnit;
-use axum::{
-    body::Body,
-    http::{Request, StatusCode},
-};
-use tower::ServiceExt;
 
 #[test]
 fn seeds_follow_board_sides_and_pair_statistics_exclude_the_unpaired_match() {

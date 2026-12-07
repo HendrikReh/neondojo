@@ -348,27 +348,3 @@ pub(crate) async fn matching_benchmark(
             .find_map(|run| compatible_estimate(run, &machine, move_filter)))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engines::{NeonGammonEngine, NeonGammonSnapshot};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
-    async fn get_estimate(state: &AppState, id: Uuid) -> serde_json::Value {
-        let response = crate::api::router(state.clone())
-            .oneshot(
-                axum::http::Request::get(format!(
-                    "/api/matches/{id}/analysis/estimate?engine_id=neongammon&plies=4"
-                ))
-                .body(axum::body::Body::empty())
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
-}

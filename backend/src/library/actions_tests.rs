@@ -94,7 +94,7 @@ pub(super) async fn library_clone() -> (tempfile::TempDir, super::Library, Backe
     let state = crate::api::AppState::on_library(
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
-        crate::match_assessment::AssessmentProvider::from_env(&[]),
+        crate::match_assessment::AssessmentProvider::unavailable(),
         None,
         None,
     )

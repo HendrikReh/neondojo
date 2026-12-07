@@ -126,14 +126,3 @@ pub(crate) async fn list_similar_practice_history_service(
         next_cursor,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        body::{Body, to_bytes},
-        http::{Request, StatusCode},
-    };
-    use serde_json::{Value, json};
-    use tower::ServiceExt;
-}

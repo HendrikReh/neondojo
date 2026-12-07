@@ -51,12 +51,6 @@ pub async fn worker(state: AppState) {
     }
 }
 
-#[cfg(test)]
-pub(super) async fn run_one(pool: &PgPool) -> Result<bool> {
-    let default_gnubg = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());
-    run_one_with_updates(pool.into(), &default_gnubg, None).await
-}
-
 /// Run the next queued series on `store` to its end; whether one was queued.
 pub(crate) async fn run_one_with_updates(
     store: &'_ crate::sqlite_store::Store,
