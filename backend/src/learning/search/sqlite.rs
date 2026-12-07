@@ -351,7 +351,7 @@ pub(in crate::learning) fn read_card(db: &Connection, id: Uuid) -> ApiResult<Opt
 
 /// The tags and comments of the notes of the card `id`.
 fn notes(db: &Connection, id: Uuid) -> ApiResult<Vec<(Vec<String>, String)>> {
-    Ok(db
+    let live = db
         .prepare(&format!(
             "SELECT a.tags, a.comment FROM learning_cards c JOIN annotations a ON {NOTE_SCOPE}
              WHERE c.id = ?1 ORDER BY a.target_kind, a.id"
@@ -359,7 +359,18 @@ fn notes(db: &Connection, id: Uuid) -> ApiResult<Vec<(Vec<String>, String)>> {
         .query_map([Id(id)], |row| {
             Ok((row.get::<_, Json<Vec<String>>>(0)?.0, row.get(1)?))
         })?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if live.is_empty() {
+        let archived: Option<String> = db.query_row(
+            "SELECT json_extract(payload,'$.ndeck_annotations') FROM learning_cards WHERE id=?",
+            [Id(id)],
+            |r| r.get(0),
+        )?;
+        if let Some(archived) = archived {
+            return Ok(serde_json::from_str(&archived).map_err(anyhow::Error::from)?);
+        }
+    }
+    Ok(live)
 }
 
 pub(super) async fn card(library: &Store, id: Uuid) -> ApiResult<Option<CardRows>> {

@@ -19,6 +19,7 @@ pub(crate) use anki::flashcards::{
     import_anki_package_from_path, load_card_face_parts, load_media_blob,
 };
 pub(crate) use anki::import::import_deck_apkg_from_path;
+pub(crate) use anki::ndeck;
 pub use anki::review_sync::SyncResult;
 pub(crate) use anki::review_sync::sync_deck_service as sync_deck_with_anki_service;
 pub use anki::xg2anki::Xg2AnkiContext;
@@ -550,7 +551,7 @@ impl CardRow {
                     Some(position),
                     c.players.clone(),
                     c.prompt.clone(),
-                    Some(c.source.clone()),
+                    (c.source.kind != "ndeck").then(|| c.source.clone()),
                 )
             }
         };

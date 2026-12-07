@@ -515,6 +515,43 @@ impl BackendFacade {
 
     // ── Anki Local-Disk Transfers, Sync & WKURLSchemeHandler Lookups ─────────
 
+    pub fn export_deck_ndeck_to_path<'a>(
+        &'a self,
+        deck_id: Uuid,
+        with_progress: bool,
+        destination: &'a Path,
+    ) -> FacadeFuture<'a, PathBuf> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::ndeck::export(&self.state, deck_id, with_progress, false, destination).await
+        })
+    }
+
+    /// Include all media from the selected cards' source packages, including
+    /// assets chosen dynamically by a template shared across several decks.
+    pub fn export_deck_ndeck_with_source_media_to_path<'a>(
+        &'a self,
+        deck_id: Uuid,
+        with_progress: bool,
+        destination: &'a Path,
+    ) -> FacadeFuture<'a, PathBuf> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::ndeck::export(&self.state, deck_id, with_progress, true, destination).await
+        })
+    }
+
+    pub fn import_ndeck_from_path<'a>(
+        &'a self,
+        path: &'a Path,
+        with_progress: bool,
+    ) -> FacadeFuture<'a, Uuid> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::ndeck::import(&self.state, path, with_progress).await
+        })
+    }
+
     pub fn export_deck_apkg_to_path<'a>(
         &'a self,
         deck_id: Uuid,
