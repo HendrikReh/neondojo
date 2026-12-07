@@ -9,7 +9,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use std::{ffi::OsString, path::Path as FilePath, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
-const MAX_UPLOAD: usize = 128 * 1024 * 1024;
+pub(super) const MAX_UPLOAD: usize = 128 * 1024 * 1024;
 
 /// The payload `kind` of a rendered Anki card.
 pub(in crate::learning) const KIND: &str = "anki";

@@ -1,9 +1,8 @@
 //! Import the structured decision model emitted by NeonDojo APKG exports.
 use super::super::*;
+use super::collection_file::{MAX_DB_BYTES, with_notes_table};
 use crate::json_errors::Multipart;
-use std::io::{Cursor, Read, Write};
-
-const MAX_DB_BYTES: u64 = 32 * 1024 * 1024;
+use std::io::Cursor;
 
 #[derive(ToSchema)]
 #[allow(dead_code)]
@@ -116,18 +115,12 @@ pub(in crate::learning) async fn import(
 }
 
 pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-    let collection = archive.by_name("collection.anki2")?;
-    anyhow::ensure!(collection.size() <= MAX_DB_BYTES, "Collection is too large");
-    let mut tempfile = tempfile::NamedTempFile::new()?;
-    let copied = std::io::copy(&mut collection.take(MAX_DB_BYTES + 1), &mut tempfile)?;
-    anyhow::ensure!(copied <= MAX_DB_BYTES, "Collection is too large");
-    tempfile.flush()?;
-    let db = crate::untrusted_sqlite::open(tempfile.path())?;
-    anyhow::ensure!(
-        crate::untrusted_sqlite::is_regular_table(&db, "notes")?,
-        "Expected a standard notes table"
-    );
+    with_notes_table(Cursor::new(bytes), read_decisions)
+}
+
+fn read_decisions(
+    db: &rusqlite::Connection,
+) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {
     let mut statement = db.prepare("SELECT data,tags FROM notes LIMIT 1001")?;
     let mut rows = statement.query([])?;
     let mut cards = BTreeMap::new();

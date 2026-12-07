@@ -1,6 +1,7 @@
 //! Anki packages, rendered cards, and local AnkiConnect integration.
 mod apkg;
 pub(super) mod auto_sync;
+pub(super) mod collection_file;
 pub(super) mod connect;
 mod deck_export;
 pub mod flashcards;

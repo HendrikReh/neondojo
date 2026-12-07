@@ -1,0 +1,197 @@
+"""Developer-side fidelity checks for known Anki reference packages (issue #448)."""
+
+import argparse
+from contextlib import closing, redirect_stdout
+from dataclasses import asdict
+from hashlib import sha256
+from importlib.metadata import version
+import json
+from pathlib import Path
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+
+def text_hash(text):
+    return sha256(text.encode("utf-8")).hexdigest()
+
+
+def json_hash(value):
+    return text_hash(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def file_hash(path):
+    digest = sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def collect_reference(col):
+    decks = {deck["id"]: deck for deck in col.decks.all()}
+    models = {str(model["id"]): json_hash(model) for model in col.models.all()}
+    notes = {}
+    for nid in col.find_notes(""):
+        note = col.get_note(nid)
+        notes[str(nid)] = {
+            "guid": note.guid, "model": note.mid, "modified": note.mod,
+            "fields": [text_hash(field) for field in note.fields], "tags": sorted(note.tags),
+        }
+
+    faces = {}
+    schedules = {}
+    for cid in col.find_cards(""):
+        card = col.get_card(cid)
+        note = notes[str(card.nid)]
+        signature = f"anki:{note['guid']}:{card.ord + 1}"
+        if signature in faces:
+            raise ValueError(f"Duplicate note GUID and card ordinal: {signature}")
+        rendered = card.render_output()
+        faces[signature] = {
+            "front": text_hash(rendered.question_text), "back": text_hash(rendered.answer_text),
+            "css": text_hash(rendered.css), "decks": [decks[card.did]["name"]],
+            "tags": note["tags"], "template_number": card.ord + 1,
+            "front_audio": [asdict(tag) for tag in rendered.question_av_tags],
+            "back_audio": [asdict(tag) for tag in rendered.answer_av_tags],
+        }
+    # Keep the original scheduler columns, including filtered-deck state and FSRS data.
+    columns = ("nid", "did", "ord", "type", "queue", "due", "ivl", "factor", "reps", "lapses",
+               "left", "odue", "odid", "flags", "data")
+    for cid, *values in col.db.all("SELECT id," + ",".join(columns) + " FROM cards"):
+        schedules[str(cid)] = dict(zip(columns, values, strict=True))
+    return {
+        "creation_time": col.crt,  # review due days are relative to the collection epoch
+        "notes": notes, "cards": schedules, "faces": faces, "models": models,
+        "decks": {str(did): json_hash(deck) for did, deck in decks.items()},
+        "presets": {str(p["id"]): json_hash(p) for p in col.decks.all_config()},
+        "tags": sorted(col.tags.all()),
+        "revlog": {str(row[0]): row[1:] for row in col.db.all(
+            "SELECT id,cid,usn,ease,ivl,lastIvl,factor,time,type FROM revlog"
+        )},
+        "media": {p.name: file_hash(p) for p in Path(col.media.dir()).iterdir() if p.is_file()},
+    }
+
+
+def snapshot(package):
+    # The optional reference interpreter is needed only to make a snapshot.
+    from anki._backend import RustBackend
+    from anki.collection import Collection
+    from anki.lang import set_lang
+
+    set_lang("en")
+    with ZipFile(package) as archive:
+        entries = set(archive.namelist())
+        generation = next((name for name in ("collection.anki21b", "collection.anki21",
+                                             "collection.anki2") if name in entries), None)
+        if generation is None:
+            raise ValueError(f"No Anki collection found in {package}")
+    with TemporaryDirectory(prefix="neondojo-anki-reference-") as directory:
+        root = Path(directory)
+        path = root / "collection.anki2"
+        # Restore the package itself. Merging into a new Anki collection can
+        # remap IDs, shift due dates and omit unreferenced media or templates.
+        RustBackend().import_collection_package(
+            col_path=str(path), backup_path=str(package.resolve()),
+            media_folder=str(root / "collection.media"), media_db=str(root / "collection.media.db2"),
+        )
+        with closing(Collection(str(path))) as col:
+            records = collect_reference(col)
+    return {
+        "format": 1, "anki": version("anki"), "package": file_hash(package),
+        "generation": generation, **records,
+    }
+
+
+def summary(reference):
+    return {
+        "package": reference["package"], "generation": reference["generation"],
+        "creation_time": reference["creation_time"],
+        **{key: len(reference[key]) for key in ("notes", "cards", "media")},
+        "sections": {key: json_hash(value) for key, value in reference.items()
+                     if isinstance(value, (dict, list))},
+    }
+
+
+def library_faces(path, package_hash):
+    # Compare one imported package in a clean library, including the absence
+    # of audio metadata in the current rendered-card storage model.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        faces = {}
+        for signature, number, front, back, css, tags in db.execute(
+            "SELECT c.signature,f.template_number,f.front,f.back,f.css,c.tags "
+            "FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id WHERE f.package=?",
+            (package_hash,),
+        ):
+            faces[signature] = {
+                "front": text_hash(front), "back": text_hash(back), "css": text_hash(css),
+                "template_number": number, "tags": sorted(json.loads(tags)), "decks": [],
+                "front_audio": [], "back_audio": [],
+            }
+        for signature, deck in db.execute(
+            "SELECT c.signature,d.name FROM anki_card_faces f JOIN learning_cards c ON c.id=f.card_id "
+            "JOIN deck_cards dc ON dc.card_id=c.id JOIN decks d ON d.id=dc.deck_id "
+            "WHERE f.package=? ORDER BY d.name", (package_hash,),
+        ):
+            faces[signature]["decks"].append(deck)
+        media = {name: sha256(content).hexdigest() for name, content in db.execute(
+            "SELECT name,content FROM anki_media WHERE package=?", (package_hash,),
+        )}
+    return {"faces": faces, "media": media}
+
+
+def differences(expected, actual, path=()):
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key in sorted(expected.keys() | actual.keys()):
+            child = (*path, str(key))
+            if key not in actual:
+                yield f"missing {json.dumps(child, ensure_ascii=False)}"
+            elif key not in expected:
+                yield f"unexpected {json.dumps(child, ensure_ascii=False)}"
+            else:
+                yield from differences(expected[key], actual[key], child)
+    elif expected != actual:
+        yield f"changed {json.dumps(path, ensure_ascii=False)}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    capture = commands.add_parser("snapshot", help="write Anki's reference snapshot to stdout")
+    capture.add_argument("package", type=Path)
+    capture.add_argument("--summary", action="store_true", help="emit counts and per-section digests")
+    for name in ("compare", "compare-library"):
+        compare = commands.add_parser(name, help=(
+            "compare full snapshots" if name == "compare" else
+            "compare stored faces, deck memberships, tags and media in a SQLite library"
+        ))
+        compare.add_argument("reference", type=Path)
+        compare.add_argument("actual", type=Path)
+    args = parser.parse_args()
+    if args.command == "snapshot":
+        # Anki prints slow-call diagnostics to stdout.
+        with redirect_stdout(sys.stderr):
+            reference = snapshot(args.package)
+        if args.summary:
+            reference = summary(reference)
+        print(json.dumps(reference, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
+    expected = json.loads(args.reference.read_text(encoding="utf-8"))
+    if args.command == "compare-library":
+        actual = library_faces(args.actual, expected["package"])
+        expected = {key: expected[key] for key in ("faces", "media")}
+    else:
+        actual = json.loads(args.actual.read_text(encoding="utf-8"))
+    count = 0
+    for difference in differences(expected, actual):
+        if count < 20:
+            print(difference)
+        count += 1
+    print(f"{count} differences")
+    return int(count != 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

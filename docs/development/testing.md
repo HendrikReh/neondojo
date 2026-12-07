@@ -322,6 +322,29 @@ cargo test -p neondojo --test integration mat_corpus:: -- --ignored --nocapture
 
 The November 8, 2026 rerun imported 33 of 42 files and rejected nine XG tournament transcripts. On November 20, 2026, after the importer started resolving their irregularities, 41 of 41 local XG files imported. The earlier 37-of-37 result used a different corpus with 17 distinct contents and 20 recognized duplicates. The corpus test requires every supplied file to pass. See the [import corpus report](../import-corpus-results.md).
 
+### Anki package fidelity
+
+The [reference manifest](../../tests/fixtures/anki-reference.json) pins eleven community packages, totaling 437 notes, 437 cards and 2,068 media entries. The packages live locally in `assets/anki decks/`. In a worktree, set `NEONDOJO_ANKI_CORPUS` to that directory in the main checkout. The corpus test skips each missing file. The two-dice package is available from [AnkiWeb](https://ankiweb.net/shared/info/1000950600).
+
+Use Anki 25.9.4 for repeatable reference output. Its package reader restores a known reference deck into a temporary collection, preserving source IDs, schedules and the collection epoch. The [fixture test](../../tools/test_anki_fidelity.py) also generates original cloze, image occlusion and audio cards, a flagged reviewed card and its review log. It exercises `collection.anki2`, `collection.anki21`, `collection.anki21b` and a whole-collection export.
+
+```sh
+anki_python="$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python"
+"$anki_python" -m unittest discover -s tools -p 'test_anki_fidelity.py' -v
+package="${NEONDOJO_ANKI_CORPUS:-assets/anki decks}/Backgammon_Opening_Moves.apkg"
+reference=$(mktemp)
+"$anki_python" tools/anki_fidelity.py snapshot "$package" > "$reference"
+tools/with_standalone_sqlite.sh cargo run --locked -p neondojo --example verify_anki_fidelity -- "$package" "$reference"
+```
+
+The independent Rust reader first checks source note IDs, GUIDs, model IDs, modification times, tags and the exact UTF-8 bytes of each field. To run that check alone, pass `--notes-only` before the package path. Set `NEONDOJO_ANKI_FIDELITY=$PWD/target/debug/examples/verify_anki_fidelity` when running the Python tests to apply the Rust check to every present community package and every generated format.
+
+The full example then imports one package through the desktop's `BackendFacade` into a fresh main-app SQLite library, shuts it down, then compares each card's front, back, CSS, extracted audio references, deck membership and tags, plus media names and bytes. It returns a nonzero status on an import error or a difference. The reference captures Anki's template engine output before reviewer widgets and JavaScript execute. A difference in a typed-answer marker identifies a rendering-stage difference. Browser interaction, script behavior and visual parity require separate checks.
+
+On 2026-12-07, all 23,915 source fields matched the reference. The desktop import produced zero differences for Opening Moves and Two-Dice Percentages. Match Theory reported 174 differences, and the eight XG2Anki packages reported 627 in total. The diagnostics identified stored tags and the front/back handling of typed answers. These measurements establish the starting point for the independent renderer.
+
+The full snapshot additionally records note GUIDs and field hashes, note types with their templates and CSS, decks, presets, card state and review logs. These sections provide the expected results for the native importer. To compare two full snapshots, run `python3 tools/anki_fidelity.py compare reference.json candidate.json`. To inspect the manifest entry for a new corpus package, use `snapshot --summary`. The checked-in manifest contains counts and digests. Keep the third-party packages and per-card snapshots local.
+
 ### User guide screenshots
 
 The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with **Graphite**, **Dark** and **BGBlitz X22**. Use a disposable PostgreSQL library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures). Import the BGBlitz archive through **Settings → Board** and keep the checker set, cube and dice on **Match board**.
