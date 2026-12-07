@@ -225,6 +225,7 @@ pub(super) fn recognize(model: &Model, raw: &str, tags: &str) -> Option<CardCont
             decision_no: None,
         },
         solution: CardSolution {
+            imported_best_action: Some(raw_best.into()),
             engine: "XG2Anki".into(),
             plies: None,
             candidates: vec![],
@@ -234,4 +235,46 @@ pub(super) fn recognize(model: &Model, raw: &str, tags: &str) -> Option<CardCont
         played: played.into(),
         position,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn published_xg_reference_position() {
+        // XG 2 Help's worked example: top to play 6-3, bottom owns a 2-cube,
+        // score 0–0 to 3, bottom and top pip counts 132 and 142.
+        let parsed = decode("XGID=-a-B--E-B-a-dDB--b-bcb----:1:1:-1:63:0:0:0:3:8", false).unwrap();
+        let p = parsed.position;
+        assert_eq!(
+            crate::backgammon::board::pip_counts(p.board.as_slice().try_into().unwrap()),
+            [132, 142]
+        );
+        assert_eq!((p.player, p.dice), (1, vec![6, 3]));
+        let m = MatchId::decode(&p.gnubg_match_id).unwrap();
+        assert_eq!(
+            (
+                m.get(Field::CUBE_OWNER),
+                m.get(Field::CUBE_LOG2),
+                m.get(Field::LENGTH)
+            ),
+            (0, 1, 3)
+        );
+        assert_eq!(parsed.context.max_cube_value, 256);
+    }
+
+    #[test]
+    fn original_card_remains_available_for_unrecognized_context() {
+        let board = "XGID=-b----E-C---eE---c-e----B-";
+        for suffix in [
+            ":0:0:1:79:0:0:0:0:10",
+            ":1:1:1:00:0:0:3:0:0",
+            ":0:0:1:31:8:2:0:7:10",
+            ":0:0:1:31:0:0:4:0:10",
+            ":0:0:1:31:0:0:0:7:99",
+            ":0:0:1:R:0:0:3:0:10",
+        ] {
+            assert!(decode(&format!("{board}{suffix}"), false).is_none());
+        }
+    }
 }

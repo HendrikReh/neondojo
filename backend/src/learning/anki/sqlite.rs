@@ -288,11 +288,17 @@ fn save_card(
             params![Id(id),package,home,cid])?;
     }
     if id != candidate {
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE learning_cards SET version = version + 1, updated_at = ?2, payload=?3
              WHERE id = ?1 AND (payload != ?3 OR ?4)",
             params![Id(id), now, Json(&card.payload), updated > 0],
         )?;
+        if changed != 0 {
+            tx.execute(
+                "DELETE FROM learning_card_game_plans WHERE card_id=?1",
+                [Id(id)],
+            )?;
+        }
     }
     Ok(tx.execute(
         "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",

@@ -1,6 +1,7 @@
 """Developer-side fidelity checks for known Anki reference packages (issue #448)."""
 
 import argparse
+import base64
 from contextlib import closing, redirect_stdout
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -32,6 +33,48 @@ def file_hash(path):
     return digest.hexdigest()
 
 
+def xg2anki_reference(note):
+    """Independent XGID projection using the XG 2 Help field layout (pp. 146–147)."""
+    if (note.note_type()["name"].split("[")[0].strip() != "Backgammon Position"
+            or "XG2Anki Info" not in note or not note["XGID"].startswith("XGID=")):
+        return None
+    parts = note["XGID"][5:].split(":")
+    if len(parts) != 10:
+        return None
+    points, cube, owner, turn, roll, xscore, oscore, flags, length, limit = parts
+    board = [0 if c == "-" else (ord(c.lower()) - 96) * (1 if c.isupper() else -1) for c in points]
+    on_roll = int(turn == "-1")
+    response = roll == "D" or "x2a::actiontype::cube::tp" in {t.lower() for t in note.tags}
+    kind = "cube_response" if response else "cube_offer" if roll == "00" else "checker"
+    dice = [int(c) for c in roll] if kind == "checker" else [0, 0]
+    score = [int(xscore), int(oscore)]
+    length, flags = int(length), int(flags)
+    actor = 1 - on_roll if response else on_roll
+    # Position ID uses a unary encoding of the opponent's points followed by the mover's.
+    bits = []
+    for side in [1 - on_roll, on_roll]:
+        for point in range(1, 26):
+            count = max(0, -board[25-point] if side else board[point])
+            bits.extend([1] * count + [0])
+    position = sum(b << i for i, b in enumerate(bits)).to_bytes(10, "little")
+    match_fields = ((0, int(cube)), (4, {"0": 3, "1": 0, "-1": 1}[owner]), (6, on_roll),
+                    (7, int(length > 0 and bool(flags))), (8, 1), (11, actor), (12, int(response)),
+                    (15, max(dice)), (18, min(dice)), (21, length), (36, score[0]), (51, score[1]),
+                    (66, int(length > 0 or not flags & 1)))
+    match_id = sum(v << n for n, v in match_fields).to_bytes(9, "little")
+    best = note["Best Action"]
+    if kind == "cube_offer":
+        offer = best.split("/")[0].strip().lower()
+        best = "double" if offer in ("double", "redouble") else "no double"
+    elif response:
+        best = "take" if best.split("/")[-1].strip().lower() == "take" else "drop"
+    return dict(kind=kind, board=board, player=actor, dice=dice, xgid=note["XGID"], best=best,
+                source_best=note["Best Action"], played=note["Action Done"], players=[note["Player's Name"], note["Opponent's Name"]],
+                limit=2**int(limit), beaver=length == 0 and bool(flags & 2),
+                position=base64.b64encode(position).decode().rstrip("="),
+                match_id=base64.b64encode(match_id).decode())
+
+
 def collect_reference(col):
     from import_anki_flashcards import render_typed_answer
 
@@ -48,12 +91,16 @@ def collect_reference(col):
     faces = {}
     reviewer = {}
     schedules = {}
+    xg2anki = {}
     for cid in col.find_cards(""):
         card = col.get_card(cid)
         note = notes[str(card.nid)]
         signature = f"anki:{note['guid']}:{card.ord + 1}"
         if signature in faces:
             raise ValueError(f"Duplicate note GUID and card ordinal: {signature}")
+        recognized = xg2anki_reference(card.note())
+        if recognized is not None:
+            xg2anki[signature] = recognized
         rendered = card.render_output()
         reviewer[signature] = {
             side: text_hash(render_typed_answer(html, col, card, card.note(), show_answer=side == "back"))
@@ -96,6 +143,7 @@ def collect_reference(col):
             "held_until": -1 if card.queue == -1 else timing.next_day_at if card.queue in (-2, -3) else None,
         }
     return {
+        "xg2anki": xg2anki,
         "progress": progress,
         "creation_time": col.crt,  # review due days are relative to the collection epoch
         "notes": notes, "cards": schedules, "faces": faces, "reviewer": reviewer, "models": models,
@@ -347,7 +395,7 @@ def summary(reference):
     return {
         "package": reference["package"], "generation": reference["generation"],
         "creation_time": reference["creation_time"],
-        **{key: len(reference[key]) for key in ("notes", "cards", "media")},
+        **{key: len(reference[key]) for key in ("notes", "cards", "media", "xg2anki")},
         "sections": {key: json_hash(value) for key, value in reference.items()
                      if isinstance(value, (dict, list)) and key not in ("progress", "counts")},
     }
@@ -417,6 +465,21 @@ def stored_scheduling(path, package):
         return {"creation_time": creation[0] if creation else None, "cards": cards, "revlog": reviews, "progress": progress}
 
 
+def stored_xg2anki(path, package):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        records = {}
+        for signature, raw in db.execute("""
+            SELECT c.signature,c.payload FROM learning_cards c JOIN anki_card_notes n ON c.id=n.card_id
+            WHERE n.package=? AND json_type(c.payload,'$.source.xg2anki')='object'""", (package,)):
+            card = json.loads(raw)
+            pos, ctx = card["position"], card["source"]["xg2anki"]
+            records[signature] = dict(kind=card["kind"], board=pos["board"], player=pos["player"],
+                dice=pos["dice"], xgid=ctx["xgid"], best=card["solution"]["decision"]["best"],
+                source_best=card["solution"]["imported_best_action"], played=card["played"], players=card["players"], limit=ctx["max_cube_value"], beaver=ctx["beaver"],
+                position=pos["position_id"], match_id=pos["gnubg_match_id"])
+        return records
+
+
 def differences(expected, actual, path=()):
     if isinstance(expected, dict) and isinstance(actual, dict):
         for key in sorted(expected.keys() | actual.keys()):
@@ -437,8 +500,9 @@ def main():
     capture = commands.add_parser("snapshot", help="write Anki's reference snapshot to stdout")
     capture.add_argument("package", type=Path)
     capture.add_argument("--summary", action="store_true", help="emit counts and per-section digests")
-    for name in ("compare", "compare-library", "compare-source", "compare-scheduling", "compare-presets"):
+    for name in ("compare", "compare-library", "compare-source", "compare-scheduling", "compare-presets", "compare-xg2anki"):
         compare = commands.add_parser(name, help=(
+            "compare native XG2Anki decisions, rules, and plays" if name == "compare-xg2anki" else
             "compare preset settings and deck assignments" if name == "compare-presets" else
             "compare full snapshots" if name == "compare" else
             "compare stored original notes, models and links" if name == "compare-source" else
@@ -457,7 +521,10 @@ def main():
         print(json.dumps(reference, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     expected = json.loads(args.reference.read_text(encoding="utf-8"))
-    if args.command == "compare-source":
+    if args.command == "compare-xg2anki":
+        actual = stored_xg2anki(args.actual, expected["package"])
+        expected = expected["xg2anki"]
+    elif args.command == "compare-source":
         actual = stored_model(args.actual, expected["package"])
         expected = expected["source"]
     elif args.command == "compare-presets":

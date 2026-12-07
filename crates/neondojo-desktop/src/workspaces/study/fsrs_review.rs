@@ -887,10 +887,12 @@ pub fn render_fsrs_review(
                             },
                         )))
                         .child(
-                            div()
-                                .text_subject()
-                                .text_color(palette.text)
-                                .child(localize_decision(locale, best_str)),
+                            div().text_subject().text_color(palette.text).child(
+                                solution
+                                    .imported_best_action
+                                    .clone()
+                                    .unwrap_or_else(|| localize_decision(locale, best_str)),
+                            ),
                         )
                         .when(!rev.answer.played.is_empty(), |this| {
                             this.child(div().text_meta().text_color(palette.muted).child(format!(

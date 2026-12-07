@@ -2,6 +2,8 @@
 //! Anki reference snapshot. Each run owns a fresh, disposable main-app library.
 #[path = "anki_fidelity/review.rs"]
 mod review;
+#[path = "anki_fidelity/xg2anki.rs"]
+mod xg2anki;
 
 use anyhow::{Context, Result, ensure};
 use neondojo::{
@@ -215,13 +217,14 @@ async fn main() -> Result<()> {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),
         [flag, package, reference] if flag == "--playback" => (package, reference, "playback"),
+        [flag, package, reference] if flag == "--xg2anki-play" => (package, reference, "xg2anki"),
         [flag, package, reference] if flag == "--review" => (package, reference, "review"),
         [flag, package, reference] if flag == "--presets" => (package, reference, "presets"),
         [flag, package, reference] if flag == "--scheduling" => (package, reference, "scheduling"),
         [flag, package, reference] if flag == "--rendered" => (package, reference, "render"),
         [flag, package, reference] if flag == "--stored-model" => (package, reference, "source"),
         _ => anyhow::bail!(
-            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling|--presets|--review] PACKAGE REFERENCE.json"
+            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling|--presets|--review|--xg2anki-play] PACKAGE REFERENCE.json"
         ),
     };
     compare_notes(Path::new(package), Path::new(reference))?;
@@ -260,6 +263,9 @@ async fn main() -> Result<()> {
         "import counts differ: {:?} vs {expected:?}",
         report.counts
     );
+    if mode == "xg2anki" {
+        xg2anki::play(&runtime).await?;
+    }
     if mode == "review" {
         review::compare(&runtime, &library, Path::new(reference)).await?;
         runtime.shutdown().await?;
@@ -279,11 +285,13 @@ async fn main() -> Result<()> {
     let checks: &[&str] = match mode {
         "presets" => &["compare-presets"],
         "scheduling" => &["compare-scheduling", "compare-presets"],
-        "source" | "render" => &["compare-source"],
+        "source" => &["compare-source"],
+        "render" | "xg2anki" => &["compare-source", "compare-xg2anki"],
         "playback" => &["compare-source", "compare-library"],
         _ => &[
             "compare-source",
             "compare-library",
+            "compare-xg2anki",
             "compare-scheduling",
             "compare-presets",
         ],

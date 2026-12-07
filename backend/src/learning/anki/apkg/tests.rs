@@ -47,6 +47,7 @@ fn black_exports_number_points_from_the_movers_perspective() {
             decision_no: Some(3),
         },
         solution: CardSolution {
+            imported_best_action: None,
             engine: "GNUbg".into(),
             plies: Some(0),
             imported: None,
@@ -130,6 +131,7 @@ fn native_package_has_stable_notes_safe_html_and_self_contained_boards() {
             decision_no: None,
         },
         solution: CardSolution {
+            imported_best_action: None,
             engine: "GNUbg".into(),
             plies: Some(0),
             imported: None,
@@ -331,6 +333,7 @@ fn checker_card(
             decision_no: None,
         },
         solution: CardSolution {
+            imported_best_action: None,
             engine: "GNUbg".into(),
             plies: Some(1),
             imported: None,

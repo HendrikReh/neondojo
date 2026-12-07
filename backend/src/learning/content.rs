@@ -177,6 +177,7 @@ pub(super) fn cards_of_rows(
                 row.result
                     .and_then(|v| serde_json::from_value::<Analysis>(v).ok())
                     .map(|a| CardSolution {
+                        imported_best_action: None,
                         engine: a.engine,
                         plies: Some(a.plies),
                         candidates: a.candidates,
@@ -187,6 +188,7 @@ pub(super) fn cards_of_rows(
                 row.decision
                     .and_then(|v| serde_json::from_value::<Decision>(v).ok())
                     .map(|decision| CardSolution {
+                        imported_best_action: None,
                         engine,
                         plies: Some(plies),
                         candidates: vec![],
@@ -265,6 +267,7 @@ fn imported_card(
             decision_no: Some(event.move_no),
         },
         solution: CardSolution {
+            imported_best_action: None,
             engine: record.engine.clone(),
             plies: projected.depth_plies,
             candidates: vec![],
@@ -460,6 +463,7 @@ pub(super) fn match_card(
         },
         played: decision.played.clone(),
         solution: CardSolution {
+            imported_best_action: None,
             engine,
             plies: Some(plies),
             imported: None,

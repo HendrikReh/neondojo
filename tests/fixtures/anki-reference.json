@@ -18,8 +18,10 @@
       "reviewer": "0ca962ed006f89a07b6e7f9ea68862542c326ae438893a84a91fe9b67c2c7f73",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "63622547539fc9ab794159a39403fc8e6ecbdb21fad59b891dd1cc77d1c64c5e",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "d913f12a24cb2d0b76d39b875e88ff342368fde71b1051b897a2f29e5619aa7c"
+    },
+    "xg2anki": 15
   },
   "Backgammon Match Theory.apkg": {
     "cards": 175,
@@ -40,8 +42,10 @@
       "reviewer": "b24b37457e01fd83ce6ac84791e2e86c44b07fc113db8ece10a5fad72d34ffd4",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "ba512dc5e1e2a350b0e3dcd081f51c2d43139fc1c00c79da0f68eb7af1e7dfd9",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "xg2anki": 0
   },
   "Backgammon_2-Dice_Percentages_Training.apkg": {
     "cards": 38,
@@ -62,8 +66,10 @@
       "reviewer": "6fea91af54704a25eac122f058c402b8d97a1bdaa4f91805ebc35d97ef5f1c26",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "6e39a4b92c96d007f65f9a88dbdbdb524df6cb78abbb9d2210685d35513b6dda",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "xg2anki": 0
   },
   "Backgammon_Opening_Moves.apkg": {
     "cards": 15,
@@ -84,8 +90,10 @@
       "reviewer": "7ade36a5c637fa45dd5943820b1909e5ea6320ab70c24c7a4fb79ce53e743c6b",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "3e6089d84d620ee2af72dcae4e72f2487eaf1144fde903bd6ffb6f2926a6b5a2",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "xg2anki": 0
   },
   "Dirk's Bar Split.apkg": {
     "cards": 25,
@@ -106,8 +114,10 @@
       "reviewer": "cbcb51f1f13af7939a18e723685f830c78fca7f62c46789b2868cee52dcc749d",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "93bee7267970305bba812a763f4cafd10130c3f86f48771aff628d636953a72e",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "c508eeae8a07cda2eaaf59a91db670f82cba05b496a5fae43e9356932e97b72c"
+    },
+    "xg2anki": 25
   },
   "Dirk's Opening vs. 55.apkg": {
     "cards": 11,
@@ -128,8 +138,10 @@
       "reviewer": "5f826954cb998f83b51f6d1417fe7724cef5baec5428e7c6b3c020953f3bc782",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "fccb6c203247f29ecaed7c19d48dd4e4fdfa94fbff0dbc2078c725c0fe96b725",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "8a4c8d0c532dd06f6a634defc24b984f5391514306084d51375dadb0b4de35bf"
+    },
+    "xg2anki": 11
   },
   "Dirk's To Hit or not to Hit (Volume 1) free sample deck.apkg": {
     "cards": 21,
@@ -150,8 +162,10 @@
       "reviewer": "e310dcd6d1fb84f53cee4ba57c1e5aa7ba302720b8f4f44174d044d812d662c7",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "f6bfdb3c73173df3917b635b8b5084f50cf3ff0a045199dc1c06abebee3c300a",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "197f111dde54fe736da54297835e4bd944a2aaef18774b138f5ceafa85b39992"
+    },
+    "xg2anki": 21
   },
   "Michy's Quiz Cyprus 2022.apkg": {
     "cards": 8,
@@ -172,8 +186,10 @@
       "reviewer": "5b255f1bb64c18b06ff355a95adaf1db82ab91a2e70fbb731d5701fd8300bdf3",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "f9a688297fe8146c2df708b9971aa50c380b6a93debc210a694aa598378fc42b",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "0c503baec15c924bef907f5865a3aeff8cc3ac84e43f8abb525c37ac0e910ad4"
+    },
+    "xg2anki": 8
   },
   "Ryuichi Shina's Cube Action Encyclopedia (free sample deck).apkg": {
     "cards": 54,
@@ -194,8 +210,10 @@
       "reviewer": "7182cfe51128e66c99b4d81f26a78ab16c46e1086be260a029f55c003876e42b",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "243dd97675dd146e12fa9ec098c3416fba520b6081d3eff15afeab4030e0b4e9",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "ad330635637a65493bd5223ce26647f696ebec17842f0c23b79f4cb7d8dce71c"
+    },
+    "xg2anki": 54
   },
   "UBC Final 2023.apkg": {
     "cards": 34,
@@ -216,8 +234,10 @@
       "reviewer": "ed5e610d6bc78ad128e034b7efb10fe2707277afaee07b338d35cfe816d33949",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "477fff28940779928b34e39f7f6c1631b51e36cebd1cfa855cdf8125d53e7c90",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "8beedd1fe8ba0c85ad3b09a452add12926b57e9f3a7fd37da9db34506f40445e"
+    },
+    "xg2anki": 34
   },
   "UBC Final 2024.apkg": {
     "cards": 41,
@@ -238,7 +258,9 @@
       "reviewer": "e78c709c34d137669baa243596883cca42ca5524f1e8242dfa72e873306b1fd7",
       "revlog": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "source": "ebc3986e064a612e1337cba0bc9d7ce555f7267314d9fb380d8d948038a53b61",
-      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    }
+      "tags": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "xg2anki": "af6dba0f7e6197d03b173499e50f6f454171b614d9df96019abf5d7dbb2ebe2f"
+    },
+    "xg2anki": 41
   }
 }

@@ -323,6 +323,10 @@ impl CardSource {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardSolution {
+    /// The deck author's verbatim recommendation, including both sides of a
+    /// cube action. The decision's best is the action of the player answering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_best_action: Option<String>,
     pub engine: String,
     pub plies: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

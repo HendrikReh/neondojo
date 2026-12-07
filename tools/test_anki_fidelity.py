@@ -206,6 +206,43 @@ class ComparisonTests(unittest.TestCase):
 
 @unittest.skipUnless(ANKI_VERSION, "requires the optional Anki reference interpreter")
 class ReferenceTests(unittest.TestCase):
+    def test_xg2anki_decisions_and_local_alternatives(self):
+        from anki.collection import Collection
+        from anki.lang import set_lang
+
+        set_lang("en")
+        opening = "-b----E-C---eE---c-e----B-"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with closing(Collection(str(root / "collection.anki2"))) as col:
+                model = col.models.new("Backgammon Position [B]")
+                for field in ("XGID", "XG2Anki Info", "Best Action", "Action Done", "Player's Name", "Opponent's Name"):
+                    col.models.add_field(model, col.models.new_field(field))
+                template = col.models.new_template("Position")
+                template.update(qfmt="{{XGID}}", afmt="{{FrontSide}} / {{Best Action}}")
+                col.models.add_template(model, template)
+                col.models.add(model)
+                for name, suffix, action in [
+                    ("Checker best", ":0:0:1:31:2:4:0:7:8", "8/5 6/5"),
+                    ("Checker alternative", ":0:0:1:31:0:0:3:0:8", "8/5 6/5"),
+                    ("Cube response", ":1:-1:-1:00:0:1:0:7:8", "Redouble / Pass"),
+                    ("Cube alternative", ":1:1:1:00:0:0:2:0:3", "No redouble / Take"),
+                ]:
+                    note = col.new_note(model)
+                    note["XGID"], note["Best Action"] = "XGID=" + opening + suffix, action
+                    note["XG2Anki Info"] = "Generated source context"
+                    note["Player's Name"], note["Opponent's Name"] = "Bottom", "Top"
+                    if name == "Cube response":
+                        note.tags = ["X2A::ActionType::Cube::TP"]
+                    col.add_note(note, col.decks.id(name))
+                export_reference_packages(root, col)
+            for name in ("v2.apkg", "modern.apkg"):
+                with self.subTest(package=name):
+                    reference = snapshot(root / name)
+                    self.assertCountEqual([c["kind"] for c in reference["xg2anki"].values()],
+                                          ["checker", "checker", "cube_response", "cube_offer"])
+                    check_native_import(root / name, reference, "--xg2anki-play")
+
     def test_native_review_against_anki_scheduler(self):
         self.assertEqual(ANKI_VERSION, "25.9.4")
         for fsrs in (False, True):

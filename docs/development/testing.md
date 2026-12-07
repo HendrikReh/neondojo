@@ -234,12 +234,14 @@ anki_python="$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python
 package="${NEONDOJO_ANKI_CORPUS:-assets/anki decks}/Backgammon_Opening_Moves.apkg"
 reference=$(mktemp)
 "$anki_python" tools/anki_fidelity.py snapshot "$package" > "$reference"
-tools/with_standalone_sqlite.sh cargo run --locked -p neondojo --example verify_anki_fidelity -- "$package" "$reference"
+cargo run --locked -p neondojo --example verify_anki_fidelity -- "$package" "$reference"
 ```
 
 The independent Rust reader first checks source note IDs, GUIDs, model IDs, modification times, tags and the exact UTF-8 bytes of each field. To run that check alone, pass `--notes-only` before the package path. Set `NEONDOJO_ANKI_FIDELITY=$PWD/target/debug/examples/verify_anki_fidelity` when running the Python tests to check every present community package through SQLite as well as reading notes from each generated format. With the verifier enabled, the generated two-template and cloze fixture checks both legacy and modern package imports with an unavailable Anki interpreter.
 
 The native reviewer comparison uses Anki 25.9.4 to answer the same cards in disposable collections. It checks daily new and review limits, home and shared deck memberships, all four rating buttons, learning and relearning steps, due dates at rollover and FSRS memory. Run `test_anki_fidelity.ReferenceTests.test_native_review_against_anki_scheduler` with the verifier and reference interpreter configured as below. The fixtures include both legacy and modern deck and collection packages. A deck export can omit collection-wide FSRS settings even when its presets carry FSRS parameters.
+
+The rendered comparison also checks every recognized XG2Anki position against an independent projection of the original fields. The corpus pins 126 checker decisions, 70 cube offers and 13 cube responses, including both GNUbg IDs, the full board, XGID rules, player names and source actions. Run `test_anki_fidelity.ReferenceTests.test_xg2anki_decisions_and_local_alternatives` with the reference interpreter, `PYTHONPATH=tools`, the built verifier and the bundled NeonGammon assets (`NEONDOJO_NEONGAMMON_ASSETS`). It imports generated legacy and modern packages, submits an equivalent checker play, an imported cube response and independently graded alternatives, and records each rating through the native facade.
 
 Pass `--presets` to compare a repeated content-only import with Anki’s deck assignments and the complete exported settings, including legacy JSON and modern protobuf fields. The SQLite settings column contains the complete legacy preset object or the decoded fields of a modern preset. The modern preset’s original protobuf is also stored verbatim. The verifier checks the source deck IDs and the live library deck links. Run `python3 tools/anki_fidelity.py compare-presets reference.json library.sqlite` against a library directly after importing the reference package.
 
