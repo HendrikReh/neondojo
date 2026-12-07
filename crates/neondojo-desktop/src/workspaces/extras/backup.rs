@@ -830,6 +830,15 @@ impl DatabaseBackupWorkspace {
 
 impl EventEmitter<DatabaseBackupEvent> for DatabaseBackupWorkspace {}
 
+fn restore_guidance(locale: Locale, sqlite: bool) -> &'static str {
+    let key = if sqlite {
+        "importHelpSqlite"
+    } else {
+        "importHelp"
+    };
+    I18n::t(locale, "database-backup", key)
+}
+
 impl Render for DatabaseBackupWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
@@ -973,11 +982,12 @@ impl Render for DatabaseBackupWorkspace {
                         "database-backup",
                         "importTitle",
                     )))
-                    .child(div().text_body().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "database-backup",
-                        "importHelp",
-                    )))
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(p.muted)
+                            .child(restore_guidance(locale, on_sqlite_library)),
+                    )
                     .child(
                         div()
                             .h_flex()
@@ -1357,6 +1367,17 @@ mod tests {
         assert_eq!(format_standalone_import_counts(Locale::En, &empty).len(), 4);
     }
 
+    #[test]
+    fn restore_instructions_match_the_active_store_in_both_languages() {
+        for locale in [Locale::En, Locale::De] {
+            for (sqlite, extension) in [(true, ".neondojo-sqlite"), (false, ".neondojo-backup")] {
+                let guidance = restore_guidance(locale, sqlite);
+                assert!(guidance.contains(extension));
+                assert_eq!(guidance.contains("Standalone"), sqlite);
+            }
+        }
+    }
+
     #[gpui_kit::test]
     async fn standalone_import_panel_renders_on_sqlite_library_and_imports_standalone_file(
         cx: &mut gpui_kit::TestAppContext,
@@ -1438,7 +1459,7 @@ mod tests {
             drop(standalone);
 
             let runtime = Arc::new(
-                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()))
+                CoreRuntime::start(CoreConfig::on_library(main_lib.clone()).allow_test_sqlite())
                     .await
                     .expect("start main sqlite runtime"),
             );

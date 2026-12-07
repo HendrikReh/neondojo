@@ -37,16 +37,15 @@ pub const DEFAULT_FILE_NAME: &str = "library.sqlite3";
 /// Create a library at `path`. A file already there is refused, so a
 /// library is never replaced.
 pub async fn create_library(path: PathBuf) -> anyhow::Result<()> {
-    if tokio::fs::try_exists(&path).await? {
-        return Err(TransferError::DestinationExists { path }.into());
-    }
-    check_library(path).await
+    neondojo::sqlite_store::ensure_supported_sqlite()?;
+    Library::create_new(path).await?.close().await
 }
 
 /// Open the library at `path` and close it again: the app switches only to a
 /// file this build can open.
 pub async fn check_library(path: PathBuf) -> anyhow::Result<()> {
-    Library::open(path).await?.close().await
+    neondojo::sqlite_store::ensure_supported_sqlite()?;
+    Library::open_existing(path).await?.close().await
 }
 
 /// Copy the PostgreSQL library at `database_url` into a new library at
@@ -57,6 +56,7 @@ pub async fn transfer_postgres(
     progress: impl Fn(&TransferProgress) + Send + 'static,
     cancel: CancellationToken,
 ) -> anyhow::Result<TransferReport> {
+    neondojo::sqlite_store::ensure_supported_sqlite()?;
     let pool = PgPoolOptions::new()
         .max_connections(2)
         .acquire_timeout(Duration::from_secs(10))
@@ -276,6 +276,7 @@ impl AppShell {
                     .try_global::<DesktopAppContext>()
                     .is_some_and(|ctx| ctx.connection.is_connecting());
                 let (s1, s2, s3, s4) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
+                let pg_sheet = footer_sheet.clone();
                 let (k1, k2, k3) = (
                     footer_sheet.clone(),
                     footer_sheet.clone(),
@@ -288,8 +289,18 @@ impl AppShell {
                             .label(t("usePostgres"))
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                s1.update(cx, |shell, cx| shell.switch_library(None, window, cx));
+                                s1.update(cx, |shell, cx| {
+                                    if let Err(err) = shell.switch_library(None, window, cx) {
+                                        pg_sheet.update(cx, |s, cx| {
+                                            s.set_phase(
+                                                Phase::Failed(error_message(locale, &err)),
+                                                cx,
+                                            )
+                                        });
+                                    } else {
+                                        window.close_dialog(cx);
+                                    }
+                                });
                             }),
                     )
                 })
@@ -341,15 +352,12 @@ impl AppShell {
         library: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
-            if let Err(err) = ctx.update_library_path(library) {
-                tracing::warn!("bootstrap.json could not be saved: {err}");
-            }
-            cx.set_global(ctx);
-        }
+    ) -> anyhow::Result<()> {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.update_library_path(library))
+            .context("Could not save bootstrap.json")?;
         self.boot_backend_async(window, cx);
         self.trigger_app_reset("library_switch", window, cx);
+        Ok(())
     }
 
     fn choose_library(
@@ -401,15 +409,16 @@ impl AppShell {
                 return;
             };
             let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = this.update_in(cx, |shell, window, cx| match result {
-                Ok(()) => {
-                    sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
-                    window.close_dialog(cx);
-                    shell.switch_library(Some(path), window, cx);
+            let _ = this.update_in(cx, |shell, window, cx| {
+                match result.and_then(|()| shell.switch_library(Some(path), window, cx)) {
+                    Ok(()) => {
+                        sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
+                        window.close_dialog(cx);
+                    }
+                    Err(err) => sheet.update(cx, |s, cx| {
+                        s.set_phase(Phase::Failed(error_message(locale, &err)), cx)
+                    }),
                 }
-                Err(err) => sheet.update(cx, |s, cx| {
-                    s.set_phase(Phase::Failed(error_message(locale, &err)), cx)
-                }),
             });
         })
         .detach();
@@ -465,31 +474,34 @@ impl AppShell {
                 });
             }
             let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = this.update_in(cx, |shell, window, cx| match result {
-                Ok(_) => {
-                    sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
-                    window.close_dialog(cx);
-                    shell.switch_library(Some(destination.clone()), window, cx);
-                    shell.push_notice(
-                        AppNotice {
-                            id: "library-transferred".into(),
-                            kind: BannerKind::Success,
-                            title: Some(UiText::localized("library-file", "sheetTitle")),
-                            message: UiText::formatted(
-                                "library-file",
-                                "transferred",
-                                [("path", Param::from(destination.display().to_string()))],
-                            ),
-                            dismissible: true,
-                        },
-                        cx,
-                    );
-                }
-                Err(err) => {
-                    sheet.update(cx, |s, cx| {
-                        s.set_phase(Phase::Failed(error_message(locale, &err)), cx)
-                    });
-                    shell.boot_backend_async(window, cx);
+            let _ = this.update_in(cx, |shell, window, cx| {
+                match result
+                    .and_then(|_| shell.switch_library(Some(destination.clone()), window, cx))
+                {
+                    Ok(()) => {
+                        sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
+                        window.close_dialog(cx);
+                        shell.push_notice(
+                            AppNotice {
+                                id: "library-transferred".into(),
+                                kind: BannerKind::Success,
+                                title: Some(UiText::localized("library-file", "sheetTitle")),
+                                message: UiText::formatted(
+                                    "library-file",
+                                    "transferred",
+                                    [("path", Param::from(destination.display().to_string()))],
+                                ),
+                                dismissible: true,
+                            },
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        sheet.update(cx, |s, cx| {
+                            s.set_phase(Phase::Failed(error_message(locale, &err)), cx)
+                        });
+                        shell.boot_backend_async(window, cx);
+                    }
                 }
             });
         })
@@ -501,14 +513,64 @@ impl AppShell {
 mod tests {
     use super::*;
 
+    #[gpui_kit::test]
+    fn failed_bootstrap_save_keeps_the_current_library_and_workspace(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("A.sqlite3");
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+                ctx.bootstrap.library = Some(old.clone());
+                let blocked = dir.path().join("regular-file");
+                std::fs::write(&blocked, []).unwrap();
+                ctx.bootstrap.bootstrap_file = blocked.join("bootstrap.json");
+            });
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                let before = shell.reset_generation();
+                let err = shell
+                    .switch_library(Some(dir.path().join("B.sqlite3")), window, cx)
+                    .unwrap_err();
+                assert!(err.to_string().contains("bootstrap.json"));
+                assert_eq!(current_library(cx).as_ref(), Some(&old));
+                assert_eq!(shell.reset_generation(), before);
+                assert!(
+                    shell
+                        .notices()
+                        .iter()
+                        .all(|n| n.id != "library-transferred")
+                );
+            })
+        })
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn a_new_library_never_replaces_a_file() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(DEFAULT_FILE_NAME);
-        create_library(path.clone()).await.unwrap();
-        check_library(path.clone()).await.unwrap();
+        Library::create_new(path.clone())
+            .await
+            .unwrap()
+            .close()
+            .await
+            .unwrap();
+        Library::open_existing(path.clone())
+            .await
+            .unwrap()
+            .close()
+            .await
+            .unwrap();
 
-        let error = create_library(path.clone()).await.unwrap_err();
+        let error = Library::create_new(path.clone()).await.err().unwrap();
         assert_eq!(
             error.downcast_ref::<TransferError>(),
             Some(&TransferError::DestinationExists { path: path.clone() })
@@ -527,11 +589,50 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("notes.txt");
         std::fs::write(&path, "not a library").unwrap();
-        let error = check_library(path).await.unwrap_err();
+        let error = Library::open_existing(path).await.err().unwrap();
         assert_eq!(
             error_message(Locale::En, &error),
             "This file is not a NeonDojo library."
         );
+    }
+
+    #[tokio::test]
+    async fn open_never_initializes_an_empty_or_missing_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(DEFAULT_FILE_NAME);
+        assert!(Library::open_existing(path.clone()).await.is_err());
+        assert!(!path.exists());
+        std::fs::write(&path, []).unwrap();
+        let error = Library::open_existing(path.clone()).await.err().unwrap();
+        assert_eq!(
+            error.downcast_ref::<OpenError>(),
+            Some(&OpenError::NotALibrary)
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn file_choices_check_the_linked_sqlite_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DEFAULT_FILE_NAME);
+        let create = create_library(path.clone()).await;
+        assert_eq!(
+            create.is_ok(),
+            neondojo::sqlite_store::ensure_supported_sqlite().is_ok()
+        );
+        assert_eq!(path.exists(), create.is_ok());
+        if create.is_err() {
+            Library::create_new(path.clone())
+                .await
+                .unwrap()
+                .close()
+                .await
+                .unwrap();
+            let error = check_library(path).await.unwrap_err();
+            assert!(error.to_string().contains("requires SQLite"));
+        } else {
+            check_library(path).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -546,7 +647,12 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(format!("{error:#}").starts_with("Could not connect to PostgreSQL"));
+        let expected = if neondojo::sqlite_store::ensure_supported_sqlite().is_ok() {
+            "Could not connect to PostgreSQL"
+        } else {
+            "NeonDojo requires SQLite"
+        };
+        assert!(format!("{error:#}").starts_with(expected));
         assert!(!path.exists());
     }
 

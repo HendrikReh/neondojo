@@ -109,6 +109,8 @@ pub struct ResolvedBootstrap {
     /// The SQLite library chosen with `--main-library`, or else the one
     /// `bootstrap.json` names. `database_url` is unused then.
     pub library: Option<PathBuf>,
+    /// Only an explicit CLI launch may initialize a library; switching stores clears this.
+    pub(crate) create_library_if_missing: bool,
     pub database_url: String,
     pub gnubg_binary: String,
     pub custom_themes_dir: Option<PathBuf>,
@@ -122,7 +124,13 @@ impl ResolvedBootstrap {
     /// Builds a [`CoreConfig`] from this resolved bootstrap specification.
     pub fn to_core_config(&self) -> anyhow::Result<CoreConfig> {
         let mut config = match &self.library {
-            Some(library) => CoreConfig::on_library(library.clone()),
+            Some(library) => {
+                if self.create_library_if_missing {
+                    CoreConfig::on_library(library.clone())
+                } else {
+                    CoreConfig::on_existing_library(library.clone())
+                }
+            }
             None => CoreConfig::new(PgConnectOptions::from_str(&self.database_url)?),
         };
         config.gnubg_binary = self.gnubg_binary.clone();
@@ -430,6 +438,7 @@ fn resolve_bootstrap_with_lookups(
         .or_else(|| bootstrap_file.parent().map(|dir| dir.join("themes")));
 
     ResolvedBootstrap {
+        create_library_if_missing: MAIN_LIBRARY.get().is_some(),
         library: MAIN_LIBRARY.get().cloned().or_else(|| {
             file_cfg
                 .library_path
@@ -710,6 +719,7 @@ impl DesktopAppContext {
         cfg.library_path = library.clone();
         cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
         self.bootstrap.library = library;
+        self.bootstrap.create_library_if_missing = false;
         Ok(())
     }
 }
@@ -977,10 +987,16 @@ mod tests {
             resolved.redacted_database_url(),
             library.display().to_string()
         );
-        assert!(matches!(
-            resolved.to_core_config().unwrap().storage,
-            neondojo::runtime::Storage::Library(path) if path == library
-        ));
+        let config = resolved.to_core_config().unwrap();
+        assert!(
+            matches!(&config.storage, neondojo::runtime::Storage::ExistingLibrary(path) if path == &library)
+        );
+        if neondojo::sqlite_store::ensure_supported_sqlite().is_err() {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let err = rt.block_on(CoreRuntime::start(config)).err().unwrap();
+            assert!(err.to_string().contains("requires SQLite"));
+            assert!(!library.exists());
+        }
 
         // An empty path leaves the app on PostgreSQL.
         cfg.library_path = Some(PathBuf::new());

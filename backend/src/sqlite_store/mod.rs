@@ -236,7 +236,15 @@ fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i64)> {
 }
 
 pub(crate) fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
-    let mut db = Connection::open(path)?;
+    writer_for_open(path, schema, true)
+}
+
+fn writer_for_open(path: &Path, schema: &Schema, initialize: bool) -> Result<Connection> {
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if initialize {
+        flags |= OpenFlags::SQLITE_OPEN_CREATE;
+    }
+    let mut db = Connection::open_with_flags(path, flags)?;
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
     ))?;
@@ -248,7 +256,7 @@ pub(crate) fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
         Some(rusqlite::ErrorCode::NotADatabase) => OpenError::NotALibrary.into(),
         _ => anyhow::Error::from(err),
     })?;
-    if found != (0, 0, 0) {
+    if !initialize || found != (0, 0, 0) {
         if found.0 != schema.application_id {
             return Err(OpenError::NotALibrary.into());
         }
@@ -516,9 +524,11 @@ impl Drop for ReadCancel {
 }
 
 impl Inner {
-    async fn open(path: PathBuf, schema: &'static Schema) -> Result<Arc<Self>> {
+    async fn open(path: PathBuf, schema: &'static Schema, initialize: bool) -> Result<Arc<Self>> {
         let writer_path = path.clone();
-        let db = tokio::task::spawn_blocking(move || open_writer(&writer_path, schema)).await??;
+        let db =
+            tokio::task::spawn_blocking(move || writer_for_open(&writer_path, schema, initialize))
+                .await??;
         let inner = Arc::new(Self {
             path: path.clone(),
             queue: Arc::default(),
@@ -570,7 +580,15 @@ impl Store {
 
     /// Open or create the library at `path` and bring it to the latest schema version.
     pub async fn open(path: PathBuf, schema: &'static Schema) -> Result<Self> {
-        let inner = Inner::open(path, schema).await?;
+        Self::open_with(path, schema, true).await
+    }
+
+    pub(crate) async fn open_with(
+        path: PathBuf,
+        schema: &'static Schema,
+        initialize: bool,
+    ) -> Result<Self> {
+        let inner = Inner::open(path, schema, initialize).await?;
         Ok(Self {
             inner: Arc::new(RwLock::new(inner)),
         })
@@ -580,7 +598,7 @@ impl Store {
     /// closing the previous writer and read connections after the swap.
     /// Callers must drain active operations before replacing.
     pub async fn replace(&self, path: PathBuf, schema: &'static Schema) -> Result<()> {
-        let next = Inner::open(path, schema).await?;
+        let next = Inner::open(path, schema, false).await?;
         let previous = {
             let mut slot = self
                 .inner
