@@ -337,6 +337,10 @@ pub(super) async fn save_rendered_package(
     library
         .write_with(crate::sqlite_store::Priority::Background, move |tx| {
             source.save(tx, &rendered.package)?;
+            let with_progress = source.scheduling.is_some();
+            if let Some(scheduling) = &source.scheduling {
+                scheduling.save(tx, &rendered.package)?;
+            }
             drop(source);
             let now = Micros(tx.now());
             let mut decks = BTreeMap::new();
@@ -373,6 +377,9 @@ pub(super) async fn save_rendered_package(
                 let (deck, _, added) = decks.get_mut(&card.deck).context("Unknown source deck")?;
                 let deck = *deck;
                 *added |= save_card(tx, &rendered.package, card, deck, now)?;
+            }
+            if with_progress {
+                super::scheduling::apply(tx, &rendered.package)?;
             }
             let mut imported = Vec::new();
             for (name, (id, expected, added)) in decks {

@@ -576,12 +576,14 @@ impl Render for StudyTabView {
                         on_import_deck_apkg: Rc::new({
                             let ws = ws_entity.clone();
                             move |id, _, cx| {
-                                ws.update(cx, |w, cx| w.prompt_and_import_apkg(Some(id), cx))
+                                ws.update(cx, |w, cx| w.prompt_and_import_apkg(Some(id), false, cx))
                             }
                         }),
                         on_import_external_apkg: Rc::new({
                             let ws = ws_entity.clone();
-                            move |_, cx| ws.update(cx, |w, cx| w.prompt_and_import_apkg(None, cx))
+                            move |progress, _, cx| {
+                                ws.update(cx, |w, cx| w.prompt_and_import_apkg(None, progress, cx))
+                            }
                         }),
                         on_send_to_anki: Rc::new({
                             let ws = ws_entity.clone();

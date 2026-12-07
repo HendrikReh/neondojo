@@ -482,7 +482,7 @@ pub struct FlashcardsCallbacks {
     pub on_open_anki_sync_overview: UiAction,
     pub on_export_apkg: UiCallback<Uuid>,
     pub on_import_deck_apkg: UiCallback<Uuid>,
-    pub on_import_external_apkg: UiAction,
+    pub on_import_external_apkg: UiCallback<bool>,
     pub on_send_to_anki: UiCallback<Uuid>,
     pub on_sync_with_anki: UiCallback<Uuid>,
     pub on_toggle_auto_sync: UiCallback2<Uuid, bool>,
@@ -647,12 +647,18 @@ pub fn render_flashcards_browser(
                 }
                 menu = menu.separator();
             }
+            for (key, with_progress) in [
+                ("externalAnkiImport", false),
+                ("ankiImportWithProgress", true),
+            ] {
+                let import = cb.on_import_external_apkg.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(I18n::t(locale, "card-practice", key))
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| import(with_progress, window, cx)),
+                );
+            }
             for (label, disabled, action) in [
-                (
-                    I18n::t(locale, "card-practice", "externalAnkiImport"),
-                    busy,
-                    cb.on_import_external_apkg.clone(),
-                ),
                 (
                     I18n::t(locale, "card-practice", "ankiOverview"),
                     false,

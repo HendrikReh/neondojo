@@ -36,6 +36,8 @@ fn allowance(db: &Connection) -> ApiResult<NewCardAllowance> {
         "SELECT (SELECT new_cards_per_day FROM learning_preferences),
                 (SELECT count(DISTINCT r.card_id) FROM card_reviews r
                  WHERE r.reviewed_at >= ?1
+                   AND (NOT EXISTS (SELECT 1 FROM anki_imported_progress p WHERE p.card_id=r.card_id)
+                        OR coalesce(r.result ->> '$.review_count', 1) = 1)
                    AND NOT EXISTS (SELECT 1 FROM card_reviews earlier
                                    WHERE earlier.card_id = r.card_id
                                      AND earlier.reviewed_at < ?1)
@@ -91,20 +93,20 @@ pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningS
                 db.query_row(
                     "WITH counts AS (
                          SELECT count(*) AS card_count,
-                                count(*) FILTER (WHERE c.due_at <= ?1) AS due_count,
-                                count(*) FILTER (WHERE c.due_at <= ?1
-                                    AND c.review_count + c.anki_review_count > 0) AS review_due_count,
-                                count(*) FILTER (WHERE c.due_at <= ?1
-                                    AND c.review_count + c.anki_review_count = 0) AS new_count,
-                                min(c.due_at) FILTER (WHERE c.due_at > ?1) AS next_due_at
-                         FROM learning_cards c
+                                count(*) FILTER (WHERE c.study_due_at <= ?1) AS due_count,
+                                count(*) FILTER (WHERE c.study_due_at <= ?1
+                                    AND NOT c.study_is_new) AS review_due_count,
+                                count(*) FILTER (WHERE c.study_due_at <= ?1
+                                    AND c.study_is_new) AS new_count,
+                                min(c.study_due_at) FILTER (WHERE c.study_due_at > ?1) AS next_due_at
+                         FROM study_card_availability c
                          WHERE EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)
                      ), oldest AS (
-                         SELECT c.id FROM learning_cards c
-                         WHERE c.due_at <= ?1
-                           AND (c.review_count + c.anki_review_count > 0 OR ?2)
+                         SELECT c.id FROM study_card_availability c
+                         WHERE c.due_at <= ?1 AND c.study_due_at <= ?1
+                           AND (NOT c.study_is_new OR ?2)
                            AND EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)
-                         ORDER BY (c.review_count + c.anki_review_count = 0), c.due_at, c.id LIMIT 1
+                         ORDER BY c.study_is_new, c.due_at, c.id LIMIT 1
                      ), next_deck AS (
                          SELECT d.id, d.name FROM oldest
                          JOIN deck_cards dc ON dc.card_id = oldest.id
@@ -179,11 +181,11 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
             let now = Micros(Utc::now());
             let (total, due, new): (i64, i64, i64) = db.query_row(
                 "SELECT count(*),
-                        count(*) FILTER (WHERE c.due_at <= ?2
-                            AND c.review_count + c.anki_review_count > 0),
-                        count(*) FILTER (WHERE c.due_at <= ?2
-                            AND c.review_count + c.anki_review_count = 0)
-                 FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
+                        count(*) FILTER (WHERE c.study_due_at <= ?2
+                            AND NOT c.study_is_new),
+                        count(*) FILTER (WHERE c.study_due_at <= ?2
+                            AND c.study_is_new)
+                 FROM study_card_availability c JOIN deck_cards dc ON dc.card_id = c.id
                  WHERE dc.deck_id = ?1",
                 params![Id(id), now],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -193,13 +195,13 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
             let row = db
                 .query_row(
                     &format!(
-                        "SELECT {CARD} FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
-                         WHERE dc.deck_id = ?1 AND c.due_at <= ?2
-                           AND (c.review_count + c.anki_review_count > 0 OR ?3
+                        "SELECT {CARD} FROM study_card_availability c JOIN deck_cards dc ON dc.card_id = c.id
+                         WHERE dc.deck_id = ?1 AND c.due_at <= ?2 AND c.study_due_at <= ?2
+                           AND (NOT c.study_is_new OR ?3
                                 OR EXISTS (SELECT 1 FROM review_sessions s
                                            WHERE s.card_id = c.id AND s.card_version = c.version
                                              AND s.attempt_request_id IS NOT NULL))
-                         ORDER BY (c.review_count + c.anki_review_count = 0), c.due_at, c.id
+                         ORDER BY c.study_is_new, c.due_at, c.id
                          LIMIT 1"
                     ),
                     params![Id(id), now, allowance.remaining() > 0],

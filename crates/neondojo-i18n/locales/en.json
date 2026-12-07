@@ -684,6 +684,7 @@
     "correct": "Correct",
     "incorrect": "Incorrect",
     "ankiImport": "Import NeonDojo Anki deck",
+    "ankiImportWithProgress": "Import Anki package with learning progress",
     "externalAnkiImport": "Import Anki package",
     "ankiImporting": "Importing {current} of {total} · {file}",
     "ankiPackagesImported": "Packages imported {count} of {total}",

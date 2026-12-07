@@ -95,10 +95,10 @@ pub(in crate::learning) fn filters(
     }
     if let Some(status) = q.status {
         match status {
-            CardReviewState::New => sql.push(" AND c.review_count + c.anki_review_count = 0"),
+            CardReviewState::New => sql.push(" AND EXISTS (SELECT 1 FROM study_card_availability a WHERE a.id=c.id AND a.study_is_new)"),
             CardReviewState::Due => {
                 let now = sql.bind(now.timestamp_micros());
-                sql.push(&format!(" AND c.due_at <= {now}"))
+                sql.push(&format!(" AND c.due_at <= {now} AND EXISTS (SELECT 1 FROM study_card_availability a WHERE a.id=c.id AND a.study_due_at <= {now})"))
             }
             CardReviewState::Reviewed => sql.push(" AND c.review_count + c.anki_review_count > 0"),
         };

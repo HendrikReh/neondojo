@@ -9,6 +9,7 @@ pub mod flashcards;
 pub(super) mod import;
 mod native_package;
 pub(super) mod review_sync;
+mod scheduling;
 mod source_model;
 mod sqlite;
 mod template;

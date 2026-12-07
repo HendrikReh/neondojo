@@ -86,6 +86,7 @@ async fn import_package_file_inner(
     directory: crate::async_temp_dir::AsyncTempDir,
     package: std::path::PathBuf,
     permit: tokio::sync::OwnedSemaphorePermit,
+    with_progress: bool,
 ) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
     let inspected = package.clone();
     let (directory, inspection, _permit) =
@@ -99,7 +100,11 @@ async fn import_package_file_inner(
         // A cancelled caller must leave the import permit and temporary file
         // with the blocking ZIP reader until it finishes.
         let (_directory, _permit, result) = tokio::task::spawn_blocking(move || {
-            (directory, _permit, super::native_package::read(&package))
+            (
+                directory,
+                _permit,
+                super::native_package::read(&package, with_progress),
+            )
         })
         .await
         .map_err(anyhow::Error::from)?;
@@ -109,6 +114,11 @@ async fn import_package_file_inner(
             ))
         })?;
         return import_result(super::sqlite::save_rendered_package(library, package, source).await);
+    }
+    if with_progress {
+        return Err(crate::domain_error::DomainError::invalid(
+            "Importing Anki learning progress requires a SQLite library",
+        ));
     }
     let configured = state
         .anki_python
@@ -178,6 +188,7 @@ fn import_result(
 pub(crate) async fn import_anki_package_from_path(
     state: &AppState,
     path: &FilePath,
+    with_progress: bool,
 ) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
     let metadata = tokio::fs::metadata(path).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -211,7 +222,7 @@ pub(crate) async fn import_anki_package_from_path(
     tokio::fs::copy(path, &package).await.map_err(|error| {
         crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
     })?;
-    import_package_file_inner(state, directory, package, permit).await
+    import_package_file_inner(state, directory, package, permit, with_progress).await
 }
 
 #[utoipa::path(post,path="/api/study/anki-imports",operation_id="upload_anki_import",request_body(content=super::import::AnkiUpload,content_type="multipart/form-data"),
@@ -259,7 +270,7 @@ pub(in crate::learning) async fn upload(
     }
     file.flush().await.map_err(anyhow::Error::from)?;
     drop(file);
-    let decks = import_package_file_inner(&state, directory, package, permit).await?;
+    let decks = import_package_file_inner(&state, directory, package, permit, false).await?;
     Ok((StatusCode::CREATED, Json(decks)))
 }
 

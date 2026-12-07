@@ -54,8 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    // 63 PostgreSQL tables, counters and five native Anki source tables.
-    assert_eq!(tables.len(), 69);
+    // 63 PostgreSQL tables, counters and nine native Anki tables.
+    assert_eq!(tables.len(), 73);
     assert_eq!(
         collections,
         [
@@ -76,16 +76,20 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
 }
 
 #[tokio::test]
-async fn version_1_upgrades_preserve_reviews_faces_and_existing_anki_notes() -> Result<()> {
+async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes() -> Result<()> {
     use crate::sqlite_store::{Schema, SnapshotSchema, Store, validate_snapshot};
     static V1: Schema = Schema {
         steps: &[super::version_1],
         latest_unreleased: false,
         ..super::SCHEMA
     };
-    for has_source in [false, true] {
+    static V2: Schema = Schema {
+        steps: &[super::version_1, super::version_2],
+        ..V1
+    };
+    for (schema, has_source) in [(&V1, false), (&V1, true), (&V2, true)] {
         let fixture = fixture();
-        let store = Store::open(fixture.path.clone(), &V1).await?;
+        let store = Store::open(fixture.path.clone(), schema).await?;
         store
             .write(move |tx| -> Result<()> {
                 tx.execute_batch(
@@ -95,20 +99,22 @@ async fn version_1_upgrades_preserve_reviews_faces_and_existing_anki_notes() -> 
                  INSERT INTO anki_card_faces VALUES (zeroblob(16), 'pkg', '', 'Q', 'A', 1);",
                 )?;
                 if has_source {
-                    tx.execute_batch(include_str!("schema_v2.sql"))?;
+                    if schema.steps.len() == 1 {
+                        tx.execute_batch(include_str!("schema_v2.sql"))?;
+                    }
                     tx.execute_batch(
                         "INSERT INTO anki_source_packages VALUES ('pkg');
                      INSERT INTO anki_note_types VALUES ('pkg', 1, '{}');
                      INSERT INTO anki_notes VALUES
                      ('pkg','guid',1,1,0,0,0,0,0,'',' original ','value');
-                     INSERT INTO anki_card_notes VALUES (zeroblob(16),'pkg','guid');",
+                     INSERT INTO anki_card_notes(card_id,package,guid) VALUES (zeroblob(16),'pkg','guid');",
                     )?;
                 }
                 Ok(())
             })
             .await?;
-        if !has_source {
-            // Released version 1 backups also remain eligible for restore.
+        if !has_source || schema.steps.len() == 2 {
+            // Backups of both previous schemas remain eligible for restore.
             store
                 .read(|db| -> Result<_> {
                     assert!(matches!(
@@ -125,7 +131,7 @@ async fn version_1_upgrades_preserve_reviews_faces_and_existing_anki_notes() -> 
         upgraded
             .read(move |db| -> Result<()> {
                 let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-                assert_eq!(version, 2);
+                assert_eq!(version, 3);
                 let row = db.query_row(
                     "SELECT c.review_count, f.front, f.back, n.tags, l.audio
                  FROM learning_cards c JOIN anki_card_faces f ON c.id = f.card_id

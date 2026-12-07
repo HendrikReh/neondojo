@@ -39,6 +39,7 @@ struct Config {
 }
 
 pub(super) struct SourceModel {
+    pub(super) scheduling: Option<super::scheduling::PackageScheduling>,
     models: BTreeMap<i64, String>,
     configs: Vec<Config>,
     notes: Vec<Note>,
@@ -90,6 +91,7 @@ impl SourceModel {
             });
         }
         Ok(Self {
+            scheduling: None,
             models,
             configs,
             notes,

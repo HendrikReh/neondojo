@@ -543,9 +543,18 @@ impl BackendFacade {
         &'a self,
         path: &'a Path,
     ) -> FacadeFuture<'a, Vec<ImportedAnkiDeck>> {
+        self.import_anki_package_with_progress(path, false)
+    }
+
+    /// Opt in to importing the package's original scheduling and review history.
+    pub fn import_anki_package_with_progress<'a>(
+        &'a self,
+        path: &'a Path,
+        with_progress: bool,
+    ) -> FacadeFuture<'a, Vec<ImportedAnkiDeck>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::import_anki_package_from_path(&self.state, path).await
+            learning::import_anki_package_from_path(&self.state, path, with_progress).await
         })
     }
 

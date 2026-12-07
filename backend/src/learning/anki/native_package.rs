@@ -20,10 +20,13 @@ pub(super) struct SourceCard {
     pub flags: i64,
 }
 
-pub(super) fn read(path: &Path) -> Result<(RenderedPackage, SourceModel)> {
+pub(super) fn read(path: &Path, with_progress: bool) -> Result<(RenderedPackage, SourceModel)> {
     let (source, decks, cards) =
         collection_file::with_notes_table_limit(File::open(path)?, MAX_UNCOMPRESSED, |db| {
-            let source = SourceModel::from_db(db)?;
+            let mut source = SourceModel::from_db(db)?;
+            if with_progress {
+                source.scheduling = Some(super::scheduling::PackageScheduling::read(db)?);
+            }
             let (decks, cards) = card_records(db)?;
             Ok((source, decks, cards))
         })?;

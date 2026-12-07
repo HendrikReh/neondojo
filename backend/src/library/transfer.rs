@@ -43,6 +43,10 @@ const TARGET_ONLY: &[&str] = &[
     "anki_note_type_configs",
     "anki_notes",
     "anki_card_notes",
+    "anki_collection_timing",
+    "anki_card_schedules",
+    "anki_package_revlog",
+    "anki_imported_progress",
 ];
 
 /// What a completed transfer copied.

@@ -212,10 +212,11 @@ async fn main() -> Result<()> {
         [package, reference] => (package, reference, "all"),
         [flag, package, reference] if flag == "--notes-only" => (package, reference, "notes"),
         [flag, package, reference] if flag == "--playback" => (package, reference, "playback"),
+        [flag, package, reference] if flag == "--scheduling" => (package, reference, "scheduling"),
         [flag, package, reference] if flag == "--rendered" => (package, reference, "render"),
         [flag, package, reference] if flag == "--stored-model" => (package, reference, "source"),
         _ => anyhow::bail!(
-            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback] PACKAGE REFERENCE.json"
+            "usage: verify_anki_fidelity [--notes-only|--stored-model|--rendered|--playback|--scheduling] PACKAGE REFERENCE.json"
         ),
     };
     compare_notes(Path::new(package), Path::new(reference))?;
@@ -225,17 +226,43 @@ async fn main() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let library = directory.path().join("library.sqlite");
     let runtime = CoreRuntime::start(CoreConfig::on_library(library.clone())).await?;
-    let result = runtime
+    let path = Path::new(package);
+    if mode == "scheduling" {
+        runtime.facade().import_anki_package_from_path(path).await?;
+        let db = rusqlite::Connection::open(&library)?;
+        let advanced: i64 = db.query_row(
+            "SELECT count(*) FROM learning_cards WHERE due_at!=created_at OR review_count+anki_review_count!=0", [], |r| r.get(0))?;
+        let logs: i64 =
+            db.query_row("SELECT count(*) FROM anki_package_revlog", [], |r| r.get(0))?;
+        ensure!(
+            advanced == 0 && logs == 0,
+            "content-only import included progress"
+        );
+    }
+    let progress = matches!(mode, "all" | "scheduling");
+    runtime
         .facade()
-        .import_anki_package_from_path(Path::new(package))
-        .await;
-    result.context("importing reference package through BackendFacade")?;
+        .import_anki_package_with_progress(path, progress)
+        .await
+        .context("importing reference package through BackendFacade")?;
+    if mode == "scheduling" {
+        runtime
+            .facade()
+            .import_anki_package_with_progress(path, true)
+            .await?;
+    }
     if matches!(mode, "render" | "playback" | "all") {
         compare_rendering(&runtime, &library, Path::new(reference), mode == "playback").await?;
     }
     runtime.shutdown().await?;
     let checker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/anki_fidelity.py");
-    for check in ["compare-source", "compare-library"] {
+    let checks: &[&str] = match mode {
+        "scheduling" => &["compare-scheduling"],
+        "source" | "render" => &["compare-source"],
+        "playback" => &["compare-source", "compare-library"],
+        _ => &["compare-source", "compare-library", "compare-scheduling"],
+    };
+    for check in checks {
         let status = Command::new("python3")
             .arg(&checker)
             .arg(check)
@@ -246,9 +273,6 @@ async fn main() -> Result<()> {
             status.success(),
             "{check}: stored Anki data differs from reference"
         );
-        if !matches!(mode, "all" | "playback") {
-            break;
-        }
     }
     Ok(())
 }

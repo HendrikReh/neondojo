@@ -1636,13 +1636,20 @@ impl StudyWorkspace {
         .detach();
     }
 
-    fn prompt_and_import_apkg(&mut self, deck_id: Option<Uuid>, cx: &mut Context<Self>) {
+    fn prompt_and_import_apkg(
+        &mut self,
+        deck_id: Option<Uuid>,
+        with_progress: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
         let locale = current_locale(cx);
         let prompt_label = if deck_id.is_some() {
             I18n::t(locale, "card-practice", "ankiImport")
+        } else if with_progress {
+            I18n::t(locale, "card-practice", "ankiImportWithProgress")
         } else {
             I18n::t(locale, "card-practice", "externalAnkiImport")
         };
@@ -1695,10 +1702,12 @@ impl StudyWorkspace {
                                 .await
                                 .map(|r| (r.added as usize, 1usize))
                         } else {
-                            f.import_anki_package_from_path(&p).await.map(|decks| {
-                                let cards: usize = decks.iter().map(|d| d.cards).sum();
-                                (cards, decks.len())
-                            })
+                            f.import_anki_package_with_progress(&p, with_progress)
+                                .await
+                                .map(|decks| {
+                                    let cards: usize = decks.iter().map(|d| d.cards).sum();
+                                    (cards, decks.len())
+                                })
                         }
                     })
                 });

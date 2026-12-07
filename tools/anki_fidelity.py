@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing, redirect_stdout
 from dataclasses import asdict
+from datetime import datetime, timedelta
 from hashlib import sha256
 from importlib.metadata import version
 import json
@@ -10,6 +11,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
+import time
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
@@ -69,7 +71,32 @@ def collect_reference(col):
                "left", "odue", "odid", "flags", "data")
     for cid, *values in col.db.all("SELECT id," + ",".join(columns) + " FROM cards"):
         schedules[str(cid)] = dict(zip(columns, values, strict=True))
+    # Project Anki day numbers through the reference scheduler's own clock.
+    # This comparison is environment-specific and excluded from corpus digests.
+    timing = col._backend.sched_timing_today()
+    progress = {}
+    for cid, modified, usn in col.db.all("SELECT id,mod,usn FROM cards"):
+        card = col.get_card(cid)
+        now = int(time.time())
+        stats = col._backend.card_stats(cid)
+        due = None
+        if stats.HasField("due_date"):
+            if stats.due_date in (card.due, card.odue):
+                due = stats.due_date  # an exact learning timestamp
+            else:
+                # Card Info expresses a due day at the current time of day.
+                days_ahead = round((stats.due_date - now) / 86400)
+                next_rollover = datetime.fromtimestamp(timing.next_day_at)
+                due = int((next_rollover + timedelta(days=days_ahead - 1)).timestamp())
+        progress[str(cid)] = {
+            "signature": f"anki:{card.note().guid}:{card.ord + 1}",
+            "mod": modified, "usn": usn, "reviews": stats.reviews, "due_seconds": due, "new": card.type == 0,
+            "source_memory": ([card.memory_state.stability, card.memory_state.difficulty]
+                              if card.memory_state and card.type else None),
+            "held_until": -1 if card.queue == -1 else timing.next_day_at if card.queue in (-2, -3) else None,
+        }
     return {
+        "progress": progress,
         "creation_time": col.crt,  # review due days are relative to the collection epoch
         "notes": notes, "cards": schedules, "faces": faces, "reviewer": reviewer, "models": models,
         "decks": {str(did): json_hash(deck) for did, deck in decks.items()},
@@ -190,7 +217,7 @@ def summary(reference):
         "creation_time": reference["creation_time"],
         **{key: len(reference[key]) for key in ("notes", "cards", "media")},
         "sections": {key: json_hash(value) for key, value in reference.items()
-                     if isinstance(value, (dict, list))},
+                     if isinstance(value, (dict, list)) and key != "progress"},
     }
 
 
@@ -224,6 +251,40 @@ def library_faces(path, package_hash):
     return {"faces": faces, "media": media}
 
 
+def stored_scheduling(path, package):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        db.row_factory = sqlite3.Row
+        cards, progress = {}, {}
+        for row in db.execute("SELECT * FROM anki_card_schedules WHERE package=?", (package,)):
+            values = dict(row)
+            key = str(values.pop("id"))
+            values.pop("package")
+            progress[key] = {"mod": values.pop("mod"), "usn": values.pop("usn")}
+            cards[key] = values
+        for cid, signature, due, reviews, created, held, stability, difficulty, is_new in db.execute(
+            "SELECT p.source_id,c.signature,c.due_at,c.review_count+c.anki_review_count,c.created_at,p.held_until,c.stability,c.difficulty,c.study_is_new "
+            "FROM anki_imported_progress p JOIN study_card_availability c ON c.id=p.card_id WHERE p.package=?",
+            (package,),
+        ):
+            raw = cards[str(cid)]
+            try:
+                extras = json.loads(raw["data"] or "{}")
+            except ValueError:
+                extras = {}
+            has_source_memory = raw["type"] and isinstance(extras, dict) and {"s", "d"} <= extras.keys()
+            progress[str(cid)].update(signature=signature, reviews=reviews, new=bool(is_new),
+                                      source_memory=[stability, difficulty] if has_source_memory else None,
+                                      held_until=-1 if held == 2**63 - 1 else held // 1_000_000 if held else None,
+                                      due_seconds=None if due == created else due // 1_000_000)
+        reviews = {str(row[0]): list(row[1:]) for row in db.execute(
+            "SELECT id,cid,usn,ease,ivl,lastIvl,factor,time,type FROM anki_package_revlog WHERE package=?",
+            (package,),
+        )}
+        creation = db.execute("SELECT created_secs FROM anki_collection_timing WHERE package=?", (package,)).fetchone()
+        return {"creation_time": creation[0] if creation else None, "cards": cards, "revlog": reviews, "progress": progress}
+
+
 def differences(expected, actual, path=()):
     if isinstance(expected, dict) and isinstance(actual, dict):
         for key in sorted(expected.keys() | actual.keys()):
@@ -244,10 +305,11 @@ def main():
     capture = commands.add_parser("snapshot", help="write Anki's reference snapshot to stdout")
     capture.add_argument("package", type=Path)
     capture.add_argument("--summary", action="store_true", help="emit counts and per-section digests")
-    for name in ("compare", "compare-library", "compare-source"):
+    for name in ("compare", "compare-library", "compare-source", "compare-scheduling"):
         compare = commands.add_parser(name, help=(
             "compare full snapshots" if name == "compare" else
             "compare stored original notes, models and links" if name == "compare-source" else
+            "compare scheduling, effective due dates, review counts and logs" if name == "compare-scheduling" else
             "compare stored faces, deck memberships, tags and media in a SQLite library"
         ))
         compare.add_argument("reference", type=Path)
@@ -265,6 +327,11 @@ def main():
     if args.command == "compare-source":
         actual = stored_model(args.actual, expected["package"])
         expected = expected["source"]
+    elif args.command == "compare-scheduling":
+        if "progress" not in expected:
+            parser.error("Regenerate the Anki snapshot to check effective due dates and review counts.")
+        actual = stored_scheduling(args.actual, expected["package"])
+        expected = {key: expected[key] for key in actual}
     elif args.command == "compare-library":
         actual = library_faces(args.actual, expected["package"])
         expected = {key: expected[key] for key in ("faces", "media")}

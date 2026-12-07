@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 import tempfile
+import time
 import unittest
 import wave
 from zipfile import ZipFile
@@ -67,13 +68,13 @@ def make_packages(root):
                 legacy.writestr(dest, source.read(name))
 
 
-def check_native_notes(package, reference, *, rendered=False, playback=False):
+def check_native_notes(package, reference, *, rendered=False, playback=False, scheduling=False):
     executable = os.environ.get("NEONDOJO_ANKI_FIDELITY")
     if executable:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reference.json"
             path.write_text(json.dumps(reference), encoding="utf-8")
-            mode = "--playback" if playback else "--rendered" if rendered else "--notes-only"
+            mode = "--scheduling" if scheduling else "--playback" if playback else "--rendered" if rendered else "--notes-only"
             subprocess.run([executable, mode, package, path], check=True,
                            env={**os.environ, "NEONDOJO_ANKI_PYTHON": str(path.parent / "no-anki")})
 
@@ -136,6 +137,62 @@ class ReferenceTests(unittest.TestCase):
                     self.assertEqual(len(set(f["front"] for f in data["faces"].values())), 3)
                     self.assertTrue(any(row["queue"] == 2 and row["reps"] == 1 and row["flags"] == 3
                                         for row in data["cards"].values()))
+
+    @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
+    def test_import_scheduling_and_full_review_log(self):
+        from anki.collection import Collection, ExportAnkiPackageOptions
+        from anki.lang import set_lang
+
+        set_lang("en")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with closing(Collection(str(root / "collection.anki2"))) as col:
+                col.set_config("rollover", 6)
+                deck = col.decks.id("Progress")
+                now = int(time.time())
+                day = col.sched.today
+                for title, kind, queue, due, reps in [
+                    ("New", 0, 0, 47, 0), ("Reset with history", 0, 0, 48, 6),
+                    ("Learning", 1, 1, now + 600, 1),
+                    ("Day learning", 1, 3, day + 1, 1), ("Relearning", 3, 1, now + 3600, 8),
+                    ("SM2", 2, 2, day + 12, 9), ("FSRS", 2, 2, day + 180, 11),
+                    ("Filtered", 2, 2, day + 7, 5),
+                    ("Suspended", 2, -1, day, 3), ("Buried", 2, -3, day, 4),
+                ]:
+                    note = col.new_note(col.models.by_name("Basic"))
+                    note["Front"], note["Back"] = title, "answer"
+                    col.add_note(note, deck)
+                    cid = note.cards()[0].id
+                    data = json.dumps({"s": 17.235, "d": 3.71, "lrt": now - 86400}) if title == "FSRS" else ""
+                    col.db.execute("UPDATE cards SET type=?,queue=?,due=?,reps=?,data=?,ivl=?,lapses=1,factor=2450 WHERE id=?",
+                                   kind, queue, due, reps, data, 14 if reps else 0, cid)
+                    if title == "Filtered":
+                        filtered = col.decks.new_filtered("Preview")
+                        col.db.execute("UPDATE cards SET odid=did,odue=due,did=?,due=-100000 WHERE id=?", filtered, cid)
+                    if title == "SM2":
+                        for offset, ease, ivl, previous, factor, duration, log_kind in [
+                            (50000, 1, -60, 0, 0, 1324, 0),
+                            (40000, 3, 2, -60, 2500, 1024, 1),
+                            (30000, 2, -600, 2, 2300, 450, 2),
+                            (20000, 4, 3, -600, 2400, 870, 3),
+                            (10000, 0, 14, 3, 0, 0, 4),
+                        ]:
+                            col.db.execute("INSERT INTO revlog VALUES (?,?,?,?,?,?,?,?,?)",
+                                           (now-offset)*1000, cid, -1, ease, ivl, previous, factor, duration, log_kind)
+                for name, legacy in [("v2.apkg", True), ("modern.apkg", False)]:
+                    col.export_anki_package(out_path=str(root / name), limit=None,
+                        options=ExportAnkiPackageOptions(with_scheduling=True, with_deck_configs=True, legacy=legacy))
+                col.export_collection_package(str(root / "progress.colpkg"), include_media=True, legacy=False)
+            with ZipFile(root / "v2.apkg") as source, ZipFile(root / "v1.apkg", "w") as legacy:
+                for name in source.namelist():
+                    if name not in ("collection.anki2", "meta"):
+                        legacy.writestr("collection.anki2" if name == "collection.anki21" else name, source.read(name))
+            for name in ["v1.apkg", "v2.apkg", "modern.apkg", "progress.colpkg"]:
+                with self.subTest(package=name):
+                    reference = snapshot(root / name)
+                    self.assertEqual(len(reference["revlog"]), 5)
+                    self.assertEqual(sorted(c["reps"] for c in reference["cards"].values()), [0, 1, 1, 3, 4, 5, 6, 8, 9, 11])
+                    check_native_notes(root / name, reference, scheduling=True)
 
     @unittest.skipUnless(os.environ.get("NEONDOJO_ANKI_FIDELITY"), "requires built SQLite import verifier")
     def test_typed_and_cloze_faces_after_desktop_import(self):
@@ -237,3 +294,4 @@ class ReferenceTests(unittest.TestCase):
                 reference = snapshot(package)
                 self.assertEqual(summary(reference), expected)
                 check_native_notes(package, reference, rendered=True)
+                check_native_notes(package, reference, scheduling=True)
