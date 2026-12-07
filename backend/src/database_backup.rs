@@ -686,10 +686,10 @@ pub(crate) async fn export_to_path(
         } else {
             destination.to_path_buf()
         };
-        let source = library.active_path();
+        let library = library.clone();
         let target_for_task = target.clone();
         tokio::task::spawn_blocking(move || {
-            crate::library::backup::export_snapshot(&source, &target_for_task)
+            crate::library::backup::export_snapshot(&library, &target_for_task)
         })
         .await
         .map_err(anyhow::Error::from)??;
