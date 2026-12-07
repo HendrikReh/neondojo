@@ -123,20 +123,27 @@ pub(crate) async fn read_target_counts(store: &Store) -> Result<BackupTargetCoun
         .map_err(DomainError::from)
 }
 
-/// Export a consistent, self-contained `.neondojo-sqlite` snapshot (`DELETE`
-/// journal mode) from `source` to `destination` atomically with `0o600`
-/// permissions.
-pub(crate) fn export_snapshot(source: &Path, destination: &Path) -> Result<(), DomainError> {
-    let dest_parent = parent(destination);
-    if let (Ok(src_canon), Ok(dst_parent_canon)) =
-        (fs::canonicalize(source), fs::canonicalize(dest_parent))
-        && let Some(file_name) = destination.file_name()
-        && dst_parent_canon.join(file_name) == src_canon
-    {
+/// Export a consistent, self-contained snapshot of the active generation.
+pub(crate) fn export_snapshot(
+    library: &super::Library,
+    destination: &Path,
+) -> Result<(), DomainError> {
+    export_snapshot_with_limit(library, destination, MAX_BACKUP_BYTES)
+}
+
+pub(super) fn export_snapshot_with_limit(
+    library: &super::Library,
+    destination: &Path,
+    max_bytes: u64,
+) -> Result<(), DomainError> {
+    if is_library_destination(library, destination).map_err(|error| {
+        DomainError::invalid(format!("Cannot check backup destination: {error}"))
+    })? {
         return Err(DomainError::invalid(
-            "Choose a backup destination different from the active library file",
+            "Choose a backup destination outside the library's managed files",
         ));
     }
+    let dest_parent = parent(destination);
     let existing_mode = check_writable_destination(destination)?;
     let temp = NamedTempFile::new_in(dest_parent)
         .map_err(|error| DomainError::invalid(format!("Cannot write backup file: {error}")))?;
@@ -144,9 +151,16 @@ pub(crate) fn export_snapshot(source: &Path, destination: &Path) -> Result<(), D
         set_private_mode(temp.as_file(), mode)?;
     }
 
-    let from = open_pinned_snapshot(source)?;
+    let from = open_pinned_snapshot(&library.active_path())?;
     copy_and_verify_snapshot(from, temp.path())
         .map_err(|error| DomainError::from(error.context("Exporting SQLite library backup")))?;
+    validate_backup_size(
+        temp.as_file()
+            .metadata()
+            .map_err(anyhow::Error::from)?
+            .len(),
+        max_bytes,
+    )?;
     temp.as_file()
         .sync_all()
         .map_err(|error| DomainError::invalid(format!("Cannot sync backup file: {error}")))?;
@@ -155,6 +169,72 @@ pub(crate) fn export_snapshot(source: &Path, destination: &Path) -> Result<(), D
     sync_directory(dest_parent)
         .map_err(|error| DomainError::invalid(format!("Cannot sync backup folder: {error}")))?;
     Ok(())
+}
+
+// Use stat rather than opening a protected file: closing another descriptor
+// for the lock file would release this process's POSIX record lock.
+fn file_identity(path: &Path) -> std::io::Result<Option<(u64, u64)>> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some((meta.dev(), meta.ino()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_library_destination(library: &super::Library, destination: &Path) -> Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = fs::canonicalize(parent(destination))?;
+    let name = destination.file_name().context("Choose a backup file")?;
+    let target = folder.join(name);
+    let root = library.root();
+    let generations = sibling(root, ".generations");
+    if let Some(tree) = file_identity(&generations)? {
+        for ancestor in folder.ancestors() {
+            if file_identity(ancestor)? == Some(tree) {
+                return Ok(true);
+            }
+        }
+    }
+
+    // Reserve sidecar names even before SQLite or a restore creates them.
+    // Looking up the basename lets the volume resolve case and Unicode aliases.
+    const SUFFIXES: [&str; 6] = [
+        ".lock",
+        ".current",
+        ".generations",
+        "-wal",
+        "-shm",
+        "-journal",
+    ];
+    let bytes = name.as_bytes();
+    let stem = SUFFIXES.iter().find_map(|suffix| {
+        let split = bytes.len().checked_sub(suffix.len())?;
+        (split > 0 && bytes[split..].eq_ignore_ascii_case(suffix.as_bytes()))
+            .then(|| folder.join(std::ffi::OsStr::from_bytes(&bytes[..split])))
+    });
+    let target_id = file_identity(&target)?;
+    let stem_id = stem.as_deref().map(file_identity).transpose()?.flatten();
+    let selection = read_selection(root)?;
+    for db in std::iter::once(root).chain(protected_paths(&selection)?.iter().map(PathBuf::as_path))
+    {
+        let db_id = file_identity(db)?;
+        if target == db
+            || stem.as_deref() == Some(db)
+            || db_id.is_some() && (target_id == db_id || stem_id == db_id)
+        {
+            return Ok(true);
+        }
+        if target_id.is_some() {
+            for suffix in SUFFIXES {
+                if file_identity(&sibling(db, suffix))? == target_id {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Inspect a candidate `.neondojo-sqlite` backup file without modifying it.
@@ -526,7 +606,11 @@ fn validate_backup_file_metadata(path: &Path) -> Result<(), DomainError> {
     if !metadata.is_file() {
         return Err(DomainError::invalid("Select a NeonDojo backup file"));
     }
-    if metadata.len() > MAX_BACKUP_BYTES {
+    validate_backup_size(metadata.len(), MAX_BACKUP_BYTES)
+}
+
+fn validate_backup_size(bytes: u64, max_bytes: u64) -> Result<(), DomainError> {
+    if bytes > max_bytes {
         return Err(DomainError::payload_too_large(
             "Backup exceeds the 16 GiB file limit",
         ));

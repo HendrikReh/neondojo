@@ -28,6 +28,70 @@ async fn import_sgf_via(facade: &crate::facade::BackendFacade, filename: &str, s
 }
 
 #[tokio::test]
+async fn backup_export_enforces_restore_size_before_replacing_destination() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("library.sqlite3");
+    let library = Library::open(root.clone()).await?;
+    let dest = dir.path().join("saved.neondojo-sqlite");
+    backup::export_snapshot(&library, &dest)?;
+    let size = dest.metadata()?.len();
+    backup::export_snapshot_with_limit(&library, &dest, size)?;
+    let saved = fs::read(&dest)?;
+    let error = backup::export_snapshot_with_limit(&library, &dest, size - 1).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::PayloadTooLarge);
+    assert_eq!(fs::read(&dest)?, saved);
+    library.close().await
+}
+
+#[tokio::test]
+async fn backup_export_protects_library_paths() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("library.sqlite3");
+    let library = Library::open(root.clone()).await?;
+    let alias = dir.path().join("alias");
+    fs::hard_link(&root, &alias)?;
+    let saved = dir.path().join("before-restore.neondojo-sqlite");
+    backup::export_snapshot(&library, &saved)?;
+    let mut staged = library.stage_restore(saved, MISSING_GNUBG.into()).await?;
+    library.activate_restore(&mut staged, MISSING_GNUBG).await?;
+    let generations = sibling(&root, ".generations");
+    let linked_folder = dir.path().join("generation-alias");
+    std::os::unix::fs::symlink(&generations, &linked_folder)?;
+    let selector = sibling(&root, ".current");
+    let selector_contents = fs::read(&selector)?;
+    let mut destinations = vec![
+        alias,
+        root.clone(),
+        library.active_path(),
+        selector.clone(),
+        sibling(&root, ".lock"),
+        sibling(&root, "-journal"),
+        sibling(&root, "-wal"),
+        sibling(&root, "-shm"),
+        linked_folder.join("backup.neondojo-sqlite"),
+    ];
+    let case_alias = dir.path().join("Library.sqlite3");
+    if case_alias.exists() {
+        destinations.push(case_alias);
+        destinations.push(dir.path().join("LIBRARY.SQLITE3.CURRENT"));
+    }
+    for dest in destinations {
+        let existed = dest.exists();
+        let err =
+            backup::export_snapshot(&library, &dest).expect_err("reserved backup destination");
+        assert_eq!(
+            err.kind,
+            ErrorKind::UnprocessableEntity,
+            "{}",
+            dest.display()
+        );
+        assert_eq!(dest.exists(), existed);
+    }
+    assert_eq!(fs::read(selector)?, selector_contents);
+    library.close().await
+}
+
+#[tokio::test]
 async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("library.sqlite3");
