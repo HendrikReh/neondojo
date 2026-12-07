@@ -315,15 +315,19 @@ pub(super) fn push_take_back_checkpoint(
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlaySession {
     /// Whether the opponent is an engine bot or a second human player.
+    #[serde(default)]
     pub opponent: PlayOpponent,
     /// Name of the second human player (side `1 - human_player`) in Human vs Human matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opponent_name: Option<String>,
     /// When true, dice are entered manually before each opening and regular roll.
+    #[serde(default)]
     pub manual_dice: bool,
     /// True when at least one committed turn can be undone via `take_back`.
+    #[serde(default)]
     pub can_take_back: bool,
     /// Number of committed turns currently available to undo via `take_back`.
+    #[serde(default)]
     pub take_back_count: usize,
     /// The saved checkpoint is available for explicit resumption.
     pub paused: bool,
