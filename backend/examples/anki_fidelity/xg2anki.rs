@@ -154,8 +154,19 @@ pub(super) async fn play(runtime: &CoreRuntime) -> Result<()> {
             let from = facade.get_anki_card_face_parts(card.id, side).await?;
             let to = target.get_anki_card_face_parts(card.id, side).await?;
             ensure!(
-                from.content == to.content && from.css == to.css && from.package == to.package,
-                "original face differs after .ndeck transfer"
+                from.reviewer_body() == to.reviewer_body()
+                    && from.css == to.css
+                    && from.template_number == to.template_number,
+                "original face differs after .ndeck transfer for {name} ({side:?})"
+            );
+            ensure!(
+                neondojo::learning::anki_flashcards::is_valid_media_namespace(&to.package)
+                    && to.package.starts_with("ndeck-")
+                    && to
+                        .package
+                        .rsplit_once('-')
+                        .is_some_and(|(_, source)| source == from.package),
+                "portable media namespace lost its original package reference for {name}"
             );
         }
     }
