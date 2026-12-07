@@ -26,10 +26,11 @@ use keys::CanonicalKey;
 use keys::canonical_keys;
 pub(crate) use lookup::LookupCache;
 pub use lookup::{lookup, lookup_with_rules};
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use routes::OpeningBookDoc;
 pub(crate) use routes::{
     check_book_path, check_xg_book_path, install_book_path, install_xg_book_path,
-    lookup_position_book, read_settings, routes, write_settings,
+    lookup_position_book, read_settings, write_settings,
 };
 use sqlite_book::*;
 
@@ -147,23 +148,30 @@ pub struct BookPathRequest {
 
 pub(crate) async fn load(state: &AppState) -> Result<BookConfig> {
     // A library gets its row and default paths at startup.
-    if let Some(library) = state.library() {
-        return library
-            .read(|db| Ok(crate::configuration::sqlite::book(db)?))
-            .await;
-    }
-    let pool = &state.pool;
-    sqlx::query("INSERT INTO opening_book_settings(singleton,path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library
+                .read(|db| Ok(crate::configuration::sqlite::book(db)?))
+                .await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            sqlx::query("INSERT INTO opening_book_settings(singleton,path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
         .bind(default_path()).execute(pool).await?;
-    sqlx::query("UPDATE opening_book_settings SET xg_path=$1 WHERE singleton=true AND xg_path=''")
-        .bind(xg_book::default_path())
-        .execute(pool)
-        .await?;
-    Ok(sqlx::query_as(
+            sqlx::query(
+                "UPDATE opening_book_settings SET xg_path=$1 WHERE singleton=true AND xg_path=''",
+            )
+            .bind(xg_book::default_path())
+            .execute(pool)
+            .await?;
+            Ok(sqlx::query_as(
         "SELECT version,provider,path,xg_path FROM opening_book_settings WHERE singleton=true",
     )
     .fetch_one(pool)
     .await?)
+        }
+    }
 }
 
 const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
@@ -300,3 +308,6 @@ pub(crate) fn install_validated_copy(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use routes::routes;

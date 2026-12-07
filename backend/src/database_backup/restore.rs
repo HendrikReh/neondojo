@@ -254,7 +254,7 @@ async fn retire_source_work(connection: &mut PgConnection) -> Result<()> {
 
 pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<()> {
     let mut connection = state
-        .pool
+        .reference_pool()
         .acquire()
         .await
         .context("Connecting to restore target")?;

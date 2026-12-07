@@ -82,6 +82,7 @@ pub(crate) async fn import_deck_apkg_from_path(
     import_deck_apkg_bytes(state, id, axum::body::Bytes::from(bytes), permit).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/decks/{id}/import.apkg",params(("id"=Uuid,Path)),request_body(content=AnkiUpload,content_type="multipart/form-data"),responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn import(
     State(state): State<AppState>,

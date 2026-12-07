@@ -30,6 +30,7 @@ pub(crate) use filters::{
 };
 pub(crate) use routes::check_analysis_readiness;
 use routes::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use routes::{PositionBrowserDoc, routes};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

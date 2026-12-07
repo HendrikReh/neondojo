@@ -42,6 +42,7 @@ pub(crate) use repo::{
     database_matches, library_analysis_statuses, library_bulk_job_statuses,
     require_library_database, require_library_database_invalid, require_library_destination,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use routes::{DatabaseDoc, routes};
 pub(crate) use routes::{
     apply_actions_service, clear_database_service, create_database_service,
@@ -53,9 +54,10 @@ pub(crate) use sqlite::library_database_exists as library_database_exists_on_lib
 
 /// [`browse`] on the store `state` runs on.
 pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {
-    match state.library() {
-        Some(library) => browse_library(library, query).await,
-        None => browse(&state.pool, query).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => browse_library(library, query).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => browse(pool, query).await,
     }
 }
 
@@ -65,9 +67,14 @@ pub(crate) async fn unrated_match_ids_in(
     player_id: Uuid,
     virtual_profile: bool,
 ) -> ApiResult<Vec<Uuid>> {
-    match state.library() {
-        Some(library) => unrated_match_ids_on_library(library, player_id, virtual_profile).await,
-        None => unrated_match_ids(&state.pool, player_id, virtual_profile).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            unrated_match_ids_on_library(library, player_id, virtual_profile).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            unrated_match_ids(pool, player_id, virtual_profile).await
+        }
     }
 }
 
@@ -77,11 +84,14 @@ pub(crate) async fn library_analysis_statuses_in(
     match_ids: &[Uuid],
     changed_job: Option<Uuid>,
 ) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library_analysis_statuses_on_library(library, match_ids.to_vec(), changed_job).await
         }
-        None => library_analysis_statuses(&state.pool, match_ids, changed_job).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            library_analysis_statuses(pool, match_ids, changed_job).await
+        }
     }
 }
 
@@ -90,9 +100,12 @@ pub(crate) async fn library_bulk_job_statuses_in(
     state: &AppState,
     job_ids: &[Uuid],
 ) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
-    match state.library() {
-        Some(library) => sqlite::bulk_job_statuses(library, job_ids.to_vec()).await,
-        None => library_bulk_job_statuses(&state.pool, job_ids).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::bulk_job_statuses(library, job_ids.to_vec()).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => library_bulk_job_statuses(pool, job_ids).await,
     }
 }
 
@@ -105,48 +118,59 @@ pub(crate) async fn library_job_statuses_in(
     changed_job: Option<Uuid>,
     job_ids: &[Uuid],
 ) -> anyhow::Result<(Vec<(Uuid, Option<String>)>, Vec<LibraryBulkJobStatus>)> {
-    if let Some(library) = state.library() {
-        let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
-        return library
-            .read(move |db| {
-                Ok((
-                    library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
-                    sqlite::bulk_job_statuses_in(db, &job_ids)?,
-                ))
-            })
-            .await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
+            library
+                .read(move |db| {
+                    Ok((
+                        library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
+                        sqlite::bulk_job_statuses_in(db, &job_ids)?,
+                    ))
+                })
+                .await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let rows = library_analysis_statuses(&mut *tx, match_ids, changed_job).await?;
+            let bulk = library_bulk_job_statuses(&mut *tx, job_ids).await?;
+            tx.commit().await?;
+            Ok((rows, bulk))
+        }
     }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let rows = library_analysis_statuses(&mut *tx, match_ids, changed_job).await?;
-    let bulk = library_bulk_job_statuses(&mut *tx, job_ids).await?;
-    tx.commit().await?;
-    Ok((rows, bulk))
 }
 
 /// The library row of one match on the store `state` runs on.
 async fn match_row(state: &AppState, id: Uuid) -> ApiResult<DatabaseMatch> {
-    match state.library() {
-        Some(library) => library_match(library, id).await,
-        None => database_match(&state.pool, id).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => library_match(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => database_match(pool, id).await,
     }
 }
 
 /// The collection that receives imports when the caller names none.
 pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library
                 .read(crate::store::matches_sqlite::default_database_id)
                 .await
         }
-        None => Ok(default_database_id(&state.pool).await?),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(default_database_id(pool).await?),
     }
 }
 
 /// [`require_library_destination`] on the store `state` runs on.
 pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
-    let Some(library) = state.library() else {
-        return require_library_destination(&state.pool, id).await;
+    let library = match state.storage() {
+        crate::api::StorageRef::Library(library) => library,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            return require_library_destination(pool, id).await;
+        }
     };
     match library
         .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))

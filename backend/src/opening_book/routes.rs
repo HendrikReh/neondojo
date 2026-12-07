@@ -1,6 +1,7 @@
 use super::*;
 use crate::domain_error::DomainError;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/opening-book", get(get_settings).put(put_settings))
@@ -53,74 +54,79 @@ pub(crate) async fn write_settings(
     if let Some(path) = &config.xg_path {
         validate_path(path)?;
     }
-    if let Some(library) = state.library() {
-        use crate::configuration::sqlite;
-        let config = library
-            .write(move |tx| {
-                let latest = sqlite::book(tx)?;
-                if latest.version != config.version {
-                    return Err(DomainError::conflict(
-                        "Opening book settings changed; reload before saving",
-                    ));
-                }
-                let config = BookConfig {
-                    version: config.version,
-                    provider: config.provider,
-                    path: config.path,
-                    xg_path: config.xg_path.unwrap_or(latest.xg_path),
-                };
-                sqlite::save_book(tx, &config)?;
-                sqlite::raise_book_version(tx, config.version)?;
-                Ok(sqlite::book(tx)?)
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            use crate::configuration::sqlite;
+            let config = library
+                .write(move |tx| {
+                    let latest = sqlite::book(tx)?;
+                    if latest.version != config.version {
+                        return Err(DomainError::conflict(
+                            "Opening book settings changed; reload before saving",
+                        ));
+                    }
+                    let config = BookConfig {
+                        version: config.version,
+                        provider: config.provider,
+                        path: config.path,
+                        xg_path: config.xg_path.unwrap_or(latest.xg_path),
+                    };
+                    sqlite::save_book(tx, &config)?;
+                    sqlite::raise_book_version(tx, config.version)?;
+                    Ok(sqlite::book(tx)?)
+                })
+                .await?;
+            let status = status(&config).await;
+            let xg_status = state.opening_books.xg.status(&config.xg_path).await;
+            Ok(BookSettings {
+                config,
+                status,
+                xg_status,
             })
-            .await?;
-        let status = status(&config).await;
-        let xg_status = state.opening_books.xg.status(&config.xg_path).await;
-        return Ok(BookSettings {
-            config,
-            status,
-            xg_status,
-        });
-    }
-    load(state).await?;
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    crate::configuration::store::lock(&mut tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let latest: Option<BookConfig> = sqlx::query_as(
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            load(state).await?;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            crate::configuration::store::lock(&mut tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            let latest: Option<BookConfig> = sqlx::query_as(
         "SELECT version,provider,path,xg_path FROM opening_book_settings WHERE singleton=true FOR UPDATE",
     )
     .fetch_optional(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let latest = latest
-        .filter(|latest| latest.version == config.version)
-        .ok_or_else(|| {
-            DomainError::conflict("Opening book settings changed; reload before saving")
-        })?;
-    let config = BookConfig {
-        version: config.version,
-        provider: config.provider,
-        path: config.path,
-        xg_path: config.xg_path.unwrap_or(latest.xg_path),
-    };
-    crate::configuration::store::save_book(&mut tx, &config).await?;
-    // One save is one revision, whether or not it changed a value.
-    let config: BookConfig = sqlx::query_as(
+            let latest = latest
+                .filter(|latest| latest.version == config.version)
+                .ok_or_else(|| {
+                    DomainError::conflict("Opening book settings changed; reload before saving")
+                })?;
+            let config = BookConfig {
+                version: config.version,
+                provider: config.provider,
+                path: config.path,
+                xg_path: config.xg_path.unwrap_or(latest.xg_path),
+            };
+            crate::configuration::store::save_book(&mut tx, &config).await?;
+            // One save is one revision, whether or not it changed a value.
+            let config: BookConfig = sqlx::query_as(
         "UPDATE opening_book_settings SET version=$1+1 WHERE singleton=true RETURNING version,provider,path,xg_path",
     )
     .bind(config.version)
     .fetch_one(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    let status = status(&config).await;
-    let xg_status = state.opening_books.xg.status(&config.xg_path).await;
-    Ok(BookSettings {
-        config,
-        status,
-        xg_status,
-    })
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            let status = status(&config).await;
+            let xg_status = state.opening_books.xg.status(&config.xg_path).await;
+            Ok(BookSettings {
+                config,
+                status,
+                xg_status,
+            })
+        }
+    }
 }
 
 pub(crate) async fn check_book_path(path: String) -> Result<BookStatus, DomainError> {
@@ -167,11 +173,13 @@ pub(crate) async fn install_xg_book_path(
         .map_err(|error| DomainError::invalid(format!("Cannot install XG opening book: {error:#}")))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/opening-book",operation_id="get_opening_book_settings",responses((status=200,body=BookSettings)),tag="Opening book")]
 pub(super) async fn get_settings(State(state): State<AppState>) -> ApiResult<Json<BookSettings>> {
     Ok(Json(read_settings(&state).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/opening-book",operation_id="put_opening_book_settings",request_body=BookConfigWrite,responses((status=200,body=BookSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn put_settings(
     State(state): State<AppState>,
@@ -180,6 +188,7 @@ pub(super) async fn put_settings(
     Ok(Json(write_settings(&state, config).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/opening-book/check",request_body=BookPathRequest,responses((status=200,body=BookStatus),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn check_book(
     Json(request): Json<BookPathRequest>,
@@ -187,6 +196,7 @@ pub(super) async fn check_book(
     Ok(Json(check_book_path(request.path).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/opening-book/install",request_body=BookPathRequest,responses((status=200,body=BookStatus),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn install_book(
     State(state): State<AppState>,
@@ -195,6 +205,7 @@ pub(super) async fn install_book(
     Ok(Json(install_book_path(&state, request.path).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/opening-book/xg/check",request_body=BookPathRequest,responses((status=200,body=xg_book::XgBookStatus),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn check_xg_book(
     State(state): State<AppState>,
@@ -203,6 +214,7 @@ pub(super) async fn check_xg_book(
     Ok(Json(check_xg_book_path(&state, request.path).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/opening-book/xg/install",request_body=BookPathRequest,responses((status=200,body=xg_book::XgBookStatus),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn install_xg_book(
     State(state): State<AppState>,
@@ -215,10 +227,7 @@ pub(crate) async fn lookup_position_book(
     state: &AppState,
     id: Uuid,
 ) -> Result<BookLookup, DomainError> {
-    crate::play::require_position_review_available(&state.pool, id).await?;
-    let position = crate::store::get_position(&state.pool, id)
-        .await?
-        .ok_or_else(DomainError::missing)?;
+    let position = crate::api::get_position_by_id(state, id).await?;
     let config = load(state).await?;
     if config.provider == "off"
         || crate::backgammon::ids::MatchId::decode(&position.gnubg_match_id).is_none()
@@ -228,7 +237,15 @@ pub(crate) async fn lookup_position_book(
             .lookup(&config, &position, None, None)
             .await?);
     }
-    let rule = crate::store::evaluation_cube_rule(&state.pool, &position).await?;
+    let rule = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            crate::store::matches_sqlite::evaluation_cube_rule(library, &position).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            crate::store::evaluation_cube_rule(pool, &position).await?
+        }
+    };
     if rule != crate::import::EvaluationCubeRule::Standard {
         let mut result = BookLookup::miss("The opening book does not cover this game's cube rules");
         result.provider = config.provider;
@@ -236,7 +253,7 @@ pub(crate) async fn lookup_position_book(
     }
     let beaver = state
         .opening_books
-        .source_beaver_rule(&state.pool, &position)
+        .source_beaver_rule(state, &position)
         .await?;
     Ok(state
         .opening_books
@@ -244,6 +261,7 @@ pub(crate) async fn lookup_position_book(
         .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/positions/{id}/opening-book",params(("id"=Uuid,Path)),responses((status=200,body=BookLookup),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn position_book(
     State(state): State<AppState>,
@@ -252,6 +270,7 @@ pub(super) async fn position_book(
     Ok(Json(lookup_position_book(&state, id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(

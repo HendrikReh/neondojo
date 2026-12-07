@@ -91,25 +91,29 @@ pub(super) struct MatchScope {
 }
 
 async fn match_scope(state: &AppState, id: Uuid) -> ApiResult<MatchScope> {
-    if let Some(library) = state.library() {
-        return sqlite::match_scope(library, id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::match_scope(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => sqlx::query_as(
+            "SELECT database_id,white,black FROM matches WHERE id=$1 AND NOT collection_only",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(ApiError::missing),
     }
-    sqlx::query_as(
-        "SELECT database_id,white,black FROM matches WHERE id=$1 AND NOT collection_only",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(ApiError::missing)
 }
 
 /// The completed native analysis of the match `id`: whether it has one,
 /// and its decisions.
 async fn native_match(state: &AppState, id: Uuid) -> ApiResult<(bool, Vec<SourceDecision>)> {
-    match state.library() {
-        Some(library) => recurring_mistakes::sqlite::load_native_match(library, id).await,
-        None => source::load_native_match(&state.pool, id).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            recurring_mistakes::sqlite::load_native_match(library, id).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => source::load_native_match(pool, id).await,
     }
 }
 
@@ -119,13 +123,14 @@ async fn player_history(
     database: Uuid,
     name: String,
 ) -> ApiResult<Vec<SourceDecision>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             recurring_mistakes::sqlite::load(library, Some(database), None, Some(vec![name])).await
         }
-        None => {
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
             source::load(
-                &state.pool,
+                pool,
                 Some(database),
                 None,
                 Some(std::slice::from_ref(&name)),
@@ -142,22 +147,25 @@ async fn existing(
     deck_id: Uuid,
     signatures: Vec<String>,
 ) -> ApiResult<HashMap<String, (Uuid, bool)>> {
-    if let Some(library) = state.library() {
-        return sqlite::existing(library, deck_id, signatures).await;
-    }
-    Ok(sqlx::query_as::<_, (String, Uuid, bool)>(
-        "SELECT c.signature,c.id,dc.card_id IS NOT NULL FROM learning_cards c
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::existing(library, deck_id, signatures).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(sqlx::query_as::<_, (String, Uuid, bool)>(
+            "SELECT c.signature,c.id,dc.card_id IS NOT NULL FROM learning_cards c
          LEFT JOIN deck_cards dc ON dc.card_id=c.id AND dc.deck_id=$1
          WHERE c.signature=ANY($2)",
-    )
-    .bind(deck_id)
-    .bind(&signatures)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .into_iter()
-    .map(|(signature, card, in_deck)| (signature, (card, in_deck)))
-    .collect())
+        )
+        .bind(deck_id)
+        .bind(&signatures)
+        .fetch_all(pool)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .map(|(signature, card, in_deck)| (signature, (card, in_deck)))
+        .collect()),
+    }
 }
 
 struct Eligible {
@@ -219,7 +227,7 @@ fn group(plan: GamePlan, decision: &Decision) -> Group {
     )
 }
 
-#[utoipa::path(get,path="/api/decks/{id}/card-suggestions",operation_id="preview_card_suggestions",params(("id"=Uuid,Path), SuggestionQuery),responses((status=200,body=CardSuggestions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(get,path="/api/decks/{id}/card-suggestions",operation_id="preview_card_suggestions",params(("id"=Uuid,Path), SuggestionQuery),responses((status=200,body=CardSuggestions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning"))]
 pub(super) async fn preview(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -355,7 +363,7 @@ pub(super) async fn preview(
     }))
 }
 
-#[utoipa::path(post,path="/api/decks/{id}/card-suggestions",params(("id"=Uuid,Path)),request_body=SaveSuggestions,responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(post,path="/api/decks/{id}/card-suggestions",params(("id"=Uuid,Path)),request_body=SaveSuggestions,responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning"))]
 pub(super) async fn save(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

@@ -44,6 +44,7 @@ struct ImportedCard {
     back: String,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/cards/{id}/anki/{side}", get(face))
@@ -191,6 +192,7 @@ pub(crate) async fn import_anki_package_from_path(
     import_package_file_inner(state, directory, package, permit).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/study/anki-imports",operation_id="upload_anki_import",request_body(content=super::import::AnkiUpload,content_type="multipart/form-data"),
     responses((status=201,body=Vec<ImportedAnkiDeck>),(status=413,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn upload(
@@ -349,21 +351,24 @@ pub(crate) async fn load_card_face_parts(
     card_id: Uuid,
     side: Side,
 ) -> Result<AnkiCardFaceParts, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return super::sqlite::card_face(library, card_id, side)
-            .await?
-            .ok_or_else(crate::domain_error::DomainError::missing);
-    }
-    sqlx::query_as::<_, AnkiCardFaceParts>(
-        "SELECT package, css, CASE WHEN $2 THEN back ELSE front END AS content, template_number
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::card_face(library, card_id, side)
+                .await?
+                .ok_or_else(crate::domain_error::DomainError::missing)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => sqlx::query_as::<_, AnkiCardFaceParts>(
+            "SELECT package, css, CASE WHEN $2 THEN back ELSE front END AS content, template_number
          FROM anki_card_faces WHERE card_id=$1",
-    )
-    .bind(card_id)
-    .bind(side == Side::Back)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(crate::domain_error::DomainError::missing)
+        )
+        .bind(card_id)
+        .bind(side == Side::Back)
+        .fetch_optional(pool)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(crate::domain_error::DomainError::missing),
+    }
 }
 
 fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
@@ -393,6 +398,7 @@ fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/cards/{id}/anki/{side}", params(("id"=Uuid,Path),("side"=Side,Path)),
     responses((status=200, content_type="text/html", body=String), (status=404, body=ErrorBody)), tag="Learning")]
 pub(in crate::learning) async fn face(
@@ -420,25 +426,32 @@ pub(crate) async fn load_media_blob(
     package: &str,
     name: &str,
 ) -> Result<AnkiMediaBlob, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return super::sqlite::media(library, package.to_owned(), name.to_owned())
-            .await?
-            .ok_or_else(crate::domain_error::DomainError::missing);
-    }
-    let (content_type, bytes): (String, Vec<u8>) =
-        sqlx::query_as("SELECT content_type,content FROM anki_media WHERE package=$1 AND name=$2")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::media(library, package.to_owned(), name.to_owned())
+                .await?
+                .ok_or_else(crate::domain_error::DomainError::missing)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let (content_type, bytes): (String, Vec<u8>) = sqlx::query_as(
+                "SELECT content_type,content FROM anki_media WHERE package=$1 AND name=$2",
+            )
             .bind(package)
             .bind(name)
-            .fetch_optional(&state.pool)
+            .fetch_optional(pool)
             .await
             .map_err(anyhow::Error::from)?
             .ok_or_else(crate::domain_error::DomainError::missing)?;
-    Ok(AnkiMediaBlob {
-        content_type,
-        bytes,
-    })
+            Ok(AnkiMediaBlob {
+                content_type,
+                bytes,
+            })
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/anki-media/{package}/{name}", params(("package"=String,Path),("name"=String,Path)),
     responses((status=200, description="Anki media bytes", body=Vec<u8>), (status=404, body=ErrorBody)), tag="Learning")]
 pub(in crate::learning) async fn media(
@@ -890,9 +903,12 @@ pub(crate) async fn import_rendered(
     state: &AppState,
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
-    match state.library() {
-        Some(library) => import_rendered_into_library(library, directory).await,
-        None => import_rendered_package(&state.pool, directory).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            import_rendered_into_library(library, directory).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => import_rendered_package(pool, directory).await,
     }
 }
 

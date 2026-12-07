@@ -64,6 +64,7 @@ pub(super) async fn allowance(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/api/study/learning-preferences", get(read).put(write))
 }
@@ -71,18 +72,24 @@ pub(super) fn routes() -> Router<AppState> {
 pub(crate) async fn read_preferences(
     state: &AppState,
 ) -> Result<LearningPreferences, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
-        return Ok(LearningPreferences { new_cards_per_day });
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let new_cards_per_day = super::reviews::sqlite::new_cards_per_day(library).await?;
+            Ok(LearningPreferences { new_cards_per_day })
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let new_cards_per_day =
+                sqlx::query_scalar("SELECT new_cards_per_day FROM learning_preferences")
+                    .fetch_one(pool)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            Ok(LearningPreferences { new_cards_per_day })
+        }
     }
-    let new_cards_per_day =
-        sqlx::query_scalar("SELECT new_cards_per_day FROM learning_preferences")
-            .fetch_one(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?;
-    Ok(LearningPreferences { new_cards_per_day })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path = "/api/study/learning-preferences", operation_id = "get_learning_preferences",
     responses((status = 200, body = LearningPreferences)), tag = "Learning")]
 async fn read(State(state): State<AppState>) -> ApiResult<Json<LearningPreferences>> {
@@ -98,18 +105,24 @@ pub(crate) async fn write_preferences(
             "new_cards_per_day must be between 0 and 1000",
         ));
     }
-    if let Some(library) = state.library() {
-        super::reviews::sqlite::set_new_cards_per_day(library, body.new_cards_per_day).await?;
-        return Ok(body);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::reviews::sqlite::set_new_cards_per_day(library, body.new_cards_per_day).await?;
+            Ok(body)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query("UPDATE learning_preferences SET new_cards_per_day=$1, updated_at=now()")
+                .bind(body.new_cards_per_day)
+                .execute(pool)
+                .await
+                .map_err(anyhow::Error::from)?;
+            Ok(body)
+        }
     }
-    sqlx::query("UPDATE learning_preferences SET new_cards_per_day=$1, updated_at=now()")
-        .bind(body.new_cards_per_day)
-        .execute(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    Ok(body)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put, path = "/api/study/learning-preferences", request_body = LearningPreferences,
     responses((status = 200, body = LearningPreferences), (status = 422, body = ErrorBody)),
     tag = "Learning")]
@@ -120,6 +133,7 @@ async fn write(
     Ok(Json(write_preferences(&state, body).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(paths(read, write), components(schemas(LearningPreferences)))]
 pub struct DailyDoc;

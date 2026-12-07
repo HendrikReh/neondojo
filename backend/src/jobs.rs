@@ -140,9 +140,10 @@ impl RunningJobs {
 /// and `Some(false)` when it has already finished. Results a match job saved
 /// for completed games stay with the job, as after any other failure.
 pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, Job)>> {
-    let cancelled = match state.library() {
-        Some(library) => sqlite::cancel(library, id).await?,
-        None => cancel_on_postgres(&state.pool, id).await?,
+    let cancelled = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::cancel(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => cancel_on_postgres(pool, id).await?,
     };
     let Some((true, job)) = cancelled else {
         return Ok(cancelled);
@@ -412,9 +413,10 @@ pub(crate) async fn release_leases_in(
     state: &AppState,
     claims: Vec<(Uuid, Uuid)>,
 ) -> Result<Vec<Uuid>> {
-    match state.library() {
-        Some(library) => sqlite::release_leases(library, claims).await,
-        None => release_leases(&state.pool, &claims).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::release_leases(library, claims).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => release_leases(pool, &claims).await,
     }
 }
 
@@ -484,12 +486,13 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
 /// their lease expired. PostgreSQL ignores `owned`.
 async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Claimed>> {
     let token = Uuid::new_v4();
-    let (expired, job) = match state.library() {
-        Some(library) => {
+    let (expired, job) = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             let claim = sqlite::claim(library, token, owned).await?;
             (claim.expired, claim.job)
         }
-        None => claim_on_postgres(&state.pool, token).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => claim_on_postgres(pool, token).await?,
     };
     for &id in &expired {
         state.notify_job_status(id);
@@ -545,9 +548,14 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
         Ok(data) => ("completed", Some(data), None),
         Err(error) => ("failed", None, Some(format!("{error:#}"))),
     };
-    let changed = match state.library() {
-        Some(library) => sqlite::finish(library, job.id, token, status, data, error).await?,
-        None => finish_on_postgres(&state.pool, job.id, token, status, data, error).await?,
+    let changed = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::finish(library, job.id, token, status, data, error).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            finish_on_postgres(pool, job.id, token, status, data, error).await?
+        }
     };
     if changed {
         state.notify_job_status(job.id);
@@ -626,9 +634,10 @@ impl<'a> From<&'a crate::sqlite_store::Store> for JobStore<'a> {
 impl<'a> JobStore<'a> {
     /// The store `state` runs on.
     pub(crate) fn of(state: &'a AppState) -> Self {
-        match state.library() {
-            Some(library) => Self::Library(library),
-            None => Self::Postgres(&state.pool),
+        match state.storage() {
+            crate::api::StorageRef::Library(library) => Self::Library(library),
+            #[cfg(any(test, feature = "postgres-reference"))]
+            crate::api::StorageRef::Postgres(pool) => Self::Postgres(pool),
         }
     }
 
@@ -704,11 +713,16 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 }
 
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
-    let configured_engine = match state.library() {
-        Some(library) => sqlite::claimed_engine_snapshot(library, job.id, token)
-            .await?
-            .engine()?,
-        None => store::claimed_job_engine(&state.pool, job.id, token).await?,
+    let configured_engine = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::claimed_engine_snapshot(library, job.id, token)
+                .await?
+                .engine()?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            store::claimed_job_engine(pool, job.id, token).await?
+        }
     };
     if job.kind == "rollout" {
         return crate::position_rollouts::execute(state, job, token, configured_engine).await;
@@ -719,18 +733,24 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let position_id = job
         .position_uuid
         .context("Position job has no position target")?;
-    let position = match state.library() {
-        Some(library) => {
+    let position = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library
                 .read(move |db| store::matches_sqlite::get_position(db, position_id))
                 .await?
         }
-        None => store::get_position(&state.pool, position_id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => store::get_position(pool, position_id).await?,
     }
     .context("Position no longer exists")?;
-    let cube_enabled = match state.library() {
-        Some(library) => store::matches_sqlite::evaluation_cube_rule(library, &position).await?,
-        None => store::evaluation_cube_rule(&state.pool, &position).await?,
+    let cube_enabled = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            store::matches_sqlite::evaluation_cube_rule(library, &position).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            store::evaluation_cube_rule(pool, &position).await?
+        }
     }
     .native_cube_enabled()?;
     let configured_engine =
@@ -793,9 +813,12 @@ pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
 }
 
 pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
-    let updated = match state.library() {
-        Some(library) => sqlite::progress(library, id, token, progress).await,
-        None => progress_once(&state.pool, id, token, progress).await,
+    let updated = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::progress(library, id, token, progress).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => progress_once(pool, id, token, progress).await,
     };
     match updated {
         Ok(()) => {

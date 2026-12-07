@@ -36,25 +36,29 @@ pub(super) async fn transition(
     } else {
         None
     };
-    let (match_id, invalidated_jobs) = if let Some(library) = state.library() {
-        let done = super::sqlite::transition(
-            library,
-            session.clone(),
-            saved.paused_from_database_id,
-            pausing,
-            prepared,
-        )
-        .await?;
-        (done.match_id, done.invalidated_jobs)
-    } else {
-        transition_on_postgres(
-            state,
-            &session,
-            saved.paused_from_database_id,
-            pausing,
-            prepared,
-        )
-        .await?
+    let (match_id, invalidated_jobs) = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let done = super::sqlite::transition(
+                library,
+                session.clone(),
+                saved.paused_from_database_id,
+                pausing,
+                prepared,
+            )
+            .await?;
+            (done.match_id, done.invalidated_jobs)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            transition_on_postgres(
+                state,
+                &session,
+                saved.paused_from_database_id,
+                pausing,
+                prepared,
+            )
+            .await?
+        }
     };
     session.library_match_id = Some(match_id);
     if !invalidated_jobs.is_empty() {
@@ -77,6 +81,7 @@ pub(super) async fn transition(
 
 /// The write of [`transition`] on PostgreSQL: the session's library match
 /// and the match jobs it failed.
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn transition_on_postgres(
     state: &AppState,
     session: &PlaySession,
@@ -85,9 +90,9 @@ async fn transition_on_postgres(
     prepared: Option<library::PreparedSync>,
 ) -> Result<(Uuid, Vec<Uuid>), DomainError> {
     let paused_db = library::PAUSED_MATCHES_DATABASE_ID;
-    let default_origin = library::archive_database_id(&state.pool, session).await?;
+    let default_origin = library::archive_database_id(state.reference_pool(), session).await?;
     let destinations = if let Some(origin) = paused_from {
-        let unsorted = crate::databases::default_database_id(&state.pool)
+        let unsorted = crate::databases::default_database_id(state.reference_pool())
             .await
             .map_err(anyhow::Error::from)?;
         if session.is_human_vs_human() {
@@ -100,7 +105,11 @@ async fn transition_on_postgres(
     };
     let mut databases = destinations.clone();
     databases.push(paused_db);
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let mut tx = state
+        .reference_pool()
+        .begin()
+        .await
+        .map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &databases).await?;
     let (destination, origin) = if pausing {
         (paused_db, Some(linked.map_or(default_origin, |(_, db)| db)))

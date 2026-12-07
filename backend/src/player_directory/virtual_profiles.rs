@@ -122,6 +122,7 @@ const RATEABLE_MATCH_COUNT: &str = "(SELECT count(DISTINCT s.match_id) FROM virt
 const GAME_COUNT: &str = "(SELECT count(*) FROM match_games g WHERE g.match_uuid IN (
         SELECT s.match_id FROM virtual_player_sides s WHERE s.virtual_id=vp.id))";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/virtual-players", get(list).post(create))
@@ -140,21 +141,24 @@ pub(super) fn routes() -> Router<AppState> {
 pub(crate) async fn list_virtual_service(
     state: &AppState,
 ) -> Result<VirtualPlayerList, DomainError> {
-    if let Some(library) = state.library() {
-        return library.read(sqlite::list).await;
-    }
-    let pool = &state.pool;
-    let items = sqlx::query_as(&format!(
-        "SELECT vp.id,vp.name,vp.is_me,vp.version,{MEMBER_COUNT} AS member_count,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => library.read(sqlite::list).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let items = sqlx::query_as(&format!(
+                "SELECT vp.id,vp.name,vp.is_me,vp.version,{MEMBER_COUNT} AS member_count,
            {MATCH_COUNT} AS match_count,{RATEABLE_MATCH_COUNT} AS rateable_match_count,
            {GAME_COUNT} AS game_count
          FROM virtual_player_profiles vp ORDER BY vp.is_me DESC,lower(vp.name),vp.id LIMIT $1"
-    ))
-    .bind(MAX_VIRTUAL_PROFILES)
-    .fetch_all(pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    Ok(VirtualPlayerList { items })
+            ))
+            .bind(MAX_VIRTUAL_PROFILES)
+            .fetch_all(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            Ok(VirtualPlayerList { items })
+        }
+    }
 }
 
 pub(crate) async fn create_virtual_service(
@@ -162,30 +166,36 @@ pub(crate) async fn create_virtual_service(
     name: &str,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     let name = virtual_name(name)?;
-    if let Some(library) = state.library() {
-        return sqlite::create(library, name.to_owned()).await;
-    }
-    let pool = &state.pool;
-    let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO virtual_player_profiles(name) VALUES($1)
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::create(library, name.to_owned()).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let id: Option<Uuid> = sqlx::query_scalar(
+                "INSERT INTO virtual_player_profiles(name) VALUES($1)
          ON CONFLICT ((lower(name))) DO NOTHING RETURNING id",
-    )
-    .bind(name)
-    .fetch_optional(pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let id = id.ok_or_else(taken)?;
-    Ok(details(pool, id).await?)
+            )
+            .bind(name)
+            .fetch_optional(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let id = id.ok_or_else(taken)?;
+            Ok(details(pool, id).await?)
+        }
+    }
 }
 
 pub(crate) async fn get_virtual_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    if let Some(library) = state.library() {
-        return library.read(move |db| sqlite::details(db, id)).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library.read(move |db| sqlite::details(db, id)).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(details(pool, id).await?),
     }
-    Ok(details(&state.pool, id).await?)
 }
 
 pub(crate) async fn rename_virtual_service(
@@ -195,26 +205,32 @@ pub(crate) async fn rename_virtual_service(
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     let name = virtual_name(name)?;
-    if let Some(library) = state.library() {
-        return sqlite::rename(library, id, name.to_owned(), version).await;
-    }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    lock(&mut tx, id, version).await?;
-    let renamed =
-        sqlx::query("UPDATE virtual_player_profiles SET name=$2,version=version+1 WHERE id=$1")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::rename(library, id, name.to_owned(), version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock(&mut tx, id, version).await?;
+            let renamed = sqlx::query(
+                "UPDATE virtual_player_profiles SET name=$2,version=version+1 WHERE id=$1",
+            )
             .bind(id)
             .bind(name)
             .execute(&mut *tx)
             .await;
-    match renamed {
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-            return Err(taken().into());
+            match renamed {
+                Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                    return Err(taken().into());
+                }
+                result => result.map_err(anyhow::Error::from)?,
+            };
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(details(pool, id).await?)
         }
-        result => result.map_err(anyhow::Error::from)?,
-    };
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(details(pool, id).await?)
+    }
 }
 
 pub(crate) async fn delete_virtual_service(
@@ -222,20 +238,23 @@ pub(crate) async fn delete_virtual_service(
     id: Uuid,
     version: i64,
 ) -> Result<(), DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::delete(library, id, version).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::delete(library, id, version).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock(&mut tx, id, version).await?;
+            // Members cascade; the real profiles stay untouched.
+            sqlx::query("DELETE FROM virtual_player_profiles WHERE id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(())
+        }
     }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    lock(&mut tx, id, version).await?;
-    // Members cascade; the real profiles stay untouched.
-    sqlx::query("DELETE FROM virtual_player_profiles WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(())
 }
 
 pub(crate) async fn add_virtual_member_service(
@@ -244,54 +263,59 @@ pub(crate) async fn add_virtual_member_service(
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::add_member(library, id, profile_id, version).await;
-    }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    lock(&mut tx, id, version).await?;
-    // Lock the real profile so a concurrent merge cannot delete it meanwhile.
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM player_profiles WHERE id=$1 FOR SHARE")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::add_member(library, id, profile_id, version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock(&mut tx, id, version).await?;
+            // Lock the real profile so a concurrent merge cannot delete it meanwhile.
+            let exists: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM player_profiles WHERE id=$1 FOR SHARE")
+                    .bind(profile_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            if exists.is_none() {
+                return Err(DomainError::invalid("Choose an existing player profile"));
+            }
+            let current: Option<VirtualPlayerRef> = sqlx::query_as(
+                "SELECT vp.id,vp.name FROM virtual_player_members v
+         JOIN virtual_player_profiles vp ON vp.id=v.virtual_id WHERE v.profile_id=$1",
+            )
             .bind(profile_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-    if exists.is_none() {
-        return Err(DomainError::invalid("Choose an existing player profile"));
-    }
-    let current: Option<VirtualPlayerRef> = sqlx::query_as(
-        "SELECT vp.id,vp.name FROM virtual_player_members v
-         JOIN virtual_player_profiles vp ON vp.id=v.virtual_id WHERE v.profile_id=$1",
-    )
-    .bind(profile_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    match current {
-        Some(current) if current.id == id => {}
-        Some(_) => {
-            return Err(already_member().into());
-        }
-        None => {
-            let added = sqlx::query(
-                "INSERT INTO virtual_player_members(profile_id,virtual_id) VALUES($1,$2)
+            match current {
+                Some(current) if current.id == id => {}
+                Some(_) => {
+                    return Err(already_member().into());
+                }
+                None => {
+                    let added = sqlx::query(
+                        "INSERT INTO virtual_player_members(profile_id,virtual_id) VALUES($1,$2)
                  ON CONFLICT(profile_id) DO NOTHING",
-            )
-            .bind(profile_id)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?
-            .rows_affected();
-            if added == 0 {
-                return Err(already_member().into());
+                    )
+                    .bind(profile_id)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .rows_affected();
+                    if added == 0 {
+                        return Err(already_member().into());
+                    }
+                    bump(&mut tx, id).await?;
+                }
             }
-            bump(&mut tx, id).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(details(pool, id).await?)
         }
     }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(details(pool, id).await?)
 }
 
 pub(crate) async fn remove_virtual_member_service(
@@ -300,96 +324,111 @@ pub(crate) async fn remove_virtual_member_service(
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::remove_member(library, id, profile_id, version).await;
-    }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    lock(&mut tx, id, version).await?;
-    let removed =
-        sqlx::query("DELETE FROM virtual_player_members WHERE profile_id=$1 AND virtual_id=$2")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::remove_member(library, id, profile_id, version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock(&mut tx, id, version).await?;
+            let removed = sqlx::query(
+                "DELETE FROM virtual_player_members WHERE profile_id=$1 AND virtual_id=$2",
+            )
             .bind(profile_id)
             .bind(id)
             .execute(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?
             .rows_affected();
-    if removed > 0 {
-        bump(&mut tx, id).await?;
+            if removed > 0 {
+                bump(&mut tx, id).await?;
+            }
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(details(pool, id).await?)
+        }
     }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(details(pool, id).await?)
 }
 
 pub(crate) async fn get_my_profile_service(
     state: &AppState,
 ) -> Result<MyPlayerProfile, DomainError> {
-    if let Some(library) = state.library() {
-        return library.read(sqlite::me).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => library.read(sqlite::me).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let profile = crate::player_scope::my_virtual_profile(pool)
+                .await?
+                .map(|(id, name)| VirtualPlayerRef { id, name });
+            Ok(MyPlayerProfile { profile })
+        }
     }
-    let profile = crate::player_scope::my_virtual_profile(&state.pool)
-        .await?
-        .map(|(id, name)| VirtualPlayerRef { id, name });
-    Ok(MyPlayerProfile { profile })
 }
 
 pub(crate) async fn set_my_profile_service(
     state: &AppState,
     id: Option<Uuid>,
 ) -> Result<MyPlayerProfile, DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::set_me(library, id).await;
-    }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    // Serializes concurrent choices, the only writers of `is_me`; the partial
-    // unique index enforces one "me". Other edits lock only their own row.
-    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::MY_VIRTUAL_PLAYER)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if let Some(id) = id {
-        // Keeps a concurrent delete from removing the choice before it is saved.
-        let exists: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM virtual_player_profiles WHERE id=$1 FOR UPDATE")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::set_me(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            // Serializes concurrent choices, the only writers of `is_me`; the partial
+            // unique index enforces one "me". Other edits lock only their own row.
+            crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::MY_VIRTUAL_PLAYER)
+                .await
+                .map_err(anyhow::Error::from)?;
+            if let Some(id) = id {
+                // Keeps a concurrent delete from removing the choice before it is saved.
+                let exists: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM virtual_player_profiles WHERE id=$1 FOR UPDATE",
+                )
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(anyhow::Error::from)?;
-        if exists.is_none() {
-            return Err(DomainError::invalid(
-                "Choose an existing virtual player profile",
-            ));
-        }
-    }
-    // Clear first: the unique index is checked row by row.
-    sqlx::query(
-        "UPDATE virtual_player_profiles SET is_me=false,version=version+1
+                if exists.is_none() {
+                    return Err(DomainError::invalid(
+                        "Choose an existing virtual player profile",
+                    ));
+                }
+            }
+            // Clear first: the unique index is checked row by row.
+            sqlx::query(
+                "UPDATE virtual_player_profiles SET is_me=false,version=version+1
          WHERE is_me AND id IS DISTINCT FROM $1",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    sqlx::query(
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            sqlx::query(
         "UPDATE virtual_player_profiles SET is_me=true,version=version+1 WHERE id=$1 AND NOT is_me",
     )
     .bind(id)
     .execute(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let profile = sqlx::query_as("SELECT id,name FROM virtual_player_profiles WHERE is_me")
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(MyPlayerProfile { profile })
+            let profile = sqlx::query_as("SELECT id,name FROM virtual_player_profiles WHERE is_me")
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(MyPlayerProfile { profile })
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/virtual-players",operation_id="list_virtual_players",responses((status=200,body=VirtualPlayerList)),tag="Players")]
 async fn list(State(state): State<AppState>) -> ApiResult<Json<VirtualPlayerList>> {
     Ok(Json(list_virtual_service(&state).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/virtual-players",operation_id="create_virtual_player",request_body=VirtualPlayerCreate,responses((status=201,body=VirtualPlayerDetails),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn create(
     State(state): State<AppState>,
@@ -401,6 +440,7 @@ async fn create(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/virtual-players/{id}",operation_id="get_virtual_player",params(("id"=Uuid,Path)),responses((status=200,body=VirtualPlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
 async fn detail(
     State(state): State<AppState>,
@@ -444,6 +484,7 @@ async fn details(pool: &PgPool, id: Uuid) -> ApiResult<VirtualPlayerDetails> {
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/virtual-players/{id}",params(("id"=Uuid,Path)),request_body=VirtualPlayerRename,responses((status=200,body=VirtualPlayerDetails),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn rename(
     State(state): State<AppState>,
@@ -455,6 +496,7 @@ async fn rename(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/virtual-players/{id}",operation_id="delete_virtual_player",params(("id"=Uuid,Path),VirtualPlayerVersion),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Players")]
 async fn remove(
     State(state): State<AppState>,
@@ -465,6 +507,7 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/virtual-players/{id}/members",params(("id"=Uuid,Path)),request_body=VirtualPlayerMemberWrite,responses((status=200,body=VirtualPlayerDetails),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn add_member(
     State(state): State<AppState>,
@@ -476,6 +519,7 @@ async fn add_member(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/virtual-players/{id}/members/{profile_id}",params(("id"=Uuid,Path),("profile_id"=Uuid,Path),VirtualPlayerVersion),responses((status=200,body=VirtualPlayerDetails),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Players")]
 async fn remove_member(
     State(state): State<AppState>,
@@ -487,11 +531,13 @@ async fn remove_member(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/virtual-players/me",responses((status=200,body=MyPlayerProfile)),tag="Players")]
 async fn me(State(state): State<AppState>) -> ApiResult<Json<MyPlayerProfile>> {
     Ok(Json(get_my_profile_service(&state).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/virtual-players/me",request_body=MyPlayerProfileWrite,responses((status=200,body=MyPlayerProfile),(status=422,body=ErrorBody)),tag="Players")]
 async fn set_me(
     State(state): State<AppState>,
@@ -546,6 +592,7 @@ fn already_member() -> ApiError {
     conflict("Player profile already belongs to another virtual profile; remove it there first")
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(

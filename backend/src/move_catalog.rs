@@ -37,6 +37,7 @@ pub struct GameDecisions {
     pub items: Vec<StoredMove>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -130,43 +131,48 @@ pub(crate) async fn load_game_decisions(
     id: Uuid,
     game_no: i32,
 ) -> Result<GameDecisions, crate::domain_error::DomainError> {
-    if state.library().is_some() {
-        return sqlite::game_decisions(state, id, game_no).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if !exists {
-        return Err(crate::domain_error::DomainError::missing());
-    }
-    let game_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM match_games WHERE match_uuid=$1 AND game_no=$2")
+    match state.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::game_decisions(state, id, game_no).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            crate::play::require_review_available_on(&mut *tx, id).await?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            if !exists {
+                return Err(crate::domain_error::DomainError::missing());
+            }
+            let game_id: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM match_games WHERE match_uuid=$1 AND game_no=$2")
+                    .bind(id)
+                    .bind(game_no)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            let game_id = game_id.ok_or_else(crate::domain_error::DomainError::missing)?;
+            let items = sqlx::query_as(
+                "SELECT * FROM match_moves WHERE match_uuid=$1 AND game_no=$2 ORDER BY move_no",
+            )
             .bind(id)
             .bind(game_no)
-            .fetch_optional(&mut *tx)
+            .fetch_all(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-    let game_id = game_id.ok_or_else(crate::domain_error::DomainError::missing)?;
-    let items = sqlx::query_as(
-        "SELECT * FROM match_moves WHERE match_uuid=$1 AND game_no=$2 ORDER BY move_no",
-    )
-    .bind(id)
-    .bind(game_no)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(GameDecisions {
-        game_id,
-        game_no,
-        items,
-    })
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(GameDecisions {
+                game_id,
+                game_no,
+                items,
+            })
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/matches/{id}/games/{game_no}/decisions",params(("id"=Uuid,Path),("game_no"=i32,Path)),responses((status=200,body=GameDecisions),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Library")]
 async fn game_decisions(
     State(state): State<AppState>,
@@ -179,19 +185,23 @@ pub(crate) async fn load_move(
     state: &AppState,
     id: Uuid,
 ) -> Result<StoredMove, crate::domain_error::DomainError> {
-    if state.library().is_some() {
-        return sqlite::load_move(state, id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::load_move(state, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let event: Option<StoredMove> = sqlx::query_as("SELECT * FROM match_moves WHERE id=$1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(anyhow::Error::from)?;
+            let event = event.ok_or_else(crate::domain_error::DomainError::missing)?;
+            crate::play::require_review_available(pool, event.match_uuid).await?;
+            Ok(event)
+        }
     }
-    let event: Option<StoredMove> = sqlx::query_as("SELECT * FROM match_moves WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let event = event.ok_or_else(crate::domain_error::DomainError::missing)?;
-    crate::play::require_review_available(&state.pool, event.match_uuid).await?;
-    Ok(event)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/moves/{id}",params(("id"=Uuid,Path)),responses((status=200,body=StoredMove),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Library")]
 async fn get_move(
     State(state): State<AppState>,
@@ -200,6 +210,7 @@ async fn get_move(
     Ok(Json(load_move(&state, id).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(game_decisions, get_move),

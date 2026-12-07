@@ -675,7 +675,13 @@ async fn source_money_rules_are_explicit_and_unknown_mat_rules_miss(pool: sqlx::
             .unwrap();
         assert_eq!(
             cache
-                .source_beaver_rule(&pool, &page.items[0])
+                .source_beaver_rule(
+                    &AppState::new(
+                        pool.clone(),
+                        crate::engine::Engine::new("/missing/gnubg".into())
+                    ),
+                    &page.items[0]
+                )
                 .await
                 .unwrap(),
             expected

@@ -37,16 +37,20 @@ pub(super) fn write_error(e: sqlx::Error) -> ApiError {
 pub(crate) async fn list_saved_filters(
     s: &AppState,
 ) -> Result<Vec<SavedPositionFilter>, crate::domain_error::DomainError> {
-    if let Some(library) = s.library() {
-        return super::sqlite::list(library).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => super::sqlite::list(library).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let rows = sqlx::query(&format!("{SAVED_SELECT} ORDER BY lower(f.name),f.id"))
+                .fetch_all(pool)
+                .await
+                .map_err(anyhow::Error::from)?;
+            Ok(rows.into_iter().map(saved).collect::<ApiResult<_>>()?)
+        }
     }
-    let rows = sqlx::query(&format!("{SAVED_SELECT} ORDER BY lower(f.name),f.id"))
-        .fetch_all(&s.pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    Ok(rows.into_iter().map(saved).collect::<ApiResult<_>>()?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/position-filters",responses((status=200,body=[SavedPositionFilter])),tag="Positions")]
 pub(super) async fn list_filters(
     State(s): State<AppState>,
@@ -60,42 +64,48 @@ pub(crate) async fn create_saved_filter(
 ) -> Result<SavedPositionFilter, crate::domain_error::DomainError> {
     let name = validate_name(input.name)?;
     let definition = input.definition.validate()?;
-    if let Some(library) = s.library() {
-        return super::sqlite::create(library, name, definition).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::create(library, name, definition).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            database_exists(pool, definition.database_id).await?;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::POSITION_FILTER_LIMIT)
+                .await
+                .map_err(anyhow::Error::from)?;
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM position_filters")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            if count >= 200 {
+                return Err(crate::domain_error::DomainError::invalid(
+                    "At most 200 saved position filters are supported",
+                ));
+            }
+            let id = Uuid::new_v4();
+            sqlx::query("INSERT INTO position_filters(id,name,definition) VALUES($1,$2,$3)")
+                .bind(id)
+                .bind(name)
+                .bind(serde_json::to_value(definition).map_err(anyhow::Error::from)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(write_error)?;
+            let result = saved(
+                sqlx::query(&format!("{SAVED_SELECT} WHERE f.id=$1"))
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?,
+            )?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(result)
+        }
     }
-    database_exists(&s.pool, definition.database_id).await?;
-    let mut tx = s.pool.begin().await.map_err(anyhow::Error::from)?;
-    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::POSITION_FILTER_LIMIT)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM position_filters")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if count >= 200 {
-        return Err(crate::domain_error::DomainError::invalid(
-            "At most 200 saved position filters are supported",
-        ));
-    }
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO position_filters(id,name,definition) VALUES($1,$2,$3)")
-        .bind(id)
-        .bind(name)
-        .bind(serde_json::to_value(definition).map_err(anyhow::Error::from)?)
-        .execute(&mut *tx)
-        .await
-        .map_err(write_error)?;
-    let result = saved(
-        sqlx::query(&format!("{SAVED_SELECT} WHERE f.id=$1"))
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?,
-    )?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(result)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/position-filters",request_body=CreatePositionFilter,responses((status=201,body=SavedPositionFilter),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Positions")]
 pub(super) async fn create_filter(
     State(s): State<AppState>,
@@ -119,28 +129,34 @@ pub(crate) async fn update_saved_filter(
             "expected_version must be positive",
         ));
     }
-    if let Some(library) = s.library() {
-        return super::sqlite::update(library, id, name, definition, input.expected_version).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::update(library, id, name, definition, input.expected_version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            database_exists(pool, definition.database_id).await?;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            let changed=sqlx::query("UPDATE position_filters SET name=$2,definition=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$4").bind(id).bind(name).bind(serde_json::to_value(definition).map_err(anyhow::Error::from)?).bind(input.expected_version).execute(&mut *tx).await.map_err(write_error)?.rows_affected();
+            let row = sqlx::query(&format!("{SAVED_SELECT} WHERE f.id=$1"))
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?
+                .ok_or_else(crate::domain_error::DomainError::missing)?;
+            if changed == 0 {
+                return Err(crate::domain_error::DomainError::conflict(
+                    "Position filter was changed; reload before saving",
+                ));
+            }
+            let result = saved(row)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(result)
+        }
     }
-    database_exists(&s.pool, definition.database_id).await?;
-    let mut tx = s.pool.begin().await.map_err(anyhow::Error::from)?;
-    let changed=sqlx::query("UPDATE position_filters SET name=$2,definition=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$4").bind(id).bind(name).bind(serde_json::to_value(definition).map_err(anyhow::Error::from)?).bind(input.expected_version).execute(&mut *tx).await.map_err(write_error)?.rows_affected();
-    let row = sqlx::query(&format!("{SAVED_SELECT} WHERE f.id=$1"))
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(crate::domain_error::DomainError::missing)?;
-    if changed == 0 {
-        return Err(crate::domain_error::DomainError::conflict(
-            "Position filter was changed; reload before saving",
-        ));
-    }
-    let result = saved(row)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(result)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/position-filters/{id}",params(("id"=Uuid,Path)),request_body=UpdatePositionFilter,responses((status=200,body=SavedPositionFilter),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Positions")]
 pub(super) async fn update_filter(
     State(s): State<AppState>,
@@ -160,34 +176,40 @@ pub(crate) async fn delete_saved_filter(
             "expected_version must be positive",
         ));
     }
-    if let Some(library) = s.library() {
-        return super::sqlite::delete(library, id, expected_version).await;
-    }
-    let changed = sqlx::query("DELETE FROM position_filters WHERE id=$1 AND version=$2")
-        .bind(id)
-        .bind(expected_version)
-        .execute(&s.pool)
-        .await
-        .map_err(anyhow::Error::from)?
-        .rows_affected();
-    if changed == 0 {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM position_filters WHERE id=$1)")
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::delete(library, id, expected_version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let changed = sqlx::query("DELETE FROM position_filters WHERE id=$1 AND version=$2")
                 .bind(id)
-                .fetch_one(&s.pool)
+                .bind(expected_version)
+                .execute(pool)
                 .await
-                .map_err(anyhow::Error::from)?;
-        return Err(if exists {
-            crate::domain_error::DomainError::conflict(
-                "Position filter was changed; reload before deleting",
-            )
-        } else {
-            crate::domain_error::DomainError::missing()
-        });
+                .map_err(anyhow::Error::from)?
+                .rows_affected();
+            if changed == 0 {
+                let exists: bool =
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM position_filters WHERE id=$1)")
+                        .bind(id)
+                        .fetch_one(pool)
+                        .await
+                        .map_err(anyhow::Error::from)?;
+                return Err(if exists {
+                    crate::domain_error::DomainError::conflict(
+                        "Position filter was changed; reload before deleting",
+                    )
+                } else {
+                    crate::domain_error::DomainError::missing()
+                });
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/position-filters/{id}",params(("id"=Uuid,Path),DeletePositionFilter),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Positions")]
 pub(super) async fn delete_filter(
     State(s): State<AppState>,

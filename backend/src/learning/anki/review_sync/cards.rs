@@ -5,9 +5,10 @@ pub(in crate::learning::anki) async fn deck_cards(
     state: &AppState,
     id: Uuid,
 ) -> ApiResult<HashMap<String, Uuid>> {
-    let rows = match state.library() {
-        Some(library) => sqlite::deck_card_rows(library, id).await?,
-        None => deck_card_rows(&state.pool, id).await?,
+    let rows = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::deck_card_rows(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => deck_card_rows(pool, id).await?,
     };
     identities(rows)
 }

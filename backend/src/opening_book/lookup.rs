@@ -210,7 +210,7 @@ impl LookupCache {
     /// match rule rather than treating different money rules alike.
     pub(super) async fn source_beaver_rule(
         &self,
-        pool: &sqlx::PgPool,
+        state: &AppState,
         position: &Position,
     ) -> Result<Option<bool>> {
         use crate::backgammon::ids::{Field, MatchId};
@@ -220,11 +220,40 @@ impl LookupCache {
         if length > 0 {
             return Ok(Some(false));
         }
-        let row: Option<(MatchFormat, Option<bool>)> =
-            sqlx::query_as("SELECT format,beaver_enabled FROM matches WHERE id=$1")
-                .bind(position.match_uuid)
-                .fetch_optional(pool)
-                .await?;
+        let id = position.match_uuid;
+        let row: Option<(MatchFormat, Option<bool>)> = match state.storage() {
+            crate::api::StorageRef::Library(library) => {
+                library
+                    .read(move |db| -> anyhow::Result<_> {
+                        use rusqlite::OptionalExtension;
+                        let row = db
+                            .query_row(
+                                "SELECT format,beaver_enabled FROM matches WHERE id=?1",
+                                [crate::sqlite_store::codec::Id(id)],
+                                |row| {
+                                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<bool>>(1)?))
+                                },
+                            )
+                            .optional()?;
+                        row.map(|(format, enabled)| {
+                            Ok((
+                                MatchFormat::from_extension(&format)
+                                    .context("Unknown source match format")?,
+                                enabled,
+                            ))
+                        })
+                        .transpose()
+                    })
+                    .await?
+            }
+            #[cfg(any(test, feature = "postgres-reference"))]
+            crate::api::StorageRef::Postgres(pool) => {
+                sqlx::query_as("SELECT format,beaver_enabled FROM matches WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            }
+        };
         let Some((format, beaver_enabled)) = row else {
             return Ok(None);
         };

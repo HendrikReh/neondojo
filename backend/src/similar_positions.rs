@@ -25,8 +25,7 @@ pub use history::{
     HistoryQuery, SaveSimilarPracticeSummary, SimilarPracticeHistory, SimilarPracticeSummary,
 };
 pub(crate) use history::{
-    SimilarPracticeHistoryDoc, list_similar_practice_history_service,
-    save_similar_practice_summary_service,
+    list_similar_practice_history_service, save_similar_practice_summary_service,
 };
 
 const RESULT_LIMIT: usize = 50;
@@ -111,6 +110,7 @@ struct Target {
     review_blocked: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/positions/{id}/similar", get(search))
@@ -124,54 +124,56 @@ pub(crate) async fn find_similar(
     id: Uuid,
     query: SimilarQuery,
 ) -> Result<SimilarPositions, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::find_similar(library, id, query).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let target: Target = sqlx::query_as(&format!(
-        "SELECT p.board,p.player,coalesce(m.source_match_id,m.id) AS source_match,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::find_similar(library, id, query).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let target: Target = sqlx::query_as(&format!(
+                "SELECT p.board,p.player,coalesce(m.source_match_id,m.id) AS source_match,
                 CASE WHEN NOT m.collection_only THEN m.sha256 END AS source_hash,
                 {REVIEW_BLOCKED} AS review_blocked
          FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1"
-    ))
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(crate::domain_error::DomainError::missing)?;
-    if target.review_blocked {
-        return Err(crate::domain_error::DomainError::invalid(
-            "Complete the competition match before requesting analysis",
-        ));
-    }
-    let origin = profile(&target.board, target.player).ok_or_else(|| {
-        crate::domain_error::DomainError::invalid(
-            "Target position has an invalid checker arrangement",
-        )
-    })?;
+            ))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?
+            .ok_or_else(crate::domain_error::DomainError::missing)?;
+            if target.review_blocked {
+                return Err(crate::domain_error::DomainError::invalid(
+                    "Complete the competition match before requesting analysis",
+                ));
+            }
+            let origin = profile(&target.board, target.player).ok_or_else(|| {
+                crate::domain_error::DomainError::invalid(
+                    "Target position has an invalid checker arrangement",
+                )
+            })?;
 
-    // Read only board vectors while ranking. Keep the closest 50 in memory and
-    // load their full decision context from the same snapshot afterward.
-    //
-    // The distance between two positions is at least the sum of their own
-    // and opposing pip-count differences (see `pips`). Ranking therefore reads
-    // the positions within a band of that sum around the target through
-    // `positions_similar_pips_idx` (migration 0091), widening it until 50 hits
-    // are no farther than the band reaches: every position outside the band is
-    // then strictly farther than the 50th. A band that covers every possible
-    // pip count is a complete scan.
-    let filter = Filter {
-        target: id,
-        include_current_match: query.include_current_match,
-        source_match: target.source_match,
-        source_hash: target.source_hash,
-        same_dice: query.same_dice,
-        same_score: query.same_score,
-        same_cube: query.same_cube,
-    };
-    let closest = nearest(&mut tx, &filter, &origin).await?;
-    let (distances, ids): (Vec<i32>, Vec<Uuid>) = closest.into_sorted_vec().into_iter().unzip();
-    let items = sqlx::query_as(
+            // Read only board vectors while ranking. Keep the closest 50 in memory and
+            // load their full decision context from the same snapshot afterward.
+            //
+            // The distance between two positions is at least the sum of their own
+            // and opposing pip-count differences (see `pips`). Ranking therefore reads
+            // the positions within a band of that sum around the target through
+            // `positions_similar_pips_idx` (migration 0091), widening it until 50 hits
+            // are no farther than the band reaches: every position outside the band is
+            // then strictly farther than the 50th. A band that covers every possible
+            // pip count is a complete scan.
+            let filter = Filter {
+                target: id,
+                include_current_match: query.include_current_match,
+                source_match: target.source_match,
+                source_hash: target.source_hash,
+                same_dice: query.same_dice,
+                same_score: query.same_score,
+                same_cube: query.same_cube,
+            };
+            let closest = nearest(&mut tx, &filter, &origin).await?;
+            let (distances, ids): (Vec<i32>, Vec<Uuid>) =
+                closest.into_sorted_vec().into_iter().unzip();
+            let items = sqlx::query_as(
         "WITH ranked AS (
              SELECT * FROM unnest($1::uuid[],$2::integer[]) WITH ORDINALITY AS r(id,distance,ordinal)
          ), displayed AS (
@@ -198,10 +200,13 @@ pub(crate) async fn find_similar(
     .fetch_all(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(SimilarPositions { items })
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(SimilarPositions { items })
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/positions/{id}/similar", operation_id="search_similar_positions",
     params(("id"=Uuid, Path, description="Target checker occurrence"), SimilarQuery),
     responses((status=200,body=SimilarPositions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),
@@ -220,10 +225,11 @@ pub(crate) async fn reveal_practice_answer(
 ) -> Result<CheckerPracticeAnswer, crate::domain_error::DomainError> {
     let position = practice_position(state, id).await?;
     let answer = checker_answer(state, &position).await?;
-    crate::play::require_review_available(&state.pool, position.match_uuid).await?;
+    crate::play::require_review_available_in(state, position.match_uuid).await?;
     Ok(answer)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/positions/{id}/practice-answer", operation_id="reveal_practice_answer",
     params(("id"=Uuid, Path, description="Checker occurrence to reveal")),
     responses((status=200,body=CheckerPracticeAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=500,body=ErrorBody)),
@@ -236,10 +242,7 @@ async fn reveal(
 }
 
 async fn practice_position(state: &AppState, id: Uuid) -> ApiResult<Position> {
-    let position = store::get_position(&state.pool, id)
-        .await?
-        .ok_or_else(ApiError::missing)?;
-    crate::play::require_review_available(&state.pool, position.match_uuid).await?;
+    let position = crate::api::get_position_by_id(state, id).await?;
     if !matches!(position.dice.as_slice(), [1..=6, 1..=6]) {
         return Err(ApiError::invalid("Practice requires a checker roll"));
     }
@@ -259,7 +262,7 @@ pub(crate) async fn score_practice_move(
         &PracticeAnswer::Checker { steps: input.steps },
     )
     .await?;
-    crate::play::require_review_available(&state.pool, position.match_uuid).await?;
+    crate::play::require_review_available_in(state, position.match_uuid).await?;
     let (engine, plies) = evaluation.source();
     let (played_equity, best_equity) = evaluation.equities();
     Ok(CheckerPracticeScore {
@@ -273,6 +276,7 @@ pub(crate) async fn score_practice_move(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/positions/{id}/practice-score",
     params(("id"=Uuid, Path, description="Checker occurrence to score")),
     request_body=CheckerPracticeMove,
@@ -490,6 +494,7 @@ fn distance(first: &CheckerProfile, second: &CheckerProfile) -> i32 {
         .sum()
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(search, reveal, score),
@@ -910,3 +915,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use history::SimilarPracticeHistoryDoc;

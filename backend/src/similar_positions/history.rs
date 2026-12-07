@@ -72,6 +72,7 @@ pub struct SimilarPracticeHistory {
     pub next_cursor: Option<Uuid>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route(
         "/api/study/similar-practice",
@@ -113,31 +114,37 @@ pub(crate) async fn save_similar_practice_summary_service(
         average_equity_loss: 0.0,
         is_retry: round.is_retry,
     };
-    if let Some(library) = state.library() {
-        let saved = super::sqlite::save_summary(library, summary).await?;
-        return Ok(saved.with_average());
-    }
-    sqlx::query("INSERT INTO similar_practice_summaries(id,completed_at,total_positions,scored_moves,missed_moves,total_equity_loss,is_retry)
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let saved = super::sqlite::save_summary(library, summary).await?;
+            Ok(saved.with_average())
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query("INSERT INTO similar_practice_summaries(id,completed_at,total_positions,scored_moves,missed_moves,total_equity_loss,is_retry)
                  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING")
         .bind(round.id).bind(completed_at).bind(round.total_positions).bind(scored).bind(missed).bind(total).bind(round.is_retry)
-        .execute(&state.pool).await.map_err(anyhow::Error::from)?;
-    let saved: SimilarPracticeSummary = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM similar_practice_summaries WHERE id=$1"
-    ))
-    .bind(round.id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    if !saved.same_round(&summary) {
-        return Err(DomainError::conflict(SAVED_DIFFERENTLY));
+        .execute(pool).await.map_err(anyhow::Error::from)?;
+            let saved: SimilarPracticeSummary = sqlx::query_as(&format!(
+                "SELECT {COLUMNS} FROM similar_practice_summaries WHERE id=$1"
+            ))
+            .bind(round.id)
+            .fetch_one(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            if !saved.same_round(&summary) {
+                return Err(DomainError::conflict(SAVED_DIFFERENTLY));
+            }
+            Ok(saved.with_average())
+        }
     }
-    Ok(saved.with_average())
 }
 
 /// A retried save of a round that was saved with another summary.
 pub(super) const SAVED_DIFFERENTLY: &str =
     "This practice round was already saved with a different summary";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/study/similar-practice",request_body=SaveSimilarPracticeSummary,
     responses((status=200,body=SimilarPracticeSummary),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Study")]
 async fn save_similar_practice_summary(
@@ -153,15 +160,20 @@ pub(crate) async fn list_similar_practice_history_service(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SimilarPracticeHistory, DomainError> {
-    let mut items: Vec<SimilarPracticeSummary> = if let Some(library) = state.library() {
-        super::sqlite::summaries(library, before, PAGE_SIZE + 1).await?
-    } else {
-        sqlx::query_as(&format!(
+    let mut items: Vec<SimilarPracticeSummary> = match state.storage() {
+crate::api::StorageRef::Library(library) => {
+super::sqlite::summaries(library, before, PAGE_SIZE + 1).await?
+},
+#[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => {
+sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM similar_practice_summaries
          WHERE $1::uuid IS NULL OR (completed_at,id) < (SELECT completed_at,id FROM similar_practice_summaries WHERE id=$1)
          ORDER BY completed_at DESC,id DESC LIMIT $2"
-    )).bind(before).bind((PAGE_SIZE + 1) as i64).fetch_all(&state.pool).await.map_err(anyhow::Error::from)?
-    };
+    )).bind(before).bind((PAGE_SIZE + 1) as i64).fetch_all(pool).await.map_err(anyhow::Error::from)?
+}
+}
+;
     let next_cursor = if items.len() > PAGE_SIZE {
         items.truncate(PAGE_SIZE);
         items.last().map(|item| item.id)
@@ -177,6 +189,7 @@ pub(crate) async fn list_similar_practice_history_service(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/study/similar-practice",params(HistoryQuery),
     responses((status=200,body=SimilarPracticeHistory),(status=422,body=ErrorBody)),tag="Study")]
 async fn list_similar_practice_history(
@@ -188,6 +201,7 @@ async fn list_similar_practice_history(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(save_similar_practice_summary, list_similar_practice_history),

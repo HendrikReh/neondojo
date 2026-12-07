@@ -13,8 +13,8 @@ mod tests;
 
 pub use progress::LiveProgress;
 pub(crate) use routes::{
-    EngineMatchDoc, cancel_series, create_series, delete_series, list_series, resume_series,
-    routes, series_details, series_library_match, series_sgf,
+    cancel_series, create_series, delete_series, list_series, resume_series, series_details,
+    series_library_match, series_sgf,
 };
 pub(crate) use runner::ENGINE_DUELS_DATABASE_ID;
 pub use runner::worker;
@@ -230,3 +230,9 @@ pub struct SeriesPage {
     pub runs: Vec<Series>,
     pub next_cursor: Option<Uuid>,
 }
+
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use routes::routes;
+
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use routes::EngineMatchDoc;

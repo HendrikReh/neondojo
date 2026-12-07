@@ -198,27 +198,26 @@ async fn checkpoint(
     saved: &LocalRolloutResult,
     percent: i32,
 ) -> Result<()> {
-    if let Some(library) = state.library() {
-        return super::sqlite::checkpoint(
-            library,
-            id,
-            token,
-            serde_json::to_value(saved)?,
-            percent,
-        )
-        .await;
-    }
-    let mut tx = state.pool.begin().await?;
-    let update = sqlx::query("UPDATE jobs SET result=$3,progress=$4,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::checkpoint(library, id, token, serde_json::to_value(saved)?, percent)
+                .await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await?;
+            let update = sqlx::query("UPDATE jobs SET result=$3,progress=$4,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
         .bind(id).bind(token).bind(sqlx::types::Json(saved)).bind(percent).execute(&mut *tx).await?;
-    ensure!(update.rows_affected() == 1, "Job lease was lost");
-    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
-        .bind(id)
-        .bind(json!({"status":"running","progress":percent}))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(())
+            ensure!(update.rows_affected() == 1, "Job lease was lost");
+            sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'progress',$2)")
+                .bind(id)
+                .bind(json!({"status":"running","progress":percent}))
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(())
+        }
+    }
 }
 
 /// A TachiAI rollout: BGBlitz's, in one engine call. The plays share their

@@ -21,12 +21,13 @@ pub(crate) async fn execute(
     engine: &crate::engines::AnalysisEngine,
 ) -> Result<Value> {
     let mut job = job.clone();
-    let (source, total_moves, completed) = match state.library() {
-        Some(library) => {
+    let (source, total_moves, completed) = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             let job = job.clone();
             library.read(move |db| sqlite::source(db, &job)).await?
         }
-        None => source_on_postgres(&state.pool, &job).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => source_on_postgres(pool, &job).await?,
     };
     let mut summary: MatchAnalysisSummary = if let Some(value) = &job.result {
         serde_json::from_value(value.clone()).context("Invalid saved match checkpoint")?

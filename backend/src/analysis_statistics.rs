@@ -81,12 +81,14 @@ struct DecisionTotals {
     errors_blunder: i32,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(catalog::routes())
         .route("/api/jobs/{id}/statistics", get(statistics))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/jobs/{id}/statistics", operation_id="get_job_statistics", params(("id"=Uuid, Path)), responses((status=200, body=JobAnalysisStatistics), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Match analysis")]
 async fn statistics(
     State(state): State<AppState>,
@@ -280,23 +282,26 @@ pub(crate) async fn load_statistics(
     state: &AppState,
     id: Uuid,
 ) -> ApiResult<JobAnalysisStatistics> {
-    if let Some(library) = state.library() {
-        return sqlite::statistics(state, library, id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::statistics(state, library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            // Complete the source visibility check before holding a pool connection.
+            let visibility_job = crate::store::get_job(pool, id)
+                .await?
+                .ok_or_else(ApiError::missing)?;
+            crate::play::require_job_review_available(pool, &visibility_job).await?;
+            // A worker may checkpoint while this request runs. All summary and coverage
+            // reads must describe the same committed database snapshot.
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let job = load_verified_match_job(&mut tx, id).await?;
+            let rows = load_game_rows(&mut tx, id, &job).await?;
+            let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
+            let totals = load_decision_totals(&mut tx, id, job.game_no, thresholds).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            assemble(id, job, rows, totals)
+        }
     }
-    // Complete the source visibility check before holding a pool connection.
-    let visibility_job = crate::store::get_job(&state.pool, id)
-        .await?
-        .ok_or_else(ApiError::missing)?;
-    crate::play::require_job_review_available(&state.pool, &visibility_job).await?;
-    // A worker may checkpoint while this request runs. All summary and coverage
-    // reads must describe the same committed database snapshot.
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let job = load_verified_match_job(&mut tx, id).await?;
-    let rows = load_game_rows(&mut tx, id, &job).await?;
-    let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    let totals = load_decision_totals(&mut tx, id, job.game_no, thresholds).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    assemble(id, job, rows, totals)
 }
 
 /// The statistics of the match job `job` from its game rows and the totals
@@ -388,6 +393,7 @@ fn typed_errors(totals: &[&DecisionTotals]) -> [PlayerErrorBreakdown; 2] {
     players
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(statistics),

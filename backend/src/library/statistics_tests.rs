@@ -437,7 +437,11 @@ async fn all_review(
                 .await?)
         }
         None => {
-            let mut connection = state.pool.acquire().await.map_err(anyhow::Error::from)?;
+            let mut connection = state
+                .reference_pool()
+                .acquire()
+                .await
+                .map_err(anyhow::Error::from)?;
             Ok(crate::review_decisions::load_all_review_on(
                 &mut connection,
                 id,

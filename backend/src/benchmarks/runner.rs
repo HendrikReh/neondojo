@@ -42,9 +42,10 @@ pub async fn run_one(state: &AppState) -> Result<bool> {
 
 /// [`release`] on the store `state` runs on.
 pub(crate) async fn release_in(state: &AppState, token: Uuid) -> Result<Option<Uuid>> {
-    match state.library() {
-        Some(library) => sqlite::release(library, token).await,
-        None => release(&state.pool, token).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::release(library, token).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => release(pool, token).await,
     }
 }
 

@@ -523,6 +523,7 @@ pub struct ConfigurationAvailability {
     pub issues: Vec<ConfigurationIssue>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -539,31 +540,38 @@ pub(crate) fn routes() -> Router<AppState> {
         )
 }
 pub(crate) async fn availability(app: &AppState) -> Result<ConfigurationAvailability> {
-    if let Some(library) = app.library() {
-        return sqlite::availability(app, library).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::availability(app, library).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let mut tx = store::begin(app).await?;
+            let current = store::state(&mut tx).await?;
+            let issues =
+                validation::resources(app, &mut tx, &current.current_configuration, true, true)
+                    .await?;
+            tx.commit().await?;
+            Ok(ConfigurationAvailability {
+                revision: current.revision,
+                valid: issues.is_empty(),
+                issues,
+            })
+        }
     }
-    let mut tx = store::begin(app).await?;
-    let current = store::state(&mut tx).await?;
-    let issues =
-        validation::resources(app, &mut tx, &current.current_configuration, true, true).await?;
-    tx.commit().await?;
-    Ok(ConfigurationAvailability {
-        revision: current.revision,
-        valid: issues.is_empty(),
-        issues,
-    })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/configuration/availability",responses((status=200,body=ConfigurationAvailability),(status=409,body=ErrorBody)),tag="Configuration")]
 async fn configuration_availability(
     State(app): State<AppState>,
 ) -> Result<Json<ConfigurationAvailability>> {
     Ok(Json(availability(&app).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/configuration",responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody)),tag="Configuration")]
 async fn get_configuration(State(state): State<AppState>) -> Result<Json<ConfigurationState>> {
     Ok(Json(store::read(&state).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/configuration",request_body=UpdateConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
 async fn put_configuration(
     State(state): State<AppState>,
@@ -571,6 +579,7 @@ async fn put_configuration(
 ) -> Result<Json<ConfigurationState>> {
     Ok(Json(store::update(&state, payload(input)?).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/configuration/restore-profile",request_body=RestoreConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
 async fn restore_configuration(
     State(state): State<AppState>,
@@ -616,6 +625,7 @@ pub fn differences(
     result
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(

@@ -220,6 +220,7 @@ pub struct CubeChancesRequest {
     pub response: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/cube-context", post(context))
@@ -228,6 +229,7 @@ pub fn routes() -> Router<AppState> {
 
 /// Calculate the cubeless chances of a cube decision whose saved analysis
 /// has none. The result names its own engine and depth and is not stored.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path = "/api/cube-chances", request_body = CubeChancesRequest,
     responses((status = 200, body = CubeChances), (status = 422, body = ErrorBody),
               (status = 429, body = ErrorBody), (status = 503, body = ErrorBody),
@@ -244,6 +246,7 @@ async fn chances(
 }
 
 /// Describe the score, cube and take point of a cube decision.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path = "/api/cube-context", request_body = CubeContextRequest,
     responses((status = 200, body = CubeContext), (status = 422, body = ErrorBody)),
     tag = "Match analysis")]
@@ -256,6 +259,7 @@ async fn context(
         .map_err(|message| ApiError::invalid(&message))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(context, chances),

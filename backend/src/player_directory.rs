@@ -187,6 +187,7 @@ const VIRTUAL_PROFILE: &str = "(SELECT jsonb_build_object('id',vp.id,'name',vp.n
      FROM virtual_player_members v JOIN virtual_player_profiles vp ON vp.id=v.virtual_id
      WHERE v.profile_id=p.id)";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/players", get(list))
@@ -196,6 +197,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(virtual_profiles::routes())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = PlayerDoc::openapi();
     doc.merge(virtual_profiles::VirtualPlayerDoc::openapi());
@@ -258,56 +260,57 @@ pub(crate) async fn list_players_service(
     params: PlayerQuery,
 ) -> Result<PlayerPage, DomainError> {
     let plan = ListPlan::new(&params)?;
-    if let Some(library) = state.library() {
-        return sqlite::list(library, params, plan).await;
-    }
-    let pool = &state.pool;
-    let ListPlan {
-        search,
-        pattern,
-        offset,
-        descending,
-    } = plan;
-    let direction = if descending { "DESC" } else { "ASC" };
-    // The page is chosen from the profiles, the final order from its rows.
-    let (page_order, row_order) = match params.sort {
-        PlayerSort::Name => (
-            format!("lower({DISPLAY_NAME}) {direction}, p.id"),
-            format!("lower(p.display_name) {direction}, p.id"),
-        ),
-        PlayerSort::Matches => (
-            format!("{MATCH_COUNT} {direction}, lower({DISPLAY_NAME}), p.id"),
-            format!("match_count {direction}, lower(p.display_name), p.id"),
-        ),
-        PlayerSort::Games => (
-            format!("{GAME_COUNT} {direction}, lower({DISPLAY_NAME}), p.id"),
-            format!("game_count {direction}, lower(p.display_name), p.id"),
-        ),
-    };
-    let filters = format!(
-        "{LISTED}
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::list(library, params, plan).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let ListPlan {
+                search,
+                pattern,
+                offset,
+                descending,
+            } = plan;
+            let direction = if descending { "DESC" } else { "ASC" };
+            // The page is chosen from the profiles, the final order from its rows.
+            let (page_order, row_order) = match params.sort {
+                PlayerSort::Name => (
+                    format!("lower({DISPLAY_NAME}) {direction}, p.id"),
+                    format!("lower(p.display_name) {direction}, p.id"),
+                ),
+                PlayerSort::Matches => (
+                    format!("{MATCH_COUNT} {direction}, lower({DISPLAY_NAME}), p.id"),
+                    format!("match_count {direction}, lower(p.display_name), p.id"),
+                ),
+                PlayerSort::Games => (
+                    format!("{GAME_COUNT} {direction}, lower({DISPLAY_NAME}), p.id"),
+                    format!("game_count {direction}, lower(p.display_name), p.id"),
+                ),
+            };
+            let filters = format!(
+                "{LISTED}
          AND ($3::uuid IS NULL OR p.id<>$3)
          AND ($1='' OR lower({DISPLAY_NAME}) LIKE $2 OR EXISTS (SELECT 1 {MATCHING_ALIAS}))"
-    );
-    let search = search.as_str();
-    let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
-    let total = if offset.is_some() {
-        Some(
-            sqlx::query_scalar(&format!(
-                "SELECT count(*) FROM player_profiles p WHERE {filters}"
-            ))
-            .bind(search)
-            .bind(&pattern)
-            .bind(params.exclude_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?,
-        )
-    } else {
-        None
-    };
-    let items = sqlx::query_as::<_, PlayerSearchHit>(&format!(
-        "WITH page AS MATERIALIZED (
+            );
+            let search = search.as_str();
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let total = if offset.is_some() {
+                Some(
+                    sqlx::query_scalar(&format!(
+                        "SELECT count(*) FROM player_profiles p WHERE {filters}"
+                    ))
+                    .bind(search)
+                    .bind(&pattern)
+                    .bind(params.exclude_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?,
+                )
+            } else {
+                None
+            };
+            let items = sqlx::query_as::<_, PlayerSearchHit>(&format!(
+                "WITH page AS MATERIALIZED (
            SELECT p.id,p.first_name,p.last_name,p.version,{DISPLAY_NAME} AS display_name
            FROM player_profiles p
            WHERE {filters}
@@ -334,29 +337,35 @@ pub(crate) async fn list_players_service(
              FROM player_aliases a WHERE a.profile_id=p.id
            ) ELSE '[]'::jsonb END AS name_platforms
          FROM page p ORDER BY {row_order}"
-    ))
-    .bind(search)
-    .bind(pattern)
-    .bind(params.exclude_id)
-    .bind(params.after)
-    .bind(offset.unwrap_or(0))
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(ListPlan::page(items, total))
+            ))
+            .bind(search)
+            .bind(pattern)
+            .bind(params.exclude_id)
+            .bind(params.after)
+            .bind(offset.unwrap_or(0))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(ListPlan::page(items, total))
+        }
+    }
 }
 
 pub(crate) async fn get_player_details_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<PlayerDetails, DomainError> {
-    if let Some(library) = state.library() {
-        return library.read(move |db| sqlite::details(db, id)).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library.read(move |db| sqlite::details(db, id)).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(details(pool, id).await?),
     }
-    Ok(details(&state.pool, id).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/players",operation_id="list_players",params(PlayerQuery),responses((status=200,body=PlayerPage),(status=422,body=ErrorBody)),tag="Players")]
 async fn list(
     State(state): State<AppState>,
@@ -365,6 +374,7 @@ async fn list(
     Ok(Json(list_players_service(&state, params).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/players/{id}",operation_id="get_player",params(("id"=Uuid,Path)),responses((status=200,body=PlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
 async fn detail(
     State(state): State<AppState>,
@@ -580,31 +590,37 @@ pub(crate) async fn update_player_service(
 ) -> Result<PlayerDetails, DomainError> {
     let first_name = clean_name(&body.first_name, 120)?.to_owned();
     let last_name = clean_name(&body.last_name, 120)?.to_owned();
-    if let Some(library) = state.library() {
-        return sqlite::update(library, id, first_name, last_name, body.version).await;
-    }
-    let pool = &state.pool;
-    let changed = sqlx::query(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::update(library, id, first_name, last_name, body.version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let changed = sqlx::query(
         "UPDATE player_profiles SET first_name=$2,last_name=$3,version=version+1 WHERE id=$1 AND version=$4",
     )
     .bind(id).bind(first_name).bind(last_name).bind(body.version)
     .execute(pool).await.map_err(anyhow::Error::from)?.rows_affected();
-    if changed == 0 {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM player_profiles WHERE id=$1)")
-                .bind(id)
-                .fetch_one(pool)
-                .await
-                .map_err(anyhow::Error::from)?;
-        return Err(if exists {
-            stale().into()
-        } else {
-            DomainError::missing()
-        });
+            if changed == 0 {
+                let exists: bool =
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM player_profiles WHERE id=$1)")
+                        .bind(id)
+                        .fetch_one(pool)
+                        .await
+                        .map_err(anyhow::Error::from)?;
+                return Err(if exists {
+                    stale().into()
+                } else {
+                    DomainError::missing()
+                });
+            }
+            Ok(details(pool, id).await?)
+        }
     }
-    Ok(details(pool, id).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/players/{id}",params(("id"=Uuid,Path)),request_body=PlayerNameWrite,responses((status=200,body=PlayerDetails),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn update(
     State(state): State<AppState>,
@@ -638,58 +654,62 @@ pub(crate) async fn merge_players_service(
     if id == body.source_id {
         return Err(DomainError::invalid("Choose a different player"));
     }
-    if let Some(library) = state.library() {
-        return sqlite::merge(library, id, body).await;
-    }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    let profiles: Vec<(Uuid, i64)> = sqlx::query_as(
-        "SELECT id,version FROM player_profiles WHERE id=ANY($1) ORDER BY id FOR UPDATE",
-    )
-    .bind(&[id, body.source_id][..])
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    if !profiles.contains(&(id, body.version))
-        || !profiles.contains(&(body.source_id, body.source_version))
-    {
-        return Err(stale().into());
-    }
-    sqlx::query("UPDATE player_aliases SET profile_id=$1 WHERE profile_id=$2")
-        .bind(id)
-        .bind(body.source_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    // The destination keeps its own virtual profile; without one it takes
-    // the source's, so the merged matches stay in the same group.
-    sqlx::query(
-        "WITH inherited AS (
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::merge(library, id, body).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            let profiles: Vec<(Uuid, i64)> = sqlx::query_as(
+                "SELECT id,version FROM player_profiles WHERE id=ANY($1) ORDER BY id FOR UPDATE",
+            )
+            .bind(&[id, body.source_id][..])
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            if !profiles.contains(&(id, body.version))
+                || !profiles.contains(&(body.source_id, body.source_version))
+            {
+                return Err(stale().into());
+            }
+            sqlx::query("UPDATE player_aliases SET profile_id=$1 WHERE profile_id=$2")
+                .bind(id)
+                .bind(body.source_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            // The destination keeps its own virtual profile; without one it takes
+            // the source's, so the merged matches stay in the same group.
+            sqlx::query(
+                "WITH inherited AS (
            INSERT INTO virtual_player_members(profile_id,virtual_id)
            SELECT $1,virtual_id FROM virtual_player_members WHERE profile_id=$2
            ON CONFLICT(profile_id) DO NOTHING RETURNING virtual_id
          ) UPDATE virtual_player_profiles SET version=version+1
            WHERE id IN (SELECT virtual_id FROM virtual_player_members WHERE profile_id=$2)",
-    )
-    .bind(id)
-    .bind(body.source_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    sqlx::query("DELETE FROM player_profiles WHERE id=$1")
-        .bind(body.source_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    sqlx::query("UPDATE player_profiles SET version=version+1 WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(details(pool, id).await?)
+            )
+            .bind(id)
+            .bind(body.source_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            sqlx::query("DELETE FROM player_profiles WHERE id=$1")
+                .bind(body.source_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            sqlx::query("UPDATE player_profiles SET version=version+1 WHERE id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(details(pool, id).await?)
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/players/{id}/merge",params(("id"=Uuid,Path)),request_body=PlayerMerge,responses((status=200,body=PlayerDetails),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn merge(
     State(state): State<AppState>,
@@ -712,32 +732,39 @@ pub(crate) async fn add_player_alias_service(
     if name.is_empty() || !PLAYER_ALIAS_PLATFORMS.contains(&body.platform.as_str()) {
         return Err(DomainError::invalid("Invalid player alias"));
     }
-    if let Some(library) = state.library() {
-        let name = name.to_owned();
-        return sqlite::add_alias(library, id, body.platform, name, body.version).await;
-    }
-    let pool = &state.pool;
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
-    let changed =
-        sqlx::query("UPDATE player_profiles SET version=version+1 WHERE id=$1 AND version=$2")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let name = name.to_owned();
+            sqlite::add_alias(library, id, body.platform, name, body.version).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            let changed = sqlx::query(
+                "UPDATE player_profiles SET version=version+1 WHERE id=$1 AND version=$2",
+            )
             .bind(id)
             .bind(body.version)
             .execute(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?
             .rows_affected();
-    if changed == 0 {
-        return Err(stale().into());
-    }
-    let added = sqlx::query("INSERT INTO player_aliases(platform,name,profile_id) VALUES($1,$2,$3) ON CONFLICT(platform,name) DO NOTHING")
+            if changed == 0 {
+                return Err(stale().into());
+            }
+            let added = sqlx::query("INSERT INTO player_aliases(platform,name,profile_id) VALUES($1,$2,$3) ON CONFLICT(platform,name) DO NOTHING")
         .bind(body.platform).bind(name).bind(id).execute(&mut *tx).await.map_err(anyhow::Error::from)?.rows_affected();
-    if added == 0 {
-        return Err(alias_taken().into());
+            if added == 0 {
+                return Err(alias_taken().into());
+            }
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(details(pool, id).await?)
+        }
     }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(details(pool, id).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/players/{id}/aliases",params(("id"=Uuid,Path)),request_body=PlayerAliasWrite,responses((status=200,body=PlayerDetails),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn add_alias(
     State(state): State<AppState>,
@@ -747,6 +774,7 @@ async fn add_alias(
     Ok(Json(add_player_alias_service(&state, id, body).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(list, detail, update, merge, add_alias),

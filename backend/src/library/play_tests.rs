@@ -86,7 +86,7 @@ pub(super) async fn exec(state: &AppState, postgres: String, library: String) {
             .unwrap_or_else(|error| panic!("{error}")),
         None => {
             sqlx::raw_sql(&postgres)
-                .execute(&state.pool)
+                .execute(state.reference_pool())
                 .await
                 .unwrap_or_else(|error| panic!("{postgres}: {error}"));
         }
@@ -100,7 +100,7 @@ pub(super) async fn rows(state: &AppState, postgres: &str, library: &'static str
             .read(move |db| -> anyhow::Result<_> { Ok(rows_on_library(db, library)?) })
             .await
             .unwrap_or_else(|error| panic!("{library}: {error}")),
-        None => rows_on_postgres(&state.pool, postgres).await,
+        None => rows_on_postgres(state.reference_pool(), postgres).await,
     }
 }
 

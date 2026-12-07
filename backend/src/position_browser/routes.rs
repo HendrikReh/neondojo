@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/position-browser", get(search))
@@ -28,9 +29,14 @@ pub(crate) async fn check_analysis_readiness(
     let mut ids = input.validated_ids()?;
     let mut seen = BTreeSet::new();
     ids.retain(|id| seen.insert(*id));
-    let resolved = match s.library() {
-        Some(library) => crate::learning::saved_position_cards_on_library(library, &ids).await?,
-        None => crate::learning::saved_position_cards(&s.pool, &ids).await?,
+    let resolved = match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            crate::learning::saved_position_cards_on_library(library, &ids).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            crate::learning::saved_position_cards(pool, &ids).await?
+        }
     };
     let mut result = PositionAnalysisReadiness {
         analysis_required: 0,
@@ -50,6 +56,7 @@ pub(crate) async fn check_analysis_readiness(
     Ok(result)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/position-browser/analysis-readiness",request_body=crate::learning::AddPositions,responses((status=200,body=PositionAnalysisReadiness),(status=422,body=ErrorBody)),tag="Positions")]
 pub(super) async fn analysis_readiness(
     State(s): State<AppState>,
@@ -58,6 +65,7 @@ pub(super) async fn analysis_readiness(
     Ok(Json(check_analysis_readiness(&s, input).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(

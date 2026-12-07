@@ -56,12 +56,15 @@ pub(super) async fn record(
     row: &SourceDecision,
     evaluation: &PracticeEvaluation,
 ) -> ApiResult<()> {
-    if let Some(library) = state.library() {
-        return super::sqlite::record_attempt(library, row, evaluation).await;
-    }
-    let (verdict, loss) = evaluation.outcome();
-    let attempt = Attempt::of(row, verdict, loss);
-    sqlx::query(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::record_attempt(library, row, evaluation).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let (verdict, loss) = evaluation.outcome();
+            let attempt = Attempt::of(row, verdict, loss);
+            sqlx::query(
         "INSERT INTO mistake_practice_attempts(player,game_plan,mistake_kind,verdict,equity_loss)
          VALUES($1,$2,$3,$4,$5)",
     )
@@ -70,10 +73,12 @@ pub(super) async fn record(
     .bind(attempt.mistake_kind)
     .bind(attempt.verdict)
     .bind(attempt.equity_loss)
-    .execute(&state.pool)
+    .execute(pool)
     .await
     .map_err(anyhow::Error::from)?;
-    Ok(())
+            Ok(())
+        }
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -101,37 +106,42 @@ pub struct MistakePracticeHistory {
 pub(crate) async fn list_history_service(
     s: &AppState,
 ) -> Result<MistakePracticeHistory, crate::domain_error::DomainError> {
-    if let Some(library) = s.library() {
-        return Ok(super::sqlite::history(library).await?);
-    }
-    let rows: Vec<(NaiveDate, String, String, String, i64, i64, f64)> = sqlx::query_as(
-        "SELECT attempted_at::date AS day,player,game_plan,mistake_kind,
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => Ok(super::sqlite::history(library).await?),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let rows: Vec<(NaiveDate, String, String, String, i64, i64, f64)> = sqlx::query_as(
+                "SELECT attempted_at::date AS day,player,game_plan,mistake_kind,
                 count(*) AS attempts,
                 count(*) FILTER (WHERE verdict='best') AS best,
                 sum(equity_loss) AS total_equity_loss
          FROM mistake_practice_attempts
          GROUP BY 1,2,3,4
          ORDER BY 1 DESC,2,3,4 LIMIT $1",
-    )
-    .bind(MAX_ROWS)
-    .fetch_all(&s.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let items = rows
-        .into_iter()
-        .map(
-            |(day, player, game_plan, mistake_kind, attempts, best, total)| MistakePracticeDay {
-                day,
-                player,
-                game_plan,
-                mistake_kind,
-                attempts,
-                best,
-                average_equity_loss: average_loss(total, attempts),
-            },
-        )
-        .collect();
-    Ok(MistakePracticeHistory { items })
+            )
+            .bind(MAX_ROWS)
+            .fetch_all(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let items = rows
+                .into_iter()
+                .map(
+                    |(day, player, game_plan, mistake_kind, attempts, best, total)| {
+                        MistakePracticeDay {
+                            day,
+                            player,
+                            game_plan,
+                            mistake_kind,
+                            attempts,
+                            best,
+                            average_equity_loss: average_loss(total, attempts),
+                        }
+                    },
+                )
+                .collect();
+            Ok(MistakePracticeHistory { items })
+        }
+    }
 }
 
 /// The mean of a group's saved losses, the same on both stores: the sum at
@@ -140,6 +150,7 @@ pub(super) fn average_loss(total: f64, attempts: i64) -> f64 {
     crate::analysis_statistics::summed_loss(total) / attempts as f64
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path = "/api/study/mistakes/history", operation_id = "list_mistake_practice_history",
     responses((status = 200, body = MistakePracticeHistory)), tag = "Study")]
 pub(super) async fn list(State(s): State<AppState>) -> ApiResult<Json<MistakePracticeHistory>> {

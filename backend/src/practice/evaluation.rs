@@ -691,20 +691,28 @@ pub(crate) async fn evaluate_with_snapshot(
 /// The error thresholds of **Settings → Analysis**, which also decide when a
 /// practice answer counts as an error.
 pub(crate) async fn practice_thresholds(state: &AppState) -> Result<ErrorThresholds> {
-    if let Some(library) = state.library() {
-        return library
-            .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
-            .await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library
+                .read(|db| Ok(crate::configuration::sqlite::error_thresholds(db)?))
+                .await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            crate::configuration::store::error_thresholds(pool).await
+        }
     }
-    crate::configuration::store::error_thresholds(&state.pool).await
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
-    let rule = match state.library() {
-        Some(library) => {
+    let rule = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             crate::store::matches_sqlite::evaluation_cube_rule(library, position).await?
         }
-        None => crate::store::evaluation_cube_rule(&state.pool, position).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            crate::store::evaluation_cube_rule(pool, position).await?
+        }
     };
     rule.native_cube_enabled()
         .map_err(|error| ApiError::invalid(error.to_string()))

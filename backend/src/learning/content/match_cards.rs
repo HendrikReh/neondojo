@@ -41,9 +41,10 @@ impl MatchCardSource {
             ));
         }
         let match_id = job.match_uuid.context("Match job lacks match UUID")?;
-        let source = match state.library() {
-            Some(library) => super::sqlite::match_source(library, match_id, id).await?,
-            None => sqlx::query_as::<_, MatchSource>(
+        let source = match state.storage() {
+            crate::api::StorageRef::Library(library) => super::sqlite::match_source(library, match_id, id).await?,
+            #[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => sqlx::query_as::<_, MatchSource>(
             "SELECT m.sgf, m.white, m.black,
                     ARRAY(SELECT game_no FROM match_games WHERE match_uuid=m.id) AS catalog_games,
                     (SELECT engine FROM analysis_catalog_sources WHERE match_id=m.id AND job_id=$2) AS engine
@@ -51,7 +52,7 @@ impl MatchCardSource {
         )
         .bind(match_id)
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(pool)
         .await
         .map_err(anyhow::Error::from)?,
         }
@@ -100,9 +101,12 @@ impl MatchCardSource {
                 return Err(ApiError::invalid("game_no is outside this match"));
             }
         }
-        let rows = match state.library() {
-            Some(library) => super::sqlite::decision_rows(library, self.job_id, game_no).await?,
-            None => sqlx::query_as::<_, DecisionRow>(
+        let rows = match state.storage() {
+            crate::api::StorageRef::Library(library) => {
+                super::sqlite::decision_rows(library, self.job_id, game_no).await?
+            }
+            #[cfg(any(test, feature = "postgres-reference"))]
+            crate::api::StorageRef::Postgres(pool) => sqlx::query_as::<_, DecisionRow>(
                 "SELECT ma.position_uuid,ma.game_no,ma.data FROM move_analyses ma
              JOIN match_analysis_games c ON c.job_id=ma.job_id AND c.game_no=ma.game_no
              WHERE ma.job_id=$1 AND ($2::integer IS NULL OR ma.game_no=$2)
@@ -110,7 +114,7 @@ impl MatchCardSource {
             )
             .bind(self.job_id)
             .bind(game_no)
-            .fetch_all(&state.pool)
+            .fetch_all(pool)
             .await
             .map_err(anyhow::Error::from)?,
         };

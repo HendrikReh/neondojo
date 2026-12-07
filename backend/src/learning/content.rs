@@ -19,9 +19,10 @@ use std::collections::BTreeSet;
 
 /// [`store::get_job`] on the store `state` opens.
 async fn get_job(state: &AppState, id: Uuid) -> ApiResult<Option<crate::model::Job>> {
-    match state.library() {
-        Some(library) => sqlite::job(library, id).await,
-        None => Ok(store::get_job(&state.pool, id).await?),
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::job(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(store::get_job(pool, id).await?),
     }
 }
 
@@ -31,9 +32,14 @@ async fn resolve_selection(
     match_id: Uuid,
     requested: Option<&str>,
 ) -> ApiResult<Option<SelectedAnalysis>> {
-    match state.library() {
-        Some(library) => sqlite::selection(library, match_id, requested.map(str::to_owned)).await,
-        None => analysis_catalog::resolve_selection(&state.pool, match_id, requested).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::selection(library, match_id, requested.map(str::to_owned)).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            analysis_catalog::resolve_selection(pool, match_id, requested).await
+        }
     }
 }
 
@@ -95,9 +101,10 @@ async fn from_position(
     id: Uuid,
     request: &AddCards,
 ) -> ApiResult<Vec<CardContent>> {
-    let position = match state.library() {
-        Some(library) => sqlite::position(library, id).await?,
-        None => store::get_position(&state.pool, id).await?,
+    let position = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::position(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => store::get_position(pool, id).await?,
     }
     .ok_or_else(ApiError::missing)?;
     if request.match_id.is_some_and(|m| m != position.match_uuid) {
@@ -161,14 +168,17 @@ async fn position_cards(
     requested: Option<&str>,
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             Ok(
                 sqlite::position_cards(library, ids, requested.map(str::to_owned), saved_only)
                     .await?,
             )
         }
-        None => pooled_position_cards(&state.pool, ids, requested, saved_only).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            pooled_position_cards(pool, ids, requested, saved_only).await
+        }
     }
 }
 
@@ -406,8 +416,8 @@ async fn imported_decision_cards(
     player: Option<i32>,
     ids: Option<&[Uuid]>,
 ) -> ApiResult<Vec<(Uuid, Result<CardContent, String>)>> {
-    let rows = match state.library() {
-        Some(library) => {
+    let rows = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             sqlite::imported_decision_rows(
                 library,
                 match_id,
@@ -417,7 +427,10 @@ async fn imported_decision_cards(
             )
             .await?
         }
-        None => imported_decision_rows(&state.pool, match_id, game_no, player, ids).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            imported_decision_rows(pool, match_id, game_no, player, ids).await?
+        }
     };
     if rows.len() > 200000 {
         return Err(ApiError::invalid(

@@ -113,13 +113,14 @@ pub async fn refresh_hits(
     Ok(true)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn drain_hit_queue(state: &AppState) -> ApiResult<bool> {
     let batch = state.review_hit_queue.take_batch(8);
     if batch.is_empty() {
         return Ok(false);
     }
     for (match_id, analysis_id) in &batch {
-        if let Err(error) = refresh_hits(&state.pool, *match_id, analysis_id).await {
+        if let Err(error) = refresh_hits(state.reference_pool(), *match_id, analysis_id).await {
             tracing::warn!(%match_id, %analysis_id, error = %error.1.error, "Failed to refresh review hit set");
         }
     }

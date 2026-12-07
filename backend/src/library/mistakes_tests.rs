@@ -177,7 +177,7 @@ pub(super) async fn index(facade: &BackendFacade) {
         return;
     }
     let mut after = None;
-    while crate::recurring_mistakes::backfill_batch(&state.pool, &mut after)
+    while crate::recurring_mistakes::backfill_batch(state.reference_pool(), &mut after)
         .await
         .unwrap()
     {}

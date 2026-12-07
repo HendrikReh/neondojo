@@ -35,6 +35,7 @@ pub(crate) use review_gate::{
     require_review_available, require_review_available_in, require_review_available_on,
     require_review_available_sqlite, review_blocked, review_blocked_sql,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) use routes::{PlayDoc, routes};
 use service::*;
 pub(crate) use service::{

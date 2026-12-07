@@ -190,6 +190,7 @@ pub(crate) async fn sync_deck_service(
     Ok(sync_deck(state, id, &client, &collection, &cards, None).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/decks/{id}/sync-anki-reviews", params(("id"=Uuid,Path)), request_body=SyncRequest,
     responses((status=200,body=SyncResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),
     (status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=502,body=ErrorBody),
@@ -238,35 +239,41 @@ pub(super) async fn sync_deck(
 
 /// Whether `link` still links the deck `id` to Anki.
 async fn linked(state: &AppState, id: Uuid, link: Uuid) -> ApiResult<bool> {
-    if let Some(library) = state.library() {
-        return sqlite::linked(library, id, link).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::linked(library, id, link).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1 AND link_id=$2)",
+        )
+        .bind(id)
+        .bind(link)
+        .fetch_one(pool)
+        .await
+        .map_err(anyhow::Error::from)?),
     }
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1 AND link_id=$2)",
-    )
-    .bind(id)
-    .bind(link)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?)
 }
 
 /// Count `sent` reviews towards the link `link` of the deck `id`.
 async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
-    if let Some(library) = state.library() {
-        return sqlite::count_sent(library, id, link, sent).await;
-    }
-    sqlx::query(
-        "UPDATE anki_auto_sync SET sent_reviews=sent_reviews+$3
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::count_sent(library, id, link, sent).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query(
+                "UPDATE anki_auto_sync SET sent_reviews=sent_reviews+$3
          WHERE deck_id=$1 AND link_id=$2",
-    )
-    .bind(id)
-    .bind(link)
-    .bind(sent)
-    .execute(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    Ok(())
+            )
+            .bind(id)
+            .bind(link)
+            .bind(sent)
+            .execute(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            Ok(())
+        }
+    }
 }
 
 impl Collection {
@@ -399,11 +406,14 @@ async fn reconcile_in(
     remote: &HashMap<i64, RemoteReview>,
     auto_link: Option<Uuid>,
 ) -> ApiResult<(usize, Vec<OutgoingReview>)> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             sqlite::reconcile(library, deck_id, matched.clone(), remote.clone(), auto_link).await
         }
-        None => reconcile(&state.pool, deck_id, matched, remote, auto_link).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            reconcile(pool, deck_id, matched, remote, auto_link).await
+        }
     }
 }
 

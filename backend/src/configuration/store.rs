@@ -25,10 +25,11 @@ pub(crate) async fn lock(
 ) -> std::result::Result<(), sqlx::Error> {
     crate::advisory_locks::xact_lock(tx, crate::advisory_locks::CONFIGURATION_PROFILES).await
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) async fn begin(state: &AppState) -> Result<Transaction<'_, Postgres>> {
     crate::settings::load(state).await?;
     crate::opening_book::load(state).await?;
-    let mut tx = state.pool.begin().await?;
+    let mut tx = state.reference_pool().begin().await?;
     lock(&mut tx).await?;
     Ok(tx)
 }
@@ -103,14 +104,17 @@ pub(crate) async fn state(tx: &mut Transaction<'_, Postgres>) -> Result<Configur
     })
 }
 pub(crate) async fn read(app: &AppState) -> Result<ConfigurationState> {
-    if let Some(library) = app.library() {
-        return super::sqlite::read(library).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => super::sqlite::read(library).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await?;
+            lock(&mut tx).await?;
+            let result = state(&mut tx).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let mut tx = app.pool.begin().await?;
-    lock(&mut tx).await?;
-    let result = state(&mut tx).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 pub(crate) fn revision(expected: i64, actual: i64) -> Result<()> {
     if expected == actual {
@@ -289,50 +293,61 @@ pub(crate) async fn update(
     state_ref: &AppState,
     input: UpdateConfiguration,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = state_ref.library() {
-        return super::sqlite::update(state_ref, library, input).await;
-    }
-    let config = normalize(input.configuration)?;
-    let mut tx = begin(state_ref).await?;
-    let before = state(&mut tx).await?;
-    revision(input.expected_revision, before.revision)?;
-    if value(&config) != value(&before.current_configuration) {
-        let issues =
-            changed_resources(state_ref, &mut tx, &before.current_configuration, &config).await?;
-        if !issues.is_empty() {
-            return Err(ConfigurationError::resources(issues));
+    match state_ref.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::update(state_ref, library, input).await
         }
-        write_state(&mut tx, &config, before.active_profile.id).await?;
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let config = normalize(input.configuration)?;
+            let mut tx = begin(state_ref).await?;
+            let before = state(&mut tx).await?;
+            revision(input.expected_revision, before.revision)?;
+            if value(&config) != value(&before.current_configuration) {
+                let issues =
+                    changed_resources(state_ref, &mut tx, &before.current_configuration, &config)
+                        .await?;
+                if !issues.is_empty() {
+                    return Err(ConfigurationError::resources(issues));
+                }
+                write_state(&mut tx, &config, before.active_profile.id).await?;
+            }
+            let result = state(&mut tx).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let result = state(&mut tx).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 pub(crate) async fn restore(
     state_ref: &AppState,
     input: RestoreConfiguration,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = state_ref.library() {
-        return super::sqlite::restore(state_ref, library, input).await;
+    match state_ref.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::restore(state_ref, library, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let mut tx = begin(state_ref).await?;
+            let before = state(&mut tx).await?;
+            revision(input.expected_state_revision, before.revision)?;
+            revision(
+                input.expected_profile_revision,
+                before.active_profile.revision,
+            )?;
+            let config = normalize(before.active_profile.configuration.clone())?;
+            let issues = resources(state_ref, &mut tx, &config, true, true).await?;
+            if !issues.is_empty() {
+                return Err(ConfigurationError::resources(issues));
+            }
+            if before.dirty {
+                write_state(&mut tx, &config, before.active_profile.id).await?;
+            }
+            let result = state(&mut tx).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let mut tx = begin(state_ref).await?;
-    let before = state(&mut tx).await?;
-    revision(input.expected_state_revision, before.revision)?;
-    revision(
-        input.expected_profile_revision,
-        before.active_profile.revision,
-    )?;
-    let config = normalize(before.active_profile.configuration.clone())?;
-    let issues = resources(state_ref, &mut tx, &config, true, true).await?;
-    if !issues.is_empty() {
-        return Err(ConfigurationError::resources(issues));
-    }
-    if before.dirty {
-        write_state(&mut tx, &config, before.active_profile.id).await?;
-    }
-    let result = state(&mut tx).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 
 /// Compare the effective configuration so an unchanged write keeps its

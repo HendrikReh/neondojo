@@ -69,10 +69,12 @@ pub struct DuplicateMatchQuery {
     pub limit: Option<i64>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/library/duplicates", get(duplicate_matches))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/library/duplicates", params(DuplicateMatchQuery), responses((status=200, body=DuplicateMatchPage), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Databases")]
 async fn duplicate_matches(
     State(state): State<AppState>,
@@ -145,9 +147,10 @@ pub async fn find(pool: &PgPool, q: DuplicateMatchQuery) -> ApiResult<DuplicateM
 
 /// [`find`] on the store `state` runs on.
 pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
-    match state.library() {
-        Some(library) => sqlite::find(library, q).await,
-        None => find(&state.pool, q).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::find(library, q).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => find(pool, q).await,
     }
 }
 
@@ -221,6 +224,7 @@ pub async fn explain_groups(
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(duplicate_matches),

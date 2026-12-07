@@ -1,5 +1,7 @@
 //! Portable, data-only backups of the application's PostgreSQL tables.
+#[cfg(any(test, feature = "postgres-reference"))]
 mod archive;
+#[cfg(any(test, feature = "postgres-reference"))]
 mod restore;
 
 use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
@@ -405,6 +407,7 @@ fn busy() -> ApiError {
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/database-backup", get(export).post(import))
@@ -424,6 +427,7 @@ impl PartialSchema for BackupFile {
 }
 impl ToSchema for BackupFile {}
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/database-backup", operation_id="export_database_backup", responses(
     (status=200, body=inline(BackupFile), content_type="application/vnd.neondojo.backup"),
     (status=409, body=ErrorBody), (status=500, body=ErrorBody)
@@ -436,7 +440,7 @@ async fn export(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
         .try_acquire_owned()
         .map_err(|_| busy())?;
     let created_at = Utc::now();
-    let (file, length) = archive::export(&state.pool, created_at).await?;
+    let (file, length) = archive::export(state.reference_pool(), created_at).await?;
     let filename = format!(
         "neondojo-{}.neondojo-backup",
         created_at.format("%Y-%m-%d-%H%M%S")
@@ -480,6 +484,7 @@ fn validate_sequences(manifest: &Manifest, count: usize) -> ApiResult<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn receive_backup(
     state: &AppState,
     headers: &HeaderMap,
@@ -538,10 +543,13 @@ pub struct BackupTargetCounts {
 pub(crate) async fn read_target_counts_in(
     state: &AppState,
 ) -> Result<BackupTargetCounts, DomainError> {
-    if let Some(library) = state.library() {
-        return crate::library::backup::read_target_counts(library).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            crate::library::backup::read_target_counts(library).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => read_target_counts(pool).await,
     }
-    read_target_counts(&state.pool).await
 }
 
 pub(crate) async fn read_target_counts(pool: &PgPool) -> Result<BackupTargetCounts, DomainError> {
@@ -558,6 +566,7 @@ pub(crate) async fn read_target_counts(pool: &PgPool) -> Result<BackupTargetCoun
     Ok(counts)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/database-backup/target-counts", operation_id="database_backup_target_counts",
     responses((status=200, body=BackupTargetCounts), (status=503, body=ErrorBody),
               (status=500, body=ErrorBody)),
@@ -568,6 +577,7 @@ pub(crate) async fn target_counts(State(state): State<AppState>) -> ApiResult<im
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(counts)))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn open_backup_path(path: &FsPath) -> Result<File, DomainError> {
     let file = File::open(path).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -591,13 +601,14 @@ async fn open_backup_path(path: &FsPath) -> Result<File, DomainError> {
     Ok(file)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn check_backup_file(
     state: &AppState,
     file: File,
     permit: Arc<OwnedSemaphorePermit>,
 ) -> Result<BackupCheck, DomainError> {
     let mut connection = state
-        .pool
+        .reference_pool()
         .acquire()
         .await
         .context("Accessing backup schema")?;
@@ -666,13 +677,14 @@ where
     Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn restore_backup_file(
     state: &AppState,
     file: File,
     permit: Arc<OwnedSemaphorePermit>,
 ) -> Result<(), DomainError> {
     let mut connection = state
-        .pool
+        .reference_pool()
         .acquire()
         .await
         .context("Accessing backup schema")?;
@@ -697,43 +709,48 @@ pub(crate) async fn export_to_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     let created_at = Utc::now();
-    if let Some(library) = state.library_handle() {
-        let filename = format!(
-            "neondojo-{}.neondojo-sqlite",
-            created_at.format("%Y-%m-%d-%H%M%S")
-        );
-        let target = if tokio::fs::metadata(destination)
+    match &state.storage {
+        crate::api::OwnedStorage::Library(library) => {
+            let filename = format!(
+                "neondojo-{}.neondojo-sqlite",
+                created_at.format("%Y-%m-%d-%H%M%S")
+            );
+            let target = if tokio::fs::metadata(destination)
+                .await
+                .is_ok_and(|metadata| metadata.is_dir())
+            {
+                destination.join(filename)
+            } else {
+                destination.to_path_buf()
+            };
+            let library = library.clone();
+            let target_for_task = target.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::library::backup::export_snapshot(&library, &target_for_task)
+            })
             .await
-            .is_ok_and(|metadata| metadata.is_dir())
-        {
-            destination.join(filename)
-        } else {
-            destination.to_path_buf()
-        };
-        let library = library.clone();
-        let target_for_task = target.clone();
-        tokio::task::spawn_blocking(move || {
-            crate::library::backup::export_snapshot(&library, &target_for_task)
-        })
-        .await
-        .map_err(anyhow::Error::from)??;
-        return Ok(target);
+            .map_err(anyhow::Error::from)??;
+            Ok(target)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::OwnedStorage::Postgres(pool) => {
+            let (file, _length) = archive::export(pool, created_at).await?;
+            let filename = format!(
+                "neondojo-{}.neondojo-backup",
+                created_at.format("%Y-%m-%d-%H%M%S")
+            );
+            let target = if tokio::fs::metadata(destination)
+                .await
+                .is_ok_and(|metadata| metadata.is_dir())
+            {
+                destination.join(filename)
+            } else {
+                destination.to_path_buf()
+            };
+            crate::export_file::write(&target, file.into_std().await, "backup file").await?;
+            Ok(target)
+        }
     }
-    let (file, _length) = archive::export(&state.pool, created_at).await?;
-    let filename = format!(
-        "neondojo-{}.neondojo-backup",
-        created_at.format("%Y-%m-%d-%H%M%S")
-    );
-    let target = if tokio::fs::metadata(destination)
-        .await
-        .is_ok_and(|metadata| metadata.is_dir())
-    {
-        destination.join(filename)
-    } else {
-        destination.to_path_buf()
-    };
-    crate::export_file::write(&target, file.into_std().await, "backup file").await?;
-    Ok(target)
 }
 
 pub(crate) async fn check_path(
@@ -746,15 +763,20 @@ pub(crate) async fn check_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
-    if state.library_handle().is_some() {
-        let path = path.to_path_buf();
-        let _permit = permit;
-        return tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
-            .await
-            .map_err(anyhow::Error::from)?;
+    match &state.storage {
+        crate::api::OwnedStorage::Library(_) => {
+            let path = path.to_path_buf();
+            let _permit = permit;
+            tokio::task::spawn_blocking(move || crate::library::backup::check_snapshot(&path))
+                .await
+                .map_err(anyhow::Error::from)?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::OwnedStorage::Postgres(_) => {
+            let file = open_backup_path(path).await?;
+            check_backup_file(state, file, Arc::new(permit)).await
+        }
     }
-    let file = open_backup_path(path).await?;
-    check_backup_file(state, file, Arc::new(permit)).await
 }
 
 pub(crate) async fn restore_path(
@@ -773,32 +795,38 @@ pub(crate) async fn restore_path(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
-    if let Some(library) = state.library_handle() {
-        let mut staged = library
-            .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
-            .await?;
-        let default_gnubg = state.engine.binary().to_owned();
-        let library = library.clone();
-        let state = state.clone();
-        // Once activation starts, the maintenance guard and staged generation
-        // must outlive a caller that stops waiting for its result.
-        return tokio::spawn(async move {
-            let _permit = permit;
-            drain_and_replace(&state, || async {
-                library
-                    .activate_restore(&mut staged, &default_gnubg)
-                    .await
-                    .map_err(DomainError::from)
+    match &state.storage {
+        crate::api::OwnedStorage::Library(library) => {
+            let mut staged = library
+                .stage_restore(path.to_path_buf(), state.engine.binary().to_owned())
+                .await?;
+            let default_gnubg = state.engine.binary().to_owned();
+            let library = library.clone();
+            let state = state.clone();
+            // Once activation starts, the maintenance guard and staged generation
+            // must outlive a caller that stops waiting for its result.
+            return tokio::spawn(async move {
+                let _permit = permit;
+                drain_and_replace(&state, || async {
+                    library
+                        .activate_restore(&mut staged, &default_gnubg)
+                        .await
+                        .map_err(DomainError::from)
+                })
+                .await
             })
             .await
-        })
-        .await
-        .map_err(anyhow::Error::from)?;
+            .map_err(anyhow::Error::from)?;
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::OwnedStorage::Postgres(_) => {
+            let file = open_backup_path(path).await?;
+            restore_backup_file(state, file, Arc::new(permit)).await
+        }
     }
-    let file = open_backup_path(path).await?;
-    restore_backup_file(state, file, Arc::new(permit)).await
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/database-backup/check", operation_id="check_database_backup",
     request_body(content=inline(BackupFile), content_type="application/vnd.neondojo.backup"),
     responses((status=200, body=BackupCheck), (status=408, body=ErrorBody), (status=409, body=ErrorBody),
@@ -822,6 +850,7 @@ struct RestoreQuery {
     replace: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/database-backup", operation_id="restore_database_backup", params(RestoreQuery),
     request_body(content=inline(BackupFile), content_type="application/vnd.neondojo.backup"),
     responses((status=204), (status=408, body=ErrorBody), (status=409, body=ErrorBody), (status=413, body=ErrorBody),
@@ -844,6 +873,7 @@ async fn import(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/database-backup/events", responses((status=200, body=String, content_type="text/event-stream", description="Library refresh hints on connection, reconnection and committed database replacement.")), tag="Database backup")]
 async fn restore_events(State(state): State<AppState>) -> impl IntoResponse {
     use axum::response::{
@@ -863,6 +893,7 @@ async fn restore_events(State(state): State<AppState>) -> impl IntoResponse {
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(paths(export, check, import, target_counts, restore_events))]
 pub(crate) struct BackupDoc;

@@ -6,8 +6,12 @@ pub(crate) async fn require_review_available(pool: &sqlx::PgPool, match_id: Uuid
 
 /// [`require_review_available`] on the store `state` runs on.
 pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid) -> ApiResult<()> {
-    let Some(library) = state.library() else {
-        return require_review_available_on(&state.pool, match_id).await;
+    let library = match state.storage() {
+        crate::api::StorageRef::Library(library) => library,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            return require_review_available_on(pool, match_id).await;
+        }
     };
     library
         .read(move |db| require_review_available_sqlite(db, match_id))
@@ -176,8 +180,12 @@ pub(crate) async fn require_position_review_available_in(
     state: &AppState,
     position_id: Uuid,
 ) -> ApiResult<()> {
-    let Some(library) = state.library() else {
-        return require_position_review_available(&state.pool, position_id).await;
+    let library = match state.storage() {
+        crate::api::StorageRef::Library(library) => library,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            return require_position_review_available(pool, position_id).await;
+        }
     };
     let match_id: Option<Uuid> = library
         .read(move |db| -> anyhow::Result<_> {
@@ -203,8 +211,9 @@ pub(crate) async fn require_job_review_available_in(
     state: &AppState,
     job: &crate::model::Job,
 ) -> ApiResult<()> {
-    if state.library().is_none() {
-        return require_job_review_available(&state.pool, job).await;
+    #[cfg(any(test, feature = "postgres-reference"))]
+    if let crate::api::StorageRef::Postgres(pool) = state.storage() {
+        return require_job_review_available(pool, job).await;
     }
     if let Some(match_id) = job.match_uuid {
         require_review_available_in(state, match_id).await?;

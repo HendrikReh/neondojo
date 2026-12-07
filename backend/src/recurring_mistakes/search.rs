@@ -463,31 +463,38 @@ pub(crate) async fn search_decisions_sorted_service(
     q: DecisionSearchQuery,
     sort: DecisionSearchSort,
 ) -> Result<DecisionSearchPage, crate::domain_error::DomainError> {
-    if let Some(library) = s.library() {
-        let mut search = Search::validated(q)?;
-        search.sort = sort;
-        let (items, total, search) = super::sqlite::search(library, search).await?;
-        return Ok(DecisionSearchPage {
-            items,
-            total,
-            page: search.page,
-            limit: search.limit,
-        });
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let mut search = Search::validated(q)?;
+            search.sort = sort;
+            let (items, total, search) = super::sqlite::search(library, search).await?;
+            Ok(DecisionSearchPage {
+                items,
+                total,
+                page: search.page,
+                limit: search.limit,
+            })
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut search = Search::new(pool, q).await?;
+            search.sort = sort;
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            super::index::require_current(s, &mut tx, search.database(), search.player(), false)
+                .await?;
+            let (items, total) = search.read(&mut tx).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(DecisionSearchPage {
+                items,
+                total,
+                page: search.page,
+                limit: search.limit,
+            })
+        }
     }
-    let mut search = Search::new(&s.pool, q).await?;
-    search.sort = sort;
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    super::index::require_current(s, &mut tx, search.database(), search.player(), false).await?;
-    let (items, total) = search.read(&mut tx).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(DecisionSearchPage {
-        items,
-        total,
-        page: search.page,
-        limit: search.limit,
-    })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path = "/api/study/decisions", operation_id = "search_study_decisions", params(DecisionSearchQuery),
     responses((status = 200, body = DecisionSearchPage), (status = 422, body = ErrorBody),
               (status = 503, description = "Decision index is being prepared", body = ErrorBody)),

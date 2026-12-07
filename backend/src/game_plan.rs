@@ -62,6 +62,7 @@ pub struct GamePlans {
     pub black: GamePlan,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/game-plans", post(game_plans))
 }
@@ -292,6 +293,7 @@ fn classify_game_plan(board: &[i32; 26]) -> GamePlan {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/game-plans", request_body=GamePlanRequest, responses((status=200,body=GamePlans),(status=422,body=ErrorBody)), tag="Positions")]
 async fn game_plans(Json(request): Json<GamePlanRequest>) -> ApiResult<Json<GamePlans>> {
     classify(&request.board)
@@ -299,6 +301,7 @@ async fn game_plans(Json(request): Json<GamePlanRequest>) -> ApiResult<Json<Game
         .map_err(ApiError::invalid)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(game_plans),

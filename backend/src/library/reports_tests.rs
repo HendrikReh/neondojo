@@ -297,7 +297,10 @@ async fn execute(facade: &BackendFacade, postgres: &str, library: &'static str) 
             .await
             .unwrap(),
         None => {
-            sqlx::raw_sql(postgres).execute(&state.pool).await.unwrap();
+            sqlx::raw_sql(postgres)
+                .execute(state.reference_pool())
+                .await
+                .unwrap();
         }
     }
 }
@@ -325,7 +328,7 @@ async fn assessments(facade: &BackendFacade, t: &mut Transcript, name: &str) {
             .read(|db| -> anyhow::Result<_> { Ok(rows_on_library(db, ASSESSMENTS.1)?) })
             .await
             .unwrap(),
-        None => rows_on_postgres(&state.pool, ASSESSMENTS.0).await,
+        None => rows_on_postgres(state.reference_pool(), ASSESSMENTS.0).await,
     };
     t.step::<Vec<Value>>(name, Ok(rows)).unwrap();
 }

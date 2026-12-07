@@ -64,8 +64,8 @@ pub(crate) async fn submit_position_job(
         PositionJobKind::Analysis => "analysis",
         PositionJobKind::Dice => "dice",
     };
-    let job = match state.library() {
-        Some(library) => {
+    let job = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             crate::jobs::sqlite::create_position_job(
                 library,
                 request.position_id,
@@ -75,13 +75,17 @@ pub(crate) async fn submit_position_job(
             )
             .await?
         }
-        None => store::create_job(&state.pool, request.position_id, kind, plies, &snapshot).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            store::create_job(pool, request.position_id, kind, plies, &snapshot).await?
+        }
     };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/jobs", request_body=JobRequest, responses((status=202, body=Job), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Analysis")]
 pub(super) async fn create_job(
     State(state): State<AppState>,
@@ -95,25 +99,27 @@ pub(super) async fn create_job(
 
 /// A position on the store `state` runs on.
 pub(crate) async fn position_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Position>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library
                 .read(move |db| store::matches_sqlite::get_position(db, id))
                 .await
         }
-        None => store::get_position(&state.pool, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => store::get_position(pool, id).await,
     }
 }
 
 /// A job on the store `state` runs on.
 pub(crate) async fn job_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Job>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library
                 .read(move |db| crate::jobs::sqlite::get_job(db, id))
                 .await
         }
-        None => store::get_job(&state.pool, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => store::get_job(pool, id).await,
     }
 }
 
@@ -125,6 +131,7 @@ pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, Dom
     Ok(job)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/jobs/{id}", params(("id"=Uuid, Path)), responses((status=200, body=Job), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Analysis")]
 pub(super) async fn job(
     State(state): State<AppState>,
@@ -145,6 +152,7 @@ pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, 
 /// Cancel a queued or running analysis, dice or match job. The job ends as
 /// `failed` with the error "Cancelled by user"; a running engine process is
 /// stopped, and games a match analysis completed before stay saved.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/jobs/{id}/cancel", params(("id"=Uuid, Path)), responses((status=200, body=Job, description="The cancelled job"), (status=404, body=ErrorBody), (status=409, body=ErrorBody, description="The job has already finished"), (status=422, body=ErrorBody)), tag="Analysis")]
 pub(super) async fn cancel_job(
     State(state): State<AppState>,
@@ -178,14 +186,17 @@ pub(crate) async fn get_job_status_batch(
     let mut missing: BTreeSet<Uuid> = ids.iter().copied().collect();
     let mut jobs = Vec::new();
     let mut restricted = Vec::new();
-    let rows = match state.library() {
-        Some(library) => {
+    let rows = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             let ids = ids.clone();
             library
                 .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
                 .await?
         }
-        None => store::jobs_with_review_status(&state.pool, &ids).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            store::jobs_with_review_status(pool, &ids).await?
+        }
     };
     for row in rows {
         missing.remove(&row.job.id);
@@ -202,6 +213,7 @@ pub(crate) async fn get_job_status_batch(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/jobs/status", request_body=JobStatusRequest,
     responses((status=200, body=JobStatusBatch, description="Each requested ID is represented once as an available job, a missing ID, or an ID restricted by competition play."), (status=422, body=ErrorBody)), tag="Analysis")]
 pub(super) async fn job_status_batch(
@@ -270,29 +282,31 @@ impl AppState {
 
 /// The next 100 events of a job on the store `state` runs on.
 async fn events_in(state: &AppState, id: Uuid, after: i64) -> anyhow::Result<Vec<JobEvent>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library
                 .read(move |db| crate::jobs::sqlite::events(db, id, after))
                 .await
         }
-        None => store::events(&state.pool, id, after).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => store::events(pool, id, after).await,
     }
 }
 
 /// The id of a job's last event on the store `state` runs on.
 async fn last_event_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<i64>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             library
                 .read(move |db| crate::jobs::sqlite::last_event(db, id))
                 .await
         }
-        None => Ok(sqlx::query_scalar::<_, Option<i64>>(
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(sqlx::query_scalar::<_, Option<i64>>(
             "SELECT max(id) FROM job_events WHERE job_id=$1",
         )
         .bind(id)
-        .fetch_one(&state.pool)
+        .fetch_one(pool)
         .await?),
     }
 }
@@ -309,6 +323,7 @@ pub(crate) async fn watch_job_events_checked(
     Ok(state.watch_job_events(id, after))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/jobs/{id}/events", params(("id"=Uuid, Path),("Last-Event-ID"=Option<i64>, Header, description="Resume after this persisted event ID")), responses((status=200, body=String, content_type="text/event-stream", description="SSE wire format: id: <persisted integer>\\nevent: <queued|running|progress|completed|failed>\\ndata: <JobProgress JSON>\\n\\n. Each data field conforms to components.schemas.JobProgress. Replay ends when the job disappears, its terminal history is exhausted, or the service shuts down. On disconnect, read the job status. Reconnect to an active job with Last-Event-ID."),(status=404, body=ErrorBody),(status=422,body=ErrorBody)), tag="Analysis")]
 pub(super) async fn events(
     State(state): State<AppState>,

@@ -223,11 +223,13 @@ pub fn explain(request: &MoveExplanationRequest) -> Result<MoveExplanation, &'st
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/move-explanations", post(move_explanations))
 }
 
 /// Count what each of two checker plays leaves on the board.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path = "/api/move-explanations", request_body = MoveExplanationRequest,
     responses((status = 200, body = MoveExplanation), (status = 422, body = ErrorBody)),
     tag = "Positions")]
@@ -237,6 +239,7 @@ async fn move_explanations(
     explain(&request).map(Json).map_err(ApiError::invalid)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(move_explanations),

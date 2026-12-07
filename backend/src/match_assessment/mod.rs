@@ -164,6 +164,7 @@ struct StartAssessment {
     report_version: i64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new().route(
         "/api/study/reports/{id}/assessment",
@@ -200,6 +201,7 @@ pub(crate) async fn get_assessment_service(
     Ok(load(state, id, &session, &language).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/study/reports/{id}/assessment",
     params(("id"=Uuid, Path), AssessmentQuery),
     responses((status=200,body=AssessmentState),(status=404,body=ErrorBody),(status=422,body=ErrorBody)), tag="Study")]
@@ -250,25 +252,28 @@ pub(crate) async fn start_assessment_service(
     if !provider.configured() {
         return Err(DomainError::unavailable("AI provider is not configured"));
     }
-    if let Some(library) = state.library() {
-        sqlite::queue(
-            library,
-            sqlite::Request {
-                report_id: id,
-                report_version: session.version,
-                language: language.clone(),
-                model: provider.model().to_owned(),
-                base_url: provider.base_url().to_owned(),
-                reasoning_effort: provider.reasoning_effort(),
-            },
-        )
-        .await?;
-        state.assessment_wake.notify_one();
-        state.notify_assessment_update(id);
-        return Ok(load(state, id, &session, &language).await?);
-    }
-    sqlx::query(
-        "INSERT INTO match_assessments
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::queue(
+                library,
+                sqlite::Request {
+                    report_id: id,
+                    report_version: session.version,
+                    language: language.clone(),
+                    model: provider.model().to_owned(),
+                    base_url: provider.base_url().to_owned(),
+                    reasoning_effort: provider.reasoning_effort(),
+                },
+            )
+            .await?;
+            state.assessment_wake.notify_one();
+            state.notify_assessment_update(id);
+            Ok(load(state, id, &session, &language).await?)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query(
+                "INSERT INTO match_assessments
             (id,report_id,report_version,language,prompt_version,model,provider_base_url,
              reasoning_effort,status)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued')
@@ -277,23 +282,26 @@ pub(crate) async fn start_assessment_service(
                 provider_base_url=EXCLUDED.provider_base_url,
                 reasoning_effort=EXCLUDED.reasoning_effort,created_at=now()
          WHERE match_assessments.status='failed'",
-    )
-    .bind(Uuid::new_v4())
-    .bind(id)
-    .bind(session.version)
-    .bind(&language)
-    .bind(PROMPT_VERSION)
-    .bind(provider.model())
-    .bind(provider.base_url())
-    .bind(provider.reasoning_effort())
-    .execute(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    state.assessment_wake.notify_one();
-    state.notify_assessment_update(id);
-    Ok(load(state, id, &session, &language).await?)
+            )
+            .bind(Uuid::new_v4())
+            .bind(id)
+            .bind(session.version)
+            .bind(&language)
+            .bind(PROMPT_VERSION)
+            .bind(provider.model())
+            .bind(provider.base_url())
+            .bind(provider.reasoning_effort())
+            .execute(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            state.assessment_wake.notify_one();
+            state.notify_assessment_update(id);
+            Ok(load(state, id, &session, &language).await?)
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/study/reports/{id}/assessment",
     params(("id"=Uuid, Path), AssessmentQuery),
     request_body=StartAssessment,
@@ -316,9 +324,12 @@ async fn load(
     session: &PlaySession,
     language: &str,
 ) -> ApiResult<AssessmentState> {
-    let job = match state.library() {
-        Some(library) => sqlite::job(library, id, session, language).await?,
-        None => sqlx::query_as::<_, JobRow>(
+    let job = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::job(library, id, session, language).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => sqlx::query_as::<_, JobRow>(
             "SELECT status,model,reasoning_effort,error_code,result FROM match_assessments
              WHERE report_id=$1 AND report_version=$2 AND language=$3 AND prompt_version=$4",
         )
@@ -326,7 +337,7 @@ async fn load(
         .bind(session.version)
         .bind(language)
         .bind(PROMPT_VERSION)
-        .fetch_optional(&state.pool)
+        .fetch_optional(pool)
         .await
         .map_err(anyhow::Error::from)?
         .map(Into::into),
@@ -372,63 +383,66 @@ pub async fn worker(state: AppState) {
 }
 
 pub(crate) async fn run_one(state: &AppState) -> anyhow::Result<bool> {
-    if let Some(library) = state.library() {
-        return run_one_on_library(state, library).await;
-    }
-    // An expired request may already have been billed. Retry only on explicit user action.
-    sqlx::query(
-        "UPDATE match_assessments SET status='failed',error_code='interrupted',
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => run_one_on_library(state, library).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            // An expired request may already have been billed. Retry only on explicit user action.
+            sqlx::query(
+                "UPDATE match_assessments SET status='failed',error_code='interrupted',
              lease_token=NULL,lease_until=NULL WHERE status='running' AND lease_until<=now()",
-    )
-    .execute(&state.pool)
-    .await?;
-    let token = Uuid::new_v4();
-    let job = sqlx::query_as::<_, Claimed>(
-        "UPDATE match_assessments SET status='running',lease_token=$1,
+            )
+            .execute(pool)
+            .await?;
+            let token = Uuid::new_v4();
+            let job = sqlx::query_as::<_, Claimed>(
+                "UPDATE match_assessments SET status='running',lease_token=$1,
              lease_until=now()+make_interval(secs=>$2) WHERE id=(
              SELECT id FROM match_assessments WHERE status='queued'
              ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING id,report_id,report_version,language,model,provider_base_url,
              reasoning_effort",
-    )
-    .bind(token)
-    .bind(LEASE_SECONDS)
-    .fetch_optional(&state.pool)
-    .await?;
-    let Some(job) = job else { return Ok(false) };
-    state.notify_assessment_update(job.report_id);
-    let provider = state.assessment_provider();
-    let source = if !provider.configured() || provider.base_url() != job.provider_base_url {
-        Source::Failed("not_configured")
-    } else {
-        load_source(&state.pool, &job).await
-    };
-    let outcome = match source {
-        Source::Ready(session, sgf) => execute(&provider, &job, *session, sgf).await,
-        Source::Failed(code) => Err(code),
-        Source::Retry(error) => {
-            // Nothing was sent to the provider yet, so the job can wait in the
-            // queue. Returning `false` lets the worker pause before its next claim.
-            tracing::warn!(job = %job.id, %error, "Requeuing AI assessment after a database error");
-            requeue(&state.pool, job.id, token).await?;
+            )
+            .bind(token)
+            .bind(LEASE_SECONDS)
+            .fetch_optional(pool)
+            .await?;
+            let Some(job) = job else { return Ok(false) };
             state.notify_assessment_update(job.report_id);
-            return Ok(false);
+            let provider = state.assessment_provider();
+            let source = if !provider.configured() || provider.base_url() != job.provider_base_url {
+                Source::Failed("not_configured")
+            } else {
+                load_source(pool, &job).await
+            };
+            let outcome = match source {
+                Source::Ready(session, sgf) => execute(&provider, &job, *session, sgf).await,
+                Source::Failed(code) => Err(code),
+                Source::Retry(error) => {
+                    // Nothing was sent to the provider yet, so the job can wait in the
+                    // queue. Returning `false` lets the worker pause before its next claim.
+                    tracing::warn!(job = %job.id, %error, "Requeuing AI assessment after a database error");
+                    requeue(pool, job.id, token).await?;
+                    state.notify_assessment_update(job.report_id);
+                    return Ok(false);
+                }
+            };
+            let saved = match outcome {
+                Ok(output) => {
+                    let saved = save(pool, job.id, token, "completed", Some(&output), None).await;
+                    if !matches!(saved, Ok(true)) {
+                        // Logs never carry response text, so only the job is named.
+                        tracing::error!(job = %job.id, "Could not save the AI assessment result");
+                    }
+                    saved
+                }
+                Err(code) => save(pool, job.id, token, "failed", None, Some(code)).await,
+            };
+            state.notify_assessment_update(job.report_id);
+            saved?;
+            Ok(true)
         }
-    };
-    let saved = match outcome {
-        Ok(output) => {
-            let saved = save(&state.pool, job.id, token, "completed", Some(&output), None).await;
-            if !matches!(saved, Ok(true)) {
-                // Logs never carry response text, so only the job is named.
-                tracing::error!(job = %job.id, "Could not save the AI assessment result");
-            }
-            saved
-        }
-        Err(code) => save(&state.pool, job.id, token, "failed", None, Some(code)).await,
-    };
-    state.notify_assessment_update(job.report_id);
-    saved?;
-    Ok(true)
+    }
 }
 
 /// [`run_one`] on a library. Its reads and writes have no transient errors
@@ -579,6 +593,7 @@ async fn execute(
         .ok_or("invalid_report")
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(get_assessment, start_assessment),

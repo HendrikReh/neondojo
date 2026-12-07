@@ -85,18 +85,22 @@ pub(crate) async fn import_source(
     warnings: Vec<ImportWarning>,
     database_id: Uuid,
 ) -> Result<ImportResponse> {
-    let Some(library) = state.library() else {
-        return import_source_in_database(
-            &state.pool,
-            filename,
-            format,
-            bytes,
-            sgf,
-            imported,
-            warnings,
-            database_id,
-        )
-        .await;
+    let library = match state.storage() {
+        crate::api::StorageRef::Library(library) => library,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            return import_source_in_database(
+                pool,
+                filename,
+                format,
+                bytes,
+                sgf,
+                imported,
+                warnings,
+                database_id,
+            )
+            .await;
+        }
     };
     let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
         .await?
@@ -106,9 +110,10 @@ pub(crate) async fn import_source(
 
 /// [`get_match`] on the store `state` runs on.
 pub(crate) async fn get_match_on(state: &AppState, id: Uuid) -> Result<Option<MatchSummary>> {
-    match state.library() {
-        Some(library) => sqlite::get_match(library, id).await,
-        None => get_match(&state.pool, id).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::get_match(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => get_match(pool, id).await,
     }
 }
 
@@ -341,9 +346,10 @@ pub(crate) async fn game_catalog_on(
     state: &AppState,
     match_id: Uuid,
 ) -> Result<Option<Vec<MatchGame>>> {
-    match state.library() {
-        Some(library) => sqlite::game_catalog(library, match_id).await,
-        None => game_catalog(&state.pool, match_id).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::game_catalog(library, match_id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => game_catalog(pool, match_id).await,
     }
 }
 

@@ -106,8 +106,12 @@ pub(crate) fn analysis_job_slots(configured: Option<i32>) -> usize {
 
 /// [`load_analysis_job_slots`] on the store `state` runs on.
 pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Result<usize> {
-    let Some(library) = state.library() else {
-        return load_analysis_job_slots(&state.pool).await;
+    let library = match state.storage() {
+        crate::api::StorageRef::Library(library) => library,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            return load_analysis_job_slots(pool).await;
+        }
     };
     let configured: Option<Option<i32>> = library
         .read(|db| -> anyhow::Result<_> {
@@ -258,6 +262,7 @@ impl EngineSnapshot {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/settings", get(get_settings).put(put_settings))
@@ -266,28 +271,34 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 /// PostgreSQL creates the settings row on first use. A library gets it at startup.
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn ensure_settings(state: &AppState) -> anyhow::Result<()> {
     sqlx::query("INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
-        .bind(state.engine.binary()).execute(&state.pool).await?;
+        .bind(state.engine.binary()).execute(state.reference_pool()).await?;
     Ok(())
 }
 
 async fn load_row(state: &AppState) -> anyhow::Result<SavedSettings> {
-    if let Some(library) = state.library() {
-        let (settings, gnubg_version) = library
-            .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
-            .await?;
-        return Ok(SavedSettings {
-            settings,
-            _gnubg_version: gnubg_version,
-        });
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let (settings, gnubg_version) = library
+                .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
+                .await?;
+            Ok(SavedSettings {
+                settings,
+                _gnubg_version: gnubg_version,
+            })
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            ensure_settings(state).await?;
+            Ok(
+                sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
+                    .fetch_one(pool)
+                    .await?,
+            )
+        }
     }
-    ensure_settings(state).await?;
-    Ok(
-        sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
-            .fetch_one(&state.pool)
-            .await?,
-    )
 }
 pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
     Ok(load_row(state).await?.settings)
@@ -296,19 +307,24 @@ pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
 pub(crate) async fn load_play_settings(
     state: &AppState,
 ) -> anyhow::Result<(AppSettings, crate::configuration::ErrorThresholds)> {
-    if let Some(library) = state.library() {
-        return library
-            .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
-            .await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library
+                .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
+                .await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            ensure_settings(state).await?;
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let settings = sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
+                .fetch_one(&mut *tx)
+                .await?;
+            let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
+            tx.commit().await?;
+            Ok((settings, thresholds))
+        }
     }
-    ensure_settings(state).await?;
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    let settings = sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
-        .fetch_one(&mut *tx)
-        .await?;
-    let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    tx.commit().await?;
-    Ok((settings, thresholds))
 }
 
 pub(crate) async fn clamp_background_neongammon_threads(requested: u32) -> u32 {
@@ -611,6 +627,7 @@ fn validate(settings: &AppSettings) -> ApiResult<()> {
     validate_path(&settings.gnubg_path)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/settings", responses((status=200,body=AppSettings)), tag="Settings")]
 async fn get_settings(State(state): State<AppState>) -> ApiResult<Json<AppSettings>> {
     Ok(Json(load(&state).await?))
@@ -715,33 +732,37 @@ pub(crate) async fn store_settings(
     settings: AppSettings,
     version: String,
 ) -> Result<AppSettings, DomainError> {
-    if let Some(library) = state.library() {
-        return library
-            .write(move |tx| {
-                if sqlite::settings(tx)?.0.version != settings.version {
-                    return Err(conflict().into());
-                }
-                sqlite::save_app(tx, &settings)?;
-                sqlite::save_host_settings(tx, &settings, &version)?;
-                Ok(sqlite::settings(tx)?.0)
-            })
-            .await;
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    crate::configuration::store::lock(&mut tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let latest: Option<i64> =
-        sqlx::query_scalar("SELECT version FROM app_settings WHERE singleton=true FOR UPDATE")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library
+                .write(move |tx| {
+                    if sqlite::settings(tx)?.0.version != settings.version {
+                        return Err(conflict().into());
+                    }
+                    sqlite::save_app(tx, &settings)?;
+                    sqlite::save_host_settings(tx, &settings, &version)?;
+                    Ok(sqlite::settings(tx)?.0)
+                })
+                .await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            crate::configuration::store::lock(&mut tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            let latest: Option<i64> = sqlx::query_scalar(
+                "SELECT version FROM app_settings WHERE singleton=true FOR UPDATE",
+            )
             .fetch_optional(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-    if latest != Some(settings.version) {
-        return Err(conflict().into());
-    }
-    crate::configuration::store::save_app(&mut tx, &settings).await?;
-    // The rest belongs to this installation, not to a profile.
-    let saved: AppSettings = sqlx::query_as("UPDATE app_settings SET version=$1+1,gnubg_path=$2,gnubg_version=$3,gnubg_threads=$4,neongammon_threads=$5,gnubg_play_threads=$6,neongammon_play_threads=$7,parallel_analysis_jobs=$8 WHERE singleton=true RETURNING *")
+            if latest != Some(settings.version) {
+                return Err(conflict().into());
+            }
+            crate::configuration::store::save_app(&mut tx, &settings).await?;
+            // The rest belongs to this installation, not to a profile.
+            let saved: AppSettings = sqlx::query_as("UPDATE app_settings SET version=$1+1,gnubg_path=$2,gnubg_version=$3,gnubg_threads=$4,neongammon_threads=$5,gnubg_play_threads=$6,neongammon_play_threads=$7,parallel_analysis_jobs=$8 WHERE singleton=true RETURNING *")
         .bind(settings.version)
         .bind(settings.gnubg_path)
         .bind(version)
@@ -753,10 +774,13 @@ pub(crate) async fn store_settings(
         .fetch_one(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(saved)
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(saved)
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put, path="/api/settings", request_body=AppSettings, responses((status=200,body=AppSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)), tag="Settings")]
 async fn put_settings(
     State(state): State<AppState>,
@@ -866,6 +890,7 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
     ])
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/engines", responses((status=200,body=Vec<EngineInfo>)), tag="Settings")]
 async fn engines(State(state): State<AppState>) -> ApiResult<Json<Vec<EngineInfo>>> {
     Ok(Json(list_engines(&state).await?))
@@ -885,6 +910,7 @@ pub(crate) async fn check_gnubg_installation(
     Ok(EngineCheckResponse { version })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/engines/gnubg/check", request_body=EngineCheckRequest, responses((status=200,body=EngineCheckResponse),(status=422,body=ErrorBody)), tag="Settings")]
 async fn check_engine(
     Json(request): Json<EngineCheckRequest>,
@@ -894,6 +920,7 @@ async fn check_engine(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(get_settings, put_settings, engines, check_engine),

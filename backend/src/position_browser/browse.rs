@@ -116,99 +116,107 @@ pub(crate) async fn search_saved_positions(
         ));
     }
     let offset = crate::search::page_offset(page, after.is_some(), limit)?;
-    if let Some(library) = s.library() {
-        return sqlite::search(library, filters, after, limit, offset).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    database_exists(&mut *tx, filters.database_id).await?;
-    let plan = BrowsePlan::new(&filters, after)?;
-    if filters.game_plan.is_some()
-        && crate::position_game_plans::pending(&mut tx, filters.database_id)
-            .await
-            .map_err(anyhow::Error::from)?
-    {
-        return Err(crate::browse_indexes::preparing(s, "The saved game-plan index").into());
-    }
-    if crate::imported_analysis::projections::pending(&mut tx, filters.database_id)
-        .await
-        .map_err(anyhow::Error::from)?
-    {
-        return Err(crate::browse_indexes::preparing(s, "The saved analysis index").into());
-    }
-    let mut sql = QueryBuilder::<Postgres>::new("");
-    push_browse_query(
-        &mut sql,
-        &filters,
-        plan.direction,
-        limit,
-        offset,
-        plan.anchor,
-    );
-    let mut rows = sql
-        .build()
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if plan.anchor.is_some() {
-        if rows
-            .first()
-            .is_some_and(|row| !row.get::<bool, _>("anchor_exists"))
-        {
-            return Err(anchor_missing());
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::search(library, filters, after, limit, offset).await
         }
-        rows.retain(|row| {
-            row.get::<Option<serde_json::Value>, _>("position")
-                .is_some()
-        });
-    }
-    let total = if offset.is_some() {
-        let total = rows[0].get::<i64, _>("total");
-        rows.retain(|row| row.get::<Option<Uuid>, _>("sort_id").is_some());
-        Some(total)
-    } else {
-        None
-    };
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let context: serde_json::Value = row.get("position");
-            Ok(PageRow {
-                position: serde_json::from_value(context.clone()).map_err(anyhow::Error::from)?,
-                white_score: context["source_white_score"].as_i64().map(|v| v as i32),
-                black_score: context["source_black_score"].as_i64().map(|v| v as i32),
-                crawford: context["source_crawford"].as_bool(),
-                cube_value: context["source_cube_value"].as_i64().map(|v| v as i32),
-                cube_owner: context["source_cube_owner"].as_i64().map(|v| v as i32),
-                match_info: serde_json::from_value(row.get("match_info"))
-                    .map_err(anyhow::Error::from)?,
-                source_available: row.get("source_available"),
-                match_no: row.get("match_no"),
-                database_id: row.get("database_id"),
-                database_name: row.get("database_name"),
-                display_name: row.get("display_name"),
-                tournament: row.get("tournament"),
-                round: row.get("round"),
-                job_id: row.get("job_id"),
-                imported_id: row.get("imported_id"),
-                engine: row.get("engine"),
-                plies: row.get("plies"),
-                depth: row.get("depth"),
-                equity_loss: row.get("equity_loss"),
-                card_ready: row.get("card_ready"),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            database_exists(&mut *tx, filters.database_id).await?;
+            let plan = BrowsePlan::new(&filters, after)?;
+            if filters.game_plan.is_some()
+                && crate::position_game_plans::pending(&mut tx, filters.database_id)
+                    .await
+                    .map_err(anyhow::Error::from)?
+            {
+                return Err(
+                    crate::browse_indexes::preparing(s, "The saved game-plan index").into(),
+                );
+            }
+            if crate::imported_analysis::projections::pending(&mut tx, filters.database_id)
+                .await
+                .map_err(anyhow::Error::from)?
+            {
+                return Err(crate::browse_indexes::preparing(s, "The saved analysis index").into());
+            }
+            let mut sql = QueryBuilder::<Postgres>::new("");
+            push_browse_query(
+                &mut sql,
+                &filters,
+                plan.direction,
+                limit,
+                offset,
+                plan.anchor,
+            );
+            let mut rows = sql
+                .build()
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            if plan.anchor.is_some() {
+                if rows
+                    .first()
+                    .is_some_and(|row| !row.get::<bool, _>("anchor_exists"))
+                {
+                    return Err(anchor_missing());
+                }
+                rows.retain(|row| {
+                    row.get::<Option<serde_json::Value>, _>("position")
+                        .is_some()
+                });
+            }
+            let total = if offset.is_some() {
+                let total = rows[0].get::<i64, _>("total");
+                rows.retain(|row| row.get::<Option<Uuid>, _>("sort_id").is_some());
+                Some(total)
+            } else {
+                None
+            };
+            let rows = rows
+                .into_iter()
+                .map(|row| {
+                    let context: serde_json::Value = row.get("position");
+                    Ok(PageRow {
+                        position: serde_json::from_value(context.clone())
+                            .map_err(anyhow::Error::from)?,
+                        white_score: context["source_white_score"].as_i64().map(|v| v as i32),
+                        black_score: context["source_black_score"].as_i64().map(|v| v as i32),
+                        crawford: context["source_crawford"].as_bool(),
+                        cube_value: context["source_cube_value"].as_i64().map(|v| v as i32),
+                        cube_owner: context["source_cube_owner"].as_i64().map(|v| v as i32),
+                        match_info: serde_json::from_value(row.get("match_info"))
+                            .map_err(anyhow::Error::from)?,
+                        source_available: row.get("source_available"),
+                        match_no: row.get("match_no"),
+                        database_id: row.get("database_id"),
+                        database_name: row.get("database_name"),
+                        display_name: row.get("display_name"),
+                        tournament: row.get("tournament"),
+                        round: row.get("round"),
+                        job_id: row.get("job_id"),
+                        imported_id: row.get("imported_id"),
+                        engine: row.get("engine"),
+                        plies: row.get("plies"),
+                        depth: row.get("depth"),
+                        equity_loss: row.get("equity_loss"),
+                        card_ready: row.get("card_ready"),
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
+            let (mut items, next_cursor) = plan.page(rows, limit, &thresholds)?;
+            // Notes and deck memberships come from the same snapshot as the page.
+            load_notes(&mut tx, &mut items).await?;
+            load_deck_memberships(&mut tx, &mut items).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(PositionBrowserPage {
+                items,
+                next_cursor,
+                total,
             })
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    let (mut items, next_cursor) = plan.page(rows, limit, &thresholds)?;
-    // Notes and deck memberships come from the same snapshot as the page.
-    load_notes(&mut tx, &mut items).await?;
-    load_deck_memberships(&mut tx, &mut items).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(PositionBrowserPage {
-        items,
-        next_cursor,
-        total,
-    })
+        }
+    }
 }
 
 fn anchor_missing() -> crate::domain_error::DomainError {
@@ -356,6 +364,7 @@ pub(super) fn collect_tags(items: &mut [PositionBrowserHit]) {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/position-browser",operation_id="search_position_browser",params(PositionBrowserQuery),responses((status=200,body=PositionBrowserPage),(status=422,body=ErrorBody),(status=503,body=ErrorBody,description="The saved-position index is being prepared")),tag="Positions")]
 pub(super) async fn search(
     State(s): State<AppState>,

@@ -92,6 +92,7 @@ impl ReportRow {
         report
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/study/reports", axum::routing::get(list_reports))
@@ -133,9 +134,12 @@ pub(crate) async fn list_reports_service(
             "Report cursor uses a different grouping",
         ));
     }
-    let mut rows = match state.library() {
-        Some(library) => sqlite::report_rows(library, cursor, limit, grouped).await?,
-        None => report_rows(&state.pool, cursor, limit, grouped).await?,
+    let mut rows = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::report_rows(library, cursor, limit, grouped).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => report_rows(pool, cursor, limit, grouped).await?,
     };
     let mut group_ids = Vec::new();
     for row in &rows {
@@ -222,6 +226,7 @@ async fn report_rows(
         .await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/study/reports", params(ReportQuery), responses((status=200, body=StudyReportPage),(status=422,body=ErrorBody)), tag="Study")]
 async fn list_reports(
     State(state): State<AppState>,
@@ -238,6 +243,7 @@ pub(crate) async fn get_report_service(
     Ok(session)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/study/reports/{id}", params(("id"=Uuid,Path)), responses((status=200,body=PlaySession),(status=404,body=ErrorBody)),tag="Study")]
 async fn get_report(
     State(state): State<AppState>,
@@ -249,9 +255,10 @@ pub(crate) async fn report_checkpoint(
     state: &AppState,
     id: Uuid,
 ) -> ApiResult<(PlaySession, String)> {
-    match state.library() {
-        Some(library) => sqlite::report_checkpoint(library, id).await?,
-        None => load_report_checkpoint(&state.pool, id)
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::report_checkpoint(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => load_report_checkpoint(pool, id)
             .await
             .map_err(anyhow::Error::from)?,
     }
@@ -304,6 +311,7 @@ pub(crate) async fn report_history_service(
     Ok(history)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/study/reports/{id}/history",params(("id"=Uuid,Path),("version"=i64,Query)),responses((status=200,body=crate::play::PlayHistorySnapshots),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Study")]
 async fn report_history(
     State(state): State<AppState>,
@@ -315,6 +323,7 @@ async fn report_history(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(list_reports, get_report, report_history),

@@ -147,25 +147,30 @@ impl LinkedAnkiDeck {
     }
 }
 
-#[utoipa::path(get, path="/api/study/anki-auto-sync",
-    responses((status=200,body=Vec<LinkedAnkiDeck>)),tag="Learning")]
+#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(get, path="/api/study/anki-auto-sync",
+    responses((status=200,body=Vec<LinkedAnkiDeck>)),tag="Learning"))]
 pub(in crate::learning) async fn overview(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<LinkedAnkiDeck>>> {
-    let mut decks: Vec<LinkedAnkiDeck> = if let Some(library) = state.library() {
-        sqlite::linked_decks(library).await?
-    } else {
-        sqlx::query_as(
+    let mut decks: Vec<LinkedAnkiDeck> = match state.storage() {
+crate::api::StorageRef::Library(library) => {
+sqlite::linked_decks(library).await?
+},
+#[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => {
+sqlx::query_as(
         "SELECT d.id AS deck_id,d.name AS deck_name,s.profile,s.last_synced_at,
                 s.received_reviews,s.sent_reviews,s.paused,s.collection_key,s.last_outcome,s.last_problem,
                 (SELECT count(*) FROM anki_sync_history h
                  WHERE h.deck_id=s.deck_id AND h.outcome='failed' AND h.resolved_at IS NULL) AS open_errors
          FROM anki_auto_sync s JOIN decks d ON d.id=s.deck_id ORDER BY lower(d.name),d.id",
     )
-    .fetch_all(&state.pool)
+    .fetch_all(pool)
     .await
     .map_err(anyhow::Error::from)?
-    };
+}
+}
+;
     let connection = state.anki_connection.0.read().await;
     for deck in &mut decks {
         deck.status = deck.status(&connection);
@@ -263,37 +268,43 @@ pub struct AnkiSyncHistoryEntry {
     pub resolved_at: Option<DateTime<Utc>>,
 }
 
-#[utoipa::path(get, path="/api/decks/{id}/anki-auto-sync/history", operation_id="anki_auto_sync_history", params(("id"=Uuid,Path)),
-    responses((status=200,body=Vec<AnkiSyncHistoryEntry>),(status=404,body=ErrorBody)),tag="Learning")]
+#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(get, path="/api/decks/{id}/anki-auto-sync/history", operation_id="anki_auto_sync_history", params(("id"=Uuid,Path)),
+    responses((status=200,body=Vec<AnkiSyncHistoryEntry>),(status=404,body=ErrorBody)),tag="Learning"))]
 pub(in crate::learning) async fn history(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<AnkiSyncHistoryEntry>>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(sqlite::history(library, id, HISTORY_LIMIT).await?));
-    }
-    let rows: Vec<AnkiSyncHistoryEntry> = sqlx::query_as(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(Json(sqlite::history(library, id, HISTORY_LIMIT).await?))
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let rows: Vec<AnkiSyncHistoryEntry> = sqlx::query_as(
         "SELECT h.id,h.profile,h.finished_at,h.received_reviews,h.sent_reviews,h.outcome,h.problem,h.error_detail,h.resolved_at
          FROM anki_sync_history h JOIN anki_auto_sync s USING (deck_id)
          WHERE h.deck_id=$1 ORDER BY h.finished_at DESC,h.id DESC LIMIT $2",
     )
     .bind(id)
     .bind(HISTORY_LIMIT)
-    .fetch_all(&state.pool)
+    .fetch_all(pool)
     .await
     .map_err(anyhow::Error::from)?;
-    if rows.is_empty() {
-        let linked: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1)")
+            if rows.is_empty() {
+                let linked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1)",
+                )
                 .bind(id)
-                .fetch_one(&state.pool)
+                .fetch_one(pool)
                 .await
                 .map_err(anyhow::Error::from)?;
-        if !linked {
-            return Err(ApiError::missing());
+                if !linked {
+                    return Err(ApiError::missing());
+                }
+            }
+            Ok(Json(rows))
         }
     }
-    Ok(Json(rows))
 }
 
 #[derive(Debug, Serialize, ToSchema, Default, sqlx::FromRow)]
@@ -367,6 +378,7 @@ impl FinishedSync {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/decks/{id}/anki-auto-sync/action", operation_id="anki_auto_sync_action", params(("id"=Uuid,Path)),
     request_body=SyncActionRequest,
     responses((status=200,body=SyncAttemptResult),(status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody),
@@ -385,9 +397,10 @@ pub(in crate::learning) async fn act(
 
 /// [`set_paused`] on the store `state` opens.
 async fn pause(state: &AppState, id: Uuid, paused: bool) -> ApiResult<()> {
-    match state.library() {
-        Some(library) => sqlite::set_paused(library, id, paused).await,
-        None => set_paused(&state.pool, id, paused).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::set_paused(library, id, paused).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => set_paused(pool, id, paused).await,
     }
 }
 
@@ -410,13 +423,16 @@ async fn set_paused(pool: &PgPool, id: Uuid, paused: bool) -> ApiResult<()> {
 
 async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<FinishedSync> {
     let _permit = connect::reserve(state)?;
-    let key: String = match state.library() {
-        Some(library) => sqlite::collection_key(library, id).await?,
-        None => sqlx::query_scalar("SELECT collection_key FROM anki_auto_sync WHERE deck_id=$1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?,
+    let key: String = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::collection_key(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query_scalar("SELECT collection_key FROM anki_auto_sync WHERE deck_id=$1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(anyhow::Error::from)?
+        }
     }
     .ok_or_else(ApiError::missing)?;
     let Some(claimed) = claim_in(state, &key, Some(id), retry).await? else {
@@ -444,35 +460,38 @@ async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<Finishe
     finished
 }
 
-#[utoipa::path(get, path="/api/decks/{id}/anki-auto-sync", params(("id"=Uuid,Path)),
-    responses((status=200,body=AutoSyncSettings),(status=404,body=ErrorBody)),tag="Learning")]
+#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(get, path="/api/decks/{id}/anki-auto-sync", params(("id"=Uuid,Path)),
+    responses((status=200,body=AutoSyncSettings),(status=404,body=ErrorBody)),tag="Learning"))]
 pub(in crate::learning) async fn settings(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<AutoSyncSettings>> {
-    if let Some(library) = state.library() {
-        return Ok(Json(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => Ok(Json(
             sqlite::settings(library, id)
                 .await?
                 .ok_or_else(ApiError::missing)?,
-        ));
-    }
-    let settings = sqlx::query_as(
-        "SELECT s.profile,s.last_synced_at,s.last_received_at,s.last_outcome
+        )),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let settings = sqlx::query_as(
+                "SELECT s.profile,s.last_synced_at,s.last_received_at,s.last_outcome
          FROM decks d LEFT JOIN anki_auto_sync s ON s.deck_id=d.id WHERE d.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(ApiError::missing)?;
-    Ok(Json(settings))
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(anyhow::Error::from)?
+            .ok_or_else(ApiError::missing)?;
+            Ok(Json(settings))
+        }
+    }
 }
 
-#[utoipa::path(put, path="/api/decks/{id}/anki-auto-sync", params(("id"=Uuid,Path)),request_body=SetAutoSync,
+#[cfg_attr(any(test, feature = "postgres-reference"), utoipa::path(put, path="/api/decks/{id}/anki-auto-sync", params(("id"=Uuid,Path)),request_body=SetAutoSync,
     responses((status=200,body=AutoSyncSettings),(status=404,body=ErrorBody),(status=409,body=ErrorBody),
     (status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=502,body=ErrorBody),
-    (status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
+    (status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning"))]
 pub(in crate::learning) async fn set_settings(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -480,12 +499,13 @@ pub(in crate::learning) async fn set_settings(
 ) -> ApiResult<Json<AutoSyncSettings>> {
     if !input.enabled {
         require_deck_in(&state, id).await?;
-        match state.library() {
-            Some(library) => sqlite::unlink(library, id).await?,
-            None => {
+        match state.storage() {
+            crate::api::StorageRef::Library(library) => sqlite::unlink(library, id).await?,
+            #[cfg(any(test, feature = "postgres-reference"))]
+            crate::api::StorageRef::Postgres(pool) => {
                 sqlx::query("DELETE FROM anki_auto_sync WHERE deck_id=$1")
                     .bind(id)
-                    .execute(&state.pool)
+                    .execute(pool)
                     .await
                     .map_err(anyhow::Error::from)?;
             }
@@ -521,10 +541,13 @@ async fn link(
     profile: String,
     key: String,
 ) -> ApiResult<Option<AutoSyncSettings>> {
-    if let Some(library) = state.library() {
-        return sqlite::link(library, id, profile, key).await;
-    }
-    Ok(sqlx::query_as(
+    match state.storage() {
+crate::api::StorageRef::Library(library) => {
+sqlite::link(library, id, profile, key).await
+},
+#[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => {
+Ok(sqlx::query_as(
         "INSERT INTO anki_auto_sync(deck_id,link_id,profile,collection_key)
          SELECT id,$2,$3,$4 FROM decks WHERE id=$1
          ON CONFLICT(deck_id) DO UPDATE SET
@@ -538,9 +561,11 @@ async fn link(
     .bind(Uuid::new_v4())
     .bind(profile)
     .bind(key)
-    .fetch_optional(&state.pool)
+    .fetch_optional(pool)
     .await
     .map_err(anyhow::Error::from)?)
+}
+}
 }
 
 /// Checks the active Anki collection only when at least one deck is enabled.
@@ -572,12 +597,15 @@ async fn run_once(state: &AppState) -> ApiResult<()> {
     else {
         return Ok(());
     };
-    let linked: bool = match state.library() {
-        Some(library) => sqlite::any_linked(library).await?,
-        None => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM anki_auto_sync)")
-            .fetch_one(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?,
+    let linked: bool = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::any_linked(library).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM anki_auto_sync)")
+                .fetch_one(pool)
+                .await
+                .map_err(anyhow::Error::from)?
+        }
     };
     if !linked {
         *state.anki_connection.0.write().await = ConnectionState::Checking;
@@ -699,8 +727,8 @@ async fn finish_in(
     problem: Option<SyncProblem>,
     error: Option<&ApiError>,
 ) -> ApiResult<SyncAttemptResult> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             sqlite::finish(
                 library,
                 claimed,
@@ -711,7 +739,10 @@ async fn finish_in(
             )
             .await
         }
-        None => finish(&state.pool, claimed, outcome, problem, error).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            finish(pool, claimed, outcome, problem, error).await
+        }
     }
 }
 
@@ -722,9 +753,12 @@ async fn claim_in(
     requested: Option<Uuid>,
     retry: Retry,
 ) -> ApiResult<Option<ClaimedSync>> {
-    match state.library() {
-        Some(library) => sqlite::claim(library, key.to_owned(), requested, retry).await,
-        None => claim(&state.pool, key, requested, retry).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::claim(library, key.to_owned(), requested, retry).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => claim(pool, key, requested, retry).await,
     }
 }
 

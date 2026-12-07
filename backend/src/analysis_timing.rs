@@ -121,6 +121,7 @@ impl Sample {
         }
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new().route("/api/jobs/{id}/remaining-time", get(remaining_time))
 }
@@ -143,16 +144,19 @@ pub(crate) async fn load_remaining_time(
             "The source match was removed; analyze the saved position instead",
         ));
     }
-    if let Some(library) = state.library() {
-        // PostgreSQL's statement_timestamp().
-        let now = Utc::now();
-        let sample = library
-            .read(move |db| crate::match_jobs::sqlite::remaining_time_sample(db, id, now))
-            .await?
-            .ok_or_else(DomainError::missing)?;
-        return Ok(sample.estimate());
-    }
-    let sample: Sample = sqlx::query_as(r#"
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            // PostgreSQL's statement_timestamp().
+            let now = Utc::now();
+            let sample = library
+                .read(move |db| crate::match_jobs::sqlite::remaining_time_sample(db, id, now))
+                .await?
+                .ok_or_else(DomainError::missing)?;
+            Ok(sample.estimate())
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let sample: Sample = sqlx::query_as(r#"
         WITH sample AS (
             SELECT j.id AS job_id, j.status, j.attempts AS attempt,
                 j.total_games, j.completed_games, t.job_id IS NOT NULL AS ready,
@@ -175,11 +179,14 @@ pub(crate) async fn load_remaining_time(
             ELSE 0::float8 END AS current_game_elapsed_ms
         FROM sample
         "#)
-        .bind(id).fetch_optional(&state.pool).await.map_err(anyhow::Error::from)?
+        .bind(id).fetch_optional(pool).await.map_err(anyhow::Error::from)?
         .ok_or_else(DomainError::missing)?;
-    Ok(sample.estimate())
+            Ok(sample.estimate())
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/jobs/{id}/remaining-time",params(("id"=Uuid,Path)),responses((status=200,body=AnalysisRemainingTime),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Match analysis")]
 async fn remaining_time(
     State(state): State<AppState>,
@@ -187,6 +194,7 @@ async fn remaining_time(
 ) -> ApiResult<Json<AnalysisRemainingTime>> {
     Ok(Json(load_remaining_time(&state, id).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(remaining_time),

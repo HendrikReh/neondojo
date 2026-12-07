@@ -323,9 +323,10 @@ pub(crate) async fn get_card_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<CardBrowseItem, crate::domain_error::DomainError> {
-    let card = match state.library() {
-        Some(library) => sqlite::card(library, id).await?,
-        None => card(&state.pool, id).await?,
+    let card = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::card(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => card(pool, id).await?,
     };
     Ok(card
         .ok_or_else(crate::domain_error::DomainError::missing)?
@@ -401,6 +402,7 @@ async fn card(pool: &PgPool, id: Uuid) -> ApiResult<Option<CardRows>> {
     Ok(Some(CardRows { row, decks, notes }))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/cards",params(CardQuery),responses((status=200,body=CardPage),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn all_cards(
     State(state): State<AppState>,
@@ -436,14 +438,15 @@ async fn load_sorted(
     let deck = path.or(q.deck_id);
     let limit = q.limit.unwrap_or(50);
     let offset = crate::search::page_offset(q.page, q.after.is_some(), limit)?;
-    let page = match state.library() {
-        Some(library) => {
+    let page = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             sqlite::prepare_game_plans(library, &q).await?;
             sqlite::page(library, q, deck, limit, offset, sort).await?
         }
-        None => {
-            prepare_game_plans(&state.pool, &q).await?;
-            page(&state.pool, &q, deck, limit, offset, sort).await?
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            prepare_game_plans(pool, &q).await?;
+            page(pool, &q, deck, limit, offset, sort).await?
         }
     };
     Ok(Json(page.assemble(sort)?))

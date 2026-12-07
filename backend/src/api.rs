@@ -6,6 +6,7 @@ pub use reference_router::router;
 mod analysis;
 mod jobs;
 mod matches;
+#[cfg(any(test, feature = "postgres-reference"))]
 mod openapi;
 
 pub use analysis::{
@@ -24,6 +25,7 @@ pub(crate) use matches::{
     get_match_by_id, get_match_dice, get_match_games, get_match_import_warnings,
     get_match_source_sgf, get_position_by_id, import_match_from_path, list_positions,
 };
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use openapi::{ApiDoc, BaseApiDoc};
 
 use crate::json_errors::Json;
@@ -446,6 +448,7 @@ pub fn version_info() -> VersionInfo {
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/version", responses((status=200, body=VersionInfo)), tag="System")]
 async fn version() -> Json<VersionInfo> {
     Json(version_info())
@@ -490,6 +493,7 @@ pub async fn check_health(state: &AppState) -> (bool, Health) {
     )
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/health", responses((status=200, body=Health), (status=503, body=Health)), tag="System")]
 async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
     let (ready, body) = check_health(&state).await;

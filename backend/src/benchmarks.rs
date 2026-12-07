@@ -203,6 +203,7 @@ pub struct BenchmarkHistory {
     pub active: bool,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .merge(estimate::routes())
@@ -214,17 +215,20 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/benchmarks/{id}/cancel", post(cancel))
 }
 pub(crate) async fn list_history(state: &AppState) -> Result<BenchmarkHistory, DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(library.read(sqlite::history).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => Ok(library.read(sqlite::history).await?),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let runs: Vec<BenchmarkRun> = sqlx::query_as(
+                "SELECT * FROM benchmark_runs ORDER BY created_at DESC,queue_no DESC LIMIT 1000",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let active = has_active_run(pool).await?;
+            Ok(BenchmarkHistory { runs, active })
+        }
     }
-    let runs: Vec<BenchmarkRun> = sqlx::query_as(
-        "SELECT * FROM benchmark_runs ORDER BY created_at DESC,queue_no DESC LIMIT 1000",
-    )
-    .fetch_all(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let active = has_active_run(&state.pool).await?;
-    Ok(BenchmarkHistory { runs, active })
 }
 
 pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, DomainError> {
@@ -232,14 +236,17 @@ pub(crate) async fn read_status(state: &AppState) -> Result<BenchmarkStatus, Dom
     Ok(BenchmarkStatus { active })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/benchmarks/reference", responses((status=200,body=BenchmarkReference)),tag="Benchmark")]
 async fn get_reference() -> Json<BenchmarkReference> {
     Json(reference())
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/benchmarks", operation_id="list_benchmarks", responses((status=200,body=BenchmarkHistory)),tag="Benchmark")]
 async fn history(State(state): State<AppState>) -> ApiResult<Json<BenchmarkHistory>> {
     Ok(Json(list_history(&state).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/benchmarks/status",responses((status=200,body=BenchmarkStatus)),tag="Benchmark")]
 async fn status(State(state): State<AppState>) -> ApiResult<Json<BenchmarkStatus>> {
     Ok(Json(read_status(&state).await?))
@@ -248,12 +255,17 @@ async fn status(State(state): State<AppState>) -> ApiResult<Json<BenchmarkStatus
 /// Whether the worker has a run to start. A lone expired row also needs a
 /// worker to record its failure.
 pub(crate) async fn needs_worker(state: &AppState) -> anyhow::Result<bool> {
-    if let Some(library) = state.library() {
-        let now = Micros(Utc::now());
-        return library.read(move |db| sqlite::needs_worker(db, now)).await;
-    }
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND (lease_until IS NULL OR lease_until<=now())))")
-        .fetch_one(&state.pool).await?)
+    match state.storage() {
+crate::api::StorageRef::Library(library) => {
+let now = Micros(Utc::now());
+        library.read(move |db| sqlite::needs_worker(db, now)).await
+},
+#[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => {
+Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND (lease_until IS NULL OR lease_until<=now())))")
+        .fetch_one(pool).await?)
+}
+}
 }
 
 /// The version a running benchmark verified for the engine at `path`, on
@@ -263,12 +275,13 @@ pub(crate) async fn running_engine_version_in(
     state: &AppState,
     path: &str,
 ) -> anyhow::Result<Option<String>> {
-    match state.library() {
-        Some(library) => {
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             let run = library.read(sqlite::running_engine).await?;
             running_version(run, path).await
         }
-        None => running_engine_version(&state.pool, path).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => running_engine_version(pool, path).await,
     }
 }
 
@@ -365,6 +378,7 @@ pub(crate) async fn start_play_benchmark(
     Ok(run)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/benchmarks", operation_id="create_benchmark", request_body=BenchmarkRequest,responses((status=202,body=Vec<BenchmarkRun>),(status=422,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
 async fn create(
     State(state): State<AppState>,
@@ -376,6 +390,7 @@ async fn create(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/benchmarks/play", request_body=Option<PlayBenchmarkRequest>, responses((status=202,body=BenchmarkRun),(status=422,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
 async fn create_play(
     State(state): State<AppState>,
@@ -394,21 +409,29 @@ enum Workload {
 
 /// Whether a benchmark holds a live lease, and with it the engines.
 pub(crate) async fn has_live_run(state: &AppState) -> anyhow::Result<bool> {
-    if let Some(library) = state.library() {
-        return library.read(sqlite::has_live_run).await;
-    }
-    Ok(sqlx::query_scalar(
+    match state.storage() {
+crate::api::StorageRef::Library(library) => {
+library.read(sqlite::has_live_run).await
+},
+#[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => {
+Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='running' AND lease_until>now())",
     )
-    .fetch_one(&state.pool)
+    .fetch_one(pool)
     .await?)
+}
+}
 }
 
 /// [`has_active_run`] on the store `state` runs on.
 async fn has_active_run_in(state: &AppState) -> anyhow::Result<bool> {
-    match state.library() {
-        Some(library) => library.read(|db| Ok(sqlite::has_active(db)?)).await,
-        None => has_active_run(&state.pool).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            library.read(|db| Ok(sqlite::has_active(db)?)).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => has_active_run(pool).await,
     }
 }
 
@@ -516,72 +539,78 @@ async fn enqueue(
         prepared.push((depth, analysis, play, version, path, saved_snapshot));
     }
     let engine_name = EngineId::require(engine_id)?.display_name();
-    if let Some(library) = state.library() {
-        let machine = machine::snapshot_in(library).await?;
-        let runs = prepared
-            .into_iter()
-            .map(
-                |(plies, reference, play_reference, version, path, snapshot)| sqlite::NewRun {
-                    plies,
-                    reference,
-                    play_reference,
-                    version,
-                    path,
-                    snapshot,
-                },
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let machine = machine::snapshot_in(library).await?;
+            let runs = prepared
+                .into_iter()
+                .map(
+                    |(plies, reference, play_reference, version, path, snapshot)| sqlite::NewRun {
+                        plies,
+                        reference,
+                        play_reference,
+                        version,
+                        path,
+                        snapshot,
+                    },
+                )
+                .collect();
+            let runs = sqlite::enqueue(
+                library,
+                engine_id.to_owned(),
+                engine_name.to_owned(),
+                machine,
+                runs,
             )
-            .collect();
-        let runs = sqlite::enqueue(
-            library,
-            engine_id.to_owned(),
-            engine_name.to_owned(),
-            machine,
-            runs,
-        )
-        .await?;
-        state.wake.notify_one();
-        for run in &runs {
-            state.notify_benchmark_update(run.id);
+            .await?;
+            state.wake.notify_one();
+            for run in &runs {
+                state.notify_benchmark_update(run.id);
+            }
+            Ok(runs)
         }
-        return Ok(runs);
-    }
-    let machine = machine::snapshot(&state.pool).await?;
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::BENCHMARK_CLAIM)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if has_active_run(&mut *tx).await? {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            sqlite::ALREADY_RUNNING.into(),
-        ));
-    }
-    let mut runs = Vec::new();
-    for (plies, analysis, play, version, path, saved_snapshot) in prepared {
-        let run: BenchmarkRun = sqlx::query_as("INSERT INTO benchmark_runs(id,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,play_reference,engine_snapshot) VALUES($1,$2,$10,$11,$3,$4,$5,$6,$7,$8,$9,$12) RETURNING *")
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let machine = machine::snapshot(pool).await?;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::BENCHMARK_CLAIM)
+                .await
+                .map_err(anyhow::Error::from)?;
+            if has_active_run(&mut *tx).await? {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    sqlite::ALREADY_RUNNING.into(),
+                ));
+            }
+            let mut runs = Vec::new();
+            for (plies, analysis, play, version, path, saved_snapshot) in prepared {
+                let run: BenchmarkRun = sqlx::query_as("INSERT INTO benchmark_runs(id,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,play_reference,engine_snapshot) VALUES($1,$2,$10,$11,$3,$4,$5,$6,$7,$8,$9,$12) RETURNING *")
             .bind(Uuid::new_v4()).bind(SqlJson(&machine)).bind(&version).bind(&path).bind(plies)
             .bind(analysis.as_ref().map(SqlJson)).bind(analysis.as_ref().map(|reference| SqlJson(&reference.protocol)))
             .bind(analysis.as_ref().map(|_| REFERENCE_SGF)).bind(play.as_ref().map(SqlJson))
             .bind(engine_id).bind(engine_name).bind(&saved_snapshot)
             .fetch_one(&mut *tx).await.map_err(anyhow::Error::from)?;
-        runs.push(run);
+                runs.push(run);
+            }
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            state.wake.notify_one();
+            for run in &runs {
+                state.notify_benchmark_update(run.id);
+            }
+            Ok(runs)
+        }
     }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    state.wake.notify_one();
-    for run in &runs {
-        state.notify_benchmark_update(run.id);
-    }
-    Ok(runs)
 }
 
 pub(crate) async fn cancel_benchmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<BenchmarkRun, DomainError> {
-    let run: Option<BenchmarkRun> = match state.library() {
-        Some(library) => sqlite::cancel(library, id).await?,
-        None => sqlx::query_as("UPDATE benchmark_runs SET status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END, finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END WHERE id=$1 RETURNING *")
-            .bind(id).fetch_optional(&state.pool).await.map_err(anyhow::Error::from)?,
+    let run: Option<BenchmarkRun> = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::cancel(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => sqlx::query_as("UPDATE benchmark_runs SET status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END, finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END WHERE id=$1 RETURNING *")
+            .bind(id).fetch_optional(pool).await.map_err(anyhow::Error::from)?,
     };
     state.wake.notify_one();
     let run = run.ok_or_else(DomainError::missing)?;
@@ -590,36 +619,42 @@ pub(crate) async fn cancel_benchmark(
 }
 
 pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    if let Some(library) = state.library() {
-        sqlite::remove(library, id).await?;
-        state.notify_benchmark_update(id);
-        return Ok(());
-    }
-    let deleted = sqlx::query(
-        "DELETE FROM benchmark_runs WHERE id=$1 AND status NOT IN ('queued','running')",
-    )
-    .bind(id)
-    .execute(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .rows_affected();
-    if deleted > 0 {
-        state.notify_benchmark_update(id);
-        return Ok(());
-    }
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE id=$1)")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::remove(library, id).await?;
+            state.notify_benchmark_update(id);
+            Ok(())
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let deleted = sqlx::query(
+                "DELETE FROM benchmark_runs WHERE id=$1 AND status NOT IN ('queued','running')",
+            )
             .bind(id)
-            .fetch_one(&state.pool)
+            .execute(pool)
             .await
-            .map_err(anyhow::Error::from)?;
-    Err(if exists {
-        DomainError::conflict(sqlite::CANCEL_FIRST)
-    } else {
-        DomainError::missing()
-    })
+            .map_err(anyhow::Error::from)?
+            .rows_affected();
+            if deleted > 0 {
+                state.notify_benchmark_update(id);
+                return Ok(());
+            }
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE id=$1)")
+                    .bind(id)
+                    .fetch_one(pool)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            Err(if exists {
+                DomainError::conflict(sqlite::CANCEL_FIRST)
+            } else {
+                DomainError::missing()
+            })
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/benchmarks/{id}/cancel",operation_id="cancel_benchmark",params(("id"=Uuid,Path)),responses((status=200,body=BenchmarkRun),(status=404,body=ErrorBody)),tag="Benchmark")]
 async fn cancel(
     State(state): State<AppState>,
@@ -630,11 +665,13 @@ async fn cancel(
 /// Deletes one finished run from the history. Queued and running runs must be
 /// cancelled first so the worker never loses the row it is measuring. Analysis
 /// timings that used the run keep their copied average (`ON DELETE SET NULL`).
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/benchmarks/{id}",operation_id="delete_benchmark",params(("id"=Uuid,Path)),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
 async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     remove_benchmark(&state, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(get_reference, history, status, create, create_play, remove, cancel),

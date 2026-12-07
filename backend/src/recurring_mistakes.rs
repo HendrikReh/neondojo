@@ -195,6 +195,7 @@ pub struct MistakeAttempt {
     pub original: MistakeAnswer,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/study/mistakes", get(list))
@@ -278,52 +279,58 @@ pub(crate) async fn list_mistakes_service(
 ) -> Result<Mistakes, crate::domain_error::DomainError> {
     let player = q.player.as_deref().map(validate_player).transpose()?;
     let loss = validate_loss(q.min_loss)?;
-    if let Some(library) = s.library() {
-        return sqlite::mistakes(library, q, player, loss).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::mistakes(library, q, player, loss).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let players = players(pool, q.database_id).await?;
+            let mut result = Mistakes {
+                players,
+                groups: vec![],
+                analyzed_decisions: 0,
+                analyzed_matches: 0,
+                player_matches: 0,
+                unanalyzed_matches: 0,
+                resolved_player: None,
+            };
+            let configured = q.resolve.as_deref().map(validate_player).transpose()?;
+            if let Some(shown) = player_scope::my_choice(pool, configured).await? {
+                result.resolved_player = result
+                    .players
+                    .iter()
+                    .find(|player| player.to_lowercase() == shown.to_lowercase())
+                    .cloned();
+            }
+            let Some(player) = player else {
+                return Ok(result);
+            };
+            let names = player_scope::names(pool, &player).await?;
+            let independent_only = q.independent_only.unwrap_or(false);
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            index::require_current(s, &mut tx, q.database_id, &names, independent_only).await?;
+            let (groups, decisions, matches) = index::groups(
+                &mut tx,
+                q.database_id,
+                &names,
+                q.game_plan,
+                loss,
+                independent_only,
+            )
+            .await?;
+            result.groups = groups;
+            result.analyzed_decisions = decisions;
+            result.analyzed_matches = matches;
+            (result.player_matches, result.unanalyzed_matches) =
+                index::coverage(&mut tx, q.database_id, &names, independent_only).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(result)
+        }
     }
-    let players = players(&s.pool, q.database_id).await?;
-    let mut result = Mistakes {
-        players,
-        groups: vec![],
-        analyzed_decisions: 0,
-        analyzed_matches: 0,
-        player_matches: 0,
-        unanalyzed_matches: 0,
-        resolved_player: None,
-    };
-    let configured = q.resolve.as_deref().map(validate_player).transpose()?;
-    if let Some(shown) = player_scope::my_choice(&s.pool, configured).await? {
-        result.resolved_player = result
-            .players
-            .iter()
-            .find(|player| player.to_lowercase() == shown.to_lowercase())
-            .cloned();
-    }
-    let Some(player) = player else {
-        return Ok(result);
-    };
-    let names = player_scope::names(&s.pool, &player).await?;
-    let independent_only = q.independent_only.unwrap_or(false);
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    index::require_current(s, &mut tx, q.database_id, &names, independent_only).await?;
-    let (groups, decisions, matches) = index::groups(
-        &mut tx,
-        q.database_id,
-        &names,
-        q.game_plan,
-        loss,
-        independent_only,
-    )
-    .await?;
-    result.groups = groups;
-    result.analyzed_decisions = decisions;
-    result.analyzed_matches = matches;
-    (result.player_matches, result.unanalyzed_matches) =
-        index::coverage(&mut tx, q.database_id, &names, independent_only).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(result)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/study/mistakes",operation_id="list_recurring_mistakes",params(MistakesQuery),responses((status=200,body=Mistakes),(status=422,body=ErrorBody),(status=503,description="Decision index is being prepared",body=ErrorBody)),tag="Study")]
 async fn list(
     State(s): State<AppState>,
@@ -346,26 +353,28 @@ pub(crate) async fn list_unanalyzed_matches_service(
             "limit must be between 1 and 500",
         ));
     }
-    if let Some(library) = s.library() {
-        return Ok(sqlite::unanalyzed_matches(
-            library,
-            player,
-            database_id,
-            independent_only,
-            limit,
-        )
-        .await?);
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(
+                sqlite::unanalyzed_matches(library, player, database_id, independent_only, limit)
+                    .await?,
+            )
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            if let Some(database_id) = database_id {
+                source::require_database(pool, database_id).await?;
+            }
+            let names = player_scope::names(pool, &player).await?;
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            index::require_current(s, &mut tx, database_id, &names, independent_only).await?;
+            let items =
+                index::unanalyzed_matches(&mut tx, database_id, &names, independent_only, limit)
+                    .await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(items)
+        }
     }
-    if let Some(database_id) = database_id {
-        source::require_database(&s.pool, database_id).await?;
-    }
-    let names = player_scope::names(&s.pool, &player).await?;
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    index::require_current(s, &mut tx, database_id, &names, independent_only).await?;
-    let items =
-        index::unanalyzed_matches(&mut tx, database_id, &names, independent_only, limit).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(items)
 }
 
 pub(crate) async fn practice_mistakes_service(
@@ -374,29 +383,36 @@ pub(crate) async fn practice_mistakes_service(
 ) -> Result<MistakePractice, crate::domain_error::DomainError> {
     let player = validate_player(&q.player)?;
     let loss = validate_loss(q.min_loss)?;
-    if let Some(library) = s.library() {
-        let names = sqlite::names(library, player).await?;
-        let rows = sqlite::practice_rows(library, q.database_id, names.clone(), q.independent_only)
-            .await?;
-        let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
-        return Ok(MistakePractice { items });
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let names = sqlite::names(library, player).await?;
+            let rows =
+                sqlite::practice_rows(library, q.database_id, names.clone(), q.independent_only)
+                    .await?;
+            let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
+            Ok(MistakePractice { items })
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let names = player_scope::names(pool, &player).await?;
+            let mut rows = load(pool, q.database_id, None, Some(&names)).await?;
+            if q.independent_only {
+                let matches: Vec<Uuid> = rows
+                    .iter()
+                    .map(|row| row.question.position.match_uuid)
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                let independent = index::independent_matches(pool, &matches).await?;
+                rows.retain(|row| independent.contains(&row.question.position.match_uuid));
+            }
+            let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
+            Ok(MistakePractice { items })
+        }
     }
-    let names = player_scope::names(&s.pool, &player).await?;
-    let mut rows = load(&s.pool, q.database_id, None, Some(&names)).await?;
-    if q.independent_only {
-        let matches: Vec<Uuid> = rows
-            .iter()
-            .map(|row| row.question.position.match_uuid)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let independent = index::independent_matches(&s.pool, &matches).await?;
-        rows.retain(|row| independent.contains(&row.question.position.match_uuid));
-    }
-    let items = select_practice_questions(rows, &names, q.game_plan, q.mistake_kind, loss);
-    Ok(MistakePractice { items })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/study/mistakes/practice",request_body=MistakePracticeRequest,responses((status=200,body=MistakePractice),(status=422,body=ErrorBody)),tag="Study")]
 async fn practice(
     State(s): State<AppState>,
@@ -490,6 +506,7 @@ pub(crate) async fn reveal_mistake_service(
     Ok(original_answer(load_question(s, reference).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/study/mistakes/reveal",operation_id="reveal_recurring_mistake",request_body=MistakeReference,responses((status=200,body=MistakeAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Study")]
 async fn reveal(
     State(s): State<AppState>,
@@ -530,6 +547,7 @@ pub(crate) async fn attempt_mistake_service(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/study/mistakes/attempt",request_body=MistakeAttemptRequest,responses((status=200,body=MistakeAttempt),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Study")]
 async fn attempt(
     State(s): State<AppState>,
@@ -549,42 +567,47 @@ async fn load_question(s: &AppState, reference: &MistakeReference) -> ApiResult<
             "game_no and decision_no must be positive",
         ));
     }
-    if let Some(library) = s.library() {
-        let match_id = sqlite::reference_match(library, reference)
-            .await?
-            .ok_or_else(ApiError::missing)?;
-        return sqlite::load(library, None, Some(match_id), None)
-            .await?
-            .into_iter()
-            .find(|r| {
-                &r.question.reference == reference
-                    && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
-            })
-            .ok_or_else(ApiError::missing);
+    match s.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let match_id = sqlite::reference_match(library, reference)
+                .await?
+                .ok_or_else(ApiError::missing)?;
+            sqlite::load(library, None, Some(match_id), None)
+                .await?
+                .into_iter()
+                .find(|r| {
+                    &r.question.reference == reference
+                        && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
+                })
+                .ok_or_else(ApiError::missing)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let match_id: Option<Uuid> = if let Some(job_id) = reference.job_id {
+                sqlx::query_scalar("SELECT match_uuid FROM jobs WHERE id=$1 AND kind='match'")
+                    .bind(job_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .flatten()
+            } else {
+                sqlx::query_scalar("SELECT match_uuid FROM imported_analyses WHERE id=$1")
+                    .bind(reference.imported_analysis_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(anyhow::Error::from)?
+            };
+            let match_id = match_id.ok_or_else(ApiError::missing)?;
+            load(pool, None, Some(match_id), None)
+                .await?
+                .into_iter()
+                .find(|r| {
+                    &r.question.reference == reference
+                        && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
+                })
+                .ok_or_else(ApiError::missing)
+        }
     }
-    let match_id: Option<Uuid> = if let Some(job_id) = reference.job_id {
-        sqlx::query_scalar("SELECT match_uuid FROM jobs WHERE id=$1 AND kind='match'")
-            .bind(job_id)
-            .fetch_optional(&s.pool)
-            .await
-            .map_err(anyhow::Error::from)?
-            .flatten()
-    } else {
-        sqlx::query_scalar("SELECT match_uuid FROM imported_analyses WHERE id=$1")
-            .bind(reference.imported_analysis_id)
-            .fetch_optional(&s.pool)
-            .await
-            .map_err(anyhow::Error::from)?
-    };
-    let match_id = match_id.ok_or_else(ApiError::missing)?;
-    load(&s.pool, None, Some(match_id), None)
-        .await?
-        .into_iter()
-        .find(|r| {
-            &r.question.reference == reference
-                && (r.decision.equity_loss > 0.0 || can_practice_correct_cube(r))
-        })
-        .ok_or_else(ApiError::missing)
 }
 
 fn original_answer(row: SourceDecision) -> MistakeAnswer {
@@ -599,6 +622,7 @@ fn original_answer(row: SourceDecision) -> MistakeAnswer {
         source: row.question.source,
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(list, practice, reveal, attempt, search::search, history::list),

@@ -44,6 +44,7 @@ const SERIES_QUERY: &str = "SELECT r.*, CASE WHEN r.status IN ('cancelled','fail
     WHERE run_id=r.id AND unit_index=r.completed_matches ORDER BY game_number DESC LIMIT 1
     ) END AS saved_games_in_unit FROM engine_match_runs r";
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/engine-matches", get(list).post(create))
@@ -61,28 +62,33 @@ pub(crate) async fn list_series(
     state: &AppState,
     before: Option<Uuid>,
 ) -> Result<SeriesPage, DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(sqlite::list(library, before, PAGE_SIZE).await?);
-    }
-    let pool = &state.pool;
-    let mut runs: Vec<Series> = sqlx::query_as(&format!(
-        "{SERIES_QUERY}
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(sqlite::list(library, before, PAGE_SIZE).await?)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let mut runs: Vec<Series> = sqlx::query_as(&format!(
+                "{SERIES_QUERY}
          WHERE $1::uuid IS NULL OR (r.created_at,r.id) <
              (SELECT created_at,id FROM engine_match_runs WHERE id=$1)
          ORDER BY r.created_at DESC,r.id DESC LIMIT $2",
-    ))
-    .bind(before)
-    .bind(PAGE_SIZE as i64 + 1)
-    .fetch_all(pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let next_cursor = if runs.len() > PAGE_SIZE {
-        runs.truncate(PAGE_SIZE);
-        runs.last().map(|run| run.id)
-    } else {
-        None
-    };
-    Ok(SeriesPage { runs, next_cursor })
+            ))
+            .bind(before)
+            .bind(PAGE_SIZE as i64 + 1)
+            .fetch_all(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let next_cursor = if runs.len() > PAGE_SIZE {
+                runs.truncate(PAGE_SIZE);
+                runs.last().map(|run| run.id)
+            } else {
+                None
+            };
+            Ok(SeriesPage { runs, next_cursor })
+        }
+    }
 }
 
 pub(crate) async fn create_series(
@@ -216,17 +222,18 @@ pub(crate) async fn create_series(
         seed: request.seed.unwrap_or_else(Uuid::new_v4),
     };
     let total_matches = configuration.count * configuration.mode.matches_per_unit();
-    let series: Series = match state.library() {
-        Some(library) => {
+    let series: Series = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             sqlite::insert(library, configuration, engines, dice::VERSION, total_matches).await?
         }
-        None => sqlx::query_as("INSERT INTO engine_match_runs(id,configuration,engines,dice_version,total_matches) VALUES($1,$2,$3,$4,$5) RETURNING *")
+        #[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => sqlx::query_as("INSERT INTO engine_match_runs(id,configuration,engines,dice_version,total_matches) VALUES($1,$2,$3,$4,$5) RETURNING *")
             .bind(Uuid::new_v4())
             .bind(sqlx::types::Json(&configuration))
             .bind(sqlx::types::Json(&engines))
             .bind(dice::VERSION)
             .bind(total_matches)
-            .fetch_one(&state.pool).await.map_err(anyhow::Error::from)?,
+            .fetch_one(pool).await.map_err(anyhow::Error::from)?,
     };
     state.duel_wake.notify_one();
     state.notify_engine_match_update(series.id);
@@ -242,10 +249,11 @@ pub(crate) async fn series_details(
         return Err(DomainError::invalid("Invalid result offset"));
     }
     let offset_usize = offset as usize;
-    let (series, live_progress, mut results) = match state.library() {
-        Some(library) => sqlite::details(library, id).await?,
-        None => {
-            let pool = &state.pool;
+    let (series, live_progress, mut results) = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::details(library, id).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
             let series = load(pool, id).await?;
             let live_progress = progress::load(pool, &series)
                 .await
@@ -279,89 +287,111 @@ pub(crate) async fn series_details(
 }
 
 pub(crate) async fn cancel_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
-    if let Some(library) = state.library() {
-        let series = sqlite::cancel(library, id).await?;
-        state.notify_engine_match_update(series.id);
-        return Ok(series);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let series = sqlite::cancel(library, id).await?;
+            state.notify_engine_match_update(series.id);
+            Ok(series)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            sqlx::query("UPDATE engine_match_runs SET status='cancelled',lease_token=NULL,lease_until=NULL WHERE id=$1 AND status IN ('queued','running')")
+        .bind(id).execute(pool).await.map_err(anyhow::Error::from)?;
+            let series = load(pool, id).await?;
+            state.notify_engine_match_update(series.id);
+            Ok(series)
+        }
     }
-    sqlx::query("UPDATE engine_match_runs SET status='cancelled',lease_token=NULL,lease_until=NULL WHERE id=$1 AND status IN ('queued','running')")
-        .bind(id).execute(&state.pool).await.map_err(anyhow::Error::from)?;
-    let series = load(&state.pool, id).await?;
-    state.notify_engine_match_update(series.id);
-    Ok(series)
 }
 
 pub(crate) async fn resume_series(state: &AppState, id: Uuid) -> Result<Series, DomainError> {
-    if let Some(library) = state.library() {
-        let series = sqlite::resume(library, id).await?;
-        state.duel_wake.notify_one();
-        state.notify_engine_match_update(series.id);
-        return Ok(series);
-    }
-    let series: Option<Series> = sqlx::query_as(
-        "UPDATE engine_match_runs SET
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let series = sqlite::resume(library, id).await?;
+            state.duel_wake.notify_one();
+            state.notify_engine_match_update(series.id);
+            Ok(series)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let series: Option<Series> = sqlx::query_as(
+                "UPDATE engine_match_runs SET
              status='queued',error=NULL,attempts=0,lease_token=NULL,lease_until=NULL
          WHERE id=$1 AND status='cancelled' AND completed_matches<total_matches RETURNING *",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let Some(series) = series else {
-        load(&state.pool, id).await?;
-        return Err(DomainError::conflict(
-            "Only cancelled engine duels with unfinished matches or blocks can be resumed",
-        ));
-    };
-    state.duel_wake.notify_one();
-    state.notify_engine_match_update(series.id);
-    Ok(series)
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let Some(series) = series else {
+                load(pool, id).await?;
+                return Err(DomainError::conflict(
+                    "Only cancelled engine duels with unfinished matches or blocks can be resumed",
+                ));
+            };
+            state.duel_wake.notify_one();
+            state.notify_engine_match_update(series.id);
+            Ok(series)
+        }
+    }
 }
 
 pub(crate) async fn delete_series(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    if let Some(library) = state.library() {
-        let archived_match = delete_on_library(library, id).await?;
-        if let Some(match_id) = archived_match {
-            state.wake_browse_match(match_id);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let archived_match = delete_on_library(library, id).await?;
+            if let Some(match_id) = archived_match {
+                state.wake_browse_match(match_id);
+            }
+            state.notify_engine_match_update(id);
+            Ok(())
         }
-        state.notify_engine_match_update(id);
-        return Ok(());
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Lock the series before reading its latest checkpoint so a concurrent
-    // resume cannot add more games or archive the same unit during removal.
-    let series: Series = sqlx::query_as("SELECT * FROM engine_match_runs WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(DomainError::missing)?;
-    if matches!(series.status.as_str(), "queued" | "running") {
-        return Err(DomainError::conflict(
-            "Cancel the engine duel before deleting it",
-        ));
-    }
-    let mut archived_match = None;
-    if let Some(saved) = checkpoint::load(&mut *tx, id, series.completed_matches).await? {
-        let archive =
-            runner::prepare_archive(&series, series.completed_matches, &saved.into_sgf().await?)
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            // Lock the series before reading its latest checkpoint so a concurrent
+            // resume cannot add more games or archive the same unit during removal.
+            let series: Series =
+                sqlx::query_as("SELECT * FROM engine_match_runs WHERE id=$1 FOR UPDATE")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .ok_or_else(DomainError::missing)?;
+            if matches!(series.status.as_str(), "queued" | "running") {
+                return Err(DomainError::conflict(
+                    "Cancel the engine duel before deleting it",
+                ));
+            }
+            let mut archived_match = None;
+            if let Some(saved) = checkpoint::load(&mut *tx, id, series.completed_matches).await? {
+                let archive = runner::prepare_archive(
+                    &series,
+                    series.completed_matches,
+                    &saved.into_sgf().await?,
+                )
                 .await?;
-        let imported =
-            store::insert_match_import(&mut tx, ENGINE_DUELS_DATABASE_ID, archive.prepare().await?)
+                let imported = store::insert_match_import(
+                    &mut tx,
+                    ENGINE_DUELS_DATABASE_ID,
+                    archive.prepare().await?,
+                )
                 .await?;
-        archived_match = Some(imported.r#match.id);
+                archived_match = Some(imported.r#match.id);
+            }
+            sqlx::query("DELETE FROM engine_match_runs WHERE id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            if let Some(match_id) = archived_match {
+                state.wake_browse_match(match_id);
+            }
+            state.notify_engine_match_update(id);
+            Ok(())
+        }
     }
-    sqlx::query("DELETE FROM engine_match_runs WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    if let Some(match_id) = archived_match {
-        state.wake_browse_match(match_id);
-    }
-    state.notify_engine_match_update(id);
-    Ok(())
 }
 
 /// [`delete_series`] on a library: read the stopped series and its saved
@@ -412,13 +442,14 @@ pub(crate) async fn series_library_match(
     index: i32,
 ) -> Result<MatchSummary, DomainError> {
     let source = stored_sgf(state, id, index).await?;
-    let entry = match state.library() {
-        Some(library) => {
+    let entry = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
             let hash = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
             sqlite::match_by_source(library, hash, ENGINE_DUELS_DATABASE_ID).await?
         }
-        None => {
-            store::library_match_by_source(&state.pool, source.as_bytes(), ENGINE_DUELS_DATABASE_ID)
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            store::library_match_by_source(pool, source.as_bytes(), ENGINE_DUELS_DATABASE_ID)
                 .await?
         }
     };
@@ -443,6 +474,7 @@ pub(crate) async fn series_library_match(
     Ok(restored.r#match)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/engine-matches", operation_id="list_engine_matches", params(("before"=Option<Uuid>, Query)), responses((status=200, body=SeriesPage),(status=422, body=ErrorBody)), tag="Engine matches")]
 async fn list(
     State(state): State<AppState>,
@@ -451,6 +483,7 @@ async fn list(
     Ok(Json(list_series(&state, query.before).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/engine-matches", operation_id="create_engine_match", request_body=CreateSeries, responses((status=201, body=Series),(status=422, body=ErrorBody)), tag="Engine matches")]
 async fn create(
     State(state): State<AppState>,
@@ -462,6 +495,7 @@ async fn create(
     ))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/engine-matches/{id}", params(("id"=Uuid, Path), ("offset"=Option<i32>, Query)), responses((status=200, body=SeriesDetails),(status=404, body=ErrorBody),(status=422, body=ErrorBody)), tag="Engine matches")]
 async fn details(
     State(state): State<AppState>,
@@ -480,18 +514,21 @@ async fn load(pool: &PgPool, id: Uuid) -> ApiResult<Series> {
         .ok_or_else(ApiError::missing)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/engine-matches/{id}/cancel", operation_id="cancel_engine_match", params(("id"=Uuid, Path)), responses((status=200, body=Series),(status=404, body=ErrorBody)), tag="Engine matches")]
 async fn cancel(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Series>> {
     Ok(Json(cancel_series(&state, id).await?))
 }
 
 /// Queue a cancelled series from its last committed match or money block.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/engine-matches/{id}/resume", params(("id"=Uuid, Path)), responses((status=200, body=Series),(status=404, body=ErrorBody),(status=409, body=ErrorBody)), tag="Engine matches")]
 async fn resume(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Series>> {
     Ok(Json(resume_series(&state, id).await?))
 }
 
 /// Remove a stopped series. Played games stay in the match database.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete, path="/api/engine-matches/{id}", operation_id="delete_engine_match", params(("id"=Uuid, Path)), responses((status=204),(status=404, body=ErrorBody),(status=409, body=ErrorBody)), tag="Engine matches")]
 async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     delete_series(&state, id).await?;
@@ -499,20 +536,22 @@ async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResul
 }
 
 async fn stored_sgf(state: &AppState, id: Uuid, index: i32) -> ApiResult<String> {
-    match state.library() {
-        Some(library) => sqlite::stored_sgf(library, id, index).await?,
-        None => sqlx::query_scalar(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::stored_sgf(library, id, index).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => sqlx::query_scalar(
             "SELECT sgf FROM engine_match_results WHERE run_id=$1 AND match_index=$2",
         )
         .bind(id)
         .bind(index)
-        .fetch_optional(&state.pool)
+        .fetch_optional(pool)
         .await
         .map_err(anyhow::Error::from)?,
     }
     .ok_or_else(ApiError::missing)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/engine-matches/{id}/matches/{index}/sgf", params(("id"=Uuid, Path),("index"=i32, Path)), responses((status=200, body=String),(status=404, body=ErrorBody)), tag="Engine matches")]
 async fn sgf(
     State(state): State<AppState>,
@@ -535,6 +574,7 @@ async fn sgf(
 ///
 /// Finds the archived entry by its exact source, also after it was moved to another
 /// database. An entry deleted from the library is restored under Engine Duels.
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post, path="/api/engine-matches/{id}/matches/{index}/library", params(("id"=Uuid, Path),("index"=i32, Path)), responses((status=200, body=MatchSummary),(status=404, body=ErrorBody)), tag="Engine matches")]
 async fn library_match(
     State(state): State<AppState>,
@@ -543,6 +583,7 @@ async fn library_match(
     Ok(Json(series_library_match(&state, id, index).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(list, create, details, cancel, resume, remove, sgf, library_match),

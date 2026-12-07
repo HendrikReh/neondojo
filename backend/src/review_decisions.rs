@@ -20,10 +20,13 @@ mod hits;
 mod projection;
 mod routes;
 pub(crate) mod sqlite;
+pub(crate) use hits::HitRefreshQueue;
+#[cfg(any(test, feature = "postgres-reference"))]
+pub(crate) use hits::drain_hit_queue;
 pub use hits::refresh_hits;
 use hits::*;
-pub(crate) use hits::{HitRefreshQueue, drain_hit_queue};
 use projection::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use routes::{ReviewDoc, routes};
 
 // Native decision numbering includes skipped doubles that share a source
@@ -169,19 +172,23 @@ pub(crate) async fn load_review(
     id: Uuid,
     query: ReviewQuery,
 ) -> ApiResult<ReviewDecisionPage> {
-    if let Some(library) = state.library() {
-        return sqlite::review(library, id, query).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::review(library, id, query).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let (limit, offset) = review_bounds(&query, 100)?;
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            require_cataloged_on(state, &mut tx, id).await?;
+            let (page, stale_analysis) =
+                read_review(&mut tx, id, &query, limit, offset, true).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            if let Some(analysis_id) = stale_analysis {
+                state.review_hit_queue.enqueue(id, &analysis_id);
+                state.browse_wake.notify_one();
+            }
+            Ok(page)
+        }
     }
-    let (limit, offset) = review_bounds(&query, 100)?;
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    require_cataloged_on(state, &mut tx, id).await?;
-    let (page, stale_analysis) = read_review(&mut tx, id, &query, limit, offset, true).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    if let Some(analysis_id) = stale_analysis {
-        state.review_hit_queue.enqueue(id, &analysis_id);
-        state.browse_wake.notify_one();
-    }
-    Ok(page)
 }
 
 /// Batch consumers reuse the same projection inside the caller's read-only

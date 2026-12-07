@@ -4,6 +4,7 @@ use crate::json_errors::Json;
 use crate::model::*;
 use utoipa::OpenApi;
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     info(

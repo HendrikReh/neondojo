@@ -14,9 +14,10 @@ pub(super) async fn require_deck(executor: impl sqlx::PgExecutor<'_>, id: Uuid) 
 
 /// [`require_deck`] on the store `state` runs on.
 pub(super) async fn require_deck_in(state: &AppState, id: Uuid) -> ApiResult<()> {
-    match state.library() {
-        Some(library) => super::sqlite::require_deck(library, id).await,
-        None => require_deck(&state.pool, id).await,
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => super::sqlite::require_deck(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => require_deck(pool, id).await,
     }
 }
 

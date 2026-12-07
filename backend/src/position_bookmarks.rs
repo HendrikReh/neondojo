@@ -18,6 +18,7 @@ pub struct PositionBookmark {
     pub saved_at: Option<DateTime<Utc>>,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new().route(
         "/api/positions/{id}/bookmark",
@@ -65,16 +66,20 @@ pub(crate) async fn read_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<PositionBookmark, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::read(library, id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::read(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock_position(&mut tx, id).await?;
+            let bookmark = load_bookmark(&mut tx, id).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(bookmark)
+        }
     }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    lock_position(&mut tx, id).await?;
-    let bookmark = load_bookmark(&mut tx, id).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(bookmark)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/positions/{id}/bookmark", params(("id"=Uuid, Path)), responses((status=200, body=PositionBookmark),(status=404, body=ErrorBody),(status=422, body=ErrorBody)), tag="Positions")]
 async fn get_bookmark(
     State(state): State<AppState>,
@@ -88,28 +93,34 @@ pub(crate) async fn create_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<PositionBookmark, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        let bookmark = sqlite::create(library, id).await?;
-        state.wake_browse_saved_positions();
-        return Ok(bookmark);
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    lock_position(&mut tx, id).await?;
-    sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1) ON CONFLICT(position_uuid) DO NOTHING")
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let bookmark = sqlite::create(library, id).await?;
+            state.wake_browse_saved_positions();
+            Ok(bookmark)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock_position(&mut tx, id).await?;
+            sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1) ON CONFLICT(position_uuid) DO NOTHING")
         .bind(id)
         .execute(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-    crate::position_game_plans::refresh(&mut tx, Some(id))
-        .await
-        .map_err(anyhow::Error::from)?;
-    crate::imported_analysis::projections::refresh(&mut tx, Some(id)).await?;
-    let bookmark = load_bookmark(&mut tx, id).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    state.wake_browse_saved_positions();
-    Ok(bookmark)
+            crate::position_game_plans::refresh(&mut tx, Some(id))
+                .await
+                .map_err(anyhow::Error::from)?;
+            crate::imported_analysis::projections::refresh(&mut tx, Some(id)).await?;
+            let bookmark = load_bookmark(&mut tx, id).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            state.wake_browse_saved_positions();
+            Ok(bookmark)
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put, path="/api/positions/{id}/bookmark", params(("id"=Uuid, Path)), responses((status=200, body=PositionBookmark, description="Explicitly save this occurrence. Repeated saves retain its original saved_at."),(status=404, body=ErrorBody),(status=422, body=ErrorBody)), tag="Positions")]
 async fn save_bookmark(
     State(state): State<AppState>,
@@ -123,18 +134,21 @@ pub(crate) async fn delete_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<(), crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return sqlite::delete(library, id).await;
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::delete(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            lock_position(&mut tx, id).await?;
+            sqlx::query("DELETE FROM saved_positions WHERE position_uuid=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(())
+        }
     }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    lock_position(&mut tx, id).await?;
-    sqlx::query("DELETE FROM saved_positions WHERE position_uuid=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(())
 }
 
 pub(crate) async fn batch_delete_bookmarks(
@@ -152,30 +166,34 @@ pub(crate) async fn batch_delete_bookmarks(
         .into_iter()
         .collect();
     unique.sort_unstable();
-    if let Some(library) = state.library() {
-        return sqlite::delete_many(library, unique).await;
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Lock owning matches in deterministic UUID order to avoid deadlocks with match deletion.
-    let _owners: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM matches
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::delete_many(library, unique).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            // Lock owning matches in deterministic UUID order to avoid deadlocks with match deletion.
+            let _owners: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM matches
          WHERE id IN (SELECT match_uuid FROM positions WHERE id=ANY($1))
          ORDER BY id FOR KEY SHARE",
-    )
-    .bind(&unique)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let deleted = sqlx::query("DELETE FROM saved_positions WHERE position_uuid=ANY($1)")
-        .bind(&unique)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .rows_affected();
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(deleted)
+            )
+            .bind(&unique)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let deleted = sqlx::query("DELETE FROM saved_positions WHERE position_uuid=ANY($1)")
+                .bind(&unique)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?
+                .rows_affected();
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(deleted)
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete, path="/api/positions/{id}/bookmark", params(("id"=Uuid, Path)), responses((status=204, description="Remove collection membership while retaining the source position, notes, analysis and learning cards. Repeated removal succeeds for an existing position."),(status=404, body=ErrorBody),(status=422, body=ErrorBody)), tag="Positions")]
 async fn remove_bookmark(
     State(state): State<AppState>,
@@ -186,6 +204,7 @@ async fn remove_bookmark(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(get_bookmark, save_bookmark, remove_bookmark),

@@ -174,10 +174,11 @@ pub(crate) async fn target(
     } else {
         RolloutSubject::Cube
     });
-    let (source, jobs) = match state.library() {
-        Some(library) => sqlite::target(library, query, subject).await?,
-        None => {
-            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let (source, jobs) = match state.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::target(library, query, subject).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             let source = source::resolve(&mut tx, query).await?;
             let jobs = sqlx::query_as(
                 "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
@@ -227,10 +228,13 @@ pub(crate) async fn submit(
         move_id: request.move_id,
         subject: Some(request.subject),
     };
-    let (source, (beaver, max_cube_value)) = match state.library() {
-        Some(library) => sqlite::source_with_rules(library, query).await?,
-        None => {
-            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let (source, (beaver, max_cube_value)) = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::source_with_rules(library, query).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             let source = source::resolve(&mut tx, query).await?;
             let rules = source.rules(&mut tx).await?;
             tx.commit().await.map_err(anyhow::Error::from)?;
@@ -256,10 +260,13 @@ pub(crate) async fn submit(
     } else if let Some(puretd) = snapshot.puretd.as_mut() {
         puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
-    let job = match state.library() {
-        Some(library) => sqlite::enqueue(library, query, result, snapshot).await?,
-        None => {
-            let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let job = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::enqueue(library, query, result, snapshot).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
             // Engine verification runs outside the parent lock. Retake FOR SHARE on the
             // match and verify the target occurrence still exists so append-only live
             // play turns (which advance source_revision without mutating prior turns)
@@ -352,10 +359,12 @@ async fn enqueue_rollout(
     }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new().route("/api/rollouts", get(read_target).post(create))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/rollouts",params(RolloutTargetQuery),responses((status=200,body=RolloutTargetView),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
 async fn read_target(
     State(state): State<AppState>,
@@ -364,6 +373,7 @@ async fn read_target(
     Ok(Json(target(&state, query).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/rollouts",operation_id="create_rollout",request_body=CreateRolloutRequest,responses((status=202,body=Job),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
 async fn create(
     State(state): State<AppState>,
@@ -372,6 +382,7 @@ async fn create(
     Ok((StatusCode::ACCEPTED, Json(submit(&state, request).await?)))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(read_target, create),

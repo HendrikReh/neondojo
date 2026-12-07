@@ -60,6 +60,7 @@ impl AnalysisTimeEstimate {
         self
     }
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/api/matches/{id}/analysis/estimate", get(estimate))
 }
@@ -175,12 +176,13 @@ pub(crate) async fn estimate_match_analysis(
     }
     // The existing settings loader initializes missing rows. An estimate must
     // stay read-only, including on a fresh installation.
-    let saved: Option<SettingsRow> = match state.library() {
-        Some(library) => library.read(sqlite::settings).await?,
-        None => sqlx::query_as(
+    let saved: Option<SettingsRow> = match state.storage() {
+        crate::api::StorageRef::Library(library) => library.read(sqlite::settings).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => sqlx::query_as(
             "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,neongammon_threads FROM app_settings WHERE singleton=true",
         )
-        .fetch_optional(&state.pool)
+        .fetch_optional(pool)
         .await
         .map_err(anyhow::Error::from)?,
     };
@@ -204,23 +206,29 @@ pub(crate) async fn estimate_match_analysis(
         ));
     };
     if let Some(game_no) = query.game_no {
-        let games: Vec<i32> = match state.library() {
-            Some(library) => library.read(move |db| sqlite::games(db, id)).await?,
-            None => sqlx::query_scalar("SELECT game_no FROM match_games WHERE match_uuid=$1")
-                .bind(id)
-                .fetch_all(&state.pool)
-                .await
-                .map_err(anyhow::Error::from)?,
+        let games: Vec<i32> = match state.storage() {
+            crate::api::StorageRef::Library(library) => {
+                library.read(move |db| sqlite::games(db, id)).await?
+            }
+            #[cfg(any(test, feature = "postgres-reference"))]
+            crate::api::StorageRef::Postgres(pool) => {
+                sqlx::query_scalar("SELECT game_no FROM match_games WHERE match_uuid=$1")
+                    .bind(id)
+                    .fetch_all(pool)
+                    .await
+                    .map_err(anyhow::Error::from)?
+            }
         };
         if !games.contains(&game_no) {
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
     let game_no = query.game_no;
-    let count: i64 = match state.library() {
-        Some(library) => library.read(move |db| sqlite::positions(db, id, game_no)).await?,
-        None => sqlx::query_scalar("SELECT count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2)")
-            .bind(id).bind(query.game_no).fetch_one(&state.pool).await.map_err(anyhow::Error::from)?,
+    let count: i64 = match state.storage() {
+        crate::api::StorageRef::Library(library) => library.read(move |db| sqlite::positions(db, id, game_no)).await?,
+        #[cfg(any(test, feature = "postgres-reference"))]
+crate::api::StorageRef::Postgres(pool) => sqlx::query_scalar("SELECT count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2)")
+            .bind(id).bind(query.game_no).fetch_one(pool).await.map_err(anyhow::Error::from)?,
     };
     let mut result = AnalysisTimeEstimate {
         match_id: id,
@@ -334,6 +342,7 @@ pub(crate) async fn estimate_match_analysis(
     Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/matches/{id}/analysis/estimate",params(("id"=Uuid,Path),EstimateQuery),responses((status=200,body=AnalysisTimeEstimate),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Match analysis")]
 async fn estimate(
     State(state): State<AppState>,
@@ -389,6 +398,7 @@ pub(crate) async fn matching_benchmark<'a>(
     Ok(None)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(estimate),

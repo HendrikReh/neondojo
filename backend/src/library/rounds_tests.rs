@@ -1119,7 +1119,7 @@ async fn train(facade: &BackendFacade, id: Uuid) {
             )
             .bind(card)
             .bind(payload)
-            .execute(&state.pool)
+            .execute(state.reference_pool())
             .await
             .unwrap();
         }

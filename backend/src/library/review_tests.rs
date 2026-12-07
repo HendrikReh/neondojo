@@ -330,7 +330,7 @@ async fn build_hits(facade: &BackendFacade, id: Uuid, analysis_id: &str) {
                 .unwrap();
         }
         None => {
-            crate::review_decisions::refresh_hits(&state.pool, id, analysis_id)
+            crate::review_decisions::refresh_hits(state.reference_pool(), id, analysis_id)
                 .await
                 .unwrap();
         }
@@ -352,7 +352,10 @@ pub(super) async fn execute(facade: &BackendFacade, postgres: &str, sqlite: &str
             .await
             .unwrap(),
         None => {
-            sqlx::raw_sql(postgres).execute(&state.pool).await.unwrap();
+            sqlx::raw_sql(postgres)
+                .execute(state.reference_pool())
+                .await
+                .unwrap();
         }
     }
 }

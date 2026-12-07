@@ -112,6 +112,7 @@ use attempts::*;
 pub(crate) use card_writes::card_signature_sql;
 use card_writes::*;
 use decks::*;
+#[cfg(any(test, feature = "postgres-reference"))]
 pub use routes::{LearningDoc, daily_doc, routes};
 pub(crate) use routes::{
     add_cards_to_deck_service, add_decisions_to_deck_service, add_positions_to_deck_service,

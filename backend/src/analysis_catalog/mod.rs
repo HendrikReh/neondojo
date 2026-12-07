@@ -167,6 +167,7 @@ struct DeleteAnalysisQuery {
     source_revision: i64,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/matches/{id}/analyses", get(catalog))
@@ -219,77 +220,82 @@ pub(crate) async fn list_catalog(
     if !(1..=100).contains(&limit) {
         return Err(DomainError::invalid("limit must be between 1 and 100"));
     }
-    if state.library().is_some() {
-        return sqlite::list_catalog(state, id, query, limit).await;
-    }
-    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    let revision: i64 = sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(DomainError::missing)?;
-    if let Some(position) = query.position_id {
-        let belongs: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1 AND match_uuid=$2)",
-        )
-        .bind(position)
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-        if !belongs {
-            return Err(DomainError::invalid(
-                "Position does not belong to this match",
-            ));
-        }
-    }
-    let cursor = Cursor::read(&query, id, revision)?;
-    let selected_id: Option<String> =
-        sqlx::query_scalar("SELECT analysis_id FROM analysis_selections WHERE match_id=$1")
+    match state.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::list_catalog(state, id, query, limit).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            crate::play::require_review_available_on(&mut *tx, id).await?;
+            let revision: i64 =
+                sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .ok_or_else(DomainError::missing)?;
+            if let Some(position) = query.position_id {
+                let belongs: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1 AND match_uuid=$2)",
+                )
+                .bind(position)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+                if !belongs {
+                    return Err(DomainError::invalid(
+                        "Position does not belong to this match",
+                    ));
+                }
+            }
+            let cursor = Cursor::read(&query, id, revision)?;
+            let selected_id: Option<String> =
+                sqlx::query_scalar("SELECT analysis_id FROM analysis_selections WHERE match_id=$1")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            let effective_id: Option<String> = sqlx::query_scalar(
+                "SELECT analysis_id FROM effective_analysis_selections WHERE match_id=$1",
+            )
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-    let effective_id: Option<String> = sqlx::query_scalar(
-        "SELECT analysis_id FROM effective_analysis_selections WHERE match_id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let selected = if let Some(key) = effective_id {
-        entry_on(&mut tx, id, &key).await?
-    } else {
-        None
-    };
-    let mut items: Vec<AnalysisCatalogEntry> = sqlx::query_as(&format!(
-        "{CATALOG_ENTRY}
+            let selected = if let Some(key) = effective_id {
+                entry_on(&mut tx, id, &key).await?
+            } else {
+                None
+            };
+            let mut items: Vec<AnalysisCatalogEntry> = sqlx::query_as(&format!(
+                "{CATALOG_ENTRY}
          WHERE a.match_id=$1 AND ($2::uuid IS NULL OR a.scope<>'position' OR a.position_id=$2)
            AND ($3::timestamptz IS NULL OR (a.created_at,a.analysis_id)<($3,$4))
          ORDER BY a.created_at DESC,a.analysis_id DESC LIMIT $5"
-    ))
-    .bind(id)
-    .bind(query.position_id)
-    .bind(cursor.as_ref().map(|c| c.created_at))
-    .bind(cursor.as_ref().map(|c| &c.id))
-    .bind(limit + 1)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let next_cursor = Cursor::after(&mut items, limit, &query, id, revision)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(AnalysisCatalogPage {
-        match_id: id,
-        source_revision: revision,
-        items,
-        selected,
-        selected_id,
-        next_cursor,
-    })
+            ))
+            .bind(id)
+            .bind(query.position_id)
+            .bind(cursor.as_ref().map(|c| c.created_at))
+            .bind(cursor.as_ref().map(|c| &c.id))
+            .bind(limit + 1)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let next_cursor = Cursor::after(&mut items, limit, &query, id, revision)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(AnalysisCatalogPage {
+                match_id: id,
+                source_revision: revision,
+                items,
+                selected,
+                selected_id,
+                next_cursor,
+            })
+        }
+    }
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path="/api/matches/{id}/analyses", params(("id"=Uuid,Path),AnalysisCatalogQuery),responses((status=200,body=AnalysisCatalogPage),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Analysis catalog")]
 async fn catalog(
     State(state): State<AppState>,
@@ -308,62 +314,69 @@ pub(crate) async fn delete_analysis_entry(
     if source_revision < 0 {
         return Err(DomainError::invalid("Source revision must be nonnegative"));
     }
-    if state.library().is_some() {
-        return sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await;
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let revision: i64 =
-        sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1 FOR UPDATE")
+    match state.storage() {
+        crate::api::StorageRef::Library(_) => {
+            sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            let revision: i64 =
+                sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1 FOR UPDATE")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .ok_or_else(DomainError::missing)?;
+            crate::play::require_review_available_on(&mut *tx, id).await?;
+            if revision != source_revision {
+                return Err(DomainError::conflict("The match source has changed"));
+            }
+            let job_id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT job_id FROM analysis_catalog_sources WHERE match_id=$1 AND analysis_id=$2",
+            )
             .bind(id)
+            .bind(analysis_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?
             .ok_or_else(DomainError::missing)?;
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    if revision != source_revision {
-        return Err(DomainError::conflict("The match source has changed"));
-    }
-    let job_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT job_id FROM analysis_catalog_sources WHERE match_id=$1 AND analysis_id=$2",
-    )
-    .bind(id)
-    .bind(analysis_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(DomainError::missing)?;
-    if let Some(job_id) = job_id {
-        let deleted =
-            sqlx::query("DELETE FROM jobs WHERE id=$1 AND status IN ('completed','failed')")
+            if let Some(job_id) = job_id {
+                let deleted = sqlx::query(
+                    "DELETE FROM jobs WHERE id=$1 AND status IN ('completed','failed')",
+                )
                 .bind(job_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(anyhow::Error::from)?;
-        if deleted.rows_affected() == 0 {
-            return Err(DomainError::conflict(
-                "The analysis is no longer available for deletion",
-            ));
+                if deleted.rows_affected() == 0 {
+                    return Err(DomainError::conflict(
+                        "The analysis is no longer available for deletion",
+                    ));
+                }
+            } else {
+                // The original artifact and its loaded marker remain available for export.
+                // Keeping the marker prevents lazy catalog reads from restoring deleted values.
+                sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            }
+            sqlx::query("DELETE FROM analysis_selections WHERE match_id=$1 AND analysis_id=$2")
+                .bind(id)
+                .bind(analysis_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            state.wake_browse_match(id);
+            Ok(())
         }
-    } else {
-        // The original artifact and its loaded marker remain available for export.
-        // Keeping the marker prevents lazy catalog reads from restoring deleted values.
-        sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
     }
-    sqlx::query("DELETE FROM analysis_selections WHERE match_id=$1 AND analysis_id=$2")
-        .bind(id)
-        .bind(analysis_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    state.wake_browse_match(id);
-    Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/matches/{id}/analyses/{analysis_id}",params(("id"=Uuid,Path),("analysis_id"=String,Path),DeleteAnalysisQuery),responses((status=204,description="Saved analysis deleted"),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis catalog")]
 async fn delete_analysis(
     State(state): State<AppState>,
@@ -379,38 +392,43 @@ pub(crate) async fn select_analysis(
     id: Uuid,
     request: AnalysisSelectionUpdate,
 ) -> Result<AnalysisSelection, DomainError> {
-    if state.library().is_some() {
-        return sqlite::select_analysis(state, id, request).await;
-    }
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if exists.is_none() {
-        return Err(DomainError::missing());
-    }
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    if let Some(key) = request.analysis_id.as_deref() {
-        resolve_selection_on(&mut tx, id, Some(key)).await?;
-        sqlx::query("INSERT INTO analysis_selections(match_id,analysis_id,source_revision) SELECT id,$2,source_revision FROM matches WHERE id=$1 ON CONFLICT(match_id) DO UPDATE SET analysis_id=excluded.analysis_id,source_revision=excluded.source_revision,updated_at=now()")
+    match state.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::select_analysis(state, id, request).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            let exists: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR UPDATE")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            if exists.is_none() {
+                return Err(DomainError::missing());
+            }
+            crate::play::require_review_available_on(&mut *tx, id).await?;
+            if let Some(key) = request.analysis_id.as_deref() {
+                resolve_selection_on(&mut tx, id, Some(key)).await?;
+                sqlx::query("INSERT INTO analysis_selections(match_id,analysis_id,source_revision) SELECT id,$2,source_revision FROM matches WHERE id=$1 ON CONFLICT(match_id) DO UPDATE SET analysis_id=excluded.analysis_id,source_revision=excluded.source_revision,updated_at=now()")
             .bind(id).bind(key).execute(&mut *tx).await.map_err(anyhow::Error::from)?;
-    } else {
-        sqlx::query("DELETE FROM analysis_selections WHERE match_id=$1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
+            } else {
+                sqlx::query("DELETE FROM analysis_selections WHERE match_id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+            }
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            state.wake_browse_match(id);
+            Ok(AnalysisSelection {
+                match_id: id,
+                analysis_id: request.analysis_id,
+            })
+        }
     }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    state.wake_browse_match(id);
-    Ok(AnalysisSelection {
-        match_id: id,
-        analysis_id: request.analysis_id,
-    })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put, path="/api/matches/{id}/analysis-selection", params(("id"=Uuid,Path)),request_body=AnalysisSelectionUpdate,responses((status=200,body=AnalysisSelection),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis catalog")]
 async fn update_selection(
     State(state): State<AppState>,
@@ -420,6 +438,7 @@ async fn update_selection(
     Ok(Json(select_analysis(&state, id, request).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(

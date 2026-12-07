@@ -1,5 +1,6 @@
 use super::{anki, *};
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/decks", get(decks).post(create_deck))
@@ -60,6 +61,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/cards/{id}/review", post(review))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(
@@ -194,6 +196,7 @@ pub fn routes() -> Router<AppState> {
 pub struct LearningDoc;
 
 /// OpenAPI fragment for the daily new-card allowance.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub fn daily_doc() -> utoipa::openapi::OpenApi {
     daily::DailyDoc::openapi()
 }
@@ -202,12 +205,14 @@ pub fn daily_doc() -> utoipa::openapi::OpenApi {
 pub(crate) async fn list_decks_service(
     state: &AppState,
 ) -> Result<Vec<Deck>, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(super::sqlite::list_decks(library).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => Ok(super::sqlite::list_decks(library).await?),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(list_decks(pool).await?),
     }
-    Ok(list_decks(&state.pool).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/decks",responses((status=200,body=Vec<Deck>)),tag="Learning")]
 pub(super) async fn decks(State(state): State<AppState>) -> ApiResult<Json<Vec<Deck>>> {
     Ok(Json(list_decks_service(&state).await?))
@@ -218,12 +223,16 @@ pub(crate) async fn create_deck_service(
     body: CreateDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
-    if let Some(library) = state.library() {
-        return Ok(super::sqlite::insert_deck(library, name.to_owned()).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(super::sqlite::insert_deck(library, name.to_owned()).await?)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(insert_deck(pool, name).await?),
     }
-    Ok(insert_deck(&state.pool, name).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/decks",request_body=CreateDeck,responses((status=201,body=Deck),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn create_deck(
     State(state): State<AppState>,
@@ -241,14 +250,21 @@ pub(crate) async fn rename_deck_service(
     body: RenameDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
-    if let Some(library) = state.library() {
-        return Ok(
-            super::sqlite::update_deck(library, id, body.expected_version, name.to_owned()).await?,
-        );
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(
+                super::sqlite::update_deck(library, id, body.expected_version, name.to_owned())
+                    .await?,
+            )
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            Ok(update_deck(pool, id, body.expected_version, name).await?)
+        }
     }
-    Ok(update_deck(&state.pool, id, body.expected_version, name).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/decks/{id}",params(("id"=Uuid,Path)),request_body=RenameDeck,responses((status=200,body=Deck),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn rename_deck(
     State(state): State<AppState>,
@@ -264,14 +280,20 @@ pub(crate) async fn delete_deck_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<(), crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        super::sqlite::remove_deck(library, id, expected_version).await?;
-        return Ok(());
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            super::sqlite::remove_deck(library, id, expected_version).await?;
+            Ok(())
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            remove_deck(pool, id, expected_version).await?;
+            Ok(())
+        }
     }
-    remove_deck(&state.pool, id, expected_version).await?;
-    Ok(())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/decks/{id}",params(("id"=Uuid,Path),DeleteDeckQuery),responses((status=204,description="Deck and its memberships deleted; shared cards and history retained"),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn delete_deck(
     State(state): State<AppState>,
@@ -284,6 +306,7 @@ pub(super) async fn delete_deck(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/decks/{id}/cards",params(("id"=Uuid,Path),CardQuery),responses((status=200,body=CardPage),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn cards(
     State(state): State<AppState>,
@@ -331,6 +354,7 @@ pub(crate) async fn add_cards_to_deck_service(
     Ok(write_match_cards(state, id, unique, &tags).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/decks/{id}/cards",params(("id"=Uuid,Path)),request_body=AddCards,responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn add_cards(
     State(state): State<AppState>,
@@ -421,9 +445,12 @@ pub(crate) async fn add_positions_to_deck_service(
 ) -> Result<AddPositionsResult, crate::domain_error::DomainError> {
     require_deck_in(state, id).await?;
     let ids = body.validated_ids()?;
-    let sources = match state.library() {
-        Some(library) => content::sqlite::saved_position_cards(library, &ids).await?,
-        None => saved_position_cards(&state.pool, &ids).await?,
+    let sources = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            content::sqlite::saved_position_cards(library, &ids).await?
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => saved_position_cards(pool, &ids).await?,
     };
     let outcome = batch_add_cards(
         state,
@@ -465,6 +492,7 @@ pub(crate) async fn add_positions_to_deck_service(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/decks/{id}/positions",params(("id"=Uuid,Path)),request_body=AddPositions,responses((status=200,body=AddPositionsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn add_positions(
     State(state): State<AppState>,
@@ -520,6 +548,7 @@ pub(crate) async fn add_decisions_to_deck_service(
     })
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/decks/{id}/decisions",params(("id"=Uuid,Path)),request_body=AddDecisions,responses((status=200,body=AddDecisionsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn add_decisions(
     State(state): State<AppState>,
@@ -532,12 +561,14 @@ pub(super) async fn add_decisions(
 pub(crate) async fn learning_summary_service(
     state: &AppState,
 ) -> Result<LearningSummary, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(reviews::sqlite::summary(library).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => Ok(reviews::sqlite::summary(library).await?),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(queue::summary(pool).await?),
     }
-    Ok(queue::summary(&state.pool).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get, path = "/api/study/learning-summary", responses((status = 200, body = LearningSummary)), tag = "Learning")]
 pub(super) async fn learning_summary(
     State(state): State<AppState>,
@@ -549,12 +580,14 @@ pub(crate) async fn next_card_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<NextCard, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(reviews::sqlite::next(library, id).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => Ok(reviews::sqlite::next(library, id).await?),
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(queue::next(pool, id).await?),
     }
-    Ok(queue::next(&state.pool, id).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/decks/{id}/next",params(("id"=Uuid,Path)),responses((status=200,body=NextCard),(status=404,body=ErrorBody)),tag="Learning")]
 pub(super) async fn next_card(
     State(state): State<AppState>,
@@ -568,12 +601,18 @@ pub(crate) async fn reveal_card_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<RevealedCard, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(reviews::sqlite::reveal(library, id, expected_version).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(reviews::sqlite::reveal(library, id, expected_version).await?)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            Ok(reviews::reveal_card(pool, id, expected_version).await?)
+        }
     }
-    Ok(reviews::reveal_card(&state.pool, id, expected_version).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/cards/{id}/reveal",operation_id="reveal_card",params(("id"=Uuid,Path)),request_body=RevealCard,responses((status=200,body=RevealedCard),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn reveal(
     State(state): State<AppState>,
@@ -593,6 +632,7 @@ pub(crate) async fn submit_card_attempt_service(
     Ok(submit_card_attempt(state, id, body).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/cards/{id}/attempt",params(("id"=Uuid,Path)),request_body=CardAttemptRequest,responses((status=200,body=AttemptedCard),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
 pub(super) async fn submit_attempt(
     State(state): State<AppState>,
@@ -607,12 +647,16 @@ pub(crate) async fn review_card_service(
     id: Uuid,
     body: ReviewCard,
 ) -> Result<ReviewResult, crate::domain_error::DomainError> {
-    if let Some(library) = state.library() {
-        return Ok(reviews::sqlite::rate(library, id, body).await?);
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            Ok(reviews::sqlite::rate(library, id, body).await?)
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => Ok(reviews::rate_card(pool, id, body).await?),
     }
-    Ok(reviews::rate_card(&state.pool, id, body).await?)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/cards/{id}/review",operation_id="review_card",params(("id"=Uuid,Path)),request_body=ReviewCard,responses((status=200,body=ReviewResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn review(
     State(state): State<AppState>,
@@ -633,6 +677,7 @@ pub(crate) async fn export_deck_apkg_to_path_service(
     Ok(destination.to_path_buf())
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/decks/{id}/export.apkg",params(("id"=Uuid,Path),ExportQuery),responses((status=200,description="Native Anki package without review history",content_type="application/zip",body=Vec<u8>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody)),tag="Learning")]
 pub(super) async fn export_deck(
     State(state): State<AppState>,

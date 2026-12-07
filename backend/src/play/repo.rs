@@ -22,30 +22,33 @@ pub(super) struct Saved {
 pub(super) const SAVED_STATE: &str = "state || jsonb_build_object('library_match_id', library_match_id, 'paused', paused_from_database_id IS NOT NULL)";
 
 pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainError> {
-    if let Some(library) = state.library() {
-        return super::sqlite::saved(library, id).await;
-    }
-    let row: SavedRow = sqlx::query_as(&format!(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => super::sqlite::saved(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let row: SavedRow = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE} AS state,gnubg_path,sgf,native_id,paused_from_database_id FROM play_sessions WHERE id=$1"
     ))
     .bind(id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(pool)
     .await
     .map_err(anyhow::Error::from)?
     .ok_or_else(DomainError::missing)?;
-    let StoredPlaySession {
-        mut session,
-        undo_stack,
-    } = row.state.0;
-    session.project_take_back(undo_stack.len());
-    Ok(Saved {
-        state: session,
-        undo_stack,
-        gnubg_path: row.gnubg_path,
-        sgf: row.sgf,
-        native_id: row.native_id,
-        paused_from_database_id: row.paused_from_database_id,
-    })
+            let StoredPlaySession {
+                mut session,
+                undo_stack,
+            } = row.state.0;
+            session.project_take_back(undo_stack.len());
+            Ok(Saved {
+                state: session,
+                undo_stack,
+                gnubg_path: row.gnubg_path,
+                sgf: row.sgf,
+                native_id: row.native_id,
+                paused_from_database_id: row.paused_from_database_id,
+            })
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -156,35 +159,39 @@ async fn persist_session_with_prepared(
     prepared: Option<(library::PreparedSync, library::SyncMode)>,
     completed_report: Option<&PlaySession>,
 ) -> Result<PlaySession, DomainError> {
-    let (current, linked, invalidated_jobs) = if let Some(library) = state.library() {
-        let persisted = super::sqlite::persist(
-            library,
-            session.clone(),
-            undo_stack.to_vec(),
-            sgf.to_owned(),
-            native_id.to_owned(),
-            version,
-            prepared,
-            completed_report.cloned(),
-        )
-        .await?;
-        (
-            persisted.session,
-            persisted.linked,
-            persisted.invalidated_jobs,
-        )
-    } else {
-        persist_on_postgres(
-            state,
-            session,
-            undo_stack,
-            sgf,
-            native_id,
-            version,
-            prepared,
-            completed_report,
-        )
-        .await?
+    let (current, linked, invalidated_jobs) = match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let persisted = super::sqlite::persist(
+                library,
+                session.clone(),
+                undo_stack.to_vec(),
+                sgf.to_owned(),
+                native_id.to_owned(),
+                version,
+                prepared,
+                completed_report.cloned(),
+            )
+            .await?;
+            (
+                persisted.session,
+                persisted.linked,
+                persisted.invalidated_jobs,
+            )
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            persist_on_postgres(
+                state,
+                session,
+                undo_stack,
+                sgf,
+                native_id,
+                version,
+                prepared,
+                completed_report,
+            )
+            .await?
+        }
     };
     if !invalidated_jobs.is_empty() {
         for job_id in invalidated_jobs {
@@ -205,6 +212,7 @@ async fn persist_session_with_prepared(
 /// the presented session before its results, its library match and the
 /// match jobs it failed.
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn persist_on_postgres(
     state: &AppState,
     session: &PlaySession,
@@ -215,7 +223,11 @@ async fn persist_on_postgres(
     prepared: Option<(library::PreparedSync, library::SyncMode)>,
     completed_report: Option<&PlaySession>,
 ) -> Result<(PlaySession, Option<Uuid>, Vec<Uuid>), DomainError> {
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let mut tx = state
+        .reference_pool()
+        .begin()
+        .await
+        .map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &[])
         .await?
         .map(|(id, _)| id);
@@ -276,27 +288,30 @@ async fn persist_on_postgres(
 pub(super) async fn recent_sessions(
     state: &AppState,
 ) -> Result<Vec<(PlaySession, String)>, DomainError> {
-    if let Some(library) = state.library() {
-        return super::sqlite::recent_sessions(library).await;
-    }
-    let pool = &state.pool;
-    let rows: Vec<(sqlx::types::Json<StoredPlaySession>, String)> = sqlx::query_as(&format!(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => super::sqlite::recent_sessions(library).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let pool = pool;
+            let rows: Vec<(sqlx::types::Json<StoredPlaySession>, String)> = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE},sgf FROM play_sessions ORDER BY updated_at DESC,id DESC LIMIT 100"
     ))
     .fetch_all(pool)
     .await
     .map_err(anyhow::Error::from)?;
-    Ok(rows
-        .into_iter()
-        .map(|(stored, sgf)| {
-            let StoredPlaySession {
-                mut session,
-                undo_stack,
-            } = stored.0;
-            session.project_take_back(undo_stack.len());
-            (session, sgf)
-        })
-        .collect())
+            Ok(rows
+                .into_iter()
+                .map(|(stored, sgf)| {
+                    let StoredPlaySession {
+                        mut session,
+                        undo_stack,
+                    } = stored.0;
+                    session.project_take_back(undo_stack.len());
+                    (session, sgf)
+                })
+                .collect())
+        }
+    }
 }
 
 pub(super) async fn insert_saved_session(
@@ -307,22 +322,25 @@ pub(super) async fn insert_saved_session(
     let sgf = "";
     let native_id = "";
     let prepared = library::PreparedSync::prepare(session, sgf).await?;
-    if let Some(library) = state.library() {
-        let match_id = super::sqlite::insert_saved_session(
-            library,
-            session.clone(),
-            pinned_path.to_owned(),
-            prepared,
-        )
-        .await?;
-        session.library_match_id = Some(match_id);
-        state.wake_browse_match(match_id);
-        return Ok(());
-    }
-    let target_db = library::archive_database_id(&state.pool, session).await?;
-    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    library::lock_database(&mut tx, target_db).await?;
-    sqlx::query(
+    match state.storage() {
+        crate::api::StorageRef::Library(library) => {
+            let match_id = super::sqlite::insert_saved_session(
+                library,
+                session.clone(),
+                pinned_path.to_owned(),
+                prepared,
+            )
+            .await?;
+            session.library_match_id = Some(match_id);
+            state.wake_browse_match(match_id);
+            Ok(())
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let target_db = library::archive_database_id(pool, session).await?;
+            let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
+            library::lock_database(&mut tx, target_db).await?;
+            sqlx::query(
         "INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id) VALUES($1,$2,$3,$4,$5)",
     )
     .bind(session.id)
@@ -333,26 +351,28 @@ pub(super) async fn insert_saved_session(
     .execute(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let outcome = library::sync(
-        &mut tx,
-        session,
-        prepared,
-        library::ArchiveTarget::NewIn(target_db),
-        library::SyncMode::AppendOnly,
-    )
-    .await?;
-    session.library_match_id = Some(outcome.match_id);
-    sqlx::query("UPDATE play_sessions SET state=$2 WHERE id=$1")
-        .bind(session.id)
-        .bind(sqlx::types::Json(&*session))
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    if let Some(match_id) = session.library_match_id {
-        state.wake_browse_match(match_id);
+            let outcome = library::sync(
+                &mut tx,
+                session,
+                prepared,
+                library::ArchiveTarget::NewIn(target_db),
+                library::SyncMode::AppendOnly,
+            )
+            .await?;
+            session.library_match_id = Some(outcome.match_id);
+            sqlx::query("UPDATE play_sessions SET state=$2 WHERE id=$1")
+                .bind(session.id)
+                .bind(sqlx::types::Json(&*session))
+                .execute(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            if let Some(match_id) = session.library_match_id {
+                state.wake_browse_match(match_id);
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

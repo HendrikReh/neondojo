@@ -134,6 +134,7 @@ async fn refresh_saved_positions(pool: &PgPool) -> ApiResult<bool> {
     Ok(plans || projections)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 async fn drain_dirty_matches(state: &AppState) -> ApiResult<bool> {
     let (batch, more_matches) = state.browse_dirty.take_match_batch(DIRTY_BATCH_SIZE);
     for id in batch {
@@ -141,18 +142,18 @@ async fn drain_dirty_matches(state: &AppState) -> ApiResult<bool> {
             "SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1 AND NOT collection_only)",
         )
         .bind(id)
-        .fetch_one(&state.pool)
+        .fetch_one(state.reference_pool())
         .await
         .map_err(anyhow::Error::from)?;
         if exists
             && let Err(ApiError(status, body)) =
-                crate::recurring_mistakes::refresh_match(&state.pool, id).await
+                crate::recurring_mistakes::refresh_match(state.reference_pool(), id).await
         {
             tracing::warn!(match_id=%id, %status, error=%body.error, "Could not prepare targeted decision index");
         }
     }
     let more_saved = if state.browse_dirty.take_saved_positions_dirty() {
-        let more = refresh_saved_positions(&state.pool).await?;
+        let more = refresh_saved_positions(state.reference_pool()).await?;
         if more {
             state.browse_dirty.mark_saved_positions();
         }
@@ -184,6 +185,7 @@ pub async fn backfill_batch(pool: &PgPool, cursor: &mut BackfillCursor) -> ApiRe
 /// Run one maintenance pass: drain queued review hit-sets and targeted dirty
 /// matches first, and run full-library reconciliation only when requested or
 /// already in progress.
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn backfill_state_batch(
     state: &AppState,
     cursor: &mut BackfillCursor,
@@ -192,13 +194,14 @@ pub async fn backfill_state_batch(
     let more_dirty = drain_dirty_matches(state).await?;
     let run_full = cursor.in_progress() || state.browse_dirty.take_full_reconcile();
     let more_full = if run_full {
-        backfill_batch(&state.pool, cursor).await?
+        backfill_batch(state.reference_pool(), cursor).await?
     } else {
         false
     };
     Ok(more_hits || more_dirty || more_full)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub async fn worker(state: AppState) {
     let mut cursor = BackfillCursor::default();
     let mut next_full_reconcile = Instant::now() + FULL_RECONCILE_INTERVAL;

@@ -329,7 +329,7 @@ async fn revision(state: &crate::api::AppState, id: Uuid) -> Option<String> {
         None => {
             sqlx::query_scalar("SELECT revision FROM native_analysis_revisions WHERE job_id = $1")
                 .bind(id)
-                .fetch_optional(&state.pool)
+                .fetch_optional(state.reference_pool())
                 .await
                 .unwrap()
         }

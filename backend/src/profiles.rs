@@ -68,6 +68,7 @@ pub struct ActivateConfigurationProfile {
     pub current_configuration: ProfileConfiguration,
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/profiles", get(list_profiles).post(create_profile))
@@ -86,44 +87,53 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 pub(crate) async fn list(app: &AppState) -> Result<Vec<ConfigurationProfile>> {
-    if let Some(library) = app.library() {
-        return sqlite::list_profiles(library).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::list_profiles(library).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await?;
+            store::lock(&mut tx).await?;
+            let result = store::profiles(&mut tx).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let mut tx = app.pool.begin().await?;
-    store::lock(&mut tx).await?;
-    let result = store::profiles(&mut tx).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 
 pub(crate) async fn get_by_id(app: &AppState, id: Uuid) -> Result<ConfigurationProfile> {
-    if let Some(library) = app.library() {
-        return sqlite::get_profile(library, id).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => sqlite::get_profile(library, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = pool.begin().await?;
+            let result = store::profile(&mut tx, id).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let mut tx = app.pool.begin().await?;
-    let result = store::profile(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 
 pub(crate) async fn create(
     app: &AppState,
     input: CreateConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = app.library() {
-        return sqlite::create_profile(app, library, input).await;
-    }
-    let config = normalize(input.configuration)?;
-    let mut tx = store::begin(app).await?;
-    let before = store::state(&mut tx).await?;
-    store::revision(input.expected_state_revision, before.revision)?;
-    let (name, key) = store::name(&mut tx, &input.name).await?;
-    let issues = resources(app, &mut tx, &config, true, true).await?;
-    if !issues.is_empty() {
-        return Err(ConfigurationError::resources(issues));
-    }
-    let id = Uuid::new_v4();
-    sqlx::query(
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::create_profile(app, library, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let config = normalize(input.configuration)?;
+            let mut tx = store::begin(app).await?;
+            let before = store::state(&mut tx).await?;
+            store::revision(input.expected_state_revision, before.revision)?;
+            let (name, key) = store::name(&mut tx, &input.name).await?;
+            let issues = resources(app, &mut tx, &config, true, true).await?;
+            if !issues.is_empty() {
+                return Err(ConfigurationError::resources(issues));
+            }
+            let id = Uuid::new_v4();
+            sqlx::query(
         "INSERT INTO configuration_profiles(id,name,name_key,configuration) VALUES($1,$2,$3,$4)",
     )
     .bind(id)
@@ -132,11 +142,13 @@ pub(crate) async fn create(
     .bind(store::value(&config))
     .execute(&mut *tx)
     .await?;
-    store::write_state(&mut tx, &config, id).await?;
-    let mut result = store::state(&mut tx).await?;
-    result.profile = Some(result.active_profile.clone());
-    tx.commit().await?;
-    Ok(result)
+            store::write_state(&mut tx, &config, id).await?;
+            let mut result = store::state(&mut tx).await?;
+            result.profile = Some(result.active_profile.clone());
+            tx.commit().await?;
+            Ok(result)
+        }
+    }
 }
 
 pub(crate) async fn rename(
@@ -144,23 +156,28 @@ pub(crate) async fn rename(
     id: Uuid,
     input: RenameConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = app.library() {
-        return sqlite::rename_profile(library, id, input).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::rename_profile(library, id, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let mut tx = store::begin(app).await?;
+            let before = store::state(&mut tx).await?;
+            store::revision(input.expected_state_revision, before.revision)?;
+            let target = store::profile(&mut tx, id).await?;
+            store::revision(input.expected_profile_revision, target.revision)?;
+            let (name, key) = store::name(&mut tx, &input.name).await?;
+            if target.name != name {
+                sqlx::query("UPDATE configuration_profiles SET name=$2,name_key=$3,revision=revision+1,updated_at=now() WHERE id=$1").bind(id).bind(name).bind(key).execute(&mut *tx).await?;
+                store::bump(&mut tx).await?;
+            }
+            let mut result = store::state(&mut tx).await?;
+            result.profile = Some(store::profile(&mut tx, id).await?);
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let mut tx = store::begin(app).await?;
-    let before = store::state(&mut tx).await?;
-    store::revision(input.expected_state_revision, before.revision)?;
-    let target = store::profile(&mut tx, id).await?;
-    store::revision(input.expected_profile_revision, target.revision)?;
-    let (name, key) = store::name(&mut tx, &input.name).await?;
-    if target.name != name {
-        sqlx::query("UPDATE configuration_profiles SET name=$2,name_key=$3,revision=revision+1,updated_at=now() WHERE id=$1").bind(id).bind(name).bind(key).execute(&mut *tx).await?;
-        store::bump(&mut tx).await?;
-    }
-    let mut result = store::state(&mut tx).await?;
-    result.profile = Some(store::profile(&mut tx, id).await?);
-    tx.commit().await?;
-    Ok(result)
 }
 
 pub(crate) async fn save_snapshot(
@@ -168,36 +185,42 @@ pub(crate) async fn save_snapshot(
     id: Uuid,
     input: SaveConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = app.library() {
-        return sqlite::save_profile_snapshot(app, library, id, input).await;
-    }
-    let config = normalize(input.configuration)?;
-    let mut tx = store::begin(app).await?;
-    let before = store::state(&mut tx).await?;
-    store::revision(input.expected_state_revision, before.revision)?;
-    let target = store::profile(&mut tx, id).await?;
-    store::revision(input.expected_profile_revision, target.revision)?;
-    let snapshot_changed = store::value(&target.configuration) != store::value(&config);
-    let current_changed = store::value(&before.current_configuration) != store::value(&config);
-    if current_changed {
-        let issues =
-            changed_resources(app, &mut tx, &before.current_configuration, &config).await?;
-        if !issues.is_empty() {
-            return Err(ConfigurationError::resources(issues));
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::save_profile_snapshot(app, library, id, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let config = normalize(input.configuration)?;
+            let mut tx = store::begin(app).await?;
+            let before = store::state(&mut tx).await?;
+            store::revision(input.expected_state_revision, before.revision)?;
+            let target = store::profile(&mut tx, id).await?;
+            store::revision(input.expected_profile_revision, target.revision)?;
+            let snapshot_changed = store::value(&target.configuration) != store::value(&config);
+            let current_changed =
+                store::value(&before.current_configuration) != store::value(&config);
+            if current_changed {
+                let issues =
+                    changed_resources(app, &mut tx, &before.current_configuration, &config).await?;
+                if !issues.is_empty() {
+                    return Err(ConfigurationError::resources(issues));
+                }
+            }
+            if snapshot_changed {
+                sqlx::query("UPDATE configuration_profiles SET configuration=$2,revision=revision+1,updated_at=now() WHERE id=$1").bind(id).bind(store::value(&config)).execute(&mut *tx).await?;
+            }
+            if current_changed {
+                store::write_state(&mut tx, &config, before.active_profile.id).await?;
+            } else if snapshot_changed {
+                store::bump(&mut tx).await?;
+            }
+            let mut result = store::state(&mut tx).await?;
+            result.profile = Some(store::profile(&mut tx, id).await?);
+            tx.commit().await?;
+            Ok(result)
         }
     }
-    if snapshot_changed {
-        sqlx::query("UPDATE configuration_profiles SET configuration=$2,revision=revision+1,updated_at=now() WHERE id=$1").bind(id).bind(store::value(&config)).execute(&mut *tx).await?;
-    }
-    if current_changed {
-        store::write_state(&mut tx, &config, before.active_profile.id).await?;
-    } else if snapshot_changed {
-        store::bump(&mut tx).await?;
-    }
-    let mut result = store::state(&mut tx).await?;
-    result.profile = Some(store::profile(&mut tx, id).await?);
-    tx.commit().await?;
-    Ok(result)
 }
 
 pub(crate) async fn delete(
@@ -205,29 +228,34 @@ pub(crate) async fn delete(
     id: Uuid,
     input: DeleteConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = app.library() {
-        return sqlite::delete_profile(library, id, input).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::delete_profile(library, id, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let mut tx = store::begin(app).await?;
+            let before = store::state(&mut tx).await?;
+            store::revision(input.expected_state_revision, before.revision)?;
+            let target = store::profile(&mut tx, id).await?;
+            store::revision(input.expected_profile_revision, target.revision)?;
+            if before.active_profile.id == id {
+                return Err(ConfigurationError::new(
+                    StatusCode::CONFLICT,
+                    "active_profile",
+                    "Activate another profile before deleting this profile",
+                ));
+            }
+            sqlx::query("DELETE FROM configuration_profiles WHERE id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            store::bump(&mut tx).await?;
+            let result = store::state(&mut tx).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let mut tx = store::begin(app).await?;
-    let before = store::state(&mut tx).await?;
-    store::revision(input.expected_state_revision, before.revision)?;
-    let target = store::profile(&mut tx, id).await?;
-    store::revision(input.expected_profile_revision, target.revision)?;
-    if before.active_profile.id == id {
-        return Err(ConfigurationError::new(
-            StatusCode::CONFLICT,
-            "active_profile",
-            "Activate another profile before deleting this profile",
-        ));
-    }
-    sqlx::query("DELETE FROM configuration_profiles WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    store::bump(&mut tx).await?;
-    let result = store::state(&mut tx).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 
 pub(crate) async fn validate(
@@ -235,19 +263,24 @@ pub(crate) async fn validate(
     id: Uuid,
     input: ValidateConfigurationProfile,
 ) -> Result<ConfigurationValidation> {
-    if let Some(library) = app.library() {
-        return sqlite::validate_profile(app, library, id, input).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::validate_profile(app, library, id, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let mut tx = store::begin(app).await?;
+            let target = store::profile(&mut tx, id).await?;
+            store::revision(input.expected_profile_revision, target.revision)?;
+            let config = normalize(target.configuration)?;
+            let issues = resources(app, &mut tx, &config, true, true).await?;
+            tx.commit().await?;
+            Ok(ConfigurationValidation {
+                valid: issues.is_empty(),
+                issues,
+            })
+        }
     }
-    let mut tx = store::begin(app).await?;
-    let target = store::profile(&mut tx, id).await?;
-    store::revision(input.expected_profile_revision, target.revision)?;
-    let config = normalize(target.configuration)?;
-    let issues = resources(app, &mut tx, &config, true, true).await?;
-    tx.commit().await?;
-    Ok(ConfigurationValidation {
-        valid: issues.is_empty(),
-        issues,
-    })
 }
 
 pub(crate) async fn activate(
@@ -255,43 +288,50 @@ pub(crate) async fn activate(
     id: Uuid,
     input: ActivateConfigurationProfile,
 ) -> Result<ConfigurationState> {
-    if let Some(library) = app.library() {
-        return sqlite::activate_profile(app, library, id, input).await;
+    match app.storage() {
+        crate::api::StorageRef::Library(library) => {
+            sqlite::activate_profile(app, library, id, input).await
+        }
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(_) => {
+            let current = normalize(input.current_configuration)?;
+            let mut tx = store::begin(app).await?;
+            let before = store::state(&mut tx).await?;
+            store::revision(input.expected_state_revision, before.revision)?;
+            store::revision(
+                input.expected_source_revision,
+                before.active_profile.revision,
+            )?;
+            let target = store::profile(&mut tx, id).await?;
+            store::revision(input.expected_target_revision, target.revision)?;
+            if id == before.active_profile.id {
+                tx.commit().await?;
+                return Ok(before);
+            }
+            let config = normalize(target.configuration)?;
+            let issues = resources(app, &mut tx, &config, true, true).await?;
+            if !issues.is_empty() {
+                return Err(ConfigurationError::resources(issues));
+            }
+            if matches!(input.source_action, ProfileSourceAction::SaveCurrent)
+                && store::value(&before.active_profile.configuration) != store::value(&current)
+            {
+                sqlx::query("UPDATE configuration_profiles SET configuration=$2,revision=revision+1,updated_at=now() WHERE id=$1").bind(before.active_profile.id).bind(store::value(&current)).execute(&mut *tx).await?;
+            }
+            store::write_state(&mut tx, &config, id).await?;
+            let result = store::state(&mut tx).await?;
+            tx.commit().await?;
+            Ok(result)
+        }
     }
-    let current = normalize(input.current_configuration)?;
-    let mut tx = store::begin(app).await?;
-    let before = store::state(&mut tx).await?;
-    store::revision(input.expected_state_revision, before.revision)?;
-    store::revision(
-        input.expected_source_revision,
-        before.active_profile.revision,
-    )?;
-    let target = store::profile(&mut tx, id).await?;
-    store::revision(input.expected_target_revision, target.revision)?;
-    if id == before.active_profile.id {
-        tx.commit().await?;
-        return Ok(before);
-    }
-    let config = normalize(target.configuration)?;
-    let issues = resources(app, &mut tx, &config, true, true).await?;
-    if !issues.is_empty() {
-        return Err(ConfigurationError::resources(issues));
-    }
-    if matches!(input.source_action, ProfileSourceAction::SaveCurrent)
-        && store::value(&before.active_profile.configuration) != store::value(&current)
-    {
-        sqlx::query("UPDATE configuration_profiles SET configuration=$2,revision=revision+1,updated_at=now() WHERE id=$1").bind(before.active_profile.id).bind(store::value(&current)).execute(&mut *tx).await?;
-    }
-    store::write_state(&mut tx, &config, id).await?;
-    let result = store::state(&mut tx).await?;
-    tx.commit().await?;
-    Ok(result)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/profiles",responses((status=200,body=Vec<ConfigurationProfile>)),tag="Profiles")]
 async fn list_profiles(State(app): State<AppState>) -> Result<Json<Vec<ConfigurationProfile>>> {
     Ok(Json(list(&app).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/profiles/{id}",params(("id"=Uuid,Path)),responses((status=200,body=ConfigurationProfile),(status=404,body=ErrorBody)),tag="Profiles")]
 async fn get_profile(
     State(app): State<AppState>,
@@ -299,6 +339,7 @@ async fn get_profile(
 ) -> Result<Json<ConfigurationProfile>> {
     Ok(Json(get_by_id(&app, id).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/profiles",request_body=CreateConfigurationProfile,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Profiles")]
 async fn create_profile(
     State(app): State<AppState>,
@@ -306,6 +347,7 @@ async fn create_profile(
 ) -> Result<Json<ConfigurationState>> {
     Ok(Json(create(&app, payload(input)?).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(patch,path="/api/profiles/{id}",params(("id"=Uuid,Path)),request_body=RenameConfigurationProfile,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Profiles")]
 async fn rename_profile(
     State(app): State<AppState>,
@@ -314,6 +356,7 @@ async fn rename_profile(
 ) -> Result<Json<ConfigurationState>> {
     Ok(Json(rename(&app, id, payload(input)?).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(put,path="/api/profiles/{id}/snapshot",params(("id"=Uuid,Path)),request_body=SaveConfigurationProfile,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Profiles")]
 async fn save_profile(
     State(app): State<AppState>,
@@ -322,6 +365,7 @@ async fn save_profile(
 ) -> Result<Json<ConfigurationState>> {
     Ok(Json(save_snapshot(&app, id, payload(input)?).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(delete,path="/api/profiles/{id}",params(("id"=Uuid,Path)),request_body=DeleteConfigurationProfile,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody)),tag="Profiles")]
 async fn delete_profile(
     State(app): State<AppState>,
@@ -330,6 +374,7 @@ async fn delete_profile(
 ) -> Result<Json<ConfigurationState>> {
     Ok(Json(delete(&app, id, payload(input)?).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/profiles/{id}/validate",params(("id"=Uuid,Path)),request_body=ValidateConfigurationProfile,responses((status=200,body=ConfigurationValidation),(status=409,body=ErrorBody)),tag="Profiles")]
 async fn validate_profile(
     State(app): State<AppState>,
@@ -338,6 +383,7 @@ async fn validate_profile(
 ) -> Result<Json<ConfigurationValidation>> {
     Ok(Json(validate(&app, id, payload(input)?).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(post,path="/api/profiles/{id}/activate",params(("id"=Uuid,Path)),request_body=ActivateConfigurationProfile,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Profiles")]
 async fn activate_profile(
     State(app): State<AppState>,
@@ -347,6 +393,7 @@ async fn activate_profile(
     Ok(Json(activate(&app, id, payload(input)?).await?))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(

@@ -724,6 +724,7 @@ pub async fn position_records(
     Ok(Some(records))
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -738,22 +739,26 @@ pub(crate) async fn load_match_summary(
     s: &AppState,
     id: Uuid,
 ) -> Result<ImportedAnalysisSummary, crate::domain_error::DomainError> {
-    if s.library().is_some() {
-        return sqlite::match_summary(s, id).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::match_summary(s, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            crate::play::require_review_available_on(&mut *tx, id).await?;
+            let format: String = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(anyhow::Error::from)?
+                .ok_or_else(crate::domain_error::DomainError::missing)?;
+            let summary = match_summary_on(&mut tx, id, format).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(summary)
+        }
     }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    crate::play::require_review_available_on(&mut *tx, id).await?;
-    let format: String = sqlx::query_scalar("SELECT format FROM matches WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(crate::domain_error::DomainError::missing)?;
-    let summary = match_summary_on(&mut tx, id, format).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(summary)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/matches/{id}/imported-analysis",operation_id="get_match_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=ImportedAnalysisSummary),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
 async fn get_match(
     State(s): State<AppState>,
@@ -766,24 +771,28 @@ pub(crate) async fn load_position_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
-    if s.library().is_some() {
-        return sqlite::position_records(s, id).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::position_records(s, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let match_id: Uuid = sqlx::query_scalar(
+                "SELECT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?
+            .ok_or_else(crate::domain_error::DomainError::missing)?;
+            crate::play::require_review_available_on(&mut *tx, match_id).await?;
+            let records = records_where(&mut *tx, match_id, Some(id), None).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(records)
+        }
     }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    let match_id: Uuid = sqlx::query_scalar(
-        "SELECT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?
-    .ok_or_else(crate::domain_error::DomainError::missing)?;
-    crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    let records = records_where(&mut *tx, match_id, Some(id), None).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(records)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/positions/{id}/imported-analysis",operation_id="get_position_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
 async fn get_position(
     State(s): State<AppState>,
@@ -796,24 +805,29 @@ pub(crate) async fn load_move_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
-    if s.library().is_some() {
-        return sqlite::move_records(s, id).await;
+    match s.storage() {
+        crate::api::StorageRef::Library(_) => sqlite::move_records(s, id).await,
+        #[cfg(any(test, feature = "postgres-reference"))]
+        crate::api::StorageRef::Postgres(pool) => {
+            let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+            let row: Option<(Uuid, i32, i32)> = sqlx::query_as(
+                "SELECT mm.match_uuid,mm.game_no,mm.move_no FROM match_moves mm WHERE mm.id=$1",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+            let (match_id, game, mov) =
+                row.ok_or_else(crate::domain_error::DomainError::missing)?;
+            crate::play::require_review_available_on(&mut *tx, match_id).await?;
+            let records = records_where(&mut *tx, match_id, None, Some((game, mov))).await?;
+            tx.commit().await.map_err(anyhow::Error::from)?;
+            Ok(records)
+        }
     }
-    let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
-    let row: Option<(Uuid, i32, i32)> = sqlx::query_as(
-        "SELECT mm.match_uuid,mm.game_no,mm.move_no FROM match_moves mm WHERE mm.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(anyhow::Error::from)?;
-    let (match_id, game, mov) = row.ok_or_else(crate::domain_error::DomainError::missing)?;
-    crate::play::require_review_available_on(&mut *tx, match_id).await?;
-    let records = records_where(&mut *tx, match_id, None, Some((game, mov))).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(records)
 }
 
+#[cfg(any(test, feature = "postgres-reference"))]
 #[utoipa::path(get,path="/api/moves/{id}/imported-analysis",operation_id="get_move_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
 async fn get_move(
     State(s): State<AppState>,
@@ -821,6 +835,7 @@ async fn get_move(
 ) -> ApiResult<Json<Vec<ImportedAnalysisRecord>>> {
     Ok(Json(load_move_records(&s, id).await?))
 }
+#[cfg(any(test, feature = "postgres-reference"))]
 #[derive(OpenApi)]
 #[openapi(
     paths(get_match, get_position, get_move, rollout::get_rollout),
