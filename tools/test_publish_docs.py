@@ -11,6 +11,23 @@ SCRIPT = Path(__file__).with_name("publish_docs.sh").resolve()
 
 
 class PublishSourceTests(unittest.TestCase):
+    def test_wrong_zensical_does_not_change_the_supplied_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            python = root / "other-project-python"
+            python.write_text('#!/bin/bash\nif [[ "$1" == -c ]]; then exit 1; fi\ntouch pip-was-called\n')
+            python.chmod(0o755)
+            result = subprocess.run(
+                [SCRIPT, "--dry-run", "--ref", "HEAD"], cwd=root,
+                env={**os.environ, "NEONDOJO_DOCS_PYTHON": str(python)},
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((root / "pip-was-called").exists())
+            self.assertIn("NEONDOJO_DOCS_PYTHON must point to an environment with Zensical 0.1.4.",
+                          result.stderr)
+
     def test_default_fetches_main_and_an_explicit_ref_stays_local(self):
         with tempfile.TemporaryDirectory() as tmp:
             upstream = Path(tmp) / "upstream"
