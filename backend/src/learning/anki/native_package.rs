@@ -180,7 +180,7 @@ fn package_media(path: &Path) -> Result<Media> {
     };
     ensure!(files.len() <= 20_000, "Too many Anki media files");
     let mut seen = HashSet::new();
-    let mut remaining = MAX_UNCOMPRESSED;
+    let mut remaining = MAX_PACKAGE_BYTES;
     let mut media = Vec::new();
     for (key, name, size) in files {
         ensure!(

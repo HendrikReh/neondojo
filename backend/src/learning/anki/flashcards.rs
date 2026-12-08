@@ -6,7 +6,8 @@ use anyhow::{Context, Result, ensure};
 use std::path::Path as FilePath;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
-pub(super) const MAX_UPLOAD: usize = 128 * 1024 * 1024;
+/// Bound the file on disk, its expanded ZIP entries, and all decoded media.
+pub(super) const MAX_PACKAGE_BYTES: u64 = 1 << 30;
 
 /// The payload `kind` of a rendered Anki card.
 pub(in crate::learning) const KIND: &str = "anki";
@@ -129,7 +130,7 @@ pub(crate) async fn import_anki_package_from_path(
     with_progress: bool,
     policy: AnkiReimportPolicy,
 ) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
-    check_package_path(path, MAX_UPLOAD as u64).await?;
+    check_package_path(path, MAX_PACKAGE_BYTES).await?;
     let permit = state
         .anki_limits
         .package_import
@@ -145,7 +146,7 @@ pub(crate) async fn import_anki_package_from_path(
     let mut destination = tokio::fs::File::create(&package)
         .await
         .map_err(package_io_error)?;
-    copy_package_from_path(path, &mut destination, MAX_UPLOAD as u64).await?;
+    copy_package_from_path(path, &mut destination, MAX_PACKAGE_BYTES).await?;
     drop(destination);
     import_package_file_inner(state, directory, package, permit, with_progress, policy).await
 }
@@ -153,7 +154,7 @@ pub(crate) async fn import_anki_package_from_path(
 pub(super) const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
 
 fn inspect_archive(path: &FilePath) -> Result<()> {
-    inspect_archive_within(path, MAX_UNCOMPRESSED)
+    inspect_archive_within(path, MAX_PACKAGE_BYTES)
 }
 
 /// Checks that the package holds an Anki collection and decompresses to at

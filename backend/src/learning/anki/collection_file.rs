@@ -109,7 +109,7 @@ pub fn visit_package_notes(
 ) -> Result<()> {
     let package = std::fs::File::open(path)?;
     ensure!(
-        package.metadata()?.len() <= super::flashcards::MAX_UPLOAD as u64,
+        package.metadata()?.len() <= super::flashcards::MAX_PACKAGE_BYTES,
         "Package is too large"
     );
     with_notes_table(package, |db| {
