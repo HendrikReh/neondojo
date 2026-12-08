@@ -1379,11 +1379,15 @@ pub fn render_flashcards_browser(
             .bg(palette.surface)
     };
     let browser = if let Some(err) = &state.cards_error {
+        let retry = cb.on_retry_decks.clone();
         card_status()
             .p(px(12.0))
             .child(
                 StatusBanner::new("cards-load-err", BannerKind::Error, err.clone())
-                    .palette(palette),
+                    .palette(palette)
+                    .on_retry(I18n::t(locale, "study", "retry"), move |_, window, cx| {
+                        retry(window, cx);
+                    }),
             )
             .into_any_element()
     } else if state.cards_loading && state.card_page.is_none() {

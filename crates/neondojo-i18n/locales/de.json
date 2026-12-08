@@ -532,6 +532,7 @@
     "decision.cannotMove": "Aussetzen",
     "decision.resign": "Aufgabe",
     "error.positionMissing": "Die analysierte Position wurde nicht gefunden.",
+    "error.taskInterrupted": "Der Vorgang wurde unterbrochen. Versuche es erneut.",
     "error.invalidResponse": "Das Backend hat keine gültige Antwort geliefert.",
     "error.network": "Verbindung zum Backend fehlgeschlagen.",
     "error.generic": "Ein Fehler ist aufgetreten.",

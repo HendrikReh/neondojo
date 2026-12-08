@@ -202,6 +202,21 @@ pub fn format_domain_error(locale: Locale, error: &DomainError) -> String {
     format!("{base} {}", details.join(" · "))
 }
 
+pub(crate) fn format_task_interruption(locale: Locale, error: &tokio::task::JoinError) -> String {
+    tracing::warn!(%error, "Backend task did not complete");
+    I18n::t(locale, "app", "error.taskInterrupted").to_string()
+}
+
+pub(crate) fn format_facade_task_result<T>(
+    locale: Locale,
+    result: Result<Result<T, DomainError>, tokio::task::JoinError>,
+) -> Result<T, String> {
+    match result {
+        Ok(result) => result.map_err(|error| format_domain_error(locale, &error)),
+        Err(error) => Err(format_task_interruption(locale, &error)),
+    }
+}
+
 /// Backend messages without a translated code are English. Outside English, a localized
 /// sentence for the error kind leads and the English message follows as the detail.
 fn untranslated_domain_message(locale: Locale, error: &DomainError) -> String {

@@ -971,10 +971,14 @@ fn render_open_report(
                 .child(I18n::t(locale, "study", "loadingReport")),
         );
     }
-    if let Some(err) = &state.open_error {
+    if let (Some(err), Some(report_id)) = (&state.open_error, state.open_report_id) {
+        let open_report = cb.on_open_report.clone();
         return root.child(
             StatusBanner::new("study-report-open-err", BannerKind::Error, err.clone())
-                .palette(palette),
+                .palette(palette)
+                .on_retry(I18n::t(locale, "study", "retry"), move |_, window, cx| {
+                    open_report(report_id, window, cx);
+                }),
         );
     }
 

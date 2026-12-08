@@ -56,7 +56,9 @@ use self::reports::{
 use super::scope_picker::{PlayerPicker, database_scope_picker};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{
+    current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
+};
 use crate::keybindings::{
     CTX_STUDY_EXERCISE, CTX_TEXT_NAV, CheckOrContinue, CubeDouble, CubeDrop, CubeNoDouble,
     CubeTake, NavFirst, NavLast, NavNext, NavPrev, RateAgain, RateEasy, RateGood, RateHard,
@@ -848,12 +850,25 @@ impl StudyWorkspace {
         });
 
         self.overview_read = Some(cx.spawn(async move |this, cx| {
-            let Ok((summary, prefs, cfg_player, mistakes)) = read.await else {
-                return;
-            };
+            let result = read.await;
             let _ = this.update(cx, |ws, cx| {
-                ws.overview.as_mut(cx).summary_loading = false;
-                ws.overview.as_mut(cx).mistakes_loading = false;
+                {
+                    let mut overview = ws.overview.as_mut(cx);
+                    overview.summary_loading = false;
+                    overview.mistakes_loading = false;
+                }
+                let (summary, prefs, cfg_player, mistakes) = match result {
+                    Ok(data) => data,
+                    Err(error) => {
+                        let message = format_task_interruption(locale, &error);
+                        let mut overview = ws.overview.as_mut(cx);
+                        overview.summary_error = Some(message.clone());
+                        overview.mistakes_error = Some(message);
+                        drop(overview);
+                        cx.notify();
+                        return;
+                    }
+                };
                 if !cfg_player.is_empty() {
                     ws.configured_player = cfg_player.clone();
                 }
@@ -914,6 +929,7 @@ impl StudyWorkspace {
             let mut overview = self.overview.as_mut(cx);
             overview.saving_preferences = true;
             overview.preferences_notice = None;
+            overview.summary_error = None;
         }
         let locale = current_locale(cx);
         cx.notify();
@@ -929,9 +945,7 @@ impl StudyWorkspace {
         });
 
         cx.spawn(async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.overview.as_mut(cx).saving_preferences = false;
                 match res {
@@ -945,8 +959,7 @@ impl StudyWorkspace {
                             Some(I18n::t(locale, "play-mode", "thresholdSaved").to_string());
                     }
                     Err(err) => {
-                        ws.overview.as_mut(cx).summary_error =
-                            Some(format_domain_error(locale, &err));
+                        ws.overview.as_mut(cx).summary_error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1088,9 +1101,7 @@ impl StudyWorkspace {
             facade.search_cards_sorted(deck_uuid, query, sort).await
         });
         self.cards_load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.cards_load_gen != seq {
                     return;
@@ -1105,8 +1116,7 @@ impl StudyWorkspace {
                         ws.flashcards.as_mut(cx).card_page = Some(page);
                     }
                     Err(err) => {
-                        ws.flashcards.as_mut(cx).cards_error =
-                            Some(format_domain_error(locale, &err));
+                        ws.flashcards.as_mut(cx).cards_error = Some(err);
                     }
                 }
                 ws.flashcards.update(cx, |state, cx| {
@@ -1169,9 +1179,7 @@ impl StudyWorkspace {
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(round) => {
@@ -1187,8 +1195,7 @@ impl StudyWorkspace {
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).loading = false;
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1417,9 +1424,7 @@ impl StudyWorkspace {
             facade.submit_practice_round_item(rid, payload).await
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(updated) => {
@@ -1430,8 +1435,7 @@ impl StudyWorkspace {
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).busy = false;
-                        ws.practice_round.as_mut(cx).error =
-                            Some(format_domain_error(locale, &err));
+                        ws.practice_round.as_mut(cx).error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1478,9 +1482,7 @@ impl StudyWorkspace {
             }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(updated) => {
@@ -1491,8 +1493,7 @@ impl StudyWorkspace {
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).busy = false;
-                        ws.practice_round.as_mut(cx).error =
-                            Some(format_domain_error(locale, &err));
+                        ws.practice_round.as_mut(cx).error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1518,9 +1519,7 @@ impl StudyWorkspace {
             facade.retry_practice_round(rid, ver).await
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(updated) => {
@@ -1531,8 +1530,7 @@ impl StudyWorkspace {
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).busy = false;
-                        ws.practice_round.as_mut(cx).error =
-                            Some(format_domain_error(locale, &err));
+                        ws.practice_round.as_mut(cx).error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1564,9 +1562,7 @@ impl StudyWorkspace {
             facade.start_transfer_practice(req).await
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update_in(cx, |ws, window, cx| {
                 match res {
                     Ok(round) => {
@@ -1577,8 +1573,7 @@ impl StudyWorkspace {
                     }
                     Err(err) => {
                         ws.practice_round.as_mut(cx).loading = false;
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1680,12 +1675,12 @@ impl StudyWorkspace {
                     }
                 })
             });
-            let result = write_task.await;
+            let result = format_facade_task_result(locale, write_task.await);
             let _ = this.update(cx, |ws, cx| {
                 {
                     let mut flashcards = ws.flashcards.as_mut(cx);
                     match result {
-                        Ok(Ok(saved)) => {
+                        Ok(saved) => {
                             flashcards.transfer_status = Some(I18n::format(
                                 locale,
                                 "card-practice",
@@ -1693,13 +1688,9 @@ impl StudyWorkspace {
                                 &[("path", Param::from(saved.to_string_lossy().as_ref()))],
                             ));
                         }
-                        Ok(Err(err)) => {
-                            flashcards.transfer_status = None;
-                            flashcards.transfer_error = Some(format_domain_error(locale, &err));
-                        }
                         Err(err) => {
                             flashcards.transfer_status = None;
-                            flashcards.transfer_error = Some(err.to_string());
+                            flashcards.transfer_error = Some(err);
                         }
                     }
                 }
@@ -1917,10 +1908,10 @@ impl StudyWorkspace {
             facade.send_deck_to_anki(deck_id, cfg_locale).await
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 match result {
-                    Ok(Ok(())) => {
+                    Ok(()) => {
                         ws.flashcards.as_mut(cx).transfer_status = Some(I18n::format(
                             locale,
                             "card-practice",
@@ -1929,14 +1920,9 @@ impl StudyWorkspace {
                         ));
                         ws.load_deck_auto_sync(deck_id, cx);
                     }
-                    Ok(Err(err)) => {
-                        ws.flashcards.as_mut(cx).transfer_status = None;
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
                     Err(err) => {
                         ws.flashcards.as_mut(cx).transfer_status = None;
-                        ws.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err);
                     }
                 }
                 ws.finish_deck_transfer(cx);
@@ -1969,10 +1955,10 @@ impl StudyWorkspace {
             facade.sync_deck_with_anki(deck_id).await
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 match result {
-                    Ok(Ok(sync)) => {
+                    Ok(sync) => {
                         ws.flashcards.as_mut(cx).transfer_status = Some(I18n::format(
                             locale,
                             "card-practice",
@@ -1989,14 +1975,9 @@ impl StudyWorkspace {
                         ws.load_decks_and_cards(cx);
                         ws.load_overview(cx);
                     }
-                    Ok(Err(err)) => {
-                        ws.flashcards.as_mut(cx).transfer_status = None;
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err));
-                    }
                     Err(err) => {
                         ws.flashcards.as_mut(cx).transfer_status = None;
-                        ws.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                        ws.flashcards.as_mut(cx).transfer_error = Some(err);
                     }
                 }
                 ws.finish_deck_transfer(cx);
@@ -2016,9 +1997,7 @@ impl StudyWorkspace {
             facade.update_anki_auto_sync(deck_id, enabled).await
         });
         self.auto_sync_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.auto_sync_gen != seq
                     || ws.flashcards.read(cx).selected_deck_uuid() != Some(deck_id)
@@ -2027,10 +2006,7 @@ impl StudyWorkspace {
                 }
                 match res {
                     Ok(settings) => ws.flashcards.as_mut(cx).deck_auto_sync = Some(settings),
-                    Err(err) => {
-                        ws.flashcards.as_mut(cx).transfer_error =
-                            Some(format_domain_error(locale, &err))
-                    }
+                    Err(err) => ws.flashcards.as_mut(cx).transfer_error = Some(err),
                 }
                 cx.notify();
             });
@@ -2322,15 +2298,13 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let read = TokioBridge::read(cx, move || async move { facade.anki_sync_overview().await });
         cx.spawn(async move |_, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             cx.update(|cx| {
                 modal.update(cx, |s, cx| {
                     s.loading = false;
                     match res {
                         Ok(decks) => s.decks = decks,
-                        Err(err) => s.error = Some(format_domain_error(locale, &err)),
+                        Err(err) => s.error = Some(err),
                     }
                     cx.notify();
                 });
@@ -3238,9 +3212,7 @@ impl StudyWorkspace {
         });
 
         self.reports_load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.reports_load_gen != seq {
                     return;
@@ -3267,7 +3239,7 @@ impl StudyWorkspace {
                         }
                     }
                     Err(err) => {
-                        ws.reports.as_mut(cx).error = Some(format_domain_error(locale, &err));
+                        ws.reports.as_mut(cx).error = Some(err);
                     }
                 }
                 cx.notify();
@@ -3306,9 +3278,7 @@ impl StudyWorkspace {
         });
 
         self.open_report_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.reports.read(cx).open_report_id != Some(report_id) {
                     return;
@@ -3328,7 +3298,7 @@ impl StudyWorkspace {
                         }
                     }
                     Err(err) => {
-                        ws.reports.as_mut(cx).open_error = Some(format_domain_error(locale, &err));
+                        ws.reports.as_mut(cx).open_error = Some(err);
                     }
                 }
                 cx.notify();
@@ -3357,9 +3327,7 @@ impl StudyWorkspace {
             facade.get_match_assessment(report_id, cfg_locale).await
         });
         self.assessment_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.assessment_gen != seq || ws.reports.read(cx).open_report_id != Some(report_id)
                 {
@@ -3368,10 +3336,7 @@ impl StudyWorkspace {
                 ws.reports.as_mut(cx).assessment_loading = false;
                 match res {
                     Ok(state) => ws.reports.as_mut(cx).assessment = Some(state),
-                    Err(err) => {
-                        ws.reports.as_mut(cx).assessment_error =
-                            Some(format_domain_error(locale, &err))
-                    }
+                    Err(err) => ws.reports.as_mut(cx).assessment_error = Some(err),
                 }
                 cx.notify();
             });
@@ -3406,9 +3371,7 @@ impl StudyWorkspace {
                 .await
         });
         self.assessment_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, task.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.assessment_gen != seq || ws.reports.read(cx).open_report_id != Some(report_id)
                 {
@@ -3417,10 +3380,7 @@ impl StudyWorkspace {
                 ws.reports.as_mut(cx).assessment_loading = false;
                 match res {
                     Ok(state) => ws.reports.as_mut(cx).assessment = Some(state),
-                    Err(err) => {
-                        ws.reports.as_mut(cx).assessment_error =
-                            Some(format_domain_error(locale, &err))
-                    }
+                    Err(err) => ws.reports.as_mut(cx).assessment_error = Some(err),
                 }
                 cx.notify();
             });
@@ -3451,9 +3411,7 @@ impl StudyWorkspace {
             facade.study_report_history(report_id, version).await
         });
         cx.spawn(async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 if ws.reports.read(cx).open_report_id != Some(report_id) {
                     return;
@@ -3474,10 +3432,7 @@ impl StudyWorkspace {
                                 .update(cx, |state, cx| state.sync_preview_board(cx));
                         }
                     }
-                    Err(err) => {
-                        ws.reports.as_mut(cx).positions_error =
-                            Some(format_domain_error(locale, &err))
-                    }
+                    Err(err) => ws.reports.as_mut(cx).positions_error = Some(err),
                 }
                 cx.notify();
             });
@@ -3515,9 +3470,7 @@ impl StudyWorkspace {
             facade.list_recurring_mistakes(query).await
         });
         self.mistakes_read = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read.await else {
-                return;
-            };
+            let res = format_facade_task_result(locale, read.await);
             let _ = this.update(cx, |ws, cx| {
                 ws.mistakes.as_mut(cx).loading = false;
                 match res {
@@ -3527,9 +3480,7 @@ impl StudyWorkspace {
                             .set_players(std::mem::take(&mut data.players));
                         ws.mistakes.as_mut(cx).data = Some(data);
                     }
-                    Err(err) => {
-                        ws.mistakes.as_mut(cx).error = Some(format_domain_error(locale, &err))
-                    }
+                    Err(err) => ws.mistakes.as_mut(cx).error = Some(err),
                 }
                 cx.notify();
             });
@@ -7006,6 +6957,67 @@ mod tests {
             name: name.into(),
             filter: Default::default(),
         }
+    }
+
+    #[gpui_kit::test]
+    async fn cancelled_study_tasks_release_their_controls(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            let facade = crate::app_context::closed_test_facade(cx);
+            cx.set_global(TestStudyBackend(facade));
+            TokioBridge::use_shutdown_runtime_for_test(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let reads = cx
+            .update_window(window, |_, window, cx| {
+                study.update(cx, |ws, cx| {
+                    ws.load_overview(cx);
+                    ws.load_cards_only(cx);
+                    ws.load_reports(false, cx);
+                    ws.open_report_by_id(Uuid::new_v4(), cx);
+                    ws.load_assessment_for_open_report(cx);
+                    ws.save_new_cards_per_day(10, window, cx);
+                    ws.start_practice_round(10, window, cx);
+                    ws.practice_round.as_mut(cx).round = Some(cube_practice_round("cube_offer"));
+                    ws.retry_practice_round(window, cx);
+                    ws.send_deck_to_anki(Uuid::new_v4(), cx);
+                    [
+                        ws.overview_read.take().unwrap(),
+                        ws.cards_load_task.take().unwrap(),
+                        ws.reports_load_task.take().unwrap(),
+                        ws.open_report_task.take().unwrap(),
+                        ws.assessment_task.take().unwrap(),
+                    ]
+                })
+            })
+            .unwrap();
+        for read in reads {
+            read.await;
+        }
+        cx.run_until_parked();
+        study.read_with(cx, |ws, cx| {
+            let overview = ws.overview.read(cx);
+            assert!(!overview.summary_loading && overview.summary_error.is_some());
+            assert!(!overview.mistakes_loading && overview.mistakes_error.is_some());
+            assert!(!overview.saving_preferences);
+            let cards = ws.flashcards.read(cx);
+            assert!(!cards.cards_loading && cards.cards_error.is_some());
+            assert!(!cards.transfer_busy && cards.transfer_status.is_none());
+            assert!(cards.transfer_error.is_some());
+            let practice = ws.practice_round.read(cx);
+            assert!(!practice.loading);
+            assert!(!practice.busy && practice.error.is_some());
+            let reports = ws.reports.read(cx);
+            assert!(!reports.loading && !reports.loading_more && reports.error.is_some());
+            assert!(!reports.open_loading && reports.open_error.is_some());
+            assert!(!reports.assessment_loading && reports.assessment_error.is_some());
+        });
     }
 
     #[gpui_kit::test]

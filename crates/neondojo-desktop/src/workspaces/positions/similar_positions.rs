@@ -16,7 +16,7 @@ use super::practice_chart::SimilarPracticeChartView;
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
 use crate::local_state::{LocalUiState, PendingSimilarPractice, PracticeStore};
 use crate::review::preview_controls::{ArrowComparisonTarget, move_preview_radios};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -233,7 +233,8 @@ pub struct SimilarPositionsView {
     history: Vec<SimilarPracticeSummary>,
     history_next_cursor: Option<Uuid>,
     loading_history: bool,
-    history_error: Option<SharedString>,
+    history_error: Option<(SharedString, Option<Uuid>)>,
+    history_task: Option<gpui_kit::Task<()>>,
     chart: Entity<SimilarPracticeChartView>,
     pending_queue: PendingSimilarPracticeQueue,
     flushing_pending: bool,
@@ -311,6 +312,7 @@ impl SimilarPositionsView {
             history_next_cursor: None,
             loading_history: false,
             history_error: None,
+            history_task: None,
             chart,
             pending_queue,
             flushing_pending: false,
@@ -468,14 +470,11 @@ impl SimilarPositionsView {
             self.loading_history = false;
             return;
         };
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
-            let _ = weak.update(cx, |v, cx| {
+        self.history_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |v, cx| {
                 v.loading_history = false;
-                match res {
+                match format_facade_task_result(current_locale(cx), result) {
                     Ok(page) => {
                         if append {
                             let existing: HashSet<Uuid> = v.history.iter().map(|i| i.id).collect();
@@ -493,14 +492,12 @@ impl SimilarPositionsView {
                         v.chart.update(cx, |c, cx| c.set_items(chart_items, cx));
                     }
                     Err(err) => {
-                        v.history_error =
-                            Some(format_domain_error(current_locale(cx), &err).into());
+                        v.history_error = Some((err.into(), before));
                     }
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -679,18 +676,18 @@ impl SimilarPositionsView {
             );
         }
 
-        if let Some(err) = self.history_error.clone() {
+        if let Some((err, before)) = self.history_error.clone() {
             let ent_h = ent.clone();
             section = section.child(
                 StatusBanner::new("similar-history-error", BannerKind::Error, err)
                     .palette(p)
-                    .on_retry(pb("retrySimilar"), move |_, _, cx| {
-                        ent_h.update(cx, |v, cx| v.load_history(None, cx));
+                    .on_retry(I18n::t(locale, "study", "retry"), move |_, _, cx| {
+                        ent_h.update(cx, |v, cx| v.load_history(before, cx));
                     }),
             );
         }
 
-        if self.history.is_empty() && !self.loading_history {
+        if self.history.is_empty() && !self.loading_history && self.history_error.is_none() {
             section = section.child(
                 div()
                     .text_body()
@@ -1466,22 +1463,20 @@ impl SimilarPracticeSessionView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = weak.update(cx, |v, cx| {
                 if v.index != req_index {
                     return;
                 }
                 v.submitting_score = false;
-                match res {
+                match format_facade_task_result(current_locale(cx), result) {
                     Ok(score) => {
                         v.feedback = Some(SimilarPracticeFeedback::Scored(score));
                         v.preview_choice = ArrowComparisonTarget::BestPlay;
                         v.sync_board(cx);
                     }
                     Err(err) => {
-                        v.error = Some(format_domain_error(current_locale(cx), &err).into());
+                        v.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1513,22 +1508,20 @@ impl SimilarPracticeSessionView {
         };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = weak.update(cx, |v, cx| {
                 if v.index != req_index {
                     return;
                 }
                 v.submitting_reveal = false;
-                match res {
+                match format_facade_task_result(current_locale(cx), result) {
                     Ok(ans) => {
                         v.feedback = Some(SimilarPracticeFeedback::Revealed(ans));
                         v.preview_choice = ArrowComparisonTarget::BestPlay;
                         v.sync_board(cx);
                     }
                     Err(err) => {
-                        v.error = Some(format_domain_error(current_locale(cx), &err).into());
+                        v.error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -2032,6 +2025,49 @@ mod tests {
         }
         assert_eq!(local.study.pending_similar_practice.len(), 1);
         assert!(local.study.pending_similar_practice[0].store.is_none());
+    }
+
+    #[gpui_kit::test]
+    async fn cancelled_history_load_releases_retry(cx: &mut gpui_kit::TestAppContext) {
+        use crate::tokio_bridge::TokioBridge;
+
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            let facade = crate::app_context::closed_test_facade(cx);
+            TokioBridge::use_shutdown_runtime_for_test(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut view = SimilarPositionsView::new(None, window, cx);
+                    view.facade = Some(facade);
+                    view
+                })
+            })
+            .unwrap()
+        });
+        let cursor = Uuid::new_v4();
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.visible = true;
+                view.history_next_cursor = Some(cursor);
+                view.load_history(Some(cursor), cx);
+                assert!(view.loading_history);
+            })
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(!view.loading_history, "history is still loading");
+            assert!(view.history_error.is_some());
+            assert_eq!(view.history_next_cursor, Some(cursor));
+        });
+        cx.update_window(window, |_, window, cx| {
+            use gpui_kit::test::TestWindowExt;
+            window.render_frame(cx);
+            assert!(window.find("similar-history-error").visible());
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

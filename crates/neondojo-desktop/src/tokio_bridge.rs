@@ -112,6 +112,15 @@ impl TokioBridge {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn use_shutdown_runtime_for_test(cx: &mut App) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        Self::init_with_handle(cx, runtime.handle().clone());
+        drop(runtime);
+    }
+
     /// Returns the registered Tokio runtime [`Handle`].
     pub fn handle(cx: &App) -> Handle {
         cx.global::<Self>().inner.handle.clone()

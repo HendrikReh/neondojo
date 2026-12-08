@@ -532,6 +532,7 @@
     "decision.cannotMove": "Cannot move",
     "decision.resign": "Resign",
     "error.positionMissing": "The analyzed position was not found.",
+    "error.taskInterrupted": "The operation was interrupted. Try again.",
     "error.invalidResponse": "The backend returned an invalid response.",
     "error.network": "Could not connect to the backend.",
     "error.generic": "An error occurred.",
