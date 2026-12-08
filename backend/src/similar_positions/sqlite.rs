@@ -301,3 +301,6 @@ pub(super) async fn summaries(
         })
         .await
 }
+
+#[cfg(test)]
+mod tests;

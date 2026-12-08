@@ -657,3 +657,6 @@ fn scan(
         cursor = continuation;
     }
 }
+
+#[cfg(test)]
+mod tests;
