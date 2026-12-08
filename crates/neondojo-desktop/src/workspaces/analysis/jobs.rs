@@ -1022,6 +1022,7 @@ impl MatchAnalysisJobEntity {
                                 row.child(
                                     depth_radios(
                                         "recalc-depth-group",
+                                        current_locale(cx),
                                         depths,
                                         depth,
                                         move |&plies, _, cx| {

@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(format_signed_decimal(Locale::De, -0.125, 3, 3), "-0,125");
 
         assert_eq!(format_ply(Locale::En, 3), "3-ply");
-        assert_eq!(format_ply(Locale::De, 3), "3-ply");
+        assert_eq!(format_ply(Locale::De, 3), "3-Ply");
     }
 
     #[test]

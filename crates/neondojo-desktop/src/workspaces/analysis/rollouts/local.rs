@@ -764,6 +764,7 @@ impl Render for LocalDialog {
                                 .child(label(locale, "simulationDepth"))
                                 .child(depth_radios(
                                     "rollout-depth",
+                                    locale,
                                     (1..=subject.settings().decision_plies).collect(),
                                     self.decision_plies,
                                     cx.listener(|s, &depth, _, cx| {
