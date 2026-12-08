@@ -537,11 +537,14 @@ async fn a_library_needs_an_existing_folder_and_a_file_name() {
     let fixture = fixture();
     let folder = fixture.path.parent().unwrap();
     let missing = folder.join("missing").join("library.sqlite3");
-    let refused = Library::open(missing).await.err().unwrap();
-    assert!(
-        refused.to_string().contains("Open the library folder"),
-        "{refused:#}"
+    let refused = Library::open(missing.clone()).await.err().unwrap();
+    assert_eq!(
+        refused.downcast_ref::<super::OpenError>(),
+        Some(&super::OpenError::Missing {
+            path: missing.clone()
+        })
     );
+    assert!(!missing.exists());
     assert!(Library::open(folder.join("..")).await.is_err());
 }
 
