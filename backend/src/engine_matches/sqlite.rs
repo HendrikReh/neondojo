@@ -314,24 +314,7 @@ pub(super) async fn match_by_source(
     preferred: Uuid,
 ) -> Result<Option<MatchSummary>> {
     library
-        .read(move |db| {
-            Ok(db
-                .query_row(
-                    "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
-                         m.match_length, m.position_count, m.created_at
-                     FROM databases d
-                     JOIN matches m ON m.database_id = d.id AND m.sha256 = ?1
-                     WHERE NOT d.collection_only AND NOT m.collection_only AND d.id <> ?3
-                     ORDER BY d.id = ?2 DESC, m.created_at, m.id LIMIT 1",
-                    params![
-                        hash,
-                        Id(preferred),
-                        Id(crate::play::PAUSED_MATCHES_DATABASE_ID)
-                    ],
-                    matches_sqlite::summary,
-                )
-                .optional()?)
-        })
+        .read(move |db| Ok(matches_sqlite::full_match_by_source(db, &hash, preferred)?))
         .await
 }
 

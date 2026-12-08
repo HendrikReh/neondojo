@@ -1,7 +1,7 @@
 use super::test_support::{MISSING_GNUBG, OnLibrary};
 use crate::{
     annotations::{AnnotationKind, SearchQuery},
-    databases::LibraryQuery,
+    databases::{DatabaseWrite, LibraryQuery, MetadataWrite},
     decision_library::{DecisionLibrary, ReviewKind},
     domain_error::ErrorKind,
     position_browser::PositionFilterDefinition,
@@ -38,11 +38,19 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
 
     // Full match #1: WC2014 with edited match details, checker note, cube note,
     // bookmarked checker position, bookmarked cube move (skipped on main), and practice attempt.
-    let checker = standalone.import(wc2014()).await?;
-    let wc_id = checker.played.match_uuid;
+    let wc_id = standalone.import(wc2014()).await?.played.match_uuid;
+    let checker = standalone.decision(wc_id, 150).await?;
+    let position = checker
+        .checker
+        .as_ref()
+        .context("WC2014 checker position")?;
+    let checker_target = (position.game_no, position.ply);
+    assert!(checker_target.0 > 1 && checker_target.1 > 1);
     let cube = standalone
         .event(checker.neighbors.next_cube.context("WC2014 cube action")?)
         .await?;
+    let cube_target = (cube.played.game_no, cube.played.move_no);
+    assert!(cube_target.1 > 1);
     standalone.save(&checker, "WC checker note".into()).await?;
     standalone.save(&cube, "WC cube note".into()).await?;
     standalone.set_saved(&checker, true).await?;
@@ -159,6 +167,29 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
         .unwrap();
     assert_eq!(saved_page.items.len(), 2);
 
+    let match_id = m.id;
+    main.store().read(move |db| -> Result<()> {
+        let noted = db.query_row(
+            "SELECT p.game_no, p.ply FROM annotations a JOIN positions p ON p.id = a.position_uuid
+             WHERE p.match_uuid = ?1 AND a.comment = 'WC checker note'",
+            [Id(match_id)], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let saved = db.query_row(
+            "SELECT p.game_no, p.ply FROM saved_positions s JOIN positions p ON p.id = s.position_uuid
+             WHERE p.match_uuid = ?1",
+            [Id(match_id)], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let cube = db.query_row(
+            "SELECT mv.game_no, mv.move_no FROM annotations a JOIN match_moves mv ON mv.id = a.move_uuid
+             WHERE mv.match_uuid = ?1 AND a.comment = 'WC cube note'",
+            [Id(match_id)], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(noted, checker_target);
+        assert_eq!(saved, checker_target);
+        assert_eq!(cube, cube_target);
+        Ok(())
+    }).await?;
+
     // Verify the retained host sits in `Saved positions` (`collection_only = 1`) with
     // imported analyses and revision row.
     main.store()
@@ -187,7 +218,42 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
     assert_eq!(history.items[0].attempts, 1);
     assert_eq!(history.items[0].best, 0);
 
-    // 3. Idempotency: re-importing from the exported Standalone backup skips everything!
+    // Keep main-library details and match identity after the user edits and moves the match.
+    let edited_date = NaiveDate::from_ymd_opt(2020, 5, 6);
+    let edited = main
+        .facade
+        .update_match_metadata(
+            match_id,
+            MetadataWrite {
+                version: m.version,
+                display_name: "Main library title".into(),
+                played_on: edited_date,
+                tournament: Some("Main library event".into()),
+                round: m.round.clone(),
+                place: m.place.clone(),
+                result_state: m.result_state.clone(),
+                white_score: m.white_score,
+                black_score: m.black_score,
+            },
+        )
+        .await?;
+    let target = main
+        .facade
+        .create_database(DatabaseWrite {
+            name: "Moved matches".into(),
+            description: String::new(),
+            version: None,
+        })
+        .await?;
+    main.facade
+        .move_matches(vec![match_id], None, target.id)
+        .await?;
+    assert_eq!(
+        main.facade.get_match_metadata(match_id).await?.database_id,
+        target.id
+    );
+
+    // Re-importing from the exported Standalone backup skips existing records.
     let repeat = main
         .facade
         .import_standalone_library_path(&standalone_backup, None)
@@ -204,7 +270,106 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
     assert_eq!(repeat.saved_positions_skipped, 1);
     assert_eq!(repeat.practice_attempts_imported, 0);
     assert_eq!(repeat.practice_attempts_skipped, 1);
+    let again = main.facade.get_match_metadata(match_id).await?;
+    assert_eq!(again.database_id, target.id);
+    assert_eq!(again.display_name, edited.display_name);
+    assert_eq!(again.played_on, edited_date);
+    assert_eq!(again.tournament, edited.tournament);
+    let copies = main
+        .store()
+        .read(move |db| -> Result<i64> {
+            Ok(db.query_row(
+                "SELECT count(*) FROM matches WHERE NOT collection_only
+             AND sha256 = (SELECT sha256 FROM matches WHERE id = ?1)",
+                [Id(match_id)],
+                |row| row.get(0),
+            )?)
+        })
+        .await?;
+    assert_eq!(copies, 1);
 
+    main.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn standalone_import_keeps_cleared_date_and_tournament() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("standalone.sqlite3");
+    let standalone = DecisionLibrary::sqlite(source.clone()).await?;
+    let id = standalone.import(wc2014()).await?.played.match_uuid;
+    let mut details = standalone.match_details(id).await?;
+    assert!(details.played_on.is_some() && details.tournament.is_some());
+    details.played_on = None;
+    details.tournament = None;
+    standalone.update_match_details(id, details).await?;
+    drop(standalone);
+
+    let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let report = main
+        .facade
+        .import_standalone_library_path(&source, None)
+        .await?;
+    assert_eq!(report.match_details_applied, 1);
+    let page = main.facade.search_matches(LibraryQuery::default()).await?;
+    let imported = &page.items[0];
+    assert_eq!(
+        (imported.played_on, imported.tournament.as_deref()),
+        (None, None)
+    );
+    main.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retained_positions_preserve_asymmetric_crawford_scores() -> Result<()> {
+    use crate::backgammon::ids::{Field, MatchId};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("standalone.sqlite3");
+    let source = DecisionLibrary::sqlite(path.clone()).await?;
+    let checker = source.import(wc2014()).await?;
+    let position = checker.checker.as_ref().context("checker position")?;
+    let mut mid = MatchId::decode(&position.gnubg_match_id).context("valid Match ID")?;
+    let (white, black) = (10, 7);
+    mid.set(Field::SCORE_0, white);
+    mid.set(Field::SCORE_1, black);
+    mid.set(Field::CRAWFORD, 1);
+    let game_no = position.game_no;
+    source.set_saved(&checker, true).await?;
+    source.delete_match(checker.played.match_uuid).await?;
+    drop(source);
+    // Seed a Crawford context in the retained row, whose original file was deleted.
+    let db = Connection::open(&path)?;
+    assert_eq!(
+        db.execute(
+            "UPDATE decisions SET position = json_set(position, '$.gnubg_match_id', ?2)
+         WHERE id = ?1",
+            rusqlite::params![Id(position.id), mid.encode()],
+        )?,
+        1
+    );
+    drop(db);
+
+    let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let report = main
+        .facade
+        .import_standalone_library_path(&path, None)
+        .await?;
+    assert_eq!(report.retained_hosts_imported, 1);
+    let game: (i32, i32, bool) = main
+        .store()
+        .read(move |db| -> Result<_> {
+            Ok(db.query_row(
+                "SELECT g.white_score, g.black_score, g.crawford
+             FROM match_games g JOIN matches m ON m.id = g.match_uuid
+             WHERE m.collection_only AND g.game_no = ?1",
+                [game_no],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?)
+        })
+        .await?;
+    assert_eq!(game, (white, black, true));
     main.close().await;
     Ok(())
 }
@@ -394,6 +559,13 @@ async fn standalone_selector_errors_cannot_import_old_root_attempts() -> Result<
         .unwrap();
     assert_eq!(report.practice_attempts_imported, 5);
     main.store().read(|db| -> Result<()> {
+        let expected = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+            .and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp_micros();
+        let correct_day: i64 = db.query_row(
+            "SELECT count(*) FROM mistake_practice_attempts WHERE attempted_at = ?1",
+            [expected], |row| row.get(0),
+        )?;
+        assert_eq!(correct_day, 5);
         let rows = db.prepare("SELECT player || '=' || verdict FROM mistake_practice_attempts ORDER BY player")?
             .query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(rows, ["best=best", "error=error", "forced=forced", "playable=playable", "threshold=error"]);
