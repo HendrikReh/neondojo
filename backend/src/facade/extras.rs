@@ -145,6 +145,23 @@ impl BackendFacade {
         Box::pin(async move { database_backup::check_path(&self.state, path).await })
     }
 
+    pub fn previous_library_generation(&self) -> FacadeFuture<'_, Option<PathBuf>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            database_backup::previous_generation(&self.state).await
+        })
+    }
+
+    /// Switches to the previous library generation reviewed by the caller.
+    pub fn switch_previous_library_generation<'a>(
+        &'a self,
+        expected: &'a Path,
+    ) -> FacadeFuture<'a, ()> {
+        Box::pin(
+            async move { database_backup::switch_previous_generation(&self.state, expected).await },
+        )
+    }
+
     /// Restores a local `.neondojo-sqlite` archive directly from disk, taking
     /// the exclusive restore admission and request-drain write lock.
     pub fn restore_backup_path<'a>(

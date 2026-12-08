@@ -132,6 +132,11 @@ impl ExtrasWorkspace {
                             reason: SharedString::from("backup_restore"),
                         });
                     }
+                    DatabaseBackupEvent::SwitchedPrevious => {
+                        cx.emit(WorkspaceEvent::TriggerAppReset {
+                            reason: SharedString::from("library_previous"),
+                        });
+                    }
                     DatabaseBackupEvent::StandaloneImported => {
                         cx.emit(WorkspaceEvent::LibraryMutated {
                             changed: ChangedMatches::Any,

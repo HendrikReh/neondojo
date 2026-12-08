@@ -8,6 +8,7 @@
 //! - Emits [`DatabaseBackupEvent::Restored`] on successful restore so
 //!   `ExtrasWorkspace` emits `WorkspaceEvent::TriggerAppReset { reason: "backup_restore" }`
 
+use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
@@ -23,8 +24,9 @@ use crate::workspaces::extras::{spawn_facade_read, spawn_facade_write};
 use chrono::Utc;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, PathPromptOptions, Render, SharedString, Styled, Task, TestSupportExt,
-    WeakEntity, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
+    ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render, SharedString, Styled,
+    Task, TestSupportExt, WeakEntity, Window, base::StyledExt, component::WindowExt, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo::database_backup::{
     BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
@@ -41,6 +43,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseBackupEvent {
     Restored,
+    SwitchedPrevious,
     StandaloneImported,
 }
 
@@ -557,13 +560,23 @@ pub struct DatabaseBackupWorkspace {
     selected_file: Option<PathBuf>,
     check_phase: Option<CheckPhase>,
     restored_notice: bool,
+    previous_generation: Option<PathBuf>,
+    switching_previous: bool,
+    previous_error: Option<SharedString>,
+    _previous_task: Option<Task<()>>,
     standalone_import_phase: StandaloneImportPhase,
     _task: Option<Task<()>>,
     _standalone_task: Option<Task<()>>,
 }
 
 impl DatabaseBackupWorkspace {
-    pub fn new(shell: Option<WeakEntity<AppShell>>, _cx: &mut Context<Self>) -> Self {
+    pub fn new(shell: Option<WeakEntity<AppShell>>, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<DesktopAppContext>(|workspace, cx| {
+            if workspace.visible && !workspace.switching_previous {
+                workspace.load_previous_generation(cx);
+            }
+        })
+        .detach();
         Self {
             shell,
             visible: false,
@@ -571,14 +584,133 @@ impl DatabaseBackupWorkspace {
             selected_file: None,
             check_phase: None,
             restored_notice: false,
+            previous_generation: None,
+            switching_previous: false,
+            previous_error: None,
+            _previous_task: None,
             standalone_import_phase: StandaloneImportPhase::Idle,
             _task: None,
             _standalone_task: None,
         }
     }
 
-    pub fn set_visible(&mut self, visible: bool, _cx: &mut Context<Self>) {
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible && !self.visible {
+            self.load_previous_generation(cx);
+        }
         self.visible = visible;
+    }
+
+    fn load_previous_generation(&mut self, cx: &mut Context<Self>) {
+        let Some(read) = spawn_facade_read(cx, |facade| async move {
+            facade.previous_library_generation().await
+        }) else {
+            self.previous_generation = None;
+            cx.notify();
+            return;
+        };
+        self._previous_task = Some(cx.spawn(async move |this, cx| {
+            if let Ok(Ok(previous)) = read.await {
+                let _ = this.update(cx, |workspace, cx| {
+                    workspace.previous_generation = previous;
+                    cx.notify();
+                });
+            }
+        }));
+    }
+
+    fn confirm_switch_previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(previous) = self.previous_generation.clone() else {
+            return;
+        };
+        if self.switching_previous || window.has_active_dialog(cx) {
+            return;
+        }
+        self.switching_previous = true;
+        self.previous_error = None;
+        cx.notify();
+        let locale = current_locale(cx);
+        let text = |key| I18n::t(locale, "database-backup", key);
+        let choice = window.prompt(
+            PromptLevel::Warning,
+            text("previousConfirm"),
+            Some(text("previousHelp")),
+            &[
+                PromptButton::new(text("previousSwitch")),
+                PromptButton::cancel(text("cancel")),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let allowed = if choice.await == Ok(0) {
+                this.update_in(cx, |workspace, window, cx| {
+                    workspace.shell.as_ref().map_or_else(
+                        || Task::ready(true),
+                        |shell| {
+                            shell
+                                .update(cx, |shell, cx| {
+                                    shell.confirm_library_change(LibraryChange::Switch, window, cx)
+                                })
+                                .unwrap_or_else(|_| Task::ready(false))
+                        },
+                    )
+                })
+                .ok()
+            } else {
+                None
+            };
+            let allowed = match allowed {
+                Some(allowed) => allowed.await,
+                None => false,
+            };
+            let _ = this.update_in(cx, |workspace, _, cx| {
+                if allowed {
+                    workspace.switch_previous(previous, cx);
+                } else {
+                    workspace.switching_previous = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn switch_previous(&mut self, previous: PathBuf, cx: &mut Context<Self>) {
+        let restore_guard = cx
+            .try_global::<DesktopAppContext>()
+            .map(|ctx| ctx.restore_sync.begin_in_app_restore());
+        let Some(write) = spawn_facade_write(cx, move |facade| async move {
+            facade.switch_previous_library_generation(&previous).await
+        }) else {
+            self.switching_previous = false;
+            self.previous_error = Some(
+                format_domain_error(current_locale(cx), &DomainError::restore_in_progress()).into(),
+            );
+            cx.notify();
+            return;
+        };
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let result = write.await;
+            let succeeded = matches!(result, Ok(Ok(())));
+            let observed = restore_guard.is_some_and(|guard| guard.finish(succeeded));
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.switching_previous = false;
+                match result {
+                    Ok(Ok(())) => {
+                        workspace.load_previous_generation(cx);
+                        cx.emit(DatabaseBackupEvent::SwitchedPrevious);
+                    }
+                    _ if observed => workspace.notify_restored(cx),
+                    Ok(Err(error)) => {
+                        workspace.previous_error =
+                            Some(format_domain_error(current_locale(cx), &error).into());
+                        workspace.load_previous_generation(cx);
+                    }
+                    Err(error) => workspace.previous_error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(crate) fn notify_restored(&mut self, cx: &mut Context<Self>) {
@@ -872,7 +1004,7 @@ impl Render for DatabaseBackupWorkspace {
             self.standalone_import_phase,
             StandaloneImportPhase::Pending(_)
         );
-        let busy = exporting || checking || importing_standalone;
+        let busy = exporting || checking || importing_standalone || self.switching_previous;
         let on_sqlite_library = cx
             .try_global::<crate::app_context::DesktopAppContext>()
             .is_some_and(|ctx| ctx.connection.is_connected());
@@ -1132,7 +1264,7 @@ impl Render for DatabaseBackupWorkspace {
                                     .icon(ActionIconName::Import)
                                     .label(I18n::t(locale, "database-backup", "review"))
                                     .primary()
-                                    .disabled(exporting || importing_standalone)
+                                    .disabled(busy)
                                     .palette(p)
                                     .on_click(move |_, window, cx| {
                                         review_ent
@@ -1142,6 +1274,34 @@ impl Render for DatabaseBackupWorkspace {
                         )
                     }),
             )
+            .when(
+                on_sqlite_library && self.previous_generation.is_some(),
+                |this| {
+                    this.child(
+                        ActionButton::new("backup-switch-previous")
+                            .label(I18n::t(
+                                locale,
+                                "database-backup",
+                                if self.switching_previous {
+                                    "previousSwitching"
+                                } else {
+                                    "previousSwitch"
+                                },
+                            ))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.confirm_switch_previous(window, cx)
+                            })),
+                    )
+                },
+            )
+            .when_some(self.previous_error.clone(), |this, error| {
+                this.child(
+                    StatusBanner::new("backup-switch-previous-error", BannerKind::Error, error)
+                        .palette(p),
+                )
+            })
             // Standalone library import panel (available on SQLite main library)
             .when(on_sqlite_library, |this| {
                 this.child(
@@ -1490,6 +1650,111 @@ mod tests {
             assert!(guidance.contains(".neondojo-sqlite"));
             assert!(guidance.contains("Standalone"));
         }
+    }
+
+    #[gpui_kit::test]
+    async fn main_backup_panel_switches_to_the_previous_library(cx: &mut gpui_kit::TestAppContext) {
+        use crate::{
+            app_context::{DesktopAppContext, shutdown_core_runtime},
+            configure_app,
+            local_state::LocalUiState,
+            tokio_bridge::TokioBridge,
+        };
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use neondojo::{
+            facade::BackendFacade,
+            runtime::{CoreConfig, CoreRuntime},
+        };
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+
+        let folder = tempfile::tempdir().unwrap();
+        let library = folder.path().join("main.sqlite3");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../backend/tests/fixtures/analysis-game1.sgf");
+        let handle = cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            TokioBridge::handle(cx)
+        });
+        let (runtime, facade) = handle.block_on(async {
+            let runtime = Arc::new(
+                CoreRuntime::start(CoreConfig::on_library(library.clone()))
+                    .await
+                    .unwrap(),
+            );
+            let facade = BackendFacade::new(runtime.state().clone());
+            let snapshot = facade.export_backup_to_path(folder.path()).await.unwrap();
+            facade.import_match_path(&fixture, None).await.unwrap();
+            facade.restore_backup_path(&snapshot, true).await.unwrap();
+            assert_eq!(facade.backup_target_counts().await.unwrap().matches, 0);
+            (runtime, facade)
+        });
+        let (window, _) = cx.update(|cx| {
+            let mut context = cx.global::<DesktopAppContext>().clone();
+            context.bootstrap.library = Some(library.clone());
+            context.set_connected(runtime.clone(), facade.clone());
+            cx.set_global(context);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|cx| {
+                    let mut workspace = DatabaseBackupWorkspace::new(None, cx);
+                    workspace.set_visible(true, cx);
+                    workspace
+                })
+            })
+            .unwrap()
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            let clicked = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    if window
+                        .try_find("backup-switch-previous")
+                        .is_some_and(|button| button.visible())
+                    {
+                        window.click("backup-switch-previous", cx);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap();
+            if clicked {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the previous library was never offered"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (title, _) = cx.pending_prompt().expect("switch needs confirmation");
+        assert_eq!(title, "Switch to Previous Library?");
+        cx.simulate_prompt_answer("Switch to Previous Library");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            let restored = handle.block_on(async {
+                facade
+                    .backup_target_counts()
+                    .await
+                    .is_ok_and(|counts| counts.matches == 1)
+            });
+            if restored {
+                break;
+            }
+            assert!(Instant::now() < deadline, "previous library did not open");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        handle.block_on(shutdown_core_runtime(runtime));
     }
 
     #[gpui_kit::test]

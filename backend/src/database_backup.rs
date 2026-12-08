@@ -360,6 +360,45 @@ pub(crate) async fn check_path(
     }
 }
 
+pub(crate) async fn previous_generation(state: &AppState) -> Result<Option<PathBuf>, DomainError> {
+    let library = state.library_handle().clone();
+    Ok(tokio::task::spawn_blocking(move || library.previous_path())
+        .await
+        .map_err(anyhow::Error::from)??)
+}
+
+pub(crate) async fn switch_previous_generation(
+    state: &AppState,
+    expected: &FsPath,
+) -> Result<(), DomainError> {
+    let permit = state
+        .backup
+        .transfer
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| DomainError::from(busy()))?;
+    if previous_generation(state).await?.as_deref() != Some(expected) {
+        return Err(DomainError::conflict(
+            "The previous library changed or is no longer available",
+        ));
+    }
+    let state = state.clone();
+    // Once the selector can change, finish under maintenance even if the UI closes.
+    tokio::spawn(async move {
+        let _permit = permit;
+        drain_and_replace(&state, || async {
+            state
+                .library_handle()
+                .switch_previous()
+                .await
+                .map_err(DomainError::from)
+        })
+        .await
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+}
+
 pub(crate) async fn restore_path(
     state: &AppState,
     path: &FsPath,

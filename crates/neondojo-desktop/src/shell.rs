@@ -1844,12 +1844,17 @@ impl AppShell {
         self.has_open_match = false;
         self.active_jobs = 0;
         self.notices.clear();
-        if reason.as_ref() == "backup_restore" {
+        let backup_notice = match reason.as_ref() {
+            "backup_restore" => Some(("backup-restored", "done")),
+            "library_previous" => Some(("library-previous", "previousDone")),
+            _ => None,
+        };
+        if let Some((id, message)) = backup_notice {
             self.notices.push(AppNotice {
-                id: "backup-restored".into(),
+                id: id.into(),
                 kind: BannerKind::Success,
                 title: Some(AppNoticeText::localized("database-backup", "title")),
-                message: AppNoticeText::localized("database-backup", "done"),
+                message: AppNoticeText::localized("database-backup", message),
                 dismissible: true,
             });
         }

@@ -715,6 +715,8 @@ sequenceDiagram
   B-->>U: Success, then reload NeonDojo
 ```
 
+After a restore, open **Extras → Database backup** and choose **Switch to Previous Library** to reopen the retained previous copy. The current library becomes the previous copy.
+
 > **Novice:** Export a backup regularly, and always before you restore another backup or move to a new computer.
 
 Details: [Database backup](../reference/extras.md#database-backup)

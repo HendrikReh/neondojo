@@ -72,6 +72,12 @@ If Analysis has unsaved notes, choose **Save**, **Don’t Save**, or **Cancel** 
 
 Wait for any active benchmark, engine duel, AI assessment, or Anki sync to finish before restoring. NeonDojo waits for active library requests before pausing running analysis jobs. If the restore fails after jobs have paused, they return to the queue with their saved checkpoints.
 
+### Switch to the previous library
+
+After a restore, **Extras → Database backup → Switch to Previous Library** reopens the retained previous copy. Confirm the switch and save any unsaved Analysis notes when prompted. The library you just left becomes the previous copy, so you can switch back again.
+
+NeonDojo keeps the active and previous copies. The managed `.generations` folder can also hold up to two older copies, and the original library file is retained on disk. These copies use space on the library volume. Export a backup to keep a portable copy independently of generation retention.
+
 ### Import from NeonDojo Standalone
 
 In **Extras → Database backup**, use **Import NeonDojo Standalone library** and select a Standalone library file or a Standalone backup. The import adds records to the current main library.
