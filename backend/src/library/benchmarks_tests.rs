@@ -48,15 +48,15 @@ async fn a_library_fences_benchmark_workers_by_their_lease() {
     };
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let store = library.store().clone();
-    let (first, second, third) = (seeded(1), seeded(2), seeded(3));
-    // Three queued runs: two created at the same instant, the second
-    // queued first, and one created earlier, queued last.
+    let (first, second, third) = (seeded(2), seeded(1), seeded(3));
+    // The earlier run wins despite its higher queue number. For the two
+    // created together, the lower queue number wins despite its higher ID.
     store
         .write(move |tx| -> anyhow::Result<()> {
             let now = tx.now();
             for (id, queue_no, created) in [
-                (first, 2, now),
-                (second, 1, now + chrono::Duration::seconds(1)),
+                (second, 2, now),
+                (first, 1, now),
                 (third, 3, now - chrono::Duration::seconds(1)),
             ] {
                 tx.execute(
