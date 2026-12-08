@@ -261,7 +261,230 @@ pub(crate) fn rollout_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::NeonGammonSnapshot;
+    use crate::{
+        domain_error::ErrorKind,
+        engines::NeonGammonSnapshot,
+        library::test_support::{MISSING_GNUBG, OnLibrary},
+        sqlite_store::codec::{Id, Json, Micros},
+    };
+    use rusqlite::params;
+    use serde_json::json;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    fn request(query: RolloutTargetQuery, boards: Vec<Vec<i32>>) -> CreateRolloutRequest {
+        CreateRolloutRequest {
+            position_id: query.position_id,
+            move_id: query.move_id,
+            subject: query.subject.unwrap(),
+            boards,
+            decision_plies: Some(1),
+            trials: 36,
+            truncation_plies: Some(2),
+            seed: 7,
+            engine: None,
+            cubeful: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_rollouts_deduplicate_revisions_and_fence_checkpoints() -> anyhow::Result<()> {
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let facade = &library.facade;
+        let store = library.store();
+        let match_id = facade
+            .import_match_path(&fixture("xg-rollout.xg"), None)
+            .await?
+            .r#match
+            .id;
+        let position_id = facade
+            .get_move_catalog(match_id, 1)
+            .await?
+            .items
+            .into_iter()
+            .find_map(|mv| mv.position_uuid)
+            .unwrap();
+        let query = RolloutTargetQuery {
+            position_id: Some(position_id),
+            move_id: None,
+            subject: Some(RolloutSubject::Checker),
+        };
+        let target = facade.rollout_target(query).await?;
+        assert!(target.jobs.is_empty());
+        assert!(target.choices.len() >= 2);
+        let boards = target.choices[..2]
+            .iter()
+            .map(|choice| choice.board.clone())
+            .collect();
+        let (source, (beaver, max_cube)) = sqlite::source_with_rules(store, query).await?;
+        let result = source.prepare(request(query, boards), beaver, max_cube)?;
+        // Test the durable enqueue path with a pinned snapshot, without running a rollout.
+        let (_, snapshot) = rollout_request_fixture();
+        let enqueue = || sqlite::enqueue(store, query, result.clone(), snapshot.clone());
+        let (first, second) = tokio::join!(enqueue(), enqueue());
+        let first = first?;
+        assert_eq!(first.id, second?.id);
+
+        let older_id = Uuid::new_v4();
+        let earlier_revision = result.source_revision + 7;
+        let earlier_key = rollout_fingerprint(&result, &snapshot, earlier_revision)?;
+        let mut earlier = result.clone();
+        earlier.source_revision = earlier_revision;
+        let saved_result = earlier.clone();
+        let saved_snapshot = snapshot.clone();
+        let token = Uuid::new_v4();
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "INSERT INTO jobs (id, match_uuid, source_revision, kind, plies, status,
+                    engine_config, engine_snapshot, result, created_at, updated_at, lease_token,
+                    lease_until, progress)
+                 VALUES (?1, ?2, ?3, 'rollout', 1, 'running', ?4, ?5, ?6, ?7, ?7, ?8, ?9, 20)",
+                    params![
+                        Id(older_id),
+                        Id(match_id),
+                        earlier_revision,
+                        earlier_key,
+                        Json(&saved_snapshot),
+                        Json(&saved_result),
+                        Micros(tx.now() - chrono::Duration::hours(1)),
+                        Id(token),
+                        Micros(tx.now() + chrono::Duration::hours(1))
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
+
+        let (a, b) = tokio::join!(enqueue(), enqueue());
+        let a = a?;
+        assert_eq!((a.id, b?.id), (older_id, older_id));
+        assert_eq!(a.progress, 20);
+        let wrong = sqlite::checkpoint(store, older_id, Uuid::new_v4(), json!({}), 40)
+            .await
+            .unwrap_err();
+        assert_eq!(wrong.to_string(), "Job lease was lost");
+        let checkpoint = serde_json::to_value(&earlier)?;
+        sqlite::checkpoint(store, older_id, token, checkpoint.clone(), 50).await?;
+        assert_eq!(facade.get_job(older_id).await?.progress, 50);
+
+        let cancelled = facade.cancel_job(older_id).await?;
+        assert_eq!(cancelled.status, "failed");
+        let late = sqlite::checkpoint(store, older_id, token, json!({}), 75)
+            .await
+            .unwrap_err();
+        assert_eq!(late.to_string(), "Job lease was lost");
+        let saved = facade.get_job(older_id).await?;
+        assert_eq!(saved.result, Some(checkpoint));
+        assert_eq!(saved.progress, 50);
+        assert_eq!(enqueue().await?.id, first.id);
+
+        // A competition started while the client was preparing a submission.
+        store
+            .write(move |tx| -> anyhow::Result<()> {
+                let session_id = Uuid::new_v4();
+                let live = crate::play::test_session_json(
+                    session_id,
+                    json!({"phase":"checker_turn", "play_mode":"competition", "match_length":5,
+                       "library_match_id":match_id}),
+                );
+                tx.execute(
+                    "INSERT INTO play_sessions
+                 (id, gnubg_path, native_id, created_at, updated_at, library_match_id, state, sgf)
+                 VALUES (?1, '/missing/gnubg', 'test', 0, 0, ?2, ?3, '')",
+                    params![Id(session_id), Id(match_id), Json(&live)],
+                )?;
+                Ok(())
+            })
+            .await?;
+        let blocked = enqueue().await.unwrap_err();
+        assert_eq!(blocked.kind, ErrorKind::UnprocessableEntity);
+        assert!(blocked.body.error.contains("competition"));
+        assert_eq!(
+            facade.rollout_target(query).await.unwrap_err().kind,
+            ErrorKind::UnprocessableEntity
+        );
+        library.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sqlite_rollouts_refuse_a_dead_cube_before_loading_the_engine() -> anyhow::Result<()> {
+        use crate::backgammon::ids::{Field, MatchId};
+
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let facade = &library.facade;
+        let match_id = facade
+            .import_match_path(&fixture("analysis-game1.sgf"), None)
+            .await?
+            .r#match
+            .id;
+        let played = facade
+            .get_move_catalog(match_id, 1)
+            .await?
+            .items
+            .into_iter()
+            .filter(|mv| mv.kind == "checker")
+            .nth(1)
+            .unwrap();
+        assert_ne!(played.board, crate::backgammon::initial_board());
+        let mut context = MatchId::decode(&played.gnubg_match_id).unwrap();
+        for (field, value) in [
+            (Field::CUBE_OWNER, played.player),
+            (Field::CUBE_LOG2, 1),
+            (Field::LENGTH, 5),
+            (Field::SCORE_0, 0),
+            (Field::SCORE_1, 0),
+            (Field::CRAWFORD, 0),
+        ] {
+            context.set(field, value);
+        }
+        assert!(context.can_double(played.player));
+        context.set(
+            if played.player == 0 {
+                Field::SCORE_0
+            } else {
+                Field::SCORE_1
+            },
+            3,
+        );
+        assert!(!context.can_double(played.player));
+
+        let move_id = played.id;
+        library
+            .store()
+            .write(move |tx| -> anyhow::Result<()> {
+                tx.execute(
+                    "UPDATE match_moves SET gnubg_match_id = ?2 WHERE id = ?1",
+                    params![Id(move_id), context.encode()],
+                )?;
+                Ok(())
+            })
+            .await?;
+        let query = RolloutTargetQuery {
+            position_id: None,
+            move_id: Some(move_id),
+            subject: Some(RolloutSubject::Cube),
+        };
+        let target = facade.rollout_target(query).await?;
+        assert!(target.jobs.is_empty());
+        let refused = facade
+            .create_rollout(request(query, Vec::new()))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::UnprocessableEntity);
+        assert_eq!(
+            refused.body.error,
+            "Doubling is unavailable at this decision"
+        );
+        assert!(facade.rollout_target(query).await?.jobs.is_empty());
+        library.close().await;
+        Ok(())
+    }
 
     fn rollout_request_fixture() -> (LocalRolloutResult, crate::settings::EngineSnapshot) {
         let snapshot = crate::settings::EngineSnapshot {

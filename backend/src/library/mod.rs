@@ -30,6 +30,8 @@ mod players_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
+mod practice_report_storage_tests;
+#[cfg(test)]
 mod standalone_import_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
