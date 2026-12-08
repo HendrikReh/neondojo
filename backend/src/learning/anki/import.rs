@@ -1,7 +1,16 @@
 //! Import the structured decision model emitted by NeonDojo APKG exports.
 use super::super::*;
 use super::collection_file::{MAX_DB_BYTES, with_notes_table};
-use std::io::Cursor;
+use crate::domain_error::DomainError;
+use std::{
+    fs::Metadata,
+    io::{self, Cursor},
+    path::Path,
+};
+use tokio::{
+    fs::File,
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
+};
 
 async fn import_deck_apkg_bytes(
     state: &AppState,
@@ -37,25 +46,9 @@ async fn import_deck_apkg_bytes(
 pub(crate) async fn import_deck_apkg_from_path(
     state: &AppState,
     id: Uuid,
-    path: &std::path::Path,
-) -> Result<AddCardsResult, crate::domain_error::DomainError> {
-    let metadata = tokio::fs::metadata(path).await.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            crate::domain_error::DomainError::missing()
-        } else {
-            crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
-        }
-    })?;
-    if !metadata.is_file() {
-        return Err(crate::domain_error::DomainError::invalid(
-            "Select an Anki package file",
-        ));
-    }
-    if metadata.len() > MAX_DB_BYTES {
-        return Err(crate::domain_error::DomainError::payload_too_large(
-            "Anki package exceeds 32 MiB",
-        ));
-    }
+    path: &Path,
+) -> Result<AddCardsResult, DomainError> {
+    check_package_path(path, MAX_DB_BYTES).await?;
     require_deck_in(state, id).await?;
     let permit = state
         .anki_limits
@@ -67,10 +60,80 @@ pub(crate) async fn import_deck_apkg_from_path(
                 "Two Anki imports are already in progress",
             )
         })?;
-    let bytes = tokio::fs::read(path).await.map_err(|error| {
-        crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
-    })?;
+    let mut bytes = Vec::new();
+    copy_package_from_path(path, &mut bytes, MAX_DB_BYTES).await?;
     import_deck_apkg_bytes(state, id, axum::body::Bytes::from(bytes), permit).await
+}
+
+pub(super) async fn check_package_path(path: &Path, limit: u64) -> Result<(), DomainError> {
+    let metadata = tokio::fs::metadata(path).await.map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            DomainError::missing()
+        } else {
+            package_io_error(error)
+        }
+    })?;
+    check_package_metadata(&metadata, limit)
+}
+
+pub(super) async fn copy_package_from_path(
+    path: &Path,
+    destination: &mut (impl AsyncWrite + Unpin),
+    limit: u64,
+) -> Result<(), DomainError> {
+    let mut options = File::options();
+    options.read(true);
+    // The path can change after the early metadata check. Opening a replacement
+    // FIFO must not block while we obtain metadata from the actual source.
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+    let source = options.open(path).await.map_err(package_io_error)?;
+    let metadata = source.metadata().await.map_err(package_io_error)?;
+    check_package_metadata(&metadata, limit)?;
+    copy_package(source, destination, limit).await
+}
+
+fn check_package_metadata(metadata: &Metadata, limit: u64) -> Result<(), DomainError> {
+    if !metadata.is_file() {
+        return Err(DomainError::invalid("Select an Anki package file"));
+    }
+    if metadata.len() > limit {
+        return Err(package_size_error(limit));
+    }
+    Ok(())
+}
+
+async fn copy_package(
+    source: impl AsyncRead + Unpin,
+    destination: &mut (impl AsyncWrite + Unpin),
+    limit: u64,
+) -> Result<(), DomainError> {
+    let mut bounded = source.take(limit);
+    let copied = tokio::io::copy(&mut bounded, destination)
+        .await
+        .map_err(package_io_error)?;
+    if copied == limit
+        && bounded
+            .into_inner()
+            .read(&mut [0])
+            .await
+            .map_err(package_io_error)?
+            != 0
+    {
+        return Err(package_size_error(limit));
+    }
+    Ok(())
+}
+
+fn package_size_error(limit: u64) -> DomainError {
+    DomainError::payload_too_large(format!(
+        "Anki package exceeds {} MiB",
+        limit / (1024 * 1024)
+    ))
+}
+
+pub(super) fn package_io_error(error: io::Error) -> DomainError {
+    DomainError::invalid(format!("Cannot read Anki package: {error}"))
 }
 
 pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {
@@ -167,4 +230,30 @@ pub(super) fn validate_decision(content: &CardContent) -> anyhow::Result<()> {
     };
     anyhow::ensure!(valid, "Invalid or unscorable backgammon decision");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain_error::ErrorKind;
+
+    #[tokio::test]
+    async fn package_copy_accepts_eof_at_or_before_limit() -> anyhow::Result<()> {
+        for input in [b"ab".as_slice(), b"abc"] {
+            let mut output = Vec::new();
+            copy_package(input, &mut output, 3).await?;
+            assert_eq!(output, input);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn package_copy_rejects_excess_without_writing_it() {
+        let mut output = Vec::new();
+        let error = copy_package(b"abcd".as_slice(), &mut output, 3)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::PayloadTooLarge);
+        assert_eq!(output, b"abc");
+    }
 }

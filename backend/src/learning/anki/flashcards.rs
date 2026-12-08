@@ -1,6 +1,7 @@
 //! Rendered Anki cards share the ordinary deck and review tables. Card faces and
 //! media are loaded separately from card lists and the learning queue.
 use super::super::*;
+use super::import::{check_package_path, copy_package_from_path, package_io_error};
 use anyhow::{Context, Result, ensure};
 use std::path::Path as FilePath;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
@@ -128,23 +129,7 @@ pub(crate) async fn import_anki_package_from_path(
     with_progress: bool,
     policy: AnkiReimportPolicy,
 ) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
-    let metadata = tokio::fs::metadata(path).await.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            crate::domain_error::DomainError::missing()
-        } else {
-            crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
-        }
-    })?;
-    if !metadata.is_file() {
-        return Err(crate::domain_error::DomainError::invalid(
-            "Select an Anki package file",
-        ));
-    }
-    if metadata.len() > MAX_UPLOAD as u64 {
-        return Err(crate::domain_error::DomainError::payload_too_large(
-            "Anki package exceeds 128 MiB",
-        ));
-    }
+    check_package_path(path, MAX_UPLOAD as u64).await?;
     let permit = state
         .anki_limits
         .package_import
@@ -157,9 +142,11 @@ pub(crate) async fn import_anki_package_from_path(
         })?;
     let directory = crate::async_temp_dir::AsyncTempDir::new().await?;
     let package = directory.path().join("upload.apkg");
-    tokio::fs::copy(path, &package).await.map_err(|error| {
-        crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
-    })?;
+    let mut destination = tokio::fs::File::create(&package)
+        .await
+        .map_err(package_io_error)?;
+    copy_package_from_path(path, &mut destination, MAX_UPLOAD as u64).await?;
+    drop(destination);
     import_package_file_inner(state, directory, package, permit, with_progress, policy).await
 }
 
