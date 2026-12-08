@@ -59,11 +59,13 @@ pub(crate) fn full_match_by_source(
     hash: &str,
     preferred: Uuid,
 ) -> rusqlite::Result<Option<MatchSummary>> {
+    // Walk the collections first so SQLite can probe the (database_id, sha256)
+    // key instead of scanning the match library for each imported file.
     db.query_row(
         "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
                  m.match_length, m.position_count, m.created_at
              FROM databases d
-             JOIN matches m ON m.database_id = d.id AND m.sha256 = ?1
+             CROSS JOIN matches m ON m.database_id = d.id AND m.sha256 = ?1
              WHERE NOT d.collection_only AND NOT m.collection_only AND d.id <> ?3
              ORDER BY d.id = ?2 DESC, m.created_at, m.id LIMIT 1",
         params![hash, Id(preferred), Id(PAUSED_MATCHES_DATABASE_ID)],
