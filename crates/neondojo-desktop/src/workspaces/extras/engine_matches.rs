@@ -51,7 +51,7 @@ use neondojo_i18n::{
 };
 use neondojo_rules::options::engine_depths;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -1280,7 +1280,6 @@ impl EngineMatchWorkspace {
     }
 
     fn export_match_sgf(&mut self, series_id: Uuid, match_index: i32, cx: &mut Context<Self>) {
-        let locale = current_locale(cx);
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
@@ -1309,26 +1308,49 @@ impl EngineMatchWorkspace {
             };
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
+                let locale = current_locale(cx);
                 match res {
-                    Ok(Ok(Ok(()))) => {
-                        ws.status_notice =
-                            Some(format!("SGF saved: {}", dest_path.display()).into());
-                        ws.error_message = None;
-                    }
-                    Ok(Ok(Err(err))) => {
-                        ws.error_message = Some(err.to_string().into());
+                    Ok(Ok(result)) => {
+                        ws.finish_sgf_write(
+                            &dest_path,
+                            result.map_err(|err| err.to_string()),
+                            locale,
+                        );
                     }
                     Ok(Err(err)) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
                     }
                     Err(err) => {
-                        ws.error_message = Some(err.to_string().into());
+                        ws.finish_sgf_write(&dest_path, Err(err.to_string()), locale);
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn finish_sgf_write(&mut self, path: &Path, result: Result<(), String>, locale: Locale) {
+        match result {
+            Ok(()) => {
+                self.status_notice = Some(
+                    I18n::format(
+                        locale,
+                        "play",
+                        "sgfSaved",
+                        &[("path", path.display().to_string().into())],
+                    )
+                    .into(),
+                );
+                self.error_message = None;
+            }
+            Err(error) => {
+                self.status_notice = None;
+                self.error_message = Some(
+                    I18n::format(locale, "play", "sgfSaveError", &[("error", error.into())]).into(),
+                );
+            }
+        }
     }
 
     fn all_visible_runs(&self) -> Vec<Series> {
@@ -2272,6 +2294,34 @@ mod tests {
     use super::*;
 
     use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    fn sgf_write_notices_follow_the_active_language(cx: &mut TestAppContext) {
+        let (_, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| EngineMatchWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update(|cx| {
+            workspace.update(cx, |ws, _| {
+                let path = Path::new("engine-duel.sgf");
+                ws.finish_sgf_write(path, Ok(()), Locale::De);
+                assert_eq!(
+                    ws.status_notice.as_deref(),
+                    Some("SGF gespeichert unter engine-duel.sgf")
+                );
+                ws.finish_sgf_write(path, Err("write failed".into()), Locale::De);
+                assert!(ws.status_notice.is_none());
+                assert_eq!(
+                    ws.error_message.as_deref(),
+                    Some("SGF konnte nicht gespeichert werden: write failed")
+                );
+            });
+        });
+    }
 
     fn open_series_setup(
         cx: &mut TestAppContext,
