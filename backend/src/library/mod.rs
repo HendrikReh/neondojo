@@ -34,6 +34,8 @@ mod practice_report_storage_tests;
 #[cfg(test)]
 mod standalone_import_tests;
 #[cfg(test)]
+mod study_storage_tests;
+#[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
