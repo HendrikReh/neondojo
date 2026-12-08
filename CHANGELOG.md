@@ -6,6 +6,9 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-08
+
+- Build the Apple Silicon release with NeonGammon 5.0.0 and PureTD 0.1.2. The release bundles include PureTD’s two production networks and bearoff table.
 - Import Anki packages and their media up to 1 GiB per package, so decks with hundreds of megabytes of media can be imported in one pass. [Study and Anki](docs/reference/study.md#flashcards-and-anki)
 
 - Import Anki decks and whole collections in Rust. Study preserves note fields, templates, CSS, tags, media and deck presets, with optional due dates and review history. Export full-fidelity NeonDojo decks as versioned `.ndeck` files. The former `NEONDOJO_ANKI_PYTHON` setting was removed. Anki Desktop and AnkiConnect are still used for optional Anki review sync. [Study and Anki](docs/reference/study.md#flashcards-and-anki)
