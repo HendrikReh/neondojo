@@ -301,6 +301,7 @@ mod macos {
     };
     use crate::theme::NeonPalette;
     use block2::DynBlock;
+    use dispatch2::{DispatchQueue, MainThreadBound};
     use gpui_kit::{App, NativeView, Window};
     use neondojo::facade::BackendFacade;
     use objc2::rc::Retained;
@@ -322,7 +323,7 @@ mod macos {
         WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
     };
     use std::collections::HashMap;
-    use std::ffi::{c_uchar, c_void};
+    use std::ffi::c_void;
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -330,12 +331,6 @@ mod macos {
 
     unsafe extern "C" {
         static NSApp: *const AnyObject;
-        static _dispatch_main_q: c_uchar;
-        fn dispatch_async_f(
-            queue: *mut c_void,
-            context: *mut c_void,
-            work: unsafe extern "C" fn(*mut c_void),
-        );
     }
 
     struct SchemeHandlerIvars {
@@ -346,18 +341,13 @@ mod macos {
         review_state: super::xg2anki::FaceState,
     }
 
-    /// Raw task pointer wrapper kept alive until the main-thread callback consumes it.
-    struct SendableTask {
+    struct ActiveSchemeTask {
         task: Retained<ProtocolObject<dyn WKURLSchemeTask>>,
         url: Retained<NSURL>,
         task_key: usize,
         cancelled: Arc<AtomicBool>,
         active_tasks: Arc<Mutex<HashMap<usize, Arc<AtomicBool>>>>,
     }
-
-    // SAFETY: `task` and `url` are ONLY dereferenced back on the macOS main thread inside
-    // `deliver_scheme_response_on_main_thread`, never on the Tokio worker thread.
-    unsafe impl Send for SendableTask {}
 
     enum SchemeFetchOutcome {
         Ok {
@@ -373,19 +363,33 @@ mod macos {
         },
     }
 
-    struct MainThreadDelivery {
-        handle: SendableTask,
-        outcome: SchemeFetchOutcome,
+    struct PendingSchemeResponse(Option<MainThreadBound<ActiveSchemeTask>>);
+
+    impl PendingSchemeResponse {
+        fn complete(mut self, outcome: SchemeFetchOutcome) {
+            self.dispatch(Some(outcome));
+        }
+
+        fn dispatch(&mut self, outcome: Option<SchemeFetchOutcome>) {
+            let Some(task) = self.0.take() else {
+                return;
+            };
+            // Enqueue even on cancellation so a Tokio worker never waits for the main thread
+            // to release the WebKit objects, including during runtime shutdown.
+            DispatchQueue::main().exec_async(move || {
+                let mtm = MainThreadMarker::new().expect("scheme task cleanup runs on main");
+                deliver_scheme_response(task.into_inner(mtm), outcome);
+            });
+        }
     }
 
-    unsafe extern "C" fn deliver_scheme_response_on_main_thread(ctx: *mut c_void) {
-        if ctx.is_null() {
-            return;
+    impl Drop for PendingSchemeResponse {
+        fn drop(&mut self) {
+            self.dispatch(None);
         }
-        // SAFETY: `ctx` was allocated with `Box::into_raw` in `webView_startURLSchemeTask`.
-        let delivery = unsafe { Box::from_raw(ctx.cast::<MainThreadDelivery>()) };
-        let MainThreadDelivery { handle, outcome } = *delivery;
+    }
 
+    fn deliver_scheme_response(handle: ActiveSchemeTask, outcome: Option<SchemeFetchOutcome>) {
         if let Ok(mut map) = handle.active_tasks.lock()
             && map
                 .get(&handle.task_key)
@@ -393,6 +397,9 @@ mod macos {
         {
             map.remove(&handle.task_key);
         }
+        let Some(outcome) = outcome else {
+            return;
+        };
         if handle.cancelled.load(Ordering::Acquire) {
             return;
         }
@@ -505,13 +512,16 @@ mod macos {
                 let retained_task: Retained<ProtocolObject<dyn WKURLSchemeTask>> =
                     unsafe { Retained::retain(std::ptr::from_ref(url_scheme_task).cast_mut()) }
                         .expect("retain WKURLSchemeTask");
-                let sendable = SendableTask {
-                    task: retained_task,
-                    url,
-                    task_key,
-                    cancelled: Arc::clone(&cancelled),
-                    active_tasks: Arc::clone(&ivars.active_tasks),
-                };
+                let pending = PendingSchemeResponse(Some(MainThreadBound::new(
+                    ActiveSchemeTask {
+                        task: retained_task,
+                        url,
+                        task_key,
+                        cancelled,
+                        active_tasks: Arc::clone(&ivars.active_tasks),
+                    },
+                    self.mtm(),
+                )));
 
                 let review_state = ivars.review_state.clone();
                 let facade = ivars.facade.clone();
@@ -574,19 +584,7 @@ mod macos {
                         }
                     };
 
-                    let boxed = Box::new(MainThreadDelivery {
-                        handle: sendable,
-                        outcome,
-                    });
-                    // SAFETY: `_dispatch_main_q` is Apple's static main GCD queue; `boxed` is
-                    // reclaimed once inside `deliver_scheme_response_on_main_thread`.
-                    unsafe {
-                        dispatch_async_f(
-                            (&raw const _dispatch_main_q).cast_mut().cast::<c_void>(),
-                            Box::into_raw(boxed).cast::<c_void>(),
-                            deliver_scheme_response_on_main_thread,
-                        );
-                    }
+                    pending.complete(outcome);
                 });
             }
 

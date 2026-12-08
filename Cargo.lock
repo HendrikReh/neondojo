@@ -4805,6 +4805,7 @@ dependencies = [
  "block2 0.6.2",
  "chrono",
  "dirs 6.0.0",
+ "dispatch2",
  "dotenvy",
  "futures-util",
  "gpui-kit",
