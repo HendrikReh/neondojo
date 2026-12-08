@@ -87,6 +87,7 @@ pub struct NotesViewProps<'a> {
     pub has_game_target: bool,
     pub has_position_target: bool,
     pub position: Option<&'a Position>,
+    pub recorded_move: Option<&'a StoredMove>,
     pub source_available: bool,
     pub callbacks: NotesCallbacks,
     pub palette: NeonPalette,
@@ -180,6 +181,18 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .position
                         .filter(|_| props.scope == AnnotationKind::Position),
                     |el, pos| el.child(div().text_meta().child(position_caption(pos, cx))),
+                )
+                .when_some(
+                    props
+                        .recorded_move
+                        .filter(|_| props.scope == AnnotationKind::Position),
+                    |el, mv| {
+                        el.child(
+                            div()
+                                .text_meta()
+                                .child(neondojo_i18n::localize_decision(locale, &mv.notation)),
+                        )
+                    },
                 )
                 .when(props.has_game_target, |el| {
                     el.child(

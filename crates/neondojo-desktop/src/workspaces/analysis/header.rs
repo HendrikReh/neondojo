@@ -487,7 +487,7 @@ impl AnalysisWorkspace {
                         .map(|g| HeaderGameOption::new(g, self.games.len(), locale))
                         .collect(),
                     selected,
-                    |ws, number, window, cx| ws.select_game(number, None, None, window, cx),
+                    |ws, number, window, cx| ws.select_game(number, None, window, cx),
                     window,
                     cx,
                 )
@@ -505,7 +505,7 @@ impl AnalysisWorkspace {
                 .tooltip(I18n::t(locale, "app", key))
                 .on_click(cx.listener(move |ws, _, window, cx| {
                     if let Some(number) = target {
-                        ws.select_game(number, None, None, window, cx);
+                        ws.select_game(number, None, window, cx);
                     }
                 }))
         };

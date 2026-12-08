@@ -25,7 +25,7 @@ mod tests;
 
 use self::board_pane::{
     BoardPaneCallbacks, BoardPaneProps, BoardPreviewState, HypotheticalDicePreview,
-    compute_game_plans, render_board_pane, sync_board_view,
+    compute_game_plans, render_board_pane, sync_board_view, sync_recorded_move_board,
 };
 use self::candidate_data::{
     CandidatePreview, CheckerCandidate, comparison_options, extract_candidates,
@@ -103,21 +103,27 @@ use uuid::Uuid;
 #[derive(Clone, Copy)]
 struct GameNavigation {
     game_no: i32,
-    position: Option<Uuid>,
-    decision: Option<i32>,
+    target: Option<AnalysisTarget>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnalysisTarget {
+    Checker(Uuid),
+    ReviewDecision(i32),
+    RecordedMove { id: Uuid, show_note: bool },
 }
 
 #[derive(Clone, Copy)]
 enum CubeLookup {
     Decision(i32),
-    Move(Uuid),
+    Move { id: Uuid, activate_tab: bool },
 }
 
 impl CubeLookup {
     fn matches(self, row: &ReviewDecision) -> bool {
         match self {
             Self::Decision(no) => row.decision.decision_no == no,
-            Self::Move(id) => row.move_id == Some(id) && row.review_position.is_some(),
+            Self::Move { id, .. } => row.move_id == Some(id) && row.review_position.is_some(),
         }
     }
 }
@@ -139,11 +145,10 @@ struct ComparisonStatistics {
 /// A match whose first load failed for a reason other than its absence,
 /// with the target the user asked for so **Try again** can repeat it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MatchLoadFailure {
-    pub(crate) message: SharedString,
-    pub(crate) game_no: Option<i32>,
-    pub(crate) position_id: Option<Uuid>,
-    pub(crate) decision_no: Option<i32>,
+struct MatchLoadFailure {
+    message: SharedString,
+    game_no: Option<i32>,
+    target: Option<AnalysisTarget>,
 }
 
 /// Top-level native GPUI Analysis workspace entity.
@@ -553,10 +558,46 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = position_id
+            .map(AnalysisTarget::Checker)
+            .or_else(|| decision_no.map(AnalysisTarget::ReviewDecision));
+        self.open_match_target(match_id, game_no, target, window, cx);
+    }
+
+    pub(crate) fn open_recorded_move(
+        &mut self,
+        match_id: Uuid,
+        game_no: i32,
+        move_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_match_target(
+            match_id,
+            Some(game_no),
+            Some(AnalysisTarget::RecordedMove {
+                id: move_id,
+                show_note: true,
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn open_match_target(
+        &mut self,
+        match_id: Uuid,
+        game_no: Option<i32>,
+        target: Option<AnalysisTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A match whose summary never arrived (a failed or pending load) is
         // opened afresh, so reopening it retries the load.
         let same_match = self.match_id == Some(match_id) && self.match_summary.is_some();
-        if position_id.is_some() && self.active_tab == AnalysisDetailTab::Cube {
+        if matches!(target, Some(AnalysisTarget::Checker(_)))
+            && self.active_tab == AnalysisDetailTab::Cube
+        {
             self.active_tab = AnalysisDetailTab::Overview;
         }
         let leaving_welcome = self.welcome_mode;
@@ -595,8 +636,12 @@ impl AnalysisWorkspace {
             self.source_moves.clear();
             self.assessments.clear();
             self.import_warnings.clear();
-            self.active_target =
-                position_id.map(|pid| ActiveBoardTarget::Checker { position_id: pid });
+            self.active_target = match target {
+                Some(AnalysisTarget::Checker(position_id)) => {
+                    Some(ActiveBoardTarget::Checker { position_id })
+                }
+                _ => None,
+            };
             self.preview.reset();
             self.catalog_items.clear();
             self.catalog_selected = None;
@@ -628,16 +673,24 @@ impl AnalysisWorkspace {
                 jobs.attach_existing_match_jobs(match_id, cx);
                 jobs.refresh_estimate(match_id, None, cx);
             });
-            self.load_match_initial(match_id, game_no, position_id, decision_no, window, cx);
+            self.load_match_initial(match_id, game_no, target, window, cx);
+        } else if let Some(gno) = game_no
+            && (self.current_game_no != Some(gno)
+                || self.game_navigation.is_some()
+                || (self.current_game_id.is_none()
+                    && matches!(target, Some(AnalysisTarget::RecordedMove { .. }))))
+        {
+            self.select_game(gno, target, window, cx);
         } else {
-            if let Some(gno) = game_no
-                && (self.current_game_no != Some(gno) || self.game_navigation.is_some())
-            {
-                self.select_game(gno, position_id, decision_no, window, cx);
-            } else if let Some(pid) = position_id {
-                self.select_checker_position(pid, window, cx);
-            } else if let Some(dno) = decision_no {
-                self.select_cube_by_decision_no(dno, window, cx);
+            match target {
+                Some(AnalysisTarget::Checker(id)) => self.select_checker_position(id, window, cx),
+                Some(AnalysisTarget::ReviewDecision(no)) => {
+                    self.select_cube_by_decision_no(no, window, cx)
+                }
+                Some(AnalysisTarget::RecordedMove { id, show_note }) => {
+                    self.select_recorded_move(id, show_note, window, cx)
+                }
+                None => {}
             }
         }
 
@@ -815,7 +868,13 @@ impl AnalysisWorkspace {
                 {
                     self.refresh_catalog(*match_id, None, window, cx);
                     if let Some(gno) = self.current_game_no {
-                        self.load_game_data(*match_id, gno, None, None, window, cx);
+                        let target =
+                            self.active_recorded_move()
+                                .map(|mv| AnalysisTarget::RecordedMove {
+                                    id: mv.id,
+                                    show_note: false,
+                                });
+                        self.load_game_data(*match_id, gno, target, window, cx);
                     }
                     if self.active_tab == AnalysisDetailTab::Statistics {
                         self.load_statistics(*match_id, cx);
@@ -922,14 +981,26 @@ impl AnalysisWorkspace {
         self.positions.iter().find(|p| p.id == pid)
     }
 
-    pub(crate) fn active_cube_decision(&self) -> Option<&ReviewDecision> {
-        let ActiveBoardTarget::Cube { review_id, .. } = self.active_target.as_ref()? else {
+    fn active_recorded_move(&self) -> Option<&StoredMove> {
+        let Some(ActiveBoardTarget::RecordedCube { move_id, .. }) = &self.active_target else {
             return None;
         };
-        self.history_cube_review
-            .iter()
-            .chain(&self.cube_decisions)
-            .find(|d| &d.id == review_id)
+        self.source_moves.iter().find(|mv| mv.id == *move_id)
+    }
+
+    pub(crate) fn active_cube_decision(&self) -> Option<&ReviewDecision> {
+        match self.active_target.as_ref()? {
+            ActiveBoardTarget::Cube { review_id, .. } => self
+                .history_cube_review
+                .iter()
+                .chain(&self.cube_decisions)
+                .find(|d| &d.id == review_id),
+            ActiveBoardTarget::RecordedCube { move_id, .. } => self
+                .history_cube_review
+                .as_ref()
+                .filter(|review| review.move_id == Some(*move_id)),
+            ActiveBoardTarget::Checker { .. } => None,
+        }
     }
 
     pub(crate) fn current_game(&self) -> Option<&MatchGame> {
@@ -947,12 +1018,18 @@ impl AnalysisWorkspace {
                 kind: AnnotationKind::Game,
                 target_id: id,
             }),
-            AnnotationKind::Position | AnnotationKind::Move => {
-                self.active_checker_position_id().map(|id| NoteTargetKey {
-                    kind: AnnotationKind::Position,
-                    target_id: id,
+            AnnotationKind::Position | AnnotationKind::Move => self
+                .active_recorded_move()
+                .map(|mv| NoteTargetKey {
+                    kind: AnnotationKind::Move,
+                    target_id: mv.id,
                 })
-            }
+                .or_else(|| {
+                    self.active_checker_position_id().map(|id| NoteTargetKey {
+                        kind: AnnotationKind::Position,
+                        target_id: id,
+                    })
+                }),
         }
     }
 
@@ -1014,14 +1091,19 @@ impl AnalysisWorkspace {
 
     fn sync_board(&self, cx: &mut App) {
         let players = self.player_names(cx);
-        sync_board_view(
-            &self.board_view,
-            self.active_position(),
-            self.active_cube_decision(),
-            &self.preview,
-            [players[0].as_ref(), players[1].as_ref()],
-            cx,
-        );
+        let players = [players[0].as_ref(), players[1].as_ref()];
+        if let Some(recorded) = self.active_recorded_move() {
+            sync_recorded_move_board(&self.board_view, recorded, players, cx);
+        } else {
+            sync_board_view(
+                &self.board_view,
+                self.active_position(),
+                self.active_cube_decision(),
+                &self.preview,
+                players,
+                cx,
+            );
+        }
     }
 
     fn persist_board_widths(&self, cx: &mut App) {
@@ -1076,8 +1158,7 @@ impl AnalysisWorkspace {
         &mut self,
         match_id: Uuid,
         requested_game: Option<i32>,
-        requested_position: Option<Uuid>,
-        requested_decision: Option<i32>,
+        target: Option<AnalysisTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1119,7 +1200,7 @@ impl AnalysisWorkspace {
                         match_id,
                         epoch,
                         result,
-                        (requested_game, requested_position, requested_decision),
+                        (requested_game, target),
                         window,
                         cx,
                     )
@@ -1157,14 +1238,14 @@ impl AnalysisWorkspace {
         match_id: Uuid,
         epoch: u64,
         result: Result<(MatchSummary, Vec<MatchGame>), neondojo::domain_error::DomainError>,
-        requested: (Option<i32>, Option<Uuid>, Option<i32>),
+        requested: (Option<i32>, Option<AnalysisTarget>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.match_epoch != epoch || self.match_id != Some(match_id) {
             return false;
         }
-        let (requested_game, requested_position, requested_decision) = requested;
+        let (requested_game, target) = requested;
         let (summary, games) = match result {
             Ok(loaded) => loaded,
             Err(err) if err.kind == ErrorKind::NotFound => {
@@ -1182,8 +1263,7 @@ impl AnalysisWorkspace {
                 self.match_load_failure = Some(MatchLoadFailure {
                     message: err.to_string().into(),
                     game_no: requested_game,
-                    position_id: requested_position,
-                    decision_no: requested_decision,
+                    target,
                 });
                 cx.notify();
                 return false;
@@ -1203,10 +1283,10 @@ impl AnalysisWorkspace {
             .or_else(|| self.games.first().map(|g| g.game_no));
 
         if let Some(gno) = target_game {
-            self.select_game(gno, requested_position, requested_decision, window, cx);
+            self.select_game(gno, target, window, cx);
         } else {
             self.refresh_catalog(match_id, None, window, cx);
-            if let Some(pid) = requested_position {
+            if let Some(AnalysisTarget::Checker(pid)) = target {
                 self.load_single_retained_position(pid, window, cx);
             }
         }
@@ -1227,14 +1307,7 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        self.open_match(
-            match_id,
-            failure.game_no,
-            failure.position_id,
-            failure.decision_no,
-            window,
-            cx,
-        );
+        self.open_match_target(match_id, failure.game_no, failure.target, window, cx);
     }
 
     /// Closes a match that could not be loaded and returns to the start view.
@@ -1279,19 +1352,14 @@ impl AnalysisWorkspace {
     fn select_game(
         &mut self,
         game_no: i32,
-        requested_position: Option<Uuid>,
-        requested_decision: Option<i32>,
+        target: Option<AnalysisTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(match_id) = self.match_id else {
             return;
         };
-        self.game_navigation = Some(GameNavigation {
-            game_no,
-            position: requested_position,
-            decision: requested_decision,
-        });
+        self.game_navigation = Some(GameNavigation { game_no, target });
         self.current_game_no = Some(game_no);
         self.position_epoch = self.position_epoch.wrapping_add(1);
         self.position_load_task = None;
@@ -1319,14 +1387,7 @@ impl AnalysisWorkspace {
         self.catalog_loading = false;
         self.preview.reset();
         self.sync_board(cx);
-        self.load_game_data(
-            match_id,
-            game_no,
-            requested_position,
-            requested_decision,
-            window,
-            cx,
-        );
+        self.load_game_data(match_id, game_no, target, window, cx);
         if self.checker_subtab == CheckerSubTab::Observed {
             self.load_observed_rolls(match_id, cx);
         }
@@ -1337,8 +1398,7 @@ impl AnalysisWorkspace {
         &mut self,
         match_id: Uuid,
         game_no: i32,
-        requested_position: Option<Uuid>,
-        requested_decision: Option<i32>,
+        target: Option<AnalysisTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1353,10 +1413,7 @@ impl AnalysisWorkspace {
             return;
         };
         // A completed job can restart an in-flight navigation read.
-        let (requested_position, requested_decision) = self
-            .game_navigation
-            .map(|nav| (nav.position, nav.decision))
-            .unwrap_or((requested_position, requested_decision));
+        let target = self.game_navigation.map_or(target, |nav| nav.target);
         self.loading_game = true;
         self.load_game_assessments(match_id, game_no, cx);
 
@@ -1385,7 +1442,12 @@ impl AnalysisWorkspace {
             };
             let (positions, moves) =
                 tokio::join!(positions, facade.get_move_catalog(match_id, game_no));
-            Ok::<_, neondojo::domain_error::DomainError>((positions?, moves.ok()))
+            let moves = if matches!(target, Some(AnalysisTarget::RecordedMove { .. })) {
+                Some(moves?)
+            } else {
+                moves.ok()
+            };
+            Ok::<_, neondojo::domain_error::DomainError>((positions?, moves))
         });
 
         self.game_load_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -1413,12 +1475,19 @@ impl AnalysisWorkspace {
                     ws.source_moves.clear();
                 }
 
-                if let Some(dno) = requested_decision {
-                    ws.select_cube_by_decision_no(dno, window, cx);
-                } else if let Some(pid) = requested_position
-                    .filter(|id| ws.positions.iter().any(|p| p.id == *id))
-                    .or_else(|| ws.positions.first().map(|p| p.id))
-                {
+                let checker = match target {
+                    Some(AnalysisTarget::Checker(id))
+                        if ws.positions.iter().any(|p| p.id == id) =>
+                    {
+                        Some(id)
+                    }
+                    _ => ws.positions.first().map(|p| p.id),
+                };
+                if let Some(AnalysisTarget::ReviewDecision(no)) = target {
+                    ws.select_cube_by_decision_no(no, window, cx);
+                } else if let Some(AnalysisTarget::RecordedMove { id, show_note }) = target {
+                    ws.select_recorded_move(id, show_note, window, cx);
+                } else if let Some(pid) = checker {
                     ws.select_checker_position(pid, window, cx);
                 } else {
                     // Cube-only game (`position_count == 0`)
@@ -1883,6 +1952,7 @@ impl AnalysisWorkspace {
                         ws.load_game_assessments(match_id, game, cx);
                     }
                     ws.load_cube_decisions(match_id, window, cx);
+                    ws.refresh_recorded_review(false, window, cx);
                     if ws.active_tab == AnalysisDetailTab::Statistics {
                         ws.load_statistics(match_id, cx);
                     }
@@ -2040,6 +2110,36 @@ impl AnalysisWorkspace {
         self.load_cube_page(match_id, None, window, cx);
     }
 
+    fn refresh_recorded_review(
+        &mut self,
+        activate_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (
+            Some(match_id),
+            Some(ActiveBoardTarget::RecordedCube {
+                move_id,
+                unavailable,
+                ..
+            }),
+        ) = (self.match_id, self.active_target.as_mut())
+        {
+            self.history_cube_review = None;
+            *unavailable = false;
+            let move_id = *move_id;
+            self.load_cube_page(
+                match_id,
+                Some(CubeLookup::Move {
+                    id: move_id,
+                    activate_tab,
+                }),
+                window,
+                cx,
+            );
+        }
+    }
+
     fn load_cube_page(
         &mut self,
         match_id: Uuid,
@@ -2053,7 +2153,7 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        let history_lookup = matches!(target, Some(CubeLookup::Move(_)));
+        let history_lookup = matches!(target, Some(CubeLookup::Move { .. }));
         if !history_lookup {
             self.cube_loading = true;
         }
@@ -2096,23 +2196,16 @@ impl AnalysisWorkspace {
                     ws.cube_loading = false;
                 }
                 if ws.match_id != Some(match_id)
-                    || (target.is_some()
-                        && (ws.game_epoch != epoch || ws.active_tab != starting_tab))
+                    || (target.is_some() && ws.game_epoch != epoch)
+                    || (!history_lookup && target.is_some() && ws.active_tab != starting_tab)
                 {
                     return;
                 }
-                let history_return_position = match (target, ws.active_target.as_ref()) {
-                    (
-                        Some(CubeLookup::Move(id)),
-                        Some(ActiveBoardTarget::RecordedCube {
-                            move_id,
-                            return_position_id,
-                            ..
-                        }),
-                    ) if id == *move_id => *return_position_id,
-                    (Some(CubeLookup::Move(_)), _) => return,
-                    _ => None,
-                };
+                if let Some(CubeLookup::Move { id, .. }) = target
+                    && !matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if id == move_id)
+                {
+                    return;
+                }
                 let mut page = match result {
                     Ok(Ok(page)) => page,
                     Ok(Err(err)) => {
@@ -2137,17 +2230,17 @@ impl AnalysisWorkspace {
                 };
                 if let Some(lookup) = target {
                     if let Some(index) = page.items.iter().position(|row| lookup.matches(row)) {
-                        let id = page.items[index].id.clone();
-                        let dno = page.items[index].decision.decision_no;
-                        if matches!(lookup, CubeLookup::Move(_)) {
+                        if let CubeLookup::Move { activate_tab, .. } = lookup {
                             ws.history_cube_review = Some(page.items.swap_remove(index));
-                            ws.active_tab = AnalysisDetailTab::Cube;
+                            if activate_tab && ws.active_tab == starting_tab && starting_tab != AnalysisDetailTab::Notes {
+                                ws.active_tab = AnalysisDetailTab::Cube;
+                                ws.load_cube_decisions(match_id, window, cx);
+                            }
                         } else {
+                            let id = page.items[index].id.clone();
+                            let dno = page.items[index].decision.decision_no;
                             ws.cube_decisions = page.items;
-                        }
-                        ws.select_cube_decision(id, dno, history_return_position, window, cx);
-                        if history_lookup {
-                            ws.load_cube_decisions(match_id, window, cx);
+                            ws.select_cube_decision(id, dno, None, window, cx);
                         }
                     } else if matches!(lookup, CubeLookup::Decision(_)) {
                         let message = neondojo_i18n::I18n::t(
@@ -2188,6 +2281,7 @@ impl AnalysisWorkspace {
                 }
                 if ws.game_navigation.is_none()
                     && ws.history_cube_review.is_none()
+                    && !matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { .. }))
                     && ws.active_tab == AnalysisDetailTab::Cube
                 {
                     let current_sel = match &ws.active_target {
@@ -2950,6 +3044,53 @@ impl AnalysisWorkspace {
         }
     }
 
+    fn select_recorded_move(
+        &mut self,
+        move_id: Uuid,
+        show_note: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.source_moves.iter().position(|mv| mv.id == move_id) else {
+            let message = neondojo_i18n::I18n::t(
+                crate::i18n::current_locale(cx),
+                "app",
+                "error.positionMissing",
+            );
+            cx.emit(WorkspaceEvent::ShowNotice(make_notice(
+                "recorded-move-missing",
+                BannerKind::Error,
+                message,
+            )));
+            return;
+        };
+        if show_note {
+            self.select_detail_tab(AnalysisDetailTab::Notes, window, cx);
+            self.notes_scope = AnnotationKind::Position;
+            self.move_filter = MoveHistoryFilter::All;
+        }
+        let target = match self.source_moves[index].position_uuid {
+            Some(position_id) => ActiveBoardTarget::Checker { position_id },
+            None => ActiveBoardTarget::RecordedCube {
+                move_id,
+                unavailable: false,
+                return_position_id: self.source_moves[..index]
+                    .iter()
+                    .rev()
+                    .find_map(|mv| mv.position_uuid),
+            },
+        };
+        self.select_history_target(target, window, cx);
+        if let Some(row) = self
+            .interleaved_rows()
+            .iter()
+            .position(|row| row.is_selected(self.active_target.as_ref()))
+        {
+            self.move_scroll
+                .scroll_to_item(row, gpui_kit::ScrollStrategy::Nearest);
+        }
+    }
+
     fn select_history_target(
         &mut self,
         target: ActiveBoardTarget,
@@ -2995,10 +3136,12 @@ impl AnalysisWorkspace {
                     window,
                     cx,
                 );
-                if let Some(match_id) = self.match_id {
-                    self.load_cube_page(match_id, Some(CubeLookup::Move(move_id)), window, cx);
-                }
+                self.refresh_recorded_review(true, window, cx);
                 self.sync_board(cx);
+                if self.active_tab == AnalysisDetailTab::Notes {
+                    self.load_current_note(window, cx);
+                }
+                self.persist_workspace_selection(cx);
                 cx.notify();
             }
         }
@@ -3771,7 +3914,7 @@ impl Render for AnalysisWorkspace {
                     neondojo_i18n::I18n::t(locale, "analysis-match-header", "retry"),
                     move |_, window, cx| {
                         ent.update(cx, |ws, cx| {
-                            ws.select_game(nav.game_no, nav.position, nav.decision, window, cx)
+                            ws.select_game(nav.game_no, nav.target, window, cx)
                         });
                     },
                 )
@@ -3826,15 +3969,21 @@ impl Render for AnalysisWorkspace {
         );
 
         // 3. Center pane: AnalysisBoardPane
-        let current_pos = self.active_position();
+        let recorded_move = self.active_recorded_move();
+        let current_pos = self.active_position().filter(|_| recorded_move.is_none());
         let active_cube = self.active_cube_decision();
         let facade_opt = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade());
-        let game_plans = active_cube
-            .and_then(|c| c.review_position.as_ref())
-            .or(current_pos)
-            .and_then(|pos| compute_game_plans(&pos.board, facade_opt.as_ref()));
+        let game_plans = recorded_move
+            .map(|mv| &mv.board)
+            .or_else(|| {
+                active_cube
+                    .and_then(|c| c.review_position.as_ref())
+                    .or(current_pos)
+                    .map(|pos| &pos.board)
+            })
+            .and_then(|board| compute_game_plans(board, facade_opt.as_ref()));
 
         let error_index = self
             .active_checker_position_id()
@@ -3933,6 +4082,7 @@ impl Render for AnalysisWorkspace {
                 board_view: self.board_view.clone(),
                 active_target: self.active_target.as_ref(),
                 position: current_pos,
+                recorded_move,
                 cube_decision: active_cube,
                 preview: &self.preview,
                 players: players.clone(),
@@ -4250,10 +4400,7 @@ impl Render for AnalysisWorkspace {
             }
 
             AnalysisDetailTab::Cube => {
-                let selected_cube_id = match &self.active_target {
-                    Some(ActiveBoardTarget::Cube { review_id, .. }) => Some(review_id.as_str()),
-                    _ => None,
-                };
+                let selected_cube_id = active_cube.map(|review| review.id.as_str());
                 let override_chances = selected_cube_id
                     .and_then(|sid| self.calculated_chances.get(sid))
                     .cloned();
@@ -4299,7 +4446,7 @@ impl Render for AnalysisWorkspace {
                         Rc::new(move |gno, w, cx| {
                             e.update(cx, |ws, cx| {
                                 ws.active_tab = AnalysisDetailTab::Overview;
-                                ws.select_game(gno, None, None, w, cx);
+                                ws.select_game(gno, None, w, cx);
                             })
                         })
                     },
@@ -4450,8 +4597,9 @@ impl Render for AnalysisWorkspace {
                         comment_input: &self.comment_input,
                         import_warnings: &self.import_warnings,
                         has_game_target: self.current_game_id.is_some(),
-                        has_position_target: self.active_checker_position_id().is_some(),
-                        position: self.active_position(),
+                        has_position_target: current_pos.is_some() || recorded_move.is_some(),
+                        position: current_pos,
+                        recorded_move,
                         source_available,
                         callbacks: notes_callbacks,
                         palette: p,

@@ -42,6 +42,12 @@ pub enum WorkspaceEvent {
         position_id: Option<Uuid>,
         decision_no: Option<i32>,
     },
+    /// Open a recorded move and its note by their stable occurrence in the match.
+    OpenRecordedMoveInAnalysis {
+        match_id: Uuid,
+        game_no: i32,
+        move_id: Uuid,
+    },
     /// Open or resume a live/paused play session in the Play workspace.
     OpenPlaySession { session_id: Uuid, resume: bool },
     /// Open the specified database in the Match Library.

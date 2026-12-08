@@ -3131,7 +3131,7 @@ async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
             ws.positions.push(pos);
             ws.select_checker_position(pid, window, cx);
             ws.comparison.error = Some("Previous game comparison failed".into());
-            ws.select_game(8, None, None, window, cx);
+            ws.select_game(8, None, window, cx);
             assert!(ws.active_target.is_none());
             assert!(ws.positions.is_empty());
             assert!(ws.comparison.error.is_none());
@@ -4408,7 +4408,7 @@ fn dice_volatility_and_extremes_weight_doubles_once_and_skip_flat_positions() {
 
 #[gpui_kit::test]
 async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut TestAppContext) {
-    use super::MatchLoadFailure;
+    use super::{AnalysisTarget, MatchLoadFailure};
     use crate::local_state::WorkspaceSelection;
     use neondojo::domain_error::DomainError;
 
@@ -4450,7 +4450,7 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
                     match_id,
                     epoch,
                     result,
-                    (Some(2), Some(position_id), None),
+                    (Some(2), Some(AnalysisTarget::Checker(position_id))),
                     window,
                     cx,
                 )
@@ -4474,8 +4474,7 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
             Some(MatchLoadFailure {
                 message: "Database offline".into(),
                 game_no: Some(2),
-                position_id: Some(position_id),
-                decision_no: None,
+                target: Some(AnalysisTarget::Checker(position_id)),
             })
         );
     });
@@ -4534,6 +4533,149 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
         assert!(ws.match_load_failure.is_none());
     });
     cx.update(|cx| assert!(cx.global::<LocalUiState>().workspace_selection.is_none()));
+}
+
+#[gpui_kit::test]
+async fn library_note_opens_the_recorded_cube_board_without_an_evaluation(cx: &mut TestAppContext) {
+    check_library_note_opens_recorded_take(cx, "WC2014.gnubg.sgf", false);
+}
+
+#[gpui_kit::test]
+async fn library_note_opens_the_recorded_cube_board_with_its_imported_evaluation(
+    cx: &mut TestAppContext,
+) {
+    check_library_note_opens_recorded_take(cx, "WC2014.xg", true);
+}
+
+fn check_library_note_opens_recorded_take(
+    cx: &mut TestAppContext,
+    fixture: &str,
+    has_review: bool,
+) {
+    use crate::app_context::DesktopAppContext;
+    use crate::shell::{AppShell, WorkspaceId};
+    use gpui_kit::BorrowAppContext;
+    use neondojo::{
+        annotations::SearchQuery,
+        runtime::{CoreConfig, CoreRuntime},
+    };
+    use std::{
+        path::Path,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let dir = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let comment = "Check this recorded take";
+    let (rt, take, hit) = handle.block_on(async {
+        let config = CoreConfig::on_library(dir.path().join("library.sqlite3"));
+        let rt = Arc::new(CoreRuntime::start(config).await.unwrap());
+        let facade = rt.facade();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../backend/tests/fixtures")
+            .join(fixture);
+        let imported = facade.import_match_path(&path, None).await.unwrap();
+        let take = facade
+            .get_move_catalog(imported.r#match.id, 9)
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|mv| mv.move_no == 18 && mv.notation == "Take")
+            .expect("recorded game 9 Take");
+        facade
+            .save_annotations(
+                AnnotationKind::Move,
+                take.id,
+                AnnotationUpdate {
+                    tags: Vec::new(),
+                    comment: comment.into(),
+                    expected_version: 0,
+                },
+            )
+            .await
+            .unwrap();
+        let hit = facade
+            .search_annotations(SearchQuery {
+                q: Some(comment.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .next()
+            .expect("search finds the saved note");
+        assert_eq!(hit.target_id, take.id);
+        (rt, take, hit)
+    });
+    let (window, shell) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(rt.clone(), rt.facade());
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AppShell::new(None, window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let library = shell.update(cx, |shell, cx| {
+            shell.select_workspace(WorkspaceId::Library, window, cx);
+            shell.library_workspace().unwrap()
+        });
+        library.update(cx, |ws, cx| ws.open_annotation_hit(hit, cx));
+    })
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        cx.run_until_parked();
+        let ready = shell.read_with(cx, |shell, cx| {
+            shell.analysis_workspace().is_some_and(|analysis| {
+                let ws = analysis.read(cx);
+                matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, unavailable, .. }) if move_id == take.id && unavailable != has_review)
+                    && ws.active_cube_decision().is_some() == has_review
+                    && ws.comment_input.read(cx).value().as_ref() == comment
+            })
+        });
+        if ready || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shell.read_with(cx, |shell, cx| {
+        let analysis = shell.analysis_workspace().expect("Analysis opened");
+        let ws = analysis.read(cx);
+        assert!(matches!(
+            ws.active_target,
+            Some(ActiveBoardTarget::RecordedCube { move_id, unavailable, .. }) if move_id == take.id && unavailable != has_review
+        ), "selected {:?}", ws.active_target);
+        assert_eq!(ws.active_cube_decision().map(|review| review.move_id), has_review.then_some(Some(take.id)));
+        let recorded = ws.active_recorded_move().unwrap();
+        assert_eq!(recorded.board, take.board);
+        assert_eq!(recorded.gnubg_match_id, take.gnubg_match_id);
+        assert_eq!(ws.current_note_target_key().unwrap().target_id, take.id);
+        assert_eq!(ws.current_game_no, Some(take.game_no));
+        assert_eq!(ws.active_tab, AnalysisDetailTab::Notes);
+        assert_eq!(ws.comment_input.read(cx).value().as_ref(), comment);
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let banner = if has_review {
+            "analysis-cube-comparison-banner"
+        } else {
+            "analysis-recorded-cube-unavailable"
+        };
+        assert!(window.find(banner).visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(rt));
 }
 
 #[gpui_kit::test]

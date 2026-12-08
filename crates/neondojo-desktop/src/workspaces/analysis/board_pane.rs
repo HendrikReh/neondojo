@@ -22,6 +22,7 @@ use gpui_kit::{
 use neondojo::{
     game_plan::{GamePlan, GamePlans, classify as classify_plans_sync},
     model::{MoveSeverity, Position},
+    move_catalog::StoredMove,
     review_decisions::ReviewDecision,
 };
 use neondojo_board::{
@@ -169,12 +170,45 @@ pub fn sync_board_view(
     });
 }
 
+/// Shows the pre-action board and cube state from a recorded move.
+pub(crate) fn sync_recorded_move_board(
+    board_view: &Entity<BoardView>,
+    recorded: &StoredMove,
+    players: [&str; 2],
+    cx: &mut App,
+) {
+    let mut board = [0; 26];
+    for (point, count) in board.iter_mut().zip(&recorded.board) {
+        *point = *count;
+    }
+    board_view.update(cx, |view, cx| {
+        view.set_position(
+            BoardPosition {
+                board,
+                player: u8::from(recorded.player == 1),
+                dice: vec![],
+                notation: String::new(),
+                gnubg_match_id: recorded.gnubg_match_id.clone(),
+            },
+            cx,
+        );
+        view.set_cube_offer_pending(
+            recorded.notation.eq_ignore_ascii_case("take")
+                || recorded.notation.eq_ignore_ascii_case("drop"),
+            cx,
+        );
+        view.set_players(players[0], players[1], cx);
+        view.set_preview(None, BoardViewMode::Before, cx);
+    });
+}
+
 /// Parameters for rendering the center board pane.
 pub struct BoardPaneProps<'a> {
     pub width_px: f32,
     pub board_view: Entity<BoardView>,
     pub active_target: Option<&'a ActiveBoardTarget>,
     pub position: Option<&'a Position>,
+    pub recorded_move: Option<&'a StoredMove>,
     pub cube_decision: Option<&'a ReviewDecision>,
     pub preview: &'a BoardPreviewState,
     pub players: [SharedString; 2],
@@ -213,7 +247,11 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
         .and_then(|c| c.review_position.as_ref())
         .or(props.position);
 
-    let pos_id_text = effective_pos.map(|pos| pos.position_id.clone());
+    let board_ids = props
+        .recorded_move
+        .map(|mv| (&mv.position_id, &mv.gnubg_match_id))
+        .or_else(|| effective_pos.map(|pos| (&pos.position_id, &pos.gnubg_match_id)));
+    let pos_id_text = board_ids.map(|(position_id, _)| position_id.clone());
     let player_idx = effective_pos
         .map(|pos| usize::try_from(pos.player).unwrap_or(0).min(1))
         .unwrap_or(0);
@@ -341,17 +379,37 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                         ),
                 ),
         );
-    } else if matches!(
-        props.active_target,
-        Some(ActiveBoardTarget::RecordedCube { .. })
-    ) {
+    } else if let Some(ActiveBoardTarget::RecordedCube { unavailable, .. }) = props.active_target {
         let on_notes = props.callbacks.on_open_move_notes.clone();
         root = root.child(
-            ActionButton::new("recorded-cube-notes")
-                .label(I18n::t(locale, "annotation", "moveNotes"))
-                .icon(ActionIconName::Notes)
-                .palette(p)
-                .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
+            div()
+                .h_flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .items_center()
+                .child(
+                    ActionButton::new("recorded-cube-notes")
+                        .label(I18n::t(locale, "annotation", "moveNotes"))
+                        .icon(ActionIconName::Notes)
+                        .palette(p)
+                        .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
+                )
+                .when(*unavailable, |el| {
+                    let message = if props.recorded_move.is_some_and(|mv| mv.kind == "cube") {
+                        I18n::t(locale, "board-review", "cubeNotEvaluated")
+                    } else {
+                        I18n::t(locale, "app", "matchAnalysis.unavailable")
+                    };
+                    el.child(
+                        div()
+                            .id("analysis-recorded-cube-unavailable")
+                            .test_support()
+                            .aria_label(message)
+                            .text_micro()
+                            .text_color(p.muted)
+                            .child(message),
+                    )
+                }),
         );
     }
 
@@ -543,7 +601,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     }
 
     // Position ID & Match ID metadata line
-    if let Some(pos) = effective_pos {
+    if let Some((position_id, match_id)) = board_ids {
         root = root.child(
             div()
                 .id("analysis-board-ids")
@@ -563,14 +621,14 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                         .mono_font()
                         .text_micro()
                         .text_color(p.muted)
-                        .child(format!("PID: {}", pos.position_id)),
+                        .child(format!("PID: {position_id}")),
                 )
                 .child(
                     div()
                         .mono_font()
                         .text_micro()
                         .text_color(p.muted)
-                        .child(format!("MID: {}", pos.gnubg_match_id)),
+                        .child(format!("MID: {match_id}")),
                 ),
         );
     }

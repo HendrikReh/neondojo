@@ -19,7 +19,7 @@ use crate::{
     tokio_bridge::TokioBridge,
     ui::action_button::ActionButton,
     workspaces::analysis::{
-        board_pane::{BoardPreviewState, sync_board_view},
+        board_pane::{BoardPreviewState, sync_board_view, sync_recorded_move_board},
         notes_cards::note_comment_input,
     },
 };
@@ -38,7 +38,7 @@ use neondojo::decision_library::{
     Decision, DecisionLibrary, ErrorSearchCursor, ErrorSearchPage, ImportedPracticeQuestion,
     PracticeHistoryDay, ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewTarget,
 };
-use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
+use neondojo_board::BoardView;
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
 use recovery::RecoveryStatus;
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -760,29 +760,7 @@ fn show_board(board_view: &Entity<BoardView>, d: &Decision, cx: &mut App) {
             cx,
         );
     } else {
-        let m = &d.played;
-        let mut board = [0; 26];
-        for (point, count) in board.iter_mut().zip(&m.board) {
-            *point = *count;
-        }
-        board_view.update(cx, |view, cx| {
-            view.set_position(
-                BoardPosition {
-                    board,
-                    player: u8::from(m.player == 1),
-                    dice: vec![],
-                    notation: String::new(),
-                    gnubg_match_id: m.gnubg_match_id.clone(),
-                },
-                cx,
-            );
-            view.set_cube_offer_pending(
-                m.notation.eq_ignore_ascii_case("take") || m.notation.eq_ignore_ascii_case("drop"),
-                cx,
-            );
-            view.set_players(d.players[0].as_str(), d.players[1].as_str(), cx);
-            view.set_preview(None, BoardViewMode::Before, cx);
-        });
+        sync_recorded_move_board(board_view, &d.played, [&d.players[0], &d.players[1]], cx);
     }
 }
 

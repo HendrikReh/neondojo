@@ -1005,62 +1005,20 @@ impl LibraryWorkspace {
     }
 
     pub(super) fn open_annotation_hit(&mut self, hit: AnnotationHit, cx: &mut Context<Self>) {
-        match hit.target_kind {
-            AnnotationKind::Match | AnnotationKind::Game => {
-                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                    match_id: hit.match_uuid,
-                    game_no: hit.game_no,
-                    position_id: None,
-                    decision_no: None,
-                });
-            }
-            AnnotationKind::Position => {
-                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                    match_id: hit.match_uuid,
-                    game_no: hit.game_no,
-                    position_id: Some(hit.target_id),
-                    decision_no: None,
-                });
-            }
-            AnnotationKind::Move => {
-                let Some(facade) = self.facade.clone() else {
-                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                        match_id: hit.match_uuid,
-                        game_no: hit.game_no,
-                        position_id: None,
-                        decision_no: None,
-                    });
-                    return;
-                };
-                let move_id = hit.target_id;
-                let fallback_match = hit.match_uuid;
-                let fallback_game = hit.game_no;
-                let task =
-                    TokioBridge::read(cx, move || async move { facade.get_move(move_id).await });
-                cx.spawn(async move |this, cx| {
-                    let res = task.await;
-                    let _ = this.update(cx, |_, cx| match res {
-                        Ok(Ok(mv)) => {
-                            cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                match_id: mv.match_uuid,
-                                game_no: Some(mv.game_no),
-                                position_id: mv.position_uuid,
-                                decision_no: Some(mv.move_no),
-                            });
-                        }
-                        _ => {
-                            cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                match_id: fallback_match,
-                                game_no: fallback_game,
-                                position_id: None,
-                                decision_no: None,
-                            });
-                        }
-                    });
-                })
-                .detach();
-            }
-        }
+        let event = match (hit.target_kind, hit.game_no) {
+            (AnnotationKind::Move, Some(game_no)) => WorkspaceEvent::OpenRecordedMoveInAnalysis {
+                match_id: hit.match_uuid,
+                game_no,
+                move_id: hit.target_id,
+            },
+            (kind, game_no) => WorkspaceEvent::OpenMatchInAnalysis {
+                match_id: hit.match_uuid,
+                game_no,
+                position_id: (kind == AnnotationKind::Position).then_some(hit.target_id),
+                decision_no: None,
+            },
+        };
+        cx.emit(event);
     }
 
     pub(super) fn load_duplicates(&mut self, append: bool, cx: &mut Context<Self>) {

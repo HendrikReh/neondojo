@@ -1607,6 +1607,19 @@ impl AppShell {
                     });
                 }
             }
+            WorkspaceEvent::OpenRecordedMoveInAnalysis {
+                match_id,
+                game_no,
+                move_id,
+            } => {
+                self.has_open_match = true;
+                self.select_workspace(WorkspaceId::Analysis, window, cx);
+                if let Some(analysis) = self.workspaces.analysis.clone() {
+                    analysis.update(cx, |ws, cx| {
+                        ws.open_recorded_move(match_id, game_no, move_id, window, cx);
+                    });
+                }
+            }
             WorkspaceEvent::OpenPlaySession { session_id, resume } => {
                 self.select_workspace(WorkspaceId::Play, window, cx);
                 if let Some(play) = self.workspaces.play.clone() {
