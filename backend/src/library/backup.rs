@@ -12,11 +12,12 @@
 
 use super::{SCHEMA, derived, functions};
 use crate::{
+    api::ErrorBody,
     database_backup::{
         BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
         parse_backup_filename_timestamp,
     },
-    domain_error::DomainError,
+    domain_error::{DomainError, ErrorKind},
     engine_matches::ENGINE_DUELS_DATABASE_ID,
     jobs::RESTORE_INTERRUPTED_ERROR,
     play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID},
@@ -30,14 +31,14 @@ use crate::{
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{DateTime, Utc};
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, TransactionBehavior,
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior,
     backup::{Backup, StepResult},
     params,
 };
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -286,7 +287,11 @@ pub(crate) fn check_snapshot(path: &Path) -> Result<BackupCheck, DomainError> {
             contents: read_contents_if_available(&db, path),
         }),
         SnapshotSchema::Compatible => {
-            verify_integrity_and_required_rows(&db)?;
+            verify_integrity_and_required_rows(&db).map_err(|error| {
+                error
+                    .downcast::<DomainError>()
+                    .unwrap_or_else(|_| DomainError::invalid("Select a NeonDojo backup file"))
+            })?;
             let contents = read_contents(&db, path)?;
             Ok(BackupCheck {
                 status: BackupCompatibility::Compatible,
@@ -331,6 +336,15 @@ pub(crate) fn stage_restore(
     from.execute_batch("BEGIN; SELECT name FROM sqlite_schema LIMIT 1;")
         .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
 
+    stage_generation(root, active_host_path, from, default_gnubg).map_err(restore_staging_error)
+}
+
+fn stage_generation(
+    root: &Path,
+    active_host_path: &Path,
+    from: Connection,
+    default_gnubg: &str,
+) -> Result<StagedRestore> {
     let generations = sibling(root, ".generations");
     create_private_directory(&generations)?;
     let markers = generations.join(".staging");
@@ -341,18 +355,15 @@ pub(crate) fn stage_restore(
         fs::symlink_metadata(generations.join(&id)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound
     ) {
-        return Err(anyhow!("Restore generation path is already in use").into());
+        bail!("Restore generation path is already in use");
     }
-    File::create_new(markers.join(&id))
-        .and_then(|file| file.sync_all())
-        .map_err(anyhow::Error::from)?;
+    File::create_new(markers.join(&id)).and_then(|file| file.sync_all())?;
     sync_directory(&markers)?;
 
     let directory = tempfile::Builder::new()
         .prefix(&id)
         .rand_bytes(0)
-        .tempdir_in(&generations)
-        .map_err(anyhow::Error::from)?;
+        .tempdir_in(&generations)?;
     let staged = StagedRestore {
         directory: Some(directory),
         id,
@@ -360,25 +371,18 @@ pub(crate) fn stage_restore(
     };
     let staged_path = staged.path();
 
-    copy_and_verify_snapshot(from, &staged_path).map_err(|error| {
-        DomainError::invalid(format!(
-            "Backup contains data that cannot be restored: {error}"
-        ))
-    })?;
+    copy_and_verify_snapshot(from, &staged_path)
+        .context("Copying the SQLite backup to its staged generation")?;
 
     let mut db = sqlite_store::open_writer(&staged_path, &SCHEMA)?;
     verify_integrity_and_required_rows(&db)?;
     sanitize_staged_restore(&mut db, active_host_path, default_gnubg)?;
     verify_integrity_and_required_rows(&db)?;
     let busy: i32 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-    if busy != 0 {
-        return Err(anyhow!("Could not checkpoint the staged library").into());
-    }
+    ensure!(busy == 0, "Could not checkpoint the staged library");
     db.close().map_err(|(_, error)| anyhow!(error))?;
 
-    File::open(&staged_path)
-        .and_then(|file| file.sync_all())
-        .map_err(anyhow::Error::from)?;
+    File::open(&staged_path).and_then(|file| file.sync_all())?;
     sync_directory(staged.directory_path())?;
     sync_directory(&generations)?;
     Ok(staged)
@@ -605,22 +609,52 @@ fn copy_and_verify_snapshot(from: Connection, dest: &Path) -> Result<()> {
     match sqlite_store::validate_snapshot(&to, &SCHEMA)? {
         SnapshotSchema::Compatible => {}
         SnapshotSchema::Incompatible(reason) | SnapshotSchema::Foreign(reason) => {
-            bail!("{reason}");
+            return Err(DomainError::invalid(reason).into());
         }
     }
-    let check: String = to.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-    ensure!(
-        check == "ok",
-        "SQLite backup integrity check failed: {check}"
-    );
-    let mut foreign_keys = to.prepare("PRAGMA foreign_key_check")?;
-    ensure!(
-        foreign_keys.query([])?.next()?.is_none(),
-        "SQLite backup contains invalid references"
-    );
-    drop(foreign_keys);
+    verify_snapshot_integrity(&to)?;
     to.close().map_err(|(_, error)| anyhow!(error))?;
     Ok(())
+}
+
+fn restore_staging_error(error: anyhow::Error) -> DomainError {
+    let error = match error.downcast::<DomainError>() {
+        Ok(error) => return error,
+        Err(error) => error,
+    };
+    let sqlite = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    let io = error.downcast_ref::<io::Error>().map(io::Error::kind);
+    let (code, message) = match (sqlite, io) {
+        (Some(ErrorCode::DiskFull), _)
+        | (_, Some(io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)) => (
+            "restore_storage_full",
+            "The library volume is full. Free up space and retry the restore.",
+        ),
+        (Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied), _)
+        | (_, Some(io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem)) => (
+            "restore_storage_permission",
+            "NeonDojo cannot write to the library volume. Check its permissions and retry the restore.",
+        ),
+        (Some(ErrorCode::SystemIoFailure | ErrorCode::CannotOpen), _) | (_, Some(_)) => (
+            "restore_storage_io",
+            "NeonDojo could not access the library files while preparing the restore. Check the library volume and retry.",
+        ),
+        (Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase), _) => {
+            return DomainError::invalid("Backup contains data that cannot be restored");
+        }
+        _ => return error.into(),
+    };
+    tracing::error!(?error, "Storage error while preparing a library restore");
+    DomainError::new(
+        ErrorKind::Internal,
+        ErrorBody {
+            error: message.into(),
+            code: Some(code.into()),
+            issues: None,
+        },
+    )
 }
 
 fn validate_backup_file_metadata(path: &Path) -> Result<(), DomainError> {
@@ -646,61 +680,41 @@ fn validate_backup_size(bytes: u64, max_bytes: u64) -> Result<(), DomainError> {
     Ok(())
 }
 
-fn verify_integrity_and_required_rows(db: &Connection) -> Result<(), DomainError> {
-    let check: String = db
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
-    if check != "ok" {
-        return Err(DomainError::invalid(format!(
-            "Backup file is corrupted: {check}"
-        )));
-    }
-    let mut foreign_keys = db
-        .prepare("PRAGMA foreign_key_check")
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
-    if foreign_keys
-        .query([])
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?
-        .next()
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?
-        .is_some()
-    {
-        return Err(DomainError::invalid(
-            "Backup contains data that cannot be restored",
-        ));
-    }
+fn verify_integrity_and_required_rows(db: &Connection) -> Result<()> {
+    verify_snapshot_integrity(db)?;
     check_required_databases(db)
 }
 
-fn check_required_databases(db: &Connection) -> Result<(), DomainError> {
-    let default_count: i64 = db
-        .query_row(
-            "SELECT count(*) FROM databases WHERE is_default = 1",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|_| DomainError::invalid("Backup contains data that cannot be restored"))?;
-    if default_count != 1 {
-        return Err(DomainError::invalid(
-            "Backup contains data that cannot be restored",
-        ));
+fn verify_snapshot_integrity(db: &Connection) -> Result<()> {
+    let check: String = db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if check != "ok" {
+        return Err(DomainError::invalid(format!("Backup file is corrupted: {check}")).into());
     }
-    let system_count: i64 = db
-        .query_row(
-            "SELECT count(*) FROM databases WHERE id IN (?1, ?2, ?3, ?4)",
-            params![
-                Id(COLLECTION_DATABASE_ID),
-                Id(BOT_DATABASE_ID),
-                Id(PAUSED_MATCHES_DATABASE_ID),
-                Id(ENGINE_DUELS_DATABASE_ID),
-            ],
-            |row| row.get(0),
-        )
-        .map_err(|_| DomainError::invalid("Backup contains data that cannot be restored"))?;
-    if system_count != 4 {
-        return Err(DomainError::invalid(
-            "Backup contains data that cannot be restored",
-        ));
+    let mut foreign_keys = db.prepare("PRAGMA foreign_key_check")?;
+    if foreign_keys.query([])?.next()?.is_some() {
+        return Err(DomainError::invalid("Backup contains data that cannot be restored").into());
+    }
+    Ok(())
+}
+
+fn check_required_databases(db: &Connection) -> Result<()> {
+    let default_count: i64 = db.query_row(
+        "SELECT count(*) FROM databases WHERE is_default = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    let system_count: i64 = db.query_row(
+        "SELECT count(*) FROM databases WHERE id IN (?1, ?2, ?3, ?4)",
+        params![
+            Id(COLLECTION_DATABASE_ID),
+            Id(BOT_DATABASE_ID),
+            Id(PAUSED_MATCHES_DATABASE_ID),
+            Id(ENGINE_DUELS_DATABASE_ID),
+        ],
+        |row| row.get(0),
+    )?;
+    if default_count != 1 || system_count != 4 {
+        return Err(DomainError::invalid("Backup contains data that cannot be restored").into());
     }
     Ok(())
 }
@@ -1218,4 +1232,51 @@ fn parent(path: &Path) -> &Path {
 fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_restore_destination_is_a_storage_error() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = Connection::open_in_memory()?;
+        let error =
+            restore_staging_error(copy_and_verify_snapshot(source, directory.path()).unwrap_err());
+        assert_eq!(error.kind, ErrorKind::Internal);
+        assert_eq!(error.body.code.as_deref(), Some("restore_storage_io"));
+        Ok(())
+    }
+
+    #[test]
+    fn restore_staging_distinguishes_storage_failures_from_bad_data() {
+        for (error, code) in [
+            (rusqlite::ffi::SQLITE_FULL, "restore_storage_full"),
+            (rusqlite::ffi::SQLITE_READONLY, "restore_storage_permission"),
+            (rusqlite::ffi::SQLITE_IOERR_WRITE, "restore_storage_io"),
+        ] {
+            let sqlite = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(error), None);
+            let error = restore_staging_error(anyhow!(sqlite).context("copying snapshot"));
+            assert_eq!(error.kind, ErrorKind::Internal);
+            assert_eq!(error.body.code.as_deref(), Some(code));
+        }
+        for (error, code) in [
+            (libc::ENOSPC, "restore_storage_full"),
+            (libc::EDQUOT, "restore_storage_full"),
+            (libc::EACCES, "restore_storage_permission"),
+            (libc::EIO, "restore_storage_io"),
+        ] {
+            let error = restore_staging_error(io::Error::from_raw_os_error(error).into());
+            assert_eq!(error.kind, ErrorKind::Internal);
+            assert_eq!(error.body.code.as_deref(), Some(code));
+        }
+        let corrupt = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            None,
+        );
+        let invalid = restore_staging_error(corrupt.into());
+        assert_eq!(invalid.kind, ErrorKind::UnprocessableEntity);
+        assert!(invalid.body.code.is_none());
+    }
 }

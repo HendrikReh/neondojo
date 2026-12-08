@@ -1401,6 +1401,24 @@ mod tests {
     }
 
     #[test]
+    fn restore_with_no_disk_space_shows_localized_storage_guidance() {
+        let error = DomainError::new(
+            ErrorKind::Internal,
+            neondojo::api::ErrorBody {
+                error: "database or disk is full".into(),
+                code: Some("restore_storage_full".into()),
+                issues: None,
+            },
+        );
+        assert_eq!(
+            classify_restore_error(Locale::De, &error),
+            RestoreFailureKind::Other(
+                "Das Bibliotheksvolume ist voll. Gib Speicherplatz frei und versuche die Wiederherstellung erneut.".into(),
+            )
+        );
+    }
+
+    #[test]
     fn classifies_409_busy_and_503_drain_restore_errors_distinctly() {
         let busy = DomainError::conflict("Database backup or restore is already in progress");
         assert!(matches!(

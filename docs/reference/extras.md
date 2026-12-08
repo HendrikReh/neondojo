@@ -64,7 +64,7 @@ New duels retain NeonGammon's checker evaluations from play, including up to fiv
 
 With a main SQLite library open, **Export backup** saves a `.neondojo-sqlite` snapshot of the whole database, including derived browse tables. The backup must fit within the 16 GiB restore limit.
 
-Under **Restore backup**, choose a compatible main-library SQLite snapshot to replace the current library. PostgreSQL `.neondojo-backup` archives are incompatible.
+Under **Restore backup**, choose a compatible main-library SQLite snapshot to replace the current library. PostgreSQL `.neondojo-backup` archives are incompatible. The library volume needs room for a staged copy of the snapshot. NeonDojo reports space, permissions, and storage-access problems separately from backup validation errors.
 
 Restore keeps the local GNUbg installation, engine thread counts and analysis concurrency setting, opening-book paths, and benchmark machine identity. It resets derived caches and rebuilds analysis revisions. Queued and running analyses, AI assessments, and benchmarks from the backup are marked failed. Queued and running engine duels from the backup are marked cancelled. Anki auto-sync requires a fresh opt-in.
 
