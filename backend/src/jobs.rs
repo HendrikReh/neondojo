@@ -160,6 +160,19 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
 /// next runtime can resume them immediately without waiting for lease expiry.
 /// A running benchmark cannot resume partial times, so it fails instead.
 pub async fn worker(state: AppState, stop: CancellationToken) {
+    worker_with(state, stop, |state, claimed| async move {
+        run_claimed(&state, claimed).await
+    })
+    .await;
+}
+
+async fn worker_with<F>(
+    state: AppState,
+    stop: CancellationToken,
+    run: impl Fn(AppState, Claimed) -> F + Clone + Send + 'static,
+) where
+    F: std::future::Future<Output = Result<bool>> + Send + 'static,
+{
     let mut running = JoinSet::new();
     let mut benchmark = None;
     let mut owned_claims = std::collections::HashMap::new();
@@ -170,6 +183,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
             &mut running,
             &mut benchmark,
             &mut owned_claims,
+            run.clone(),
         )
         .await
         {
@@ -249,13 +263,17 @@ async fn release_benchmark(state: &AppState, token: Uuid) {
 
 /// Starts work until all slots are busy. A benchmark takes one slot and has
 /// priority: while it is queued or running, no new analysis job starts.
-async fn fill(
+async fn fill<F>(
     state: &AppState,
     stop: &CancellationToken,
     running: &mut JoinSet<Result<bool>>,
     benchmark: &mut Option<(tokio::task::Id, Uuid)>,
     owned_claims: &mut std::collections::HashMap<tokio::task::Id, (Uuid, Uuid)>,
-) -> Result<()> {
+    run: impl Fn(AppState, Claimed) -> F + Clone + Send + 'static,
+) -> Result<()>
+where
+    F: std::future::Future<Output = Result<bool>> + Send + 'static,
+{
     if benchmark.is_some() {
         return Ok(());
     }
@@ -298,9 +316,10 @@ async fn fill(
         };
         let claim_key = (claimed.job.id, claimed.token);
         let state = state.clone();
+        let run = run.clone();
         let task = running.spawn(async move {
             let _access = access;
-            run_claimed(&state, claimed).await
+            run(state, claimed).await
         });
         owned_claims.insert(task.id(), claim_key);
     }

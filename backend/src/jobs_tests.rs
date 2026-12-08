@@ -5,6 +5,115 @@ use crate::{
     settings::EngineSnapshot,
 };
 
+async fn import_job_position(library: &OnLibrary) -> Result<Uuid> {
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analysis-game1.sgf");
+    library.facade.import_match_path(&source, None).await?;
+    library
+        .store()
+        .read(|db| {
+            Ok(db
+                .query_row("SELECT id FROM positions ORDER BY id LIMIT 1", [], |row| {
+                    row.get::<_, crate::sqlite_store::codec::Id>(0)
+                })?
+                .0)
+        })
+        .await
+}
+
+#[tokio::test]
+async fn worker_keeps_a_live_lease_until_its_task_exits() -> Result<()> {
+    use crate::sqlite_store::codec::{Id, Micros};
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let state = library.facade.state().clone();
+    library
+        .store()
+        .write(|tx| -> Result<_> {
+            tx.execute(
+                "UPDATE app_settings SET parallel_analysis_jobs = 2 WHERE singleton = 1",
+                [],
+            )?;
+            Ok(())
+        })
+        .await?;
+    assert_eq!(
+        crate::settings::load_analysis_job_slots_in(&state).await?,
+        2
+    );
+    let position = import_job_position(&library).await?;
+    let engine = EngineSnapshot::gnubg(MISSING_GNUBG);
+    let first =
+        sqlite::create_position_job(library.store(), position, "analysis", 1, engine.clone())
+            .await?;
+
+    let (claims, mut claimed) = tokio::sync::mpsc::unbounded_channel();
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(worker_with(state.clone(), stop.clone(), move |_, claim| {
+        let claims = claims.clone();
+        async move {
+            let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+            claims
+                .send((claim.job.id, claim.token, finish))
+                .map_err(|_| anyhow::anyhow!("claim receiver dropped"))?;
+            finished.await?;
+            Ok(false)
+        }
+    }));
+    let (id, first_token, finish_first) =
+        tokio::time::timeout(Duration::from_secs(5), claimed.recv())
+            .await?
+            .context("worker's first claim")?;
+    assert_eq!(id, first.id);
+
+    // Advance the persisted lease boundary without waiting for the real lease to expire.
+    library
+        .store()
+        .write(move |tx| -> Result<_> {
+            assert_eq!(
+                tx.execute(
+                    "UPDATE jobs SET lease_until = ?1 WHERE id = ?2 AND lease_token = ?3",
+                    rusqlite::params![
+                        Micros(tx.now() - chrono::Duration::seconds(1)),
+                        Id(id),
+                        Id(first_token)
+                    ],
+                )?,
+                1,
+            );
+            Ok(())
+        })
+        .await?;
+
+    let second = sqlite::create_position_job(library.store(), position, "dice", 1, engine).await?;
+    state.wake.notify_one();
+    let (next_id, _, _finish_second) = tokio::time::timeout(Duration::from_secs(5), claimed.recv())
+        .await?
+        .context("worker's second claim")?;
+    assert_eq!(
+        next_id, second.id,
+        "claiming a new job must keep the first task's lease"
+    );
+    let still_running = library.facade.get_job(first.id).await?;
+    assert_eq!(still_running.status, "running");
+    assert_eq!(still_running.attempts, 1);
+    sqlite::claimed_engine_snapshot(library.store(), first.id, first_token).await?;
+
+    finish_first.send(()).expect("finish the first worker task");
+    let (recovered, recovered_token, _finish_recovered) =
+        tokio::time::timeout(Duration::from_secs(5), claimed.recv())
+            .await?
+            .context("worker recovers the expired lease after its owner exits")?;
+    assert_eq!(recovered, first.id);
+    assert_ne!(recovered_token, first_token);
+    assert_eq!(library.facade.get_job(first.id).await?.attempts, 2);
+
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), worker).await??;
+    library.close().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn restore_request_timeout_leaves_running_analysis_untouched() -> Result<()> {
     let library = OnLibrary::open(MISSING_GNUBG, |state| {
@@ -12,23 +121,9 @@ async fn restore_request_timeout_leaves_running_analysis_untouched() -> Result<(
     })
     .await;
     let facade = &library.facade;
-    let source =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analysis-game1.sgf");
-    facade.import_match_path(&source, None).await?;
+    let position_id = import_job_position(&library).await?;
     let backup_dir = tempfile::tempdir()?;
     let path = facade.export_backup_to_path(backup_dir.path()).await?;
-
-    let position_id = library
-        .store()
-        .read(|db| {
-            Ok::<_, anyhow::Error>(
-                db.query_row("SELECT id FROM positions LIMIT 1", [], |row| {
-                    row.get::<_, crate::sqlite_store::codec::Id>(0)
-                })?
-                .0,
-            )
-        })
-        .await?;
     let job = sqlite::create_position_job(
         library.store(),
         position_id,
