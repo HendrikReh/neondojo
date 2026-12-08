@@ -4,6 +4,7 @@ use crate::{
     api::AppState,
     engine::Engine,
     facade::BackendFacade,
+    learning::{Rating, scheduler},
     library::{Library, SCHEMA},
     match_assessment::AssessmentProvider,
     sqlite_store::{Schema, Store, codec::Id},
@@ -18,8 +19,16 @@ use uuid::Uuid;
 
 const CARD: Uuid = Uuid::from_u128(1);
 const DECK: Uuid = Uuid::from_u128(2);
+const BACKFILL: Uuid = Uuid::from_u128(3);
+const UNRATED: Uuid = Uuid::from_u128(4);
 const IDENTITY: &str = "4HPwATDgc/ABMA:cInlAAAAAAAE:checker";
+const BACKFILL_IDENTITY: &str = "4HPwATDgc/ABMA:cInlAAAAAAAB:checker";
+const UNRATED_IDENTITY: &str = "4HPwATDgc/ABMA:cInlAAAAAAAC:checker";
 const LOCAL_MS: i64 = 1_700_000_000_000;
+// Anki's global review IDs interleave two different cards in chronological order.
+const UNRATED_FIRST: i64 = LOCAL_MS - 110;
+const BACKFILL_REVIEW: i64 = LOCAL_MS - 109;
+const UNRATED_LAST: i64 = LOCAL_MS - 108;
 const DUE_US: i64 = (LOCAL_MS + 2 * 86_400_000) * 1_000;
 const GRADES: [&str; 4] = ["again", "good", "hard", "easy"];
 const INTERVALS: [i64; 4] = [60, 86_400, 300, 172_800];
@@ -45,6 +54,26 @@ async fn old_library(path: &std::path::Path) -> Result<()> {
         db.execute("INSERT INTO learning_cards(id,signature,payload,due_at,created_at,updated_at,review_count,version,stability,difficulty,last_review)
                     VALUES(?,?,?, ?,0,0,4,5,6.25,5.5,?)",params![Id(CARD),IDENTITY,payload.to_string(),DUE_US,(LOCAL_MS+3)*1_000])?;
         db.execute("INSERT INTO deck_cards VALUES(?,?)",params![Id(DECK),Id(CARD)])?;
+        for (id, identity, match_id, received) in [
+            (BACKFILL, BACKFILL_IDENTITY, "cInlAAAAAAAB", 1),
+            (UNRATED, UNRATED_IDENTITY, "cInlAAAAAAAC", 0),
+        ] {
+            let mut payload = payload.clone();
+            payload["position"]["id"] = json!(id);
+            payload["position"]["gnubg_match_id"] = json!(match_id);
+            db.execute(
+                "INSERT INTO learning_cards
+                 (id,signature,payload,due_at,created_at,updated_at,anki_review_count)
+                 VALUES (?1,?2,?3,?4,0,0,?5)",
+                params![Id(id), identity, payload.to_string(), DUE_US, received],
+            )?;
+            db.execute("INSERT INTO deck_cards VALUES(?1,?2)", params![Id(DECK), Id(id)])?;
+        }
+        // A pre-seeding sync received this review while leaving FSRS memory empty.
+        db.execute(
+            "INSERT INTO anki_received_reviews (card_id, review_id, rating) VALUES (?1, ?2, 'good')",
+            params![Id(BACKFILL), BACKFILL_REVIEW],
+        )?;
         for (i,grade) in GRADES.iter().enumerate() {
             let request = Id(Uuid::from_u128(i as u128 + 10));
             db.execute("INSERT INTO review_sessions(id,card_id,card_version,expires_at) VALUES(?,?,?,0)",
@@ -73,27 +102,58 @@ impl Remote {
         let result = match frame["method"].as_str().unwrap() {
             "collection.get" => json!({"profile":"Test profile","session":"ticket"}),
             "notes.search" => {
-                assert_eq!(
-                    p["query"],
-                    format!(r#""note:NeonDojo Decision v1" ("Identity:{IDENTITY}")"#)
-                );
+                let query = p["query"].as_str().unwrap();
+                let identities = query
+                    .strip_prefix(r#""note:NeonDojo Decision v1" ("#)
+                    .and_then(|terms| terms.strip_suffix(')'))
+                    .unwrap();
+                let mut terms: Vec<_> = identities.split(" OR ").collect();
+                terms.sort_unstable();
+                let mut expected = [IDENTITY, BACKFILL_IDENTITY, UNRATED_IDENTITY]
+                    .map(|identity| format!(r#""Identity:{identity}""#));
+                expected.sort_unstable();
+                assert_eq!(terms, expected);
                 assert_eq!(p["session"], "ticket");
-                json!({"ids":["20"],"nextCursor":null})
+                json!({"ids":["20","21","22"],"nextCursor":null})
             }
             "notes.getMany" => {
-                assert_eq!(p, &json!({"ids":["20"],"session":"ticket"}));
-                json!({"items":[{"result":{"fields":{"Identity":IDENTITY},"cardIds":["30"]}}]})
+                assert_eq!(p, &json!({"ids":["20","21","22"],"session":"ticket"}));
+                json!({"items":[
+                    {"result":{"fields":{"Identity":IDENTITY},"cardIds":["30"]}},
+                    {"result":{"fields":{"Identity":BACKFILL_IDENTITY},"cardIds":["31"]}},
+                    {"result":{"fields":{"Identity":UNRATED_IDENTITY},"cardIds":["32"]}}
+                ]})
             }
             "reviews.list" => {
-                assert_eq!(
-                    p,
-                    &json!({"cardIds":["30"],"limit":1000,"session":"ticket"})
-                );
-                let mut reviews: Vec<_> = GRADES.iter().enumerate().map(|(i,g)|json!({
-                    "id":(LOCAL_MS-100+i as i64).to_string(),"cardId":"30","rating":g,
-                    "kind":"review","interval":{"unit":"days","value":4},"previousInterval":{"unit":"days","value":2},
-                    "factor":{"value":2500},"elapsedMs":500
-                })).collect();
+                let mut ids: Vec<_> = p["cardIds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| id.as_str().unwrap())
+                    .collect();
+                ids.sort_unstable();
+                assert_eq!(ids, ["30", "31", "32"]);
+                assert_eq!(p["limit"], 1000);
+                assert_eq!(p["session"], "ticket");
+
+                let review = |id: i64, card: &str, rating: &str| {
+                    json!({
+                        "id":id.to_string(),"cardId":card,"rating":rating,
+                        "kind":"review","interval":{"unit":"days","value":4},
+                        "previousInterval":{"unit":"days","value":2},
+                        "factor":{"value":2500},"elapsedMs":500
+                    })
+                };
+                let mut reviews: Vec<_> = GRADES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, grade)| review(LOCAL_MS - 100 + i as i64, "30", grade))
+                    .collect();
+                reviews.extend([
+                    review(UNRATED_LAST, "32", "easy"),
+                    review(BACKFILL_REVIEW, "31", "good"),
+                    review(UNRATED_FIRST, "32", "again"),
+                ]);
                 reviews.extend_from_slice(&self.exported);
                 json!({"items":reviews})
             }
@@ -143,8 +203,62 @@ async fn assert_storage(store: &Store) -> Result<()> {
             assert_eq!(local[i],(grade.to_string(),id*1_000,id,INTERVALS[i]));
             assert_eq!(remote[i],(grade.to_string(),id-100));
         }
+        assert_seeded_card(db, BACKFILL, &[(BACKFILL_REVIEW, Rating::Good)])?;
+        assert_seeded_card(
+            db, UNRATED, &[(UNRATED_FIRST, Rating::Again), (UNRATED_LAST, Rating::Easy)],
+        )?;
         Ok(())
     }).await
+}
+
+fn assert_seeded_card(
+    db: &rusqlite::Connection,
+    id: Uuid,
+    reviews: &[(i64, Rating)],
+) -> Result<()> {
+    let (review_count, anki_count, due_at, version, stability, difficulty, last_review) = db
+        .query_row(
+            "SELECT review_count, anki_review_count, due_at, version, stability, difficulty,
+                    last_review FROM learning_cards WHERE id = ?1",
+            [Id(id)],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, Option<f64>>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
+                ))
+            },
+        )?;
+    assert_eq!(
+        (review_count, anki_count, due_at, version),
+        (0, reviews.len() as i64, DUE_US, 0)
+    );
+
+    let stored = db.prepare(
+        "SELECT review_id, rating FROM anki_received_reviews WHERE card_id = ?1 ORDER BY review_id",
+    )?.query_map([Id(id)], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let expected: Vec<_> = reviews
+        .iter()
+        .map(|(id, rating)| (*id, rating.as_str().to_string()))
+        .collect();
+    assert_eq!(stored, expected);
+
+    let (memory, last) = scheduler::replay_anki(reviews)?.expect("seeded Anki history");
+    assert_eq!(
+        (stability, difficulty, last_review),
+        (
+            Some(f64::from(memory.stability)),
+            Some(f64::from(memory.difficulty)),
+            Some(last.timestamp_micros())
+        ),
+        "wrong FSRS memory for {id}",
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -196,7 +310,7 @@ async fn upgraded_library_syncs_reviews_with_ankiconnect_and_retries_idempotentl
                     retried.received_reviews,
                     retried.sent_reviews
                 ),
-                (1, 0, 0, 4)
+                (3, 0, 0, 4)
             );
             let repeated = facade.sync_deck_with_anki(DECK).await?;
             assert_eq!((repeated.received_reviews, repeated.sent_reviews), (0, 0));
