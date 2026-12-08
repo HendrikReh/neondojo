@@ -883,6 +883,7 @@ fn render_options_popover(
                 .child(
                     depth_radios(
                         "analysis-match-depth-group",
+                        locale,
                         allowed_plies,
                         cur_plies,
                         move |&depth, _, cx| {

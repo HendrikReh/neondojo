@@ -182,10 +182,14 @@ pub fn format_signed_decimal(
     }
 }
 
-/// Formats a ply depth label consistently across workspaces (`"2-ply"`).
+/// Formats a search depth as `2-ply` in English or `2-Ply` in German.
 #[must_use]
 pub fn format_ply(locale: Locale, plies: u32) -> String {
-    format!("{}-ply", format_uint(locale, u64::from(plies)))
+    let unit = match locale {
+        Locale::En => "ply",
+        Locale::De => "Ply",
+    };
+    format!("{}-{unit}", format_uint(locale, u64::from(plies)))
 }
 
 // ---------------------------------------------------------------------------

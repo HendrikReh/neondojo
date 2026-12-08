@@ -226,6 +226,7 @@ pub(crate) fn supported_depth_or_first(depths: &[i32], selected: i32) -> Option<
 
 pub(crate) fn depth_radios(
     id: &'static str,
+    locale: Locale,
     depths: Vec<i32>,
     selected: i32,
     on_change: impl Fn(&i32, &mut Window, &mut App) + 'static,
@@ -234,7 +235,7 @@ pub(crate) fn depth_radios(
         id,
         depths
             .iter()
-            .map(|depth| (format!("{depth}-ply"), true))
+            .map(|depth| (format_ply(locale, *depth as u32), true))
             .collect(),
         depths.iter().position(|&depth| depth == selected),
         move |index, window, cx| on_change(&depths[index], window, cx),

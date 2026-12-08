@@ -1186,6 +1186,7 @@ impl Render for BulkAnalysisModalView {
         .disabled(busy);
         let depth_group = depth_radios(
             "library-bulk-depth-group",
+            locale,
             depths,
             self.selected_plies,
             cx.listener(|view, &depth, _, cx| {

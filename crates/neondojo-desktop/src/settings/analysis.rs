@@ -75,6 +75,7 @@ pub fn render_analysis_section(
     .disabled(disabled);
     let depth_row = depth_radios(
         "settings-analysis-depth-group",
+        locale,
         EnginePurpose::Analysis.supported_depths(engines, selected_engine),
         defaults.plies,
         move |&ply, window, cx| on_ply(ply, window, cx),

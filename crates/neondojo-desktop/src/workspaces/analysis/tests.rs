@@ -1607,6 +1607,8 @@ fn assert_depth_radios(
 
 #[gpui_kit::test]
 fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppContext) {
+    use neondojo_i18n::Locale;
+
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1721,6 +1723,21 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
                 ("5-ply", false),
             ],
         );
+
+        crate::i18n::set_locale(Locale::De, cx);
+        window.render_frame(cx);
+        assert_depth_radios(
+            window,
+            depths,
+            &[
+                ("1-Ply", false),
+                ("2-Ply", true),
+                ("3-Ply", false),
+                ("4-Ply", false),
+                ("5-Ply", false),
+            ],
+        );
+        crate::i18n::set_locale(Locale::En, cx);
 
         jobs.update(cx, |jobs, cx| {
             jobs.engines[1].available = false;
