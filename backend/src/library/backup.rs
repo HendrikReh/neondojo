@@ -10,7 +10,7 @@
 //!   creating the generation directory and removed only after the selector is
 //!   durable on disk
 
-use super::{SCHEMA, derived, functions};
+use super::{OpenError, SCHEMA, derived, functions};
 use crate::{
     api::ErrorBody,
     database_backup::{
@@ -436,9 +436,12 @@ pub(crate) fn read_selection(root: &Path) -> Result<Selection> {
     );
     let current = resolve_token(root, current_token)?;
     let previous = resolve_token(root, previous_token)?;
+    let current_file = fs::metadata(&current)
+        .context("Inspect the selected library generation")
+        .map_err(|error| OpenError::missing_if_not_found(&current, error))?;
     ensure!(
-        current.is_file(),
-        "The selected library generation is missing"
+        current_file.is_file(),
+        "The selected library generation is not a file"
     );
     Ok(Selection {
         current,

@@ -453,8 +453,9 @@ fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
         _ => Path::new("."),
     };
     let folder = fs::canonicalize(folder)
-        .with_context(|| format!("Open the library folder {}", folder.display()))?;
-    ensure_local_volume(&folder)?;
+        .with_context(|| format!("Open the library folder {}", folder.display()))
+        .map_err(|error| OpenError::missing_if_not_found(path, error))?;
+    ensure_local_volume(&folder).map_err(|error| OpenError::missing_if_not_found(path, error))?;
     let path = folder.join(name);
     let mut lock_name = name.to_owned();
     lock_name.push(".lock");

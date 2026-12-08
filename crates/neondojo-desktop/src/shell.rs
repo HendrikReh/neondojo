@@ -143,16 +143,24 @@ fn db_failure(ctx: &DesktopAppContext, locale: Locale) -> Option<DbFailure> {
     else {
         return None;
     };
+    let detail = library_error.as_ref().map_or_else(
+        || message.clone(),
+        |error| library_error_message(locale, error),
+    );
+    let text = if matches!(
+        library_error,
+        Some(neondojo::library::OpenError::Missing { .. })
+    ) {
+        detail
+    } else {
+        format!(
+            "{} ({library_path}): {detail}",
+            I18n::t(locale, "library-file", "label"),
+        )
+    };
     Some(DbFailure {
         title: I18n::t(locale, "library-file", "title").into(),
-        text: format!(
-            "{} ({library_path}): {}",
-            I18n::t(locale, "library-file", "label"),
-            library_error.as_ref().map_or_else(
-                || message.clone(),
-                |error| library_error_message(locale, error)
-            )
-        ),
+        text,
     })
 }
 
@@ -4091,6 +4099,63 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_library_or_volume_has_localized_recovery_guidance() {
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+
+        let folder = tempfile::tempdir().unwrap();
+        for path in [
+            folder.path().join("missing.sqlite3"),
+            folder.path().join("unmounted").join("library.sqlite3"),
+        ] {
+            let error = CoreRuntime::start(CoreConfig::on_existing_library(path.clone()))
+                .await
+                .err()
+                .expect("missing library must not be created");
+            let mut context = DesktopAppContext::new(crate::app_context::ResolvedBootstrap {
+                library: Some(path.clone()),
+                ..crate::app_context::resolve_bootstrap_from_path(
+                    &folder.path().join("bootstrap.json"),
+                    &[],
+                )
+            });
+            context.set_failed_error(&error);
+            let banner = db_failure(&context, Locale::De).unwrap();
+            assert!(
+                banner.text.contains("Schließe das Laufwerk an"),
+                "{}",
+                banner.text
+            );
+            assert!(
+                banner.text.contains("Ablage → Bibliotheksdatei…"),
+                "{}",
+                banner.text
+            );
+            assert!(
+                banner
+                    .text
+                    .contains(path.file_name().unwrap().to_str().unwrap())
+            );
+            assert!(!path.exists());
+        }
+
+        let error = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .context("Inspect the library volume");
+        let mut context = DesktopAppContext::new(crate::app_context::resolve_bootstrap_from_path(
+            &folder.path().join("bootstrap.json"),
+            &[],
+        ));
+        context.set_failed_error(&error);
+        let banner = db_failure(&context, Locale::En).unwrap();
+        assert!(
+            banner
+                .text
+                .contains("Inspect the library volume: permission denied"),
+            "{}",
+            banner.text
+        );
     }
 
     /// A start that fails because the library is open elsewhere names the

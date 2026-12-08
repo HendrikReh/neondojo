@@ -237,6 +237,12 @@ pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
     use neondojo_i18n::Param;
     let path = |path: &Path| Param::from(path.display().to_string());
     match error {
+        OpenError::Missing { path: library } => I18n::format(
+            locale,
+            "library-file",
+            "missing",
+            &[("path", path(library))],
+        ),
         OpenError::AlreadyExists { path: library } => {
             I18n::format(locale, "library-file", "exists", &[("path", path(library))])
         }
@@ -661,7 +667,7 @@ impl DesktopAppContext {
     pub fn set_failed_error(&mut self, error: &anyhow::Error) {
         self.connection = BackendConnectionState::Failed {
             library_path: self.bootstrap.library_display_path(),
-            message: error.to_string(),
+            message: crate::diagnostics::redact_uri_passwords(&format!("{error:#}")),
             library_error: error.downcast_ref::<OpenError>().cloned(),
         };
     }

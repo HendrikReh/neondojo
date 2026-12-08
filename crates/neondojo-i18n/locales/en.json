@@ -2290,6 +2290,7 @@
   "library-file": {
     "title": "The library could not be opened.",
     "label": "Library",
+    "missing": "The library file {path} could not be found. Connect the drive or choose another library under File → Library File…",
     "alreadyOpen": "The library {path} is already open in another NeonDojo window or process.",
     "networkVolume": "{folder} is on a network volume. Keep the library on a local disk.",
     "notALibrary": "This file is not a NeonDojo library.",

@@ -161,6 +161,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// the user's language. The English text is the error's display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
+    /// The file or its enclosing volume is unavailable.
+    Missing {
+        path: PathBuf,
+    },
     /// A new library must never replace an existing file.
     AlreadyExists {
         path: PathBuf,
@@ -197,6 +201,9 @@ pub enum OpenError {
 impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Missing { path } => {
+                write!(f, "The library file {} could not be found", path.display())
+            }
             Self::AlreadyOpen { path } => write!(
                 f,
                 "The library {} is already open in another NeonDojo window or process",
@@ -230,6 +237,22 @@ impl std::fmt::Display for OpenError {
 }
 
 impl std::error::Error for OpenError {}
+
+impl OpenError {
+    pub(crate) fn missing_if_not_found(path: &Path, error: anyhow::Error) -> anyhow::Error {
+        if error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            Self::Missing {
+                path: path.to_path_buf(),
+            }
+            .into()
+        } else {
+            error
+        }
+    }
+}
 
 pub fn sqlite_version() -> &'static str {
     rusqlite::version()
@@ -270,7 +293,19 @@ fn writer_for_open(
     if initialize {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
     }
-    let mut db = Connection::open_with_flags(path, flags)?;
+    let mut db = Connection::open_with_flags(path, flags).map_err(|error| {
+        if !initialize
+            && error.sqlite_error_code() == Some(rusqlite::ErrorCode::CannotOpen)
+            && matches!(path.try_exists(), Ok(false))
+        {
+            OpenError::Missing {
+                path: path.to_path_buf(),
+            }
+            .into()
+        } else {
+            anyhow::Error::from(error)
+        }
+    })?;
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
     ))?;
