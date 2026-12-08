@@ -12,14 +12,20 @@ pub(crate) use anki::auto_sync::{
     set_settings_service as set_anki_auto_sync_service,
     settings_service as get_anki_auto_sync_service,
 };
+pub use anki::collection_file::{PackageNote, visit_package_notes};
 pub(crate) use anki::connect::send_deck_service as send_deck_to_anki_service;
-pub use anki::flashcards::{AnkiCardFaceParts, AnkiMediaBlob, ImportedAnkiDeck, Side};
+pub use anki::flashcards::{
+    AnkiCardFaceParts, AnkiImportCounts, AnkiImportReport, AnkiMediaBlob, AnkiReimportPolicy,
+    ImportedAnkiDeck, Side,
+};
 pub(crate) use anki::flashcards::{
     import_anki_package_from_path, load_card_face_parts, load_media_blob,
 };
 pub(crate) use anki::import::import_deck_apkg_from_path;
+pub(crate) use anki::ndeck;
 pub use anki::review_sync::SyncResult;
 pub(crate) use anki::review_sync::sync_deck_service as sync_deck_with_anki_service;
+pub use anki::xg2anki::Xg2AnkiContext;
 pub use anki::{auto_sync::worker as anki_sync_worker, flashcards as anki_flashcards};
 mod attempts;
 mod card_writes;
@@ -52,6 +58,7 @@ pub(crate) use rounds::{
     advance_round_service, answer_round_service, mark_round_service, read_round_service,
     retry_round_service, start_round_service,
 };
+mod preset_scheduler;
 mod routes;
 mod scheduler;
 mod search;
@@ -281,6 +288,9 @@ pub struct AddDecisionsResult {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardSource {
+    /// Rules and original position identifier of an XG2Anki decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xg2anki: Option<Xg2AnkiContext>,
     pub kind: String,
     pub job_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -300,6 +310,7 @@ impl CardSource {
         content.position.id = Uuid::nil();
         content.position.match_uuid = Uuid::nil();
         content.source = Self {
+            xg2anki: None,
             kind: "anki".into(),
             job_id: None,
             analysis_id: None,
@@ -313,6 +324,10 @@ impl CardSource {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardSolution {
+    /// The deck author's verbatim recommendation, including both sides of a
+    /// cube action. The decision's best is the action of the player answering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_best_action: Option<String>,
     pub engine: String,
     pub plies: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,7 +558,7 @@ impl CardRow {
                     Some(position),
                     c.players.clone(),
                     c.prompt.clone(),
-                    Some(c.source.clone()),
+                    (c.source.kind != "ndeck").then(|| c.source.clone()),
                 )
             }
         };

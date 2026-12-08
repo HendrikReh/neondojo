@@ -14,6 +14,8 @@ fn default_context() -> context::Context {
         player: 0,
         dice: [0, 0],
         pending_double: false,
+        beaver: false,
+        max_cube_value: 0,
     }
 }
 
@@ -1760,6 +1762,8 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
             player: 0,
             dice: [0, 0],
             pending_double: false,
+            beaver: false,
+            max_cube_value: 0,
         },
         cube_enabled: true,
         beaver: true,
@@ -1829,6 +1833,8 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
             player: 0,
             dice: [0, 0],
             pending_double: false,
+            beaver: false,
+            max_cube_value: 0,
         },
         cube_enabled: true,
         beaver: true,

@@ -15,6 +15,7 @@ dotenvy = "0.15"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = "0.3"
 libc = "0.2"
+rand = "0.9"
 fsrs = { version = "=6.6.2", default-features = false }
 neondojo-rules = { path = "../crates/neondojo-rules" }
 neondojo-tachiai = { path = "../crates/neondojo-tachiai" }
@@ -22,9 +23,11 @@ neongammon-engine = { path = "../crates/neongammon-engine" }
 puretd-nn = { path = "../../puretd/rust/puretd-nn" }
 puretd-search = { path = "../../puretd/rust/puretd-search" }
 puretd-sys = { path = "../../puretd/rust/puretd-sys" }
-rusqlite = { version = "=0.39.0", features = ["bundled", "backup", "functions", "fallible_uint"] }
+unicase = "2"
+rusqlite = { version = "=0.39.0", features = ["bundled", "backup", "functions", "fallible_uint", "collation"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 regex = "1"
+markup5ever = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -36,6 +39,9 @@ unicode-normalization = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 serde-smile = "=0.3.1"
+prost = "0.14"
+zstd = "0.13"
+blake3 = "1.8"
 
 # Use the ARM SHA instructions when fingerprinting GNUbg before and after a run.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]

@@ -177,6 +177,7 @@ pub(super) fn cards_of_rows(
                 row.result
                     .and_then(|v| serde_json::from_value::<Analysis>(v).ok())
                     .map(|a| CardSolution {
+                        imported_best_action: None,
                         engine: a.engine,
                         plies: Some(a.plies),
                         candidates: a.candidates,
@@ -187,6 +188,7 @@ pub(super) fn cards_of_rows(
                 row.decision
                     .and_then(|v| serde_json::from_value::<Decision>(v).ok())
                     .map(|decision| CardSolution {
+                        imported_best_action: None,
                         engine,
                         plies: Some(plies),
                         candidates: vec![],
@@ -205,6 +207,7 @@ pub(super) fn cards_of_rows(
                         .map(|d| d.played.clone())
                         .unwrap_or_else(|| position.notation.clone()),
                     source: CardSource {
+                        xg2anki: None,
                         kind,
                         job_id: Some(job_id),
                         analysis_id: row.analysis_id,
@@ -253,6 +256,7 @@ fn imported_card(
         prompt: prompt(kind).into(),
         played: projected.decision.played.clone(),
         source: CardSource {
+            xg2anki: None,
             kind: "imported".into(),
             job_id: None,
             analysis_id: Some(format!("imported:{}", event.match_uuid)),
@@ -263,6 +267,7 @@ fn imported_card(
             decision_no: Some(event.move_no),
         },
         solution: CardSolution {
+            imported_best_action: None,
             engine: record.engine.clone(),
             plies: projected.depth_plies,
             candidates: vec![],
@@ -446,6 +451,7 @@ pub(super) fn match_card(
         prompt: prompt(kind).into(),
         players,
         source: CardSource {
+            xg2anki: None,
             kind: "match".into(),
             job_id: Some(job_id),
             analysis_id: Some(format!("job:{job_id}")),
@@ -457,6 +463,7 @@ pub(super) fn match_card(
         },
         played: decision.played.clone(),
         solution: CardSolution {
+            imported_best_action: None,
             engine,
             plies: Some(plies),
             imported: None,

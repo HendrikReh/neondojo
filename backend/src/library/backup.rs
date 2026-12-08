@@ -126,6 +126,31 @@ pub(crate) async fn read_target_counts(store: &Store) -> Result<BackupTargetCoun
         .map_err(DomainError::from)
 }
 
+/// The library lock is held and the writer has validated the source identity.
+pub(super) fn snapshot_before_upgrade(
+    root: &Path,
+    active: &Path,
+    from: i32,
+    to: i32,
+) -> Result<()> {
+    let dir = parent(root);
+    let destination = dir.join(format!(
+        "NeonDojo-before-v{from}-to-v{to}-{}.neondojo-sqlite",
+        Uuid::new_v4()
+    ));
+    let temp = NamedTempFile::new_in(dir).context("Creating pre-upgrade backup")?;
+    let source = open_pinned_snapshot(active)?;
+    copy_and_verify_snapshot(source, temp.path()).context("Copying pre-upgrade backup")?;
+    temp.as_file()
+        .sync_all()
+        .context("Syncing pre-upgrade backup")?;
+    temp.persist_noclobber(&destination)
+        .with_context(|| format!("Writing pre-upgrade backup {}", destination.display()))?;
+    sync_directory(dir).context("Syncing pre-upgrade backup folder")?;
+    tracing::info!(path = %destination.display(), from, to, "Saved pre-upgrade library backup");
+    Ok(())
+}
+
 /// Export a consistent, self-contained snapshot of the active generation.
 pub(crate) fn export_snapshot(
     library: &super::Library,

@@ -1,13 +1,7 @@
 //! Import the structured decision model emitted by NeonDojo APKG exports.
 use super::super::*;
-use std::io::{Cursor, Read, Write};
-
-const MAX_DB_BYTES: u64 = 32 * 1024 * 1024;
-
-#[allow(dead_code)]
-pub(in crate::learning) struct AnkiUpload {
-    file: String,
-}
+use super::collection_file::{MAX_DB_BYTES, with_notes_table};
+use std::io::Cursor;
 
 async fn import_deck_apkg_bytes(
     state: &AppState,
@@ -80,18 +74,12 @@ pub(crate) async fn import_deck_apkg_from_path(
 }
 
 pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-    let collection = archive.by_name("collection.anki2")?;
-    anyhow::ensure!(collection.size() <= MAX_DB_BYTES, "Collection is too large");
-    let mut tempfile = tempfile::NamedTempFile::new()?;
-    let copied = std::io::copy(&mut collection.take(MAX_DB_BYTES + 1), &mut tempfile)?;
-    anyhow::ensure!(copied <= MAX_DB_BYTES, "Collection is too large");
-    tempfile.flush()?;
-    let db = crate::untrusted_sqlite::open(tempfile.path())?;
-    anyhow::ensure!(
-        crate::untrusted_sqlite::is_regular_table(&db, "notes")?,
-        "Expected a standard notes table"
-    );
+    with_notes_table(Cursor::new(bytes), read_decisions)
+}
+
+fn read_decisions(
+    db: &rusqlite::Connection,
+) -> anyhow::Result<Vec<(CardContent, BTreeSet<String>)>> {
     let mut statement = db.prepare("SELECT data,tags FROM notes LIMIT 1001")?;
     let mut rows = statement.query([])?;
     let mut cards = BTreeMap::new();
@@ -103,72 +91,7 @@ pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTr
         anyhow::ensure!(data.len() <= 65536, "Structured decision is too large");
         let mut content: CardContent = serde_json::from_str(&data)
             .map_err(|_| anyhow::anyhow!("Expected the NeonDojo structured decision model"))?;
-        let position = &mut content.position;
-        anyhow::ensure!(
-            matches!(position.player, 0 | 1)
-                && if content.solution.imported.is_some() {
-                    content
-                        .solution
-                        .plies
-                        .is_none_or(|plies| (0..=64).contains(&plies))
-                } else {
-                    content
-                        .solution
-                        .plies
-                        // Decks exported before migration 0079 may carry
-                        // GNUbg's native 0-ply; current depths are 1..5.
-                        .is_some_and(|plies| (0..=5).contains(&plies))
-                }
-                && !content.solution.engine.trim().is_empty(),
-            "Invalid decision metadata"
-        );
-        let valid = match content.kind.as_str() {
-            "checker" => {
-                crate::practice::validate_checker_context(position).is_ok()
-                    && has_usable_checker_solution(&content.solution)
-                    && content.solution.decision.as_ref().is_none_or(|decision| {
-                        decision.kind == "checker"
-                            && decision.player == position.player
-                            && (decision.evaluation_status == "forced"
-                                || (crate::match_analysis::evaluated_equities(decision).is_some()
-                                    && crate::move_assessments::after_play(
-                                        position,
-                                        &decision.best,
-                                    )
-                                    .is_some()
-                                    && crate::move_assessments::after_play(
-                                        position,
-                                        &decision.played,
-                                    )
-                                    .is_some()))
-                    })
-                    && content.solution.candidates.iter().all(|candidate| {
-                        candidate.equity.is_finite()
-                            && candidate.rank > 0
-                            && crate::move_assessments::after_play(position, &candidate.notation)
-                                .is_some()
-                    })
-            }
-            "cube_offer" | "cube_response" => {
-                crate::practice::cube_context(position, content.kind == "cube_response").is_ok()
-                    && content.solution.decision.as_ref().is_some_and(|decision| {
-                        let action = |value: &str| {
-                            if content.kind == "cube_response" {
-                                matches!(value, "take" | "drop")
-                            } else {
-                                matches!(value, "no double" | "double")
-                            }
-                        };
-                        decision.kind == "cube"
-                            && decision.player == position.player
-                            && action(&decision.played)
-                            && action(&decision.best)
-                            && crate::match_analysis::evaluated_equities(decision).is_some()
-                    })
-            }
-            _ => false,
-        };
-        anyhow::ensure!(valid, "Invalid or unscorable backgammon decision");
+        validate_decision(&content)?;
         CardSource::strip_local_refs(&mut content);
         let tags: String = row.get(1)?;
         let tags = topics::tags(tags.split_whitespace().map(str::to_owned).collect())
@@ -180,4 +103,68 @@ pub(super) fn read_package(bytes: &[u8]) -> anyhow::Result<Vec<(CardContent, BTr
         "Package contains no structured decisions"
     );
     Ok(cards.into_values().collect())
+}
+
+pub(super) fn validate_decision(content: &CardContent) -> anyhow::Result<()> {
+    let position = &content.position;
+    anyhow::ensure!(
+        matches!(position.player, 0 | 1)
+            && if content.solution.imported.is_some() {
+                content
+                    .solution
+                    .plies
+                    .is_none_or(|plies| (0..=64).contains(&plies))
+            } else {
+                content
+                    .solution
+                    .plies
+                    // Decks exported before migration 0079 may carry
+                    // GNUbg's native 0-ply; current depths are 1..5.
+                    .is_some_and(|plies| (0..=5).contains(&plies))
+            }
+            && !content.solution.engine.trim().is_empty(),
+        "Invalid decision metadata"
+    );
+    let valid = match content.kind.as_str() {
+        "checker" => {
+            crate::practice::validate_checker_context(position).is_ok()
+                && has_usable_checker_solution(&content.solution)
+                && content.solution.decision.as_ref().is_none_or(|decision| {
+                    decision.kind == "checker"
+                        && decision.player == position.player
+                        && (decision.evaluation_status == "forced"
+                            || (crate::match_analysis::evaluated_equities(decision).is_some()
+                                && crate::move_assessments::after_play(position, &decision.best)
+                                    .is_some()
+                                && crate::move_assessments::after_play(position, &decision.played)
+                                    .is_some()))
+                })
+                && content.solution.candidates.iter().all(|candidate| {
+                    candidate.equity.is_finite()
+                        && candidate.rank > 0
+                        && crate::move_assessments::after_play(position, &candidate.notation)
+                            .is_some()
+                })
+        }
+        "cube_offer" | "cube_response" => {
+            crate::practice::cube_context(position, content.kind == "cube_response").is_ok()
+                && content.solution.decision.as_ref().is_some_and(|decision| {
+                    let action = |value: &str| {
+                        if content.kind == "cube_response" {
+                            matches!(value, "take" | "drop")
+                        } else {
+                            matches!(value, "no double" | "double")
+                        }
+                    };
+                    decision.kind == "cube"
+                        && decision.player == position.player
+                        && action(&decision.played)
+                        && action(&decision.best)
+                        && crate::match_analysis::evaluated_equities(decision).is_some()
+                })
+        }
+        _ => false,
+    };
+    anyhow::ensure!(valid, "Invalid or unscorable backgammon decision");
+    Ok(())
 }

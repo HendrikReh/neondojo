@@ -153,6 +153,9 @@ pub(super) enum CheckerScope {
 
 #[derive(Clone)]
 pub struct NeonGammonEngine {
+    // Money-game rules which a GNUbg Match ID cannot encode.
+    beaver: bool,
+    max_cube_value: i32,
     pub(super) snapshot: NeonGammonSnapshot,
     pub(super) slot: process::Slot,
     pub(super) version: String,
@@ -256,8 +259,16 @@ impl NeonGammonEngine {
         Ok(Self {
             snapshot,
             version,
+            beaver: false,
+            max_cube_value: 0,
             slot: process::Slot::General,
         })
+    }
+
+    pub(crate) fn with_cube_rules(mut self, beaver: bool, max_cube_value: i32) -> Self {
+        self.beaver = beaver;
+        self.max_cube_value = max_cube_value;
+        self
     }
 
     pub fn has_verified_release_fingerprint(&self) -> bool {
@@ -425,7 +436,9 @@ impl NeonGammonEngine {
         scope: CheckerScope,
         batch: Option<&mut VerifiedBatch<'_>>,
     ) -> Result<(Vec<NeonGammonCheckerCandidate>, Option<EngineCost>)> {
-        let (request, player) = Self::checker_request(position_id, match_id, dice, scope)?;
+        let (mut request, player) = Self::checker_request(position_id, match_id, dice, scope)?;
+        request.context.beaver = self.beaver;
+        request.context.max_cube_value = self.max_cube_value;
         let (response, cost) = self
             .scoped_request(Request::Checker(request), batch)
             .await?;
@@ -682,7 +695,9 @@ impl NeonGammonEngine {
         position_id: &str,
         match_id: &str,
     ) -> Result<NeonGammonCubeEvaluation> {
-        let context = context::Context::decode(match_id)?;
+        let mut context = context::Context::decode(match_id)?;
+        context.beaver = self.beaver;
+        context.max_cube_value = self.max_cube_value;
         let board = context.board(position_id, match_id)?;
         let (response, _) = self
             .request_costed(Request::Cube(CubeRequest {

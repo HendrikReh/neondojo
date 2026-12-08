@@ -25,8 +25,6 @@ pub struct CoreConfig {
     pub assessment_dotenv_paths: Vec<PathBuf>,
     /// Optional AnkiConnect API key resolved from env or dotenv.
     pub anki_connect_key: Option<String>,
-    /// Optional Python interpreter path for rendering imported Anki packages.
-    pub anki_python: Option<PathBuf>,
 }
 
 impl CoreConfig {
@@ -47,7 +45,6 @@ impl CoreConfig {
             desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
             anki_connect_key: None,
-            anki_python: None,
         }
     }
 }
@@ -136,24 +133,18 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
         }
     }
     let provider = AssessmentProvider::from_env_layers(&dotenv_layers);
-    let anki_python = config.anki_python.map(PathBuf::into_os_string);
-    let state = match api::AppState::on_library(
-        library.clone(),
-        engine,
-        provider,
-        config.anki_connect_key,
-        anki_python,
-    )
-    .await
-    {
-        Ok(state) => state,
-        Err(error) => {
-            if let Err(close) = library.close().await {
-                tracing::error!(error = ?close, "Closing the library after a failed start");
+    let state =
+        match api::AppState::on_library(library.clone(), engine, provider, config.anki_connect_key)
+            .await
+        {
+            Ok(state) => state,
+            Err(error) => {
+                if let Err(close) = library.close().await {
+                    tracing::error!(error = ?close, "Closing the library after a failed start");
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
     state.set_desktop_assessment_provider(config.desktop_provider);
     Ok(state)
 }

@@ -96,7 +96,6 @@ pub(super) async fn library_clone() -> (tempfile::TempDir, super::Library, Backe
         crate::engine::Engine::new(MISSING_GNUBG.into()),
         crate::match_assessment::AssessmentProvider::unavailable(),
         None,
-        None,
     )
     .await
     .unwrap();

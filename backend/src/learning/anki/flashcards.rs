@@ -2,10 +2,10 @@
 //! media are loaded separately from card lists and the learning queue.
 use super::super::*;
 use anyhow::{Context, Result, ensure};
-use std::{ffi::OsString, path::Path as FilePath, process::Stdio, time::Duration};
+use std::path::Path as FilePath;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
-const MAX_UPLOAD: usize = 128 * 1024 * 1024;
+pub(super) const MAX_UPLOAD: usize = 128 * 1024 * 1024;
 
 /// The payload `kind` of a rendered Anki card.
 pub(in crate::learning) const KIND: &str = "anki";
@@ -29,15 +29,15 @@ struct PackageImport {
 }
 
 #[derive(Deserialize)]
-struct ImportedCard {
-    guid: String,
-    template_number: i32,
-    deck: String,
-    prompt: String,
-    tags: Vec<String>,
-    css: String,
-    front: String,
-    back: String,
+pub(super) struct ImportedCard {
+    pub(super) guid: String,
+    pub(super) template_number: i32,
+    pub(super) deck: String,
+    pub(super) prompt: String,
+    pub(super) tags: Vec<String>,
+    pub(super) css: String,
+    pub(super) front: String,
+    pub(super) back: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,25 +46,38 @@ pub struct ImportedAnkiDeck {
     pub cards: usize,
 }
 
+/// How an incoming Anki note interacts with a previously imported GUID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnkiReimportPolicy {
+    #[default]
+    Update,
+    KeepMine,
+    MergeNoteTypes,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AnkiImportReport {
+    pub decks: Vec<ImportedAnkiDeck>,
+    pub counts: AnkiImportCounts,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct AnkiImportCounts {
+    pub notes: usize,
+    pub fields: usize,
+    pub field_values: usize,
+    pub note_types: usize,
+    pub templates: usize,
+    pub cards: usize,
+    pub decks: usize,
+    pub tags: usize,
+    pub media: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct AnkiMediaBlob {
     pub content_type: String,
     pub bytes: Vec<u8>,
-}
-
-fn renderer_python(configured: Option<OsString>, home: Option<&FilePath>) -> OsString {
-    if let Some(python) = configured {
-        return python;
-    }
-    if cfg!(target_os = "macos")
-        && let Some(home) = home
-    {
-        let python = home.join("Library/Application Support/AnkiProgramFiles/.venv/bin/python");
-        if python.is_file() {
-            return python.into_os_string();
-        }
-    }
-    "python3".into()
 }
 
 async fn import_package_file_inner(
@@ -72,76 +85,49 @@ async fn import_package_file_inner(
     directory: crate::async_temp_dir::AsyncTempDir,
     package: std::path::PathBuf,
     permit: tokio::sync::OwnedSemaphorePermit,
-) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
+    with_progress: bool,
+    policy: AnkiReimportPolicy,
+) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
     let inspected = package.clone();
-    let configured_python = state
-        .anki_python
-        .clone()
-        .or_else(|| std::env::var_os("NEONDOJO_ANKI_PYTHON"));
-    let (directory, inspection, python, _permit) = tokio::task::spawn_blocking(move || {
-        let result = inspect_archive(&inspected);
-        let python = renderer_python(configured_python, std::env::home_dir().as_deref());
-        (directory, result, python, permit)
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let (directory, inspection, _permit) =
+        tokio::task::spawn_blocking(move || (directory, inspect_archive(&inspected), permit))
+            .await
+            .map_err(anyhow::Error::from)?;
     inspection.map_err(|error| {
         crate::domain_error::DomainError::invalid(format!("Invalid Anki package: {error}"))
     })?;
-    let output = directory.path().join("rendered");
-    tokio::fs::create_dir(&output)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let mut renderer = tokio::process::Command::new(python)
-        .arg("-I")
-        .arg("-c")
-        .arg(include_str!("../../../../tools/import_anki_flashcards.py"))
-        .arg(&package)
-        .arg("--render-to")
-        .arg(&output)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .env_remove("DATABASE_URL")
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| renderer_unavailable())?;
-    let status = tokio::time::timeout(Duration::from_secs(90), renderer.wait())
-        .await
-        .map_err(|_| {
-            ApiError(
-                StatusCode::GATEWAY_TIMEOUT,
-                "Anki package rendering timed out".into(),
-            )
-        })?
-        .map_err(anyhow::Error::from)?;
-    if status.code() == Some(3) {
-        return Err(renderer_unavailable().into());
-    }
-    if !status.success() {
-        return Err(crate::domain_error::DomainError::invalid(
-            "Anki could not render this package",
-        ));
-    }
-    let decks = import_rendered(state, &output).await.map_err(|error| {
-        if error.is::<rusqlite::Error>() {
-            crate::domain_error::DomainError::from(error)
-        } else {
-            crate::domain_error::DomainError::invalid(format!(
-                "Cannot import this Anki package: {error}"
-            ))
-        }
+    let library = state.library();
+    let (_directory, _permit, result) = tokio::task::spawn_blocking(move || {
+        (
+            directory,
+            _permit,
+            super::native_package::read(&package, with_progress),
+        )
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    let (rendered, source) = result.map_err(|e| {
+        crate::domain_error::DomainError::invalid(format!("Cannot import this Anki package: {e:#}"))
     })?;
-    Ok(decks
-        .into_iter()
-        .map(|(name, cards)| ImportedAnkiDeck { name, cards })
-        .collect())
+    super::sqlite::save_rendered_package_with_policy(library, rendered, Some(source), policy)
+        .await
+        .map_err(|error| {
+            if error.is::<rusqlite::Error>() {
+                crate::domain_error::DomainError::from(error)
+            } else {
+                crate::domain_error::DomainError::invalid(format!(
+                    "Cannot import this Anki package: {error}"
+                ))
+            }
+        })
 }
 
 pub(crate) async fn import_anki_package_from_path(
     state: &AppState,
     path: &FilePath,
-) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
+    with_progress: bool,
+    policy: AnkiReimportPolicy,
+) -> Result<AnkiImportReport, crate::domain_error::DomainError> {
     let metadata = tokio::fs::metadata(path).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             crate::domain_error::DomainError::missing()
@@ -174,19 +160,10 @@ pub(crate) async fn import_anki_package_from_path(
     tokio::fs::copy(path, &package).await.map_err(|error| {
         crate::domain_error::DomainError::invalid(format!("Cannot read Anki package: {error}"))
     })?;
-    import_package_file_inner(state, directory, package, permit).await
+    import_package_file_inner(state, directory, package, permit, with_progress, policy).await
 }
 
-fn renderer_unavailable() -> ApiError {
-    ApiError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Install the Anki Python package and set NEONDOJO_ANKI_PYTHON to its Python interpreter"
-            .into(),
-    )
-}
-
-/// Upper bound for the decompressed contents of an uploaded package.
-const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
 
 fn inspect_archive(path: &FilePath) -> Result<()> {
     inspect_archive_within(path, MAX_UNCOMPRESSED)
@@ -221,7 +198,7 @@ fn inspect_archive_within(path: &FilePath, limit: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Front,
@@ -248,6 +225,8 @@ impl Side {
 /// Imported template fields for one card side. The transport supplies the document shell.
 #[derive(Debug)]
 pub struct AnkiCardFaceParts {
+    pub xg2anki: bool,
+    pub audio: Option<super::audio::FaceAudio>,
     pub package: String,
     pub css: String,
     pub content: String,
@@ -258,13 +237,52 @@ pub fn is_valid_package_hash(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub(super) fn portable_source_hash(value: &str) -> Option<&str> {
+    let (snapshot, source) = value.strip_prefix("ndeck-")?.split_once('-')?;
+    (is_valid_package_hash(snapshot) && is_valid_package_hash(source)).then_some(source)
+}
+
+pub fn is_valid_media_namespace(value: &str) -> bool {
+    is_valid_package_hash(value) || portable_source_hash(value).is_some()
+}
+
 impl AnkiCardFaceParts {
     pub fn style_text(&self) -> std::borrow::Cow<'_, str> {
         escape_css_for_style_tag(&self.css)
     }
 
+    /// Reviewer content with its side-specific replay and autoplay controls.
+    pub fn reviewer_body(&self) -> std::borrow::Cow<'_, str> {
+        self.reviewer_body_with_play_label("Play")
+    }
+
+    pub fn reviewer_body_with_play_label(&self, play_label: &str) -> std::borrow::Cow<'_, str> {
+        let Some(audio) = &self.audio else {
+            return (&self.content).into();
+        };
+        #[derive(Serialize)]
+        struct Playback<'a> {
+            #[serde(flatten)]
+            face: &'a super::audio::FaceAudio,
+            play_label: &'a str,
+        }
+        // The HTML parser treats a closing script tag inside JSON as markup.
+        let data = serde_json::to_string(&Playback {
+            face: audio,
+            play_label,
+        })
+        .expect("serializable playback list")
+        .replace('<', "\\u003c");
+        format!(
+            r#"{}<script type="application/json">{data}</script><script>{}</script>"#,
+            self.content,
+            include_str!("review_audio.js")
+        )
+        .into()
+    }
+
     pub(crate) fn http_document(&self) -> String {
-        let base = if is_valid_package_hash(&self.package) {
+        let base = if is_valid_media_namespace(&self.package) {
             format!(
                 r#"<base href="/api/anki-media/{}/" target="_blank">"#,
                 self.package
@@ -276,7 +294,7 @@ impl AnkiCardFaceParts {
             r#"<!doctype html><html><head><meta charset="utf-8">{base}<style>{}</style></head><body class="card card{} mac">{}</body></html>"#,
             self.style_text(),
             self.template_number,
-            self.content,
+            self.reviewer_body(),
         )
     }
 }
@@ -328,7 +346,14 @@ pub(crate) async fn load_media_blob(
         .ok_or_else(crate::domain_error::DomainError::missing)
 }
 
-fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
+/// Preserve opaque files as attachments when the reviewer has no decoder.
+pub(super) fn attachment_type(name: &str, bytes: &[u8]) -> &'static str {
+    super::audio::mime(bytes)
+        .or_else(|| media_type(name, bytes).ok())
+        .unwrap_or("application/octet-stream")
+}
+
+pub(super) fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
     let media_type = match bytes {
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, ..] => "image/png",
@@ -348,6 +373,13 @@ fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
             b'P',
             ..,
         ] => "image/webp",
+        _ if name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+            && std::str::from_utf8(bytes).is_ok_and(|s| s.contains("<svg")) =>
+        {
+            "image/svg+xml"
+        }
         _ => anyhow::bail!("Unsupported media in {name}"),
     };
     Ok(media_type)
@@ -355,8 +387,10 @@ fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
 
 /// A rendered card checked and ready to save.
 pub(super) struct PreparedCard {
+    pub(super) audio: Option<String>,
     pub(super) deck: String,
     pub(super) signature: String,
+    pub(super) guid: String,
     pub(super) payload: serde_json::Value,
     pub(super) tags: Vec<String>,
     pub(super) css: String,
@@ -365,7 +399,17 @@ pub(super) struct PreparedCard {
     pub(super) template_number: i32,
 }
 
-fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
+pub(super) fn study_tags(values: Vec<String>) -> Result<BTreeSet<String>> {
+    let mut tags = BTreeSet::new();
+    for tag in values {
+        // A comma separates terms in the NeonDojo topic filter.
+        let tag = tag.replace(',', " ");
+        tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
+    }
+    Ok(tags)
+}
+
+pub(super) fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     ensure!(
         !input.guid.is_empty() && input.guid.len() <= 64,
         "Invalid Anki card GUID"
@@ -382,15 +426,12 @@ fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
         "Anki card is too large"
     );
     ensure!(input.tags.len() <= 100, "Too many Anki tags");
-    let mut tags = BTreeSet::new();
-    for tag in input.tags {
-        // A comma separates terms in the NeonDojo topic filter.
-        let tag = tag.replace(',', " ");
-        tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
-    }
+    let tags = study_tags(input.tags)?;
     Ok(PreparedCard {
+        audio: None,
         deck: input.deck,
         signature: format!("anki:{}:{}", input.guid, input.template_number),
+        guid: input.guid,
         payload: serde_json::to_value(AnkiCard {
             kind: KIND.into(),
             prompt: input.prompt,
@@ -403,13 +444,13 @@ fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     })
 }
 
-const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
 // JSON escaping can take six bytes per byte of the 5 MiB of permitted CSS and card faces.
 const MAX_CARD_RECORD_BYTES: u64 = 32 * 1024 * 1024;
 /// All card records of one package together, like its media.
-const MAX_CARD_RECORDS_BYTES: u64 = MAX_UNCOMPRESSED;
+pub(super) const MAX_CARD_RECORDS_BYTES: u64 = MAX_UNCOMPRESSED;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_PACKAGE_DECKS: usize = 200;
+pub(super) const MAX_PACKAGE_DECKS: usize = 200;
 
 async fn read_media_file(path: &FilePath, remaining: &mut u64) -> Result<Vec<u8>> {
     let limit = MAX_MEDIA_FILE_BYTES.min(*remaining);
@@ -544,13 +585,19 @@ pub(super) struct RenderedPackage {
     /// The decks in manifest order, with the number of cards each announced.
     pub(super) decks: Vec<(String, usize)>,
     pub(super) media: Vec<(String, &'static str, Vec<u8>)>,
-    pub(super) cards: Vec<PreparedCard>,
+    pub(super) cards: Vec<PackageCard>,
     /// How many cards of each deck arrived.
     pub(super) seen: BTreeMap<String, usize>,
 }
 
-/// Read and validate the rendered package before opening a write transaction. Size limits
-/// bound its memory use.
+pub(super) enum PackageCard {
+    Source(super::native_package::SourceCard),
+    Prepared(PreparedCard),
+}
+
+/// Read the rendered package in `directory` with the checks
+/// [`import_rendered_package`] makes before it writes, in its order. The
+/// size limits keep the package within memory.
 async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> {
     let manifest = read_manifest(directory).await?;
     let mut counts = BTreeMap::new();
@@ -579,7 +626,7 @@ async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> 
         read_card_record(&mut records, MAX_CARD_RECORD_BYTES, &mut remaining_cards).await?
     {
         count_card(&input, &mut counts, &mut imported)?;
-        cards.push(prepare_card(input)?);
+        cards.push(PackageCard::Prepared(prepare_card(input)?));
     }
     Ok(RenderedPackage {
         package: manifest.package,
@@ -599,14 +646,12 @@ pub async fn import_rendered_into_library(
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
     let package = read_rendered_package(directory).await?;
-    super::sqlite::save_rendered_package(library, package).await
-}
-
-pub(crate) async fn import_rendered(
-    state: &AppState,
-    directory: &FilePath,
-) -> Result<Vec<(String, usize)>> {
-    import_rendered_into_library(state.library(), directory).await
+    Ok(super::sqlite::save_rendered_package(library, package, None)
+        .await?
+        .decks
+        .into_iter()
+        .map(|d| (d.name, d.cards))
+        .collect())
 }
 
 #[cfg(test)]
@@ -616,22 +661,30 @@ mod tests {
 
     const MIB: u64 = 1024 * 1024;
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn macos_anki_import_uses_the_installed_renderer_unless_configured() {
-        let home = tempfile::tempdir().unwrap();
-        let path = home
-            .path()
-            .join("Library/Application Support/AnkiProgramFiles/.venv/bin/python");
-        assert_eq!(renderer_python(None, Some(home.path())), "python3");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::File::create(&path).unwrap();
-        assert_eq!(renderer_python(None, Some(home.path())), path.as_os_str());
-        let configured = OsString::from("/custom/anki/bin/python");
-        assert_eq!(
-            renderer_python(Some(configured.clone()), Some(home.path())),
-            configured
-        );
+    fn audio_replay_embeds_an_escaped_localized_label() {
+        let face = AnkiCardFaceParts {
+            xg2anki: false,
+            audio: Some(super::super::audio::FaceAudio {
+                clips: super::super::audio::CardAudio {
+                    question: vec!["clip.wav".into()],
+                    answer: vec![],
+                },
+                side: Side::Front,
+            }),
+            package: "a".repeat(64),
+            css: String::new(),
+            content: "[anki:play:q:0]".into(),
+            template_number: 1,
+        };
+        let document = face.reviewer_body_with_play_label("Abspielen </script>");
+        let (_, script) = document
+            .split_once(r#"<script type="application/json">"#)
+            .unwrap();
+        let (payload, _) = script.split_once("</script>").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(settings["play_label"], "Abspielen </script>");
+        assert_eq!(settings["question"][0], "clip.wav");
     }
 
     #[tokio::test]
@@ -796,6 +849,8 @@ mod tests {
 
         let hostile = "body{} </style><script>alert(1)</script></STYLE></StYlE >";
         let html = AnkiCardFaceParts {
+            xg2anki: false,
+            audio: None,
             package: "a".repeat(64),
             css: hostile.into(),
             template_number: 2,

@@ -1,12 +1,21 @@
 //! Anki packages, rendered cards, and local AnkiConnect integration.
 mod apkg;
+mod audio;
 pub(super) mod auto_sync;
+pub(super) mod collection_file;
 pub(super) mod connect;
 mod deck_export;
+mod deck_options;
 pub mod flashcards;
 pub(super) mod import;
+mod native_package;
+pub(crate) mod ndeck;
 pub(super) mod review_sync;
+mod scheduling;
+pub(super) use scheduling::day_start as study_day_start;
+mod source_model;
 mod sqlite;
+mod template;
 
 pub(super) use deck_export::build_deck_package;
 
@@ -31,3 +40,14 @@ impl Default for OperationLimits {
         }
     }
 }
+
+fn valid_media_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.contains(['/', '\\'])
+        && name != "."
+        && name != ".."
+        && !name.chars().any(char::is_control)
+}
+
+pub(super) mod xg2anki;

@@ -101,7 +101,6 @@ pub struct ResolvedBootstrap {
     pub gnubg_binary: String,
     pub custom_themes_dir: Option<PathBuf>,
     pub anki_connect_key: Option<String>,
-    pub anki_python: Option<PathBuf>,
     pub bootstrap_file: PathBuf,
 }
 
@@ -133,7 +132,6 @@ impl ResolvedBootstrap {
         config.assessment_dotenv_paths =
             assessment_dotenv_paths_from(&app_support, exe.as_deref(), cwd.as_deref());
         config.anki_connect_key = self.anki_connect_key.clone();
-        config.anki_python = self.anki_python.clone();
         Ok(config)
     }
 
@@ -271,6 +269,12 @@ pub fn library_error_message(locale: Locale, error: &OpenError) -> String {
             "otherDraft",
             &[("differences", Param::from(differences.as_str()))],
         ),
+        OpenError::SchemaMismatch { differences } => I18n::format(
+            locale,
+            "library-file",
+            "schemaMismatch",
+            &[("differences", Param::from(differences.as_str()))],
+        ),
         OpenError::NoWal => I18n::t(locale, "library-file", "noWal").to_owned(),
     }
 }
@@ -386,10 +390,6 @@ fn resolve_bootstrap_with_lookups(
     let anki_connect_key = env_lookup("NEONDOJO_ANKI_CONNECT_KEY")
         .or_else(|| dotenv_lookup("NEONDOJO_ANKI_CONNECT_KEY"));
 
-    let anki_python = env_lookup("NEONDOJO_ANKI_PYTHON")
-        .or_else(|| dotenv_lookup("NEONDOJO_ANKI_PYTHON"))
-        .map(PathBuf::from);
-
     let custom_themes_dir = file_cfg
         .custom_themes_dir
         .or_else(|| bootstrap_file.parent().map(|dir| dir.join("themes")));
@@ -413,7 +413,6 @@ fn resolve_bootstrap_with_lookups(
         gnubg_binary,
         custom_themes_dir,
         anki_connect_key,
-        anki_python,
         bootstrap_file: bootstrap_file.to_path_buf(),
     }
 }
@@ -775,7 +774,6 @@ pub(crate) fn closed_test_facade(cx: &gpui_kit::App) -> BackendFacade {
             neondojo::engine::Engine::new("unused".into()),
             neondojo::match_assessment::AssessmentProvider::unavailable(),
             None,
-            None,
         )
         .await
         .unwrap();
@@ -889,12 +887,12 @@ mod tests {
     fn parses_dotenv_lines_with_quotes_and_comments() {
         let env = r#"
             # Comment line
-            export NEONDOJO_ANKI_PYTHON="/some path/python"
+            export EXAMPLE_PATH="/some path/python"
             GNUBG_BIN='/opt/homebrew/bin/gnubg'
             PLAIN=hello # trailing comment
         "#;
         assert_eq!(
-            parse_dotenv_value(env, "NEONDOJO_ANKI_PYTHON").as_deref(),
+            parse_dotenv_value(env, "EXAMPLE_PATH").as_deref(),
             Some("/some path/python")
         );
         assert_eq!(
@@ -1088,24 +1086,15 @@ mod tests {
             },
             |key| match key {
                 "NEONDOJO_ANKI_CONNECT_KEY" => Some("anki-secret".into()),
-                "NEONDOJO_ANKI_PYTHON" => Some("/opt/anki/venv/bin/python".into()),
                 _ => None,
             },
         );
         assert_eq!(resolved.gnubg_binary, "/opt/homebrew/bin/gnubg-preferred");
         assert_eq!(resolved.anki_connect_key.as_deref(), Some("anki-secret"));
-        assert_eq!(
-            resolved.anki_python.as_deref(),
-            Some(Path::new("/opt/anki/venv/bin/python"))
-        );
 
         let core = resolved.to_core_config().unwrap();
         assert_eq!(core.gnubg_binary, "/opt/homebrew/bin/gnubg-preferred");
         assert_eq!(core.anki_connect_key.as_deref(), Some("anki-secret"));
-        assert_eq!(
-            core.anki_python.as_deref(),
-            Some(Path::new("/opt/anki/venv/bin/python"))
-        );
 
         // Fallback to GNUBG_BIN in dotenv when env is unset.
         let from_dotenv = resolve_bootstrap_with_lookups(

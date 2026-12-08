@@ -258,7 +258,6 @@ async fn timings_on_a_library_file() {
         Engine::new(MISSING_GNUBG.into()),
         crate::match_assessment::AssessmentProvider::unavailable(),
         None,
-        None,
     )
     .await
     .unwrap();

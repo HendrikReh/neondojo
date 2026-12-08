@@ -57,7 +57,6 @@ pub struct AppState {
     pub(crate) anki_limits: crate::learning::OperationLimits,
     pub(crate) anki_connection: Arc<crate::learning::AnkiConnection>,
     pub(crate) anki_connect_key: Option<String>,
-    pub(crate) anki_python: Option<std::ffi::OsString>,
     /// How often a running analysis job renews its lease.
     pub(crate) job_heartbeat: Duration,
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
@@ -75,7 +74,6 @@ impl AppState {
         engine: Engine,
         openai: AssessmentProvider,
         anki_connect_key: Option<String>,
-        anki_python: Option<std::ffi::OsString>,
     ) -> anyhow::Result<Self> {
         crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
         Ok(Self {
@@ -100,7 +98,6 @@ impl AppState {
             anki_limits: Default::default(),
             anki_connection: Arc::default(),
             anki_connect_key: anki_connect_key.filter(|key| !key.trim().is_empty()),
-            anki_python: anki_python.filter(|path| !path.is_empty()),
             job_heartbeat: crate::jobs::DEFAULT_HEARTBEAT,
             running_jobs: Arc::default(),
             environment_provider: Arc::new(openai),

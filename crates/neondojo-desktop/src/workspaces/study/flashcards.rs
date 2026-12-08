@@ -53,9 +53,9 @@ use gpui_kit::{
 };
 use neondojo::game_plan::GamePlan;
 use neondojo::learning::{
-    AnkiConnectStatus, AnkiSyncHistoryEntry, AutoSyncSettings, CardAnswer, CardBrowseItem,
-    CardKind, CardPage, CardQuery, CardQuestion, CardReviewState, CardTopic, Deck, DuplicatePage,
-    LinkedAnkiDeck, OverviewStatus, SyncOutcome,
+    AnkiConnectStatus, AnkiReimportPolicy, AnkiSyncHistoryEntry, AutoSyncSettings, CardAnswer,
+    CardBrowseItem, CardKind, CardPage, CardQuery, CardQuestion, CardReviewState, CardTopic, Deck,
+    DuplicatePage, LinkedAnkiDeck, OverviewStatus, SyncOutcome,
 };
 use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{
@@ -127,7 +127,16 @@ fn review_status_label(locale: Locale, status: CardReviewState) -> &'static str 
     I18n::t(locale, "card-search", key)
 }
 
-/// All 9 search filters of `LearningCardBrowser`.
+#[derive(Clone, Copy)]
+pub enum DeckExport {
+    Portable {
+        progress: bool,
+        all_source_media: bool,
+    },
+    AnkiCopy,
+}
+
+/// Search filters of the learning card browser.
 #[derive(Debug, Default, Clone)]
 pub struct CardFilterState {
     pub q: String,
@@ -290,6 +299,7 @@ pub struct FlashcardsState {
     pub transfer_status: Option<String>,
     pub transfer_error: Option<String>,
     pub transfer_busy: bool,
+    pub reimport_policy: AnkiReimportPolicy,
     pub anki_connect: Option<AnkiConnectStatus>,
     pub deck_auto_sync: Option<AutoSyncSettings>,
     pub show_tools_drawer: bool,
@@ -356,6 +366,7 @@ impl FlashcardsState {
             transfer_status: None,
             transfer_error: None,
             transfer_busy: false,
+            reimport_policy: AnkiReimportPolicy::default(),
             anki_connect: None,
             deck_auto_sync: None,
             show_tools_drawer: false,
@@ -480,9 +491,10 @@ pub struct FlashcardsCallbacks {
     pub on_open_manage_decks: UiAction,
     pub on_open_duplicates: UiAction,
     pub on_open_anki_sync_overview: UiAction,
-    pub on_export_apkg: UiCallback<Uuid>,
+    pub on_export: UiCallback2<Uuid, DeckExport>,
     pub on_import_deck_apkg: UiCallback<Uuid>,
-    pub on_import_external_apkg: UiAction,
+    pub on_import_external_apkg: UiCallback<bool>,
+    pub on_set_reimport_policy: UiCallback<AnkiReimportPolicy>,
     pub on_send_to_anki: UiCallback<Uuid>,
     pub on_sync_with_anki: UiCallback<Uuid>,
     pub on_toggle_auto_sync: UiCallback2<Uuid, bool>,
@@ -614,18 +626,53 @@ pub fn render_flashcards_browser(
         });
 
     let busy = state.transfer_busy;
+    let policy = state.reimport_policy;
     let menu_label = I18n::t(locale, "deck-library", "deckActions");
     let menu = Button::new("flashcards-deck-actions")
         .small()
         .label(menu_label)
         .dropdown_caret(true)
-        .dropdown_menu(move |mut menu, _, _| {
+        .dropdown_menu(move |mut menu, window, cx| {
             if let Some(id) = deck_uuid {
-                for (label, action) in [
+                for (key, format) in [
                     (
-                        I18n::t(locale, "learning", "export"),
-                        cb.on_export_apkg.clone(),
+                        "exportNdeck",
+                        DeckExport::Portable {
+                            progress: false,
+                            all_source_media: false,
+                        },
                     ),
+                    (
+                        "exportNdeckProgress",
+                        DeckExport::Portable {
+                            progress: true,
+                            all_source_media: false,
+                        },
+                    ),
+                    (
+                        "exportNdeckMedia",
+                        DeckExport::Portable {
+                            progress: false,
+                            all_source_media: true,
+                        },
+                    ),
+                    (
+                        "exportNdeckProgressMedia",
+                        DeckExport::Portable {
+                            progress: true,
+                            all_source_media: true,
+                        },
+                    ),
+                    ("exportAnkiCopy", DeckExport::AnkiCopy),
+                ] {
+                    let export = cb.on_export.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(I18n::t(locale, "card-practice", key))
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| export(id, format, window, cx)),
+                    );
+                }
+                for (label, action) in [
                     (
                         I18n::t(locale, "card-practice", "ankiImport"),
                         cb.on_import_deck_apkg.clone(),
@@ -647,12 +694,39 @@ pub fn render_flashcards_browser(
                 }
                 menu = menu.separator();
             }
+            let set_policy = cb.on_set_reimport_policy.clone();
+            menu = menu.submenu(
+                I18n::t(locale, "card-practice", "ankiExistingNotes"),
+                window,
+                cx,
+                move |mut choices, _, _| {
+                    for (key, choice) in [
+                        ("ankiUpdateNotes", AnkiReimportPolicy::Update),
+                        ("ankiKeepNotes", AnkiReimportPolicy::KeepMine),
+                        ("ankiMergeTypes", AnkiReimportPolicy::MergeNoteTypes),
+                    ] {
+                        let select = set_policy.clone();
+                        choices = choices.item(
+                            PopupMenuItem::new(I18n::t(locale, "card-practice", key))
+                                .checked(choice == policy)
+                                .on_click(move |_, window, cx| select(choice, window, cx)),
+                        );
+                    }
+                    choices
+                },
+            );
+            for (key, with_progress) in [
+                ("externalAnkiImport", false),
+                ("ankiImportWithProgress", true),
+            ] {
+                let import = cb.on_import_external_apkg.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(I18n::t(locale, "card-practice", key))
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| import(with_progress, window, cx)),
+                );
+            }
             for (label, disabled, action) in [
-                (
-                    I18n::t(locale, "card-practice", "externalAnkiImport"),
-                    busy,
-                    cb.on_import_external_apkg.clone(),
-                ),
                 (
                     I18n::t(locale, "card-practice", "ankiOverview"),
                     false,

@@ -10,13 +10,10 @@ use crate::{
     api::{ApiError, ApiResult},
     learning::{
         AttemptData, AttemptRow, AttemptedCard, CardAttemptRequest, CardRow, LearningSummary,
-        NextCard, RevealedCard, ReviewCard, ReviewCounts, ReviewResult, StudyDeck,
-        attempts::{attempted, revealed},
-        conflict,
+        NextCard, RevealedCard, ReviewCard, ReviewCounts, ReviewResult, StudyDeck, conflict,
         daily::{NewCardAllowance, local_day_start},
         scheduler,
         search::sqlite::{answer, read_card},
-        sqlite::{CARD, card_row},
     },
     practice::evaluation::{PracticeAnswer, PracticeEvaluation},
     sqlite_store::{
@@ -32,15 +29,7 @@ use uuid::Uuid;
 /// time.
 fn allowance(db: &Connection) -> ApiResult<NewCardAllowance> {
     let (per_day, introduced_today) = db.query_row(
-        "SELECT (SELECT new_cards_per_day FROM learning_preferences),
-                (SELECT count(DISTINCT r.card_id) FROM card_reviews r
-                 WHERE r.reviewed_at >= ?1
-                   AND NOT EXISTS (SELECT 1 FROM card_reviews earlier
-                                   WHERE earlier.card_id = r.card_id
-                                     AND earlier.reviewed_at < ?1)
-                   AND NOT EXISTS (SELECT 1 FROM anki_received_reviews a
-                                   WHERE a.card_id = r.card_id
-                                     AND a.review_id <= r.reviewed_at / 1000))",
+        include_str!("daily_allowance.sql"),
         [Micros(local_day_start())],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
@@ -80,63 +69,70 @@ pub(in crate::learning) async fn set_new_cards_per_day(
         .await
 }
 
+struct Queue {
+    total: i64,
+    raw_due: i64,
+    reviews: i64,
+    new: i64,
+    new_available: i64,
+    next_due: Option<Micros>,
+    first: Option<Id>,
+}
+
+fn queue(
+    db: &Connection,
+    deck: Option<Id>,
+    now: Micros,
+    native_remaining: i64,
+) -> ApiResult<Queue> {
+    Ok(db
+        .prepare_cached(include_str!("preset_queue.sql"))?
+        .query_row(params![deck, now, native_remaining], |r| {
+            Ok(Queue {
+                total: r.get(0)?,
+                raw_due: r.get(1)?,
+                reviews: r.get(2)?,
+                new: r.get(3)?,
+                new_available: r.get(4)?,
+                next_due: r.get(5)?,
+                first: r.get(6)?,
+            })
+        })?)
+}
+
+/// [`summary`](super::super::queue::summary) on a library.
 pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningSummary> {
     library
         .read(|db| {
             let allowance = allowance(db)?;
             let now = Micros(Utc::now());
-            let (card_count, due_count, review_due_count, new_count, next_due_at, deck_id, deck_name) =
+            let q = queue(db, None, now, allowance.remaining())?;
+            let next_deck = if let Some(first) = q.first {
                 db.query_row(
-                    "WITH counts AS (
-                         SELECT count(*) AS card_count,
-                                count(*) FILTER (WHERE c.due_at <= ?1) AS due_count,
-                                count(*) FILTER (WHERE c.due_at <= ?1
-                                    AND c.review_count + c.anki_review_count > 0) AS review_due_count,
-                                count(*) FILTER (WHERE c.due_at <= ?1
-                                    AND c.review_count + c.anki_review_count = 0) AS new_count,
-                                min(c.due_at) FILTER (WHERE c.due_at > ?1) AS next_due_at
-                         FROM learning_cards c
-                         WHERE EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)
-                     ), oldest AS (
-                         SELECT c.id FROM learning_cards c
-                         WHERE c.due_at <= ?1
-                           AND (c.review_count + c.anki_review_count > 0 OR ?2)
-                           AND EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)
-                         ORDER BY (c.review_count + c.anki_review_count = 0), c.due_at, c.id LIMIT 1
-                     ), next_deck AS (
-                         SELECT d.id, d.name FROM oldest
-                         JOIN deck_cards dc ON dc.card_id = oldest.id
-                         JOIN decks d ON d.id = dc.deck_id
-                         ORDER BY d.created_at, d.id LIMIT 1
-                     )
-                     SELECT counts.*, next_deck.id, next_deck.name
-                     FROM counts LEFT JOIN next_deck ON true",
-                    params![now, allowance.remaining() > 0],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                            row.get::<_, i64>(3)?,
-                            row.get::<_, Option<Micros>>(4)?,
-                            row.get::<_, Option<Id>>(5)?,
-                            row.get::<_, Option<String>>(6)?,
-                        ))
+                    "SELECT d.id,d.name FROM decks d JOIN deck_cards dc ON dc.deck_id=d.id
+                    WHERE dc.card_id=?1 ORDER BY d.created_at,d.id LIMIT 1",
+                    [first],
+                    |r| {
+                        Ok(StudyDeck {
+                            id: r.get::<_, Id>(0)?.0,
+                            name: r.get(1)?,
+                        })
                     },
-                )?;
-            let new_available_today = new_count.min(allowance.remaining());
+                )
+                .optional()?
+            } else {
+                None
+            };
             Ok(LearningSummary {
-                card_count,
-                due_count,
-                review_due_count,
-                new_count,
+                card_count: q.total,
+                due_count: q.raw_due,
+                review_due_count: q.reviews,
+                new_count: q.new,
                 new_cards_per_day: allowance.per_day,
-                new_available_today,
-                today_count: review_due_count + new_available_today,
-                next_due_at: next_due_at.map(|time| time.0),
-                next_deck: deck_id
-                    .zip(deck_name)
-                    .map(|(id, name)| StudyDeck { id: id.0, name }),
+                new_available_today: q.new_available,
+                today_count: q.reviews + q.new_available,
+                next_due_at: q.next_due.map(|m| m.0),
+                next_deck,
             })
         })
         .await
@@ -174,41 +170,16 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
             }
             let allowance = allowance(db)?;
             let now = Micros(Utc::now());
-            let (total, due, new): (i64, i64, i64) = db.query_row(
-                "SELECT count(*),
-                        count(*) FILTER (WHERE c.due_at <= ?2
-                            AND c.review_count + c.anki_review_count > 0),
-                        count(*) FILTER (WHERE c.due_at <= ?2
-                            AND c.review_count + c.anki_review_count = 0)
-                 FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
-                 WHERE dc.deck_id = ?1",
-                params![Id(id), now],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            // Due reviews come first. A new card needs today's allowance,
-            // unless its answer has already been checked.
-            let row = db
-                .query_row(
-                    &format!(
-                        "SELECT {CARD} FROM learning_cards c JOIN deck_cards dc ON dc.card_id = c.id
-                         WHERE dc.deck_id = ?1 AND c.due_at <= ?2
-                           AND (c.review_count + c.anki_review_count > 0 OR ?3
-                                OR EXISTS (SELECT 1 FROM review_sessions s
-                                           WHERE s.card_id = c.id AND s.card_version = c.version
-                                             AND s.attempt_request_id IS NOT NULL))
-                         ORDER BY (c.review_count + c.anki_review_count = 0), c.due_at, c.id
-                         LIMIT 1"
-                    ),
-                    params![Id(id), now, allowance.remaining() > 0],
-                    card_row,
-                )
-                .optional()?;
+            let q = queue(db, Some(Id(id)), now, allowance.remaining())?;
+            let row = if let Some(first) = q.first {
+                read_card(db, first.0)?
+            } else {
+                None
+            };
             let (card, active_attempt) = match row {
                 Some(row) => {
                     let attempt = match active_attempt(db, &row)? {
-                        Some(attempt) => {
-                            Some(attempted(&row, answer(db, &row)?, attempt.into_data())?)
-                        }
+                        Some(attempt) => Some(attempted(db, &row, attempt.into_data())?),
                         None => None,
                     };
                     (Some(row.question()), attempt)
@@ -218,10 +189,10 @@ pub(in crate::learning) async fn next(library: &Store, id: Uuid) -> ApiResult<Ne
             Ok(NextCard {
                 card,
                 counts: ReviewCounts {
-                    total,
-                    due,
-                    new,
-                    new_available: new.min(allowance.remaining()),
+                    total: q.total,
+                    due: q.reviews,
+                    new: q.new,
+                    new_available: q.new_available,
                 },
                 active_attempt,
             })
@@ -260,6 +231,34 @@ fn expiry(now: DateTime<Utc>) -> Micros {
     Micros(now + chrono::Duration::days(1))
 }
 
+fn revealed(
+    db: &Connection,
+    row: &CardRow,
+    session_id: Uuid,
+    now: DateTime<Utc>,
+) -> ApiResult<RevealedCard> {
+    let intervals = match super::preset::Home::load(db, row)? {
+        Some(home) => home.previews(row, now)?,
+        None => scheduler::previews(row, now)?,
+    };
+    Ok(RevealedCard {
+        card_id: row.id,
+        version: row.version,
+        answer: answer(db, row)?,
+        session_id,
+        intervals,
+    })
+}
+
+fn attempted(db: &Connection, row: &CardRow, attempt: AttemptData) -> ApiResult<AttemptedCard> {
+    Ok(AttemptedCard {
+        revealed: revealed(db, row, attempt.session_id, Utc::now())?,
+        submitted: attempt.submitted,
+        evaluation: attempt.evaluation,
+    })
+}
+
+/// [`reveal_card`](super::reveal_card) on a library.
 pub(in crate::learning) async fn reveal(
     library: &Store,
     id: Uuid,
@@ -273,10 +272,10 @@ pub(in crate::learning) async fn reveal(
             }
             let now = tx.now();
             if let Some(attempt) = active_attempt(tx, &row)? {
-                return revealed(&row, answer(tx, &row)?, attempt.session_id, now);
+                return revealed(tx, &row, attempt.session_id, now);
             }
             let session_id = Uuid::new_v4();
-            let card = revealed(&row, answer(tx, &row)?, session_id, now)?;
+            let card = revealed(tx, &row, session_id, now)?;
             tx.execute(
                 "INSERT INTO review_sessions (id, card_id, card_version, expires_at)
                  VALUES (?1, ?2, ?3, ?4)",
@@ -342,7 +341,11 @@ pub(in crate::learning) async fn rate(
             if !is_attempt && active_attempt(tx, &row)?.is_some() {
                 return Err(conflict("Rate the saved first attempt for this card"));
             }
-            let mut result = scheduler::rate(&row, body.rating, now)?;
+            let home=super::preset::Home::load(tx,&row)?;
+            let mut result=match &home {
+                Some(home)=>home.grade(tx,&row,body.rating,now)?,
+                None=>scheduler::rate(&row,body.rating,now)?,
+            };
             tx.execute(
                 "UPDATE learning_cards SET stability = ?2, difficulty = ?3, last_review = ?4,
                      due_at = ?5, version = ?6, review_count = ?7, updated_at = ?4
@@ -370,6 +373,7 @@ pub(in crate::learning) async fn rate(
                     Micros(now),
                 ],
             )?;
+            if let Some(home)=home {home.count_answer(tx,id,body.request_id,now)?;}
             Ok(result)
         })
         .await
@@ -408,10 +412,9 @@ pub(in crate::learning) async fn start_attempt(
             let row = attempt_card(db, id, body.expected_version)?;
             if let Some(previous) = active_attempt(db, &row)? {
                 previous.confirm_request(&body)?;
-                let answer = answer(db, &row)?;
                 return Ok(AttemptStart::Done(Box::new(attempted(
+                    db,
                     &row,
-                    answer,
                     previous.into_data(),
                 )?)));
             }
@@ -462,8 +465,7 @@ pub(in crate::learning) async fn finish_attempt(
                     evaluation,
                 }
             };
-            let answer = answer(tx, &row)?;
-            attempted(&row, answer, attempt)
+            attempted(tx, &row, attempt)
         })
         .await
 }

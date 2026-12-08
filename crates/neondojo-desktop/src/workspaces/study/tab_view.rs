@@ -222,6 +222,19 @@ impl Render for StudyTabView {
                 };
                 if self.fsrs.read(cx).active {
                     let cb = FsrsReviewCallbacks {
+                        on_toggle_original: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |_, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.fsrs.update(cx, |s, cx| {
+                                        s.show_original = !s.show_original;
+                                        s.sync_visuals(cx);
+                                    });
+                                    w.sync_anki_webview_visibility(cx);
+                                    cx.notify();
+                                })
+                            }
+                        }),
                         on_back: Rc::new({
                             let ws = ws_entity.clone();
                             move |_, cx| {
@@ -569,19 +582,32 @@ impl Render for StudyTabView {
                                 ws.update(cx, |w, cx| w.open_anki_sync_overview(window, cx))
                             }
                         }),
-                        on_export_apkg: Rc::new({
+                        on_export: Rc::new({
                             let ws = ws_entity.clone();
-                            move |id, _, cx| ws.update(cx, |w, cx| w.prompt_and_export_apkg(id, cx))
+                            move |id, format, _, cx| {
+                                ws.update(cx, |w, cx| w.prompt_and_export_deck(id, format, cx))
+                            }
                         }),
                         on_import_deck_apkg: Rc::new({
                             let ws = ws_entity.clone();
                             move |id, _, cx| {
-                                ws.update(cx, |w, cx| w.prompt_and_import_apkg(Some(id), cx))
+                                ws.update(cx, |w, cx| w.prompt_and_import_apkg(Some(id), false, cx))
+                            }
+                        }),
+                        on_set_reimport_policy: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |policy, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.flashcards.as_mut(cx).reimport_policy = policy;
+                                    cx.notify();
+                                })
                             }
                         }),
                         on_import_external_apkg: Rc::new({
                             let ws = ws_entity.clone();
-                            move |_, cx| ws.update(cx, |w, cx| w.prompt_and_import_apkg(None, cx))
+                            move |progress, _, cx| {
+                                ws.update(cx, |w, cx| w.prompt_and_import_apkg(None, progress, cx))
+                            }
                         }),
                         on_send_to_anki: Rc::new({
                             let ws = ws_entity.clone();

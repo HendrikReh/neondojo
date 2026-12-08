@@ -129,6 +129,35 @@ cargo test --locked -p neondojo --lib decision_library::
 cargo test --locked -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
 ```
 
+#### Study browser and queue query plans
+
+Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.
+
+```sh
+cargo test --locked -p neondojo --lib study_query_plans -- --ignored --nocapture
+```
+
+A local Apple M4 Pro run with the pinned SQLite 3.51.3 and the debug Rust profile gave these measurements. Elapsed time varies with host load.
+
+| Operation | Median | VM instructions | Rows returned |
+|---|---:|---:|---:|
+| All cards, cursor page | 0.14 ms | 877 | 51 |
+| Selected deck, total | 0.45 ms | 3,888 | 1 |
+| Selected deck, cursor page | 0.18 ms | 1,033 | 51 |
+| Selected deck, literal search page | 3.93 ms | 68,150 | 7 |
+| All cards, literal search total | 371 ms | 3,996,045 | 1 |
+| Selected deck, hierarchical topic page | 0.87 ms | 7,743 | 34 |
+| Selected deck, source annotation page | 1.35 ms | 5,442 | 51 |
+| Selected deck, question sort, page 10 | 2.30 ms | 21,438 | 51 |
+| All deck picker totals and due counts | 130 ms | 1,370,412 | 64 |
+| Native daily introductions | 0.63 ms | 8,098 | 1 |
+| All-card study overview | 1,223 ms | 8,858,760 | 1 |
+| Selected deck queue | 29.5 ms | 186,866 | 1 |
+
+A cursor page seeks the card primary key, or `(deck_id, card_id)` for a selected deck. The SQL result includes one extra row to establish whether another page exists. Question sorting uses a temporary sort over the selected candidates. A collection-wide literal substring total examines every card. The date-leading index restricts daily introductions to recent reviews, and the per-card history index checks for earlier activity. On the same data the previous selected-deck total took 241,563 VM instructions, the previous selected-deck literal text page took 7,495,911, and daily introductions took 928,761.
+
+The overview counts each card once across shared memberships and applies native and imported budgets in SQL. In two interleaved comparisons on the same connection, the median overview time changed from 618 to 533 ms and from 742 to 538 ms. The selected-deck queue also counts waiting reviews in each affected card's original home deck, because those reviews can reduce its new-card allowance.
+
 ### NeonGammon checker rollout reference
 
 These historical measurements compare two checker plays against the published [NeonGammon #54 reference intervals](https://github.com/HendrikReh/neongammon/issues/54).
@@ -223,6 +252,48 @@ cargo test --locked -p neondojo --test library_facade mat_corpus:: -- --ignored 
 ```
 
 Use the main app’s folder import with a disposable SQLite library to exercise a mixed-format corpus. The [historical import reports](../import-corpus-results.md) record the file counts, duplicates and import failures observed with earlier builds.
+
+### Anki package fidelity
+
+The reference manifest at `tests/fixtures/anki-reference.json` pins eleven community packages, totaling 437 notes, 437 cards and 2,068 media entries. The packages live locally in `assets/anki decks/`. In a worktree, set `NEONDOJO_ANKI_CORPUS` to that directory in the main checkout. The corpus test skips each missing file. The two-dice package is available from [AnkiWeb](https://ankiweb.net/shared/info/1000950600).
+
+Use Anki 25.9.4 for repeatable reference output. Its package reader restores a known reference deck into a temporary collection, preserving source IDs, schedules and the collection epoch. The fixture test in `tools/test_anki_fidelity.py` also generates original cloze, image occlusion and audio cards, a flagged reviewed card and its review log. It exercises `collection.anki2`, `collection.anki21`, `collection.anki21b` and a whole-collection export.
+
+```sh
+anki_python="$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python"
+"$anki_python" -m unittest discover -s tools -p 'test_anki_fidelity.py' -v
+package="${NEONDOJO_ANKI_CORPUS:-assets/anki decks}/Backgammon_Opening_Moves.apkg"
+reference=$(mktemp)
+"$anki_python" tools/anki_fidelity.py snapshot "$package" > "$reference"
+cargo run --locked -p neondojo --example verify_anki_fidelity -- "$package" "$reference"
+```
+
+The independent Rust reader first checks source note IDs, GUIDs, model IDs, modification times, tags and the exact UTF-8 bytes of each field. To run that check alone, pass `--notes-only` before the package path. Set `NEONDOJO_ANKI_FIDELITY=$PWD/target/debug/examples/verify_anki_fidelity` when running the Python tests to check every present community package through SQLite as well as reading notes from each generated format. With the verifier enabled, the generated two-template and cloze fixture checks both legacy and modern package imports with an unavailable Anki interpreter.
+
+The native reviewer comparison uses Anki 25.9.4 to answer the same cards in disposable collections. It checks daily new and review limits, home and shared deck memberships, all four rating buttons, learning and relearning steps, due dates at rollover and FSRS memory. Run `test_anki_fidelity.ReferenceTests.test_native_review_against_anki_scheduler` with the verifier and reference interpreter configured as below. The fixtures include both legacy and modern deck and collection packages. A deck export can omit collection-wide FSRS settings even when its presets carry FSRS parameters.
+
+The rendered comparison also checks every recognized XG2Anki position against an independent projection of the original fields. The corpus pins 126 checker decisions, 70 cube offers and 13 cube responses, including both GNUbg IDs, the full board, XGID rules, player names and source actions. Run `test_anki_fidelity.ReferenceTests.test_xg2anki_decisions_and_local_alternatives` with the reference interpreter, `PYTHONPATH=tools`, the built verifier and the bundled NeonGammon assets (`NEONDOJO_NEONGAMMON_ASSETS`). It imports generated legacy and modern packages, submits an equivalent checker play, an imported cube response and independently graded alternatives, and records each rating through the native facade. The same test explicitly exports an Anki-compatible copy and round-trips the native deck with progress through a second library, checking the card, answer and original faces after two imports.
+
+On macOS, run `"$ANKI_PYTHON" tools/verify_anki_occlusion_pixels.py` to compare stock image occlusion with the native WebKit renderer. The check creates its own cards using Anki Desktop's built-in note type. It compares interior RGBA samples, highlight-border presence and toggle visibility on both sides, after a click and after the stock **M** shortcut.
+
+On macOS, the display check uses two representative decisions and the real template from the optional UBC corpus. It creates temporary Anki decks with each template parameter, builds the native reviewer faces, then compares their WebKit controls, text, visibility and display settings with Anki Desktop's installed Qt reviewer. It also checks the built-in presets, the note-type fallback, and editing display settings before clicking a multiple-choice answer. Run it with the Anki 25.9.4 interpreter.
+
+```sh
+"$ANKI_PYTHON" tools/verify_xg2anki_display.py \
+  "assets/anki decks/UBC Final 2024.apkg" target/debug/examples/verify_anki_fidelity
+```
+
+Pass `--presets` to compare a repeated content-only import with Anki’s deck assignments and the complete exported settings, including legacy JSON and modern protobuf fields. The SQLite settings column contains the complete legacy preset object or the decoded fields of a modern preset. The modern preset’s original protobuf is also stored verbatim. The verifier checks the source deck IDs and the live library deck links. Run `python3 tools/anki_fidelity.py compare-presets reference.json library.sqlite` against a library directly after importing the reference package.
+
+Pass `--scheduling` to the Rust verifier to exercise a content-only import followed by two imports with learning progress. The generated progress fixture covers original and version 2 decks, compressed decks and a compressed collection. It compares all scheduler columns and every review-log entry with Anki, including signed intervals and manual entries. Anki’s Card Info supplies the expected due dates and repetition counts. Generate a fresh reference on the same machine when comparing day boundaries or buried cards. Run `python3 tools/anki_fidelity.py compare-scheduling reference.json library.sqlite` to check a freshly imported library independently.
+
+The generated audio fixture runs `--playback` on macOS with Swift and WebKit. It imports both legacy and modern packages, compares the stored sound markers and ordered question/answer lists with Anki, and opens each reviewer body in a temporary WebKit window. The check observes actual playback start and end events for silent WAV and MP3 clips, including repeats, silent sides, cloze reveal, and manual replay of question audio from the answer. The Anki interpreter is disabled for the NeonDojo import.
+
+The full example then imports one package through the desktop's `BackendFacade` into a fresh main-app SQLite library, shuts it down, and verifies persisted source note rows, model definitions and card-to-note links. Pass `--stored-model` for the source checks alone. Use `--rendered` to compare both stored template outputs, CSS, and the front and back returned by the desktop reviewer. The reference takes the template HTML from Anki and applies the established NeonDojo input and reveal markup to its typed-answer markers. For legacy packages the comparison includes the entire model JSON. For modern packages it includes every original protobuf configuration and its identifying columns, even detached field and template records. The full check then compares each card's front, back, CSS, extracted audio references, deck membership and tags, plus media names and bytes. It returns a nonzero status on an import error or a difference. The reference captures Anki's template engine output before reviewer widgets and JavaScript execute. A difference in a typed-answer marker identifies a rendering-stage difference. Browser interaction, script behavior and visual parity require separate checks.
+
+On 2026-12-07, all 437 notes, including their 23,915 fields, original tags, model definitions and card links, matched the reference after SQLite import. The Rust renderer also matched both Anki template faces, reviewer faces and CSS for all 437 cards. The separate full-library comparison includes the editable NeonDojo study tags, which are normalized on import. The source checks include the original tag strings.
+
+The full snapshot additionally records note GUIDs and field hashes, note types with their templates and CSS, decks, presets, card state and review logs. The reference reads original schema-11 JSON before Anki upgrades it. Use `python3 tools/anki_fidelity.py compare-source reference.json library.sqlite` to verify stored original data independently of display differences. To compare two full snapshots, run `python3 tools/anki_fidelity.py compare reference.json candidate.json`. To inspect the manifest entry for a new corpus package, use `snapshot --summary`. The checked-in manifest contains counts and digests. Keep the third-party packages and per-card snapshots local.
 
 ### User guide screenshots
 

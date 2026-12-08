@@ -111,7 +111,6 @@ The native app reads bootstrap settings and `~/Library/Application Support/NeonD
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until saved in Settings (the native app also checks standard macOS binary directories) |
 | `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory from which optional TachiAI reads its `v6_192_nf` networks and Bebop bearoff database |
 | `NEONDOJO_PURETD_HOME` | unset (`local-data/puretd` or sibling `puretd/local-exports`) | Directory holding PureTD's exported BGNV weights and `bg_bearoff_c.bin` bearoff tables |
-| `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS, else `python3` | Interpreter for third-party Anki `.apkg` deck imports |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | API key for a local AnkiConnect add-on when required |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` | unset, `gpt-6.2-sol`, `high` | Environment fallback for optional AI assessments (`low`, `medium`, `high`, `xhigh`, or `max`) |
 

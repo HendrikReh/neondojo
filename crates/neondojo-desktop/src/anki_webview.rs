@@ -12,6 +12,8 @@
 //! macOS `NSWindow` is present, [`AnkiCardFaceView`] degrades gracefully to a
 //! testable GPUI fallback container with zero AppKit/WebKit initialization.
 
+mod xg2anki;
+
 use crate::app_context::DesktopAppContext;
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, RgbHex};
@@ -20,8 +22,8 @@ use gpui_kit::{
     TestSupportExt, Window, base::StyledExt, div, px,
 };
 use neondojo::learning::AnkiCardFaceParts;
-pub use neondojo::learning::{Side as AnkiCardSide, anki_flashcards::is_valid_package_hash};
-use neondojo_i18n::I18n;
+pub use neondojo::learning::{Side as AnkiCardSide, anki_flashcards::is_valid_media_namespace};
+use neondojo_i18n::{I18n, Locale};
 use uuid::Uuid;
 
 /// Custom WebKit URL scheme registered exclusively for imported Anki cards.
@@ -150,7 +152,7 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
             if raw_name.is_empty() || raw_name.contains('/') {
                 return None;
             }
-            if !is_valid_package_hash(package) {
+            if !is_valid_media_namespace(package) {
                 return None;
             }
             let name = percent_decode_segment(raw_name)?;
@@ -160,7 +162,6 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
                 || name == ".."
                 || name.contains('/')
                 || name.contains('\\')
-                || name.contains("..")
                 || name.chars().any(char::is_control)
             {
                 return None;
@@ -187,6 +188,40 @@ pub fn is_allowed_navigation_url(url: &str) -> bool {
     )
 }
 
+/// WebKit's media decoder probes files using single byte ranges, including
+/// the first two bytes before it requests the rest of the track.
+fn media_range(
+    header: Option<&str>,
+    length: usize,
+) -> (isize, std::ops::Range<usize>, Option<String>) {
+    let Some((start, end)) = header
+        .and_then(|h| h.strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'))
+    else {
+        return (200, 0..length, None);
+    };
+    let range = match (start, end) {
+        ("", suffix) => suffix
+            .parse::<usize>()
+            .ok()
+            .map(|n| length.saturating_sub(n)..length),
+        (first, "") => first.parse::<usize>().ok().map(|n| n..length),
+        (first, last) => first
+            .parse::<usize>()
+            .ok()
+            .zip(last.parse::<usize>().ok())
+            .map(|(a, b)| a..b.saturating_add(1).min(length)),
+    };
+    match range {
+        Some(r) if !r.is_empty() => {
+            let value = format!("bytes {}-{}/{}", r.start, r.end - 1, length);
+            (206, r, Some(value))
+        }
+        Some(_) => (416, 0..0, Some(format!("bytes */{length}"))),
+        None => (200, 0..length, None), // Ignore malformed and multipart ranges.
+    }
+}
+
 fn format_css_hex(hex: RgbHex) -> String {
     format!("#{:06x}", hex.0 & 0x00ff_ffff)
 }
@@ -196,8 +231,13 @@ struct CardFaceDocument {
     policy: String,
 }
 
-fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFaceDocument {
-    let (base_tag, base_uri) = if is_valid_package_hash(&parts.package) {
+fn prepare_anki_face(
+    parts: &AnkiCardFaceParts,
+    palette: NeonPalette,
+    review_state: &str,
+    locale: Locale,
+) -> CardFaceDocument {
+    let (base_tag, base_uri) = if is_valid_media_namespace(&parts.package) {
         let base = format!("{ANKI_SCHEME}://media/{}/", parts.package);
         (
             format!(r#"<base href="{base}">"#),
@@ -221,11 +261,26 @@ fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFac
     } else {
         ""
     };
+    let occlusion = if parts.content.contains("anki.imageOcclusion.setup") {
+        concat!(
+            "<script>",
+            include_str!("anki_image_occlusion.js"),
+            "</script>"
+        )
+    } else {
+        ""
+    };
+    let body =
+        parts.reviewer_body_with_play_label(I18n::t(locale, "card-practice", "ankiPlayAudio"));
+    let reviewer = if parts.xg2anki {
+        xg2anki::document_body(review_state, &body).into()
+    } else {
+        body
+    };
     let html = format!(
-        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}</head><body class="card card{} mac{night_classes}">{}</body></html>"#,
+        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}{occlusion}</head><body class="card card{} mac{night_classes}">{reviewer}</body></html>"#,
         parts.style_text(),
         parts.template_number,
-        parts.content
     );
     CardFaceDocument { html, policy }
 }
@@ -235,8 +290,8 @@ fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFac
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{
-        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, is_allowed_navigation_url,
-        parse_anki_scheme_url, prepare_anki_face,
+        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, Locale, current_locale,
+        is_allowed_navigation_url, parse_anki_scheme_url, prepare_anki_face,
     };
     use crate::keybindings::{
         CheckOrContinue, CloseModal, FocusSearch, GoHome, OpenCommandPalette, OpenSettings, Quit,
@@ -286,8 +341,9 @@ mod macos {
     struct SchemeHandlerIvars {
         facade: BackendFacade,
         tokio: Handle,
-        palette: Arc<Mutex<NeonPalette>>,
+        appearance: Arc<Mutex<(NeonPalette, Locale)>>,
         active_tasks: Arc<Mutex<HashMap<usize, Arc<AtomicBool>>>>,
+        review_state: super::xg2anki::FaceState,
     }
 
     /// Raw task pointer wrapper kept alive until the main-thread callback consumes it.
@@ -305,6 +361,7 @@ mod macos {
 
     enum SchemeFetchOutcome {
         Ok {
+            content_range: Option<String>,
             status: NSInteger,
             content_type: String,
             csp: String,
@@ -342,6 +399,7 @@ mod macos {
 
         match outcome {
             SchemeFetchOutcome::Ok {
+                content_range,
                 status,
                 content_type,
                 csp,
@@ -357,10 +415,17 @@ mod macos {
                 let k_cache = NSString::from_str("Cache-Control");
                 let v_cache = NSString::from_str("no-store");
 
-                let headers = NSDictionary::from_slices(
-                    &[&*k_ct, &*k_csp, &*k_nosniff, &*k_cache],
-                    &[&*v_ct, &*v_csp, &*v_nosniff, &*v_cache],
-                );
+                let k_len = NSString::from_str("Content-Length");
+                let v_len = NSString::from_str(&body.len().to_string());
+                let k_range = NSString::from_str("Content-Range");
+                let v_range = content_range.as_deref().map(NSString::from_str);
+                let mut keys = vec![&*k_ct, &*k_csp, &*k_nosniff, &*k_cache, &*k_len];
+                let mut values = vec![&*v_ct, &*v_csp, &*v_nosniff, &*v_cache, &*v_len];
+                if let Some(value) = v_range.as_deref() {
+                    keys.push(&k_range);
+                    values.push(value);
+                }
+                let headers = NSDictionary::from_slices(&keys, &values);
                 let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
                     NSHTTPURLResponse::alloc(),
                     &handle.url,
@@ -411,6 +476,9 @@ mod macos {
                 url_scheme_task: &ProtocolObject<dyn WKURLSchemeTask>,
             ) {
                 let request = unsafe { url_scheme_task.request() };
+                let range = request
+                    .valueForHTTPHeaderField(&NSString::from_str("Range"))
+                    .map(|v| v.to_string());
                 let Some(url) = request.URL() else {
                     fail_task(url_scheme_task, 400, "Missing request URL");
                     return;
@@ -445,8 +513,9 @@ mod macos {
                     active_tasks: Arc::clone(&ivars.active_tasks),
                 };
 
+                let review_state = ivars.review_state.clone();
                 let facade = ivars.facade.clone();
-                let palette = Arc::clone(&ivars.palette);
+                let appearance = Arc::clone(&ivars.appearance);
                 let tokio_handle = ivars.tokio.clone();
 
                 tokio_handle.spawn(async move {
@@ -454,12 +523,19 @@ mod macos {
                         AnkiSchemeRoute::Card { card_id, side } => {
                             match facade.get_anki_card_face_parts(card_id, side).await {
                                 Ok(parts) => {
-                                    let active_palette = palette
+                                    let (active_palette, locale) = appearance
                                         .lock()
                                         .map(|guard| *guard)
                                         .unwrap_or_else(|err| *err.into_inner());
-                                    let doc = prepare_anki_face(&parts, active_palette);
+                                    let state = if parts.xg2anki {
+                                        review_state.for_face(card_id, side, &parts.package)
+                                    } else {
+                                        String::new()
+                                    };
+                                    let doc =
+                                        prepare_anki_face(&parts, active_palette, &state, locale);
                                     SchemeFetchOutcome::Ok {
+                                        content_range: None,
                                         status: 200,
                                         content_type: "text/html; charset=utf-8".into(),
                                         csp: doc.policy,
@@ -474,12 +550,22 @@ mod macos {
                         }
                         AnkiSchemeRoute::Media { package, name } => {
                             match facade.get_anki_media_blob(&package, &name).await {
-                                Ok(blob) => SchemeFetchOutcome::Ok {
-                                    status: 200,
-                                    content_type: blob.content_type,
-                                    csp: ANKI_MEDIA_CSP.to_owned(),
-                                    body: blob.bytes,
-                                },
+                                Ok(blob) => {
+                                    let (status, bytes, content_range) =
+                                        super::media_range(range.as_deref(), blob.bytes.len());
+                                    let body = if status == 200 {
+                                        blob.bytes
+                                    } else {
+                                        blob.bytes[bytes].to_vec()
+                                    };
+                                    SchemeFetchOutcome::Ok {
+                                        status,
+                                        content_range,
+                                        content_type: blob.content_type,
+                                        csp: ANKI_MEDIA_CSP.into(),
+                                        body,
+                                    }
+                                }
                                 Err(err) => SchemeFetchOutcome::Err {
                                     code: 404,
                                     message: err.body.error,
@@ -525,13 +611,15 @@ mod macos {
             mtm: MainThreadMarker,
             facade: BackendFacade,
             tokio: Handle,
-            palette: Arc<Mutex<NeonPalette>>,
+            appearance: Arc<Mutex<(NeonPalette, Locale)>>,
+            review_state: super::xg2anki::FaceState,
         ) -> Retained<Self> {
             let this = mtm.alloc::<Self>().set_ivars(SchemeHandlerIvars {
                 facade,
                 tokio,
-                palette,
+                appearance,
                 active_tasks: Arc::new(Mutex::new(HashMap::new())),
+                review_state,
             });
             unsafe { msg_send![super(this), init] }
         }
@@ -666,8 +754,9 @@ mod macos {
         _handler: Retained<NeondojoAnkiSchemeHandler>,
         _nav_delegate: Retained<NeondojoAnkiNavigationDelegate>,
         _ui_delegate: Retained<NeondojoAnkiUiDelegate>,
-        palette: Arc<Mutex<NeonPalette>>,
+        appearance: Arc<Mutex<(NeonPalette, Locale)>>,
         loaded_url: Option<String>,
+        navigation_generation: std::rc::Rc<std::cell::Cell<u64>>,
         torn_down: bool,
     }
 
@@ -681,6 +770,8 @@ mod macos {
             facade: BackendFacade,
             tokio: Handle,
             palette: NeonPalette,
+            reveal: tokio::sync::mpsc::Sender<uuid::Uuid>,
+            review_state: super::xg2anki::FaceState,
             window: &mut Window,
             cx: &mut App,
         ) -> Option<Self> {
@@ -690,17 +781,26 @@ mod macos {
             }
             let mtm = MainThreadMarker::new()?;
 
-            let shared_palette = Arc::new(Mutex::new(palette));
-            let handler =
-                NeondojoAnkiSchemeHandler::new(mtm, facade, tokio, Arc::clone(&shared_palette));
+            let appearance = Arc::new(Mutex::new((palette, current_locale(cx))));
+            let handler = NeondojoAnkiSchemeHandler::new(
+                mtm,
+                facade,
+                tokio,
+                Arc::clone(&appearance),
+                review_state,
+            );
             let nav_delegate = NeondojoAnkiNavigationDelegate::new(mtm);
             let ui_delegate = NeondojoAnkiUiDelegate::new(mtm);
 
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            super::xg2anki::install_reveal_handler(mtm, &config, reveal);
             let data_store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
             let scheme = NSString::from_str(ANKI_SCHEME);
             let handler_proto = ProtocolObject::from_ref(&*handler);
             unsafe {
+                config.setMediaTypesRequiringUserActionForPlayback(
+                    objc2_web_kit::WKAudiovisualMediaTypes::Video,
+                );
                 config.setWebsiteDataStore(&data_store);
                 config.setURLSchemeHandler_forURLScheme(Some(handler_proto), &scheme);
             }
@@ -727,8 +827,9 @@ mod macos {
                 _handler: handler,
                 _nav_delegate: nav_delegate,
                 _ui_delegate: ui_delegate,
-                palette: shared_palette,
+                appearance,
                 loaded_url: None,
+                navigation_generation: Default::default(),
                 torn_down: false,
             })
         }
@@ -741,20 +842,40 @@ mod macos {
             if self.loaded_url.as_deref() == Some(url_str) {
                 return;
             }
-            let ns_str = NSString::from_str(url_str);
-            if let Some(url) = NSURL::URLWithString(&ns_str) {
-                let req = NSURLRequest::requestWithURL(&url);
-                let _ = unsafe { self.web_view.loadRequest(&req) };
-                self.loaded_url = Some(url_str.to_string());
+            let Some(url) = NSURL::URLWithString(&NSString::from_str(url_str)) else {
+                return;
+            };
+            let request = NSURLRequest::requestWithURL(&url);
+            let previous = self.loaded_url.replace(url_str.to_owned());
+            let generation = self.navigation_generation.get().wrapping_add(1);
+            self.navigation_generation.set(generation);
+            if let Some(card_id) = super::xg2anki::front_to_back(previous.as_deref(), url_str)
+                && self._handler.ivars().review_state.has_front(card_id)
+            {
+                // Capture only the current card's named display values before replacing its DOM.
+                super::xg2anki::load_answer(
+                    &self.web_view,
+                    request,
+                    card_id,
+                    self._handler.ivars().review_state.clone(),
+                    self.navigation_generation.clone(),
+                    generation,
+                );
+            } else {
+                self._handler.ivars().review_state.clear();
+                let _ = unsafe { self.web_view.loadRequest(&request) };
             }
         }
 
         pub(super) fn set_palette(&mut self, palette: NeonPalette, cx: &mut App) {
             let changed = {
-                let mut guard = self.palette.lock().unwrap_or_else(|err| err.into_inner());
+                let mut guard = self
+                    .appearance
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
                 let prev = *guard;
-                *guard = palette;
-                prev != palette
+                *guard = (palette, current_locale(cx));
+                prev != *guard
             };
             self.native_view.set_background(palette.surface, cx);
             if changed {
@@ -773,6 +894,13 @@ mod macos {
             if self.torn_down {
                 return;
             }
+            self.navigation_generation
+                .set(self.navigation_generation.get().wrapping_add(1));
+            super::xg2anki::save_display_settings(
+                &self.web_view,
+                self.loaded_url.as_deref(),
+                self._handler.ivars().review_state.clone(),
+            );
             self._handler.cancel_all_tasks();
             let cleanup_js = NSString::from_str(
                 "(function(){try{document.querySelectorAll('audio,video').forEach(function(m){m.pause();m.src='';});window.scrollTo(0,0);if(document.body){document.body.innerHTML='';}}catch(_){}})();",
@@ -787,8 +915,8 @@ mod macos {
 
         pub(super) fn teardown(&mut self) {
             if !self.torn_down {
+                self.stop_and_reset_for_card_transition();
                 self.torn_down = true;
-                self._handler.cancel_all_tasks();
                 unsafe {
                     self.web_view.stopLoading();
                     self.web_view.setNavigationDelegate(None);
@@ -888,16 +1016,43 @@ pub struct AnkiCardFaceView {
     visible: bool,
     palette: NeonPalette,
     native_host: Option<Box<dyn AnkiWebViewHost>>,
+    reveal: tokio::sync::mpsc::Sender<Uuid>,
+    review_state: xg2anki::FaceState,
 }
+
+pub struct AnkiShowAnswer(pub Uuid);
+impl gpui_kit::EventEmitter<AnkiShowAnswer> for AnkiCardFaceView {}
 
 impl AnkiCardFaceView {
     pub fn new(request: Option<AnkiCardFaceRequest>, cx: &mut Context<Self>) -> Self {
         let palette = NeonTheme::current_palette(cx);
+        let (reveal, mut commands) = tokio::sync::mpsc::channel::<Uuid>(1);
+        cx.spawn(async move |entity, cx| {
+            while let Some(card) = commands.recv().await {
+                if entity
+                    .update(cx, |view, cx| {
+                        if view.visible
+                            && view.request.as_ref().is_some_and(|r| {
+                                r.card_id == card && r.side_enum() == Some(AnkiCardSide::Front)
+                            })
+                        {
+                            cx.emit(AnkiShowAnswer(card));
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             request,
             visible: true,
             palette,
             native_host: None,
+            reveal,
+            review_state: Default::default(),
         }
     }
 
@@ -978,9 +1133,16 @@ impl AnkiCardFaceView {
                 .try_global::<crate::tokio_bridge::TokioBridge>()
                 .map(|_| crate::tokio_bridge::TokioBridge::handle(cx));
             if let (Some(facade), Some(tokio)) = (facade, tokio) {
-                self.native_host =
-                    macos::NativeAnkiWebViewHost::try_new(facade, tokio, palette, window, cx)
-                        .map(|host| Box::new(host) as Box<dyn AnkiWebViewHost>);
+                self.native_host = macos::NativeAnkiWebViewHost::try_new(
+                    facade,
+                    tokio,
+                    palette,
+                    self.reveal.clone(),
+                    self.review_state.clone(),
+                    window,
+                    cx,
+                )
+                .map(|host| Box::new(host) as Box<dyn AnkiWebViewHost>);
             }
         }
 
@@ -1118,6 +1280,22 @@ mod tests {
     const VALID_PKG: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
+    fn serves_webkit_media_ranges_and_reports_the_full_length() {
+        assert_eq!(
+            media_range(Some("bytes=0-1"), 100),
+            (206, 0..2, Some("bytes 0-1/100".into()))
+        );
+        assert_eq!(media_range(Some("bytes=-4"), 100).1, 96..100);
+        assert_eq!(media_range(Some("bytes=95-"), 100).1, 95..100);
+        assert_eq!(media_range(Some("bytes=4-999"), 100).1, 4..100);
+        assert_eq!(
+            media_range(Some("bytes=100-"), 100),
+            (416, 0..0, Some("bytes */100".into()))
+        );
+        assert_eq!(media_range(None, 100), (200, 0..100, None));
+    }
+
+    #[test]
     fn parses_valid_card_and_media_scheme_urls() {
         let id = Uuid::new_v4();
         assert_eq!(
@@ -1150,25 +1328,31 @@ mod tests {
     fn root_relative_and_package_relative_media_resolve_through_the_same_handler() {
         use objc2_foundation::{NSString, NSURL};
 
-        let base = NSURL::URLWithString(&NSString::from_str(&format!(
-            "neondojo-anki://media/{VALID_PKG}/"
-        )))
-        .unwrap();
-        for path in [
-            "sample%20image.png".into(),
-            format!("/api/anki-media/{VALID_PKG}/sample%20image.png"),
+        for package in [
+            VALID_PKG.to_owned(),
+            format!("ndeck-{VALID_PKG}-{VALID_PKG}"),
         ] {
-            let url = NSURL::URLWithString_relativeToURL(&NSString::from_str(&path), Some(&base))
-                .unwrap()
-                .absoluteString()
-                .unwrap();
-            assert_eq!(
-                parse_anki_scheme_url(&url.to_string()),
-                Some(AnkiSchemeRoute::Media {
-                    package: VALID_PKG.to_owned(),
-                    name: "sample image.png".into(),
-                })
-            );
+            let base = NSURL::URLWithString(&NSString::from_str(&format!(
+                "neondojo-anki://media/{package}/"
+            )))
+            .unwrap();
+            for path in [
+                "sample%20image.png".into(),
+                format!("/api/anki-media/{package}/sample%20image.png"),
+            ] {
+                let url =
+                    NSURL::URLWithString_relativeToURL(&NSString::from_str(&path), Some(&base))
+                        .unwrap()
+                        .absoluteString()
+                        .unwrap();
+                assert_eq!(
+                    parse_anki_scheme_url(&url.to_string()),
+                    Some(AnkiSchemeRoute::Media {
+                        package: package.clone(),
+                        name: "sample image.png".into(),
+                    })
+                );
+            }
         }
     }
 
@@ -1279,6 +1463,8 @@ mod tests {
         use crate::theme::{NeonPaletteId, ResolvedMode};
 
         let parts = AnkiCardFaceParts {
+            xg2anki: false,
+            audio: None,
             package: VALID_PKG.to_string(),
             css: r#".card::after { content: "<body>"; }"#.to_owned(),
             template_number: 12,
@@ -1288,7 +1474,7 @@ mod tests {
         };
 
         let club_light = NeonPalette::resolve(NeonPaletteId::Club, ResolvedMode::Light);
-        let light = prepare_anki_face(&parts, club_light);
+        let light = prepare_anki_face(&parts, club_light, "{}", Locale::En);
         let policy = light.policy;
         assert!(policy.contains(&format!("base-uri neondojo-anki://media/{VALID_PKG}/;")));
         assert!(!policy.contains("base-uri 'none'"));
@@ -1308,7 +1494,7 @@ mod tests {
         assert!(!light.contains("nightMode"));
 
         let paper_dark = NeonPalette::resolve(NeonPaletteId::Paper, ResolvedMode::Dark);
-        let dark = prepare_anki_face(&parts, paper_dark).html;
+        let dark = prepare_anki_face(&parts, paper_dark, "{}", Locale::En).html;
         assert!(dark.contains(&format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
@@ -1323,11 +1509,12 @@ mod tests {
         // An invalid stored fingerprint cannot contribute to the base tag or policy.
         let graphite_dark = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Dark);
         let incomplete = AnkiCardFaceParts {
+            audio: None,
             package: "missing".into(),
             content: "<p>Hello</p>".into(),
             ..parts
         };
-        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark);
+        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark, "{}", Locale::En);
         assert!(!fragment_doc.html.contains("<base "));
         assert!(fragment_doc.policy.contains(ANKI_CARD_CSP));
         assert!(fragment_doc.policy.contains("base-uri 'none';"));

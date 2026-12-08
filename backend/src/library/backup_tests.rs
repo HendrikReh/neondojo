@@ -115,7 +115,6 @@ async fn backup_export_check_restore_sanitizes_and_supports_rollback() -> Result
         crate::engine::Engine::new(MISSING_GNUBG.into()),
         crate::match_assessment::AssessmentProvider::unavailable(),
         None,
-        None,
     )
     .await?;
     let facade = crate::facade::BackendFacade::new(state.clone());
@@ -740,7 +739,6 @@ async fn restore_refuses_while_unstoppable_work_runs_and_prunes_generations() ->
         crate::engine::Engine::new(MISSING_GNUBG.into()),
         crate::match_assessment::AssessmentProvider::unavailable(),
         None,
-        None,
     )
     .await?
     .with_restore_waits(
@@ -830,7 +828,6 @@ async fn cancelled_restore_finishes_publication_under_maintenance() -> Result<()
         library.clone(),
         crate::engine::Engine::new(MISSING_GNUBG.into()),
         crate::match_assessment::AssessmentProvider::unavailable(),
-        None,
         None,
     )
     .await?;

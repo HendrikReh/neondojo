@@ -56,8 +56,12 @@ pub const APPLICATION_ID: i32 = 0x4e44_4a32;
 
 pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
-    steps: &[version_1],
+    steps: &[
+        version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
+        version_9, version_10,
+    ],
     functions: functions::register,
+    // Released schemas are immutable. Add future changes in a new step.
     latest_unreleased: false,
 };
 
@@ -100,6 +104,56 @@ fn version_1(tx: &Transaction<'_>) -> Result<()> {
          VALUES (1, x'00000000000000000000000000000001', ?1, ?2)",
         (DEFAULT_STANDARD_CONFIGURATION, now),
     )?;
+    Ok(())
+}
+
+fn version_2(tx: &Transaction<'_>) -> Result<()> {
+    // Pre-release imports may already have the source tables and linked notes.
+    tx.execute_batch(include_str!("schema_v2.sql"))?;
+    tx.execute_batch(
+        "ALTER TABLE anki_card_notes ADD COLUMN audio TEXT
+         CHECK (audio IS NULL OR json_type(audio) = 'object')",
+    )?;
+    Ok(())
+}
+
+fn version_3(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v3.sql"))?;
+    Ok(())
+}
+
+fn version_4(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v4.sql"))?;
+    Ok(())
+}
+
+fn version_5(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v5.sql"))?;
+    Ok(())
+}
+
+fn version_6(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v6.sql"))?;
+    Ok(())
+}
+
+fn version_7(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v7.sql"))?;
+    Ok(())
+}
+
+fn version_8(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v8.sql"))?;
+    Ok(())
+}
+
+fn version_9(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v9.sql"))?;
+    Ok(())
+}
+
+fn version_10(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v10.sql"))?;
     Ok(())
 }
 
@@ -177,8 +231,17 @@ impl Library {
         })
         .await??;
         // A failed open drops the lock.
-        let store =
-            Store::open_with(selection.current, &SCHEMA, mode != OpenMode::Existing).await?;
+        let backup_root = root.clone();
+        let backup_source = selection.current.clone();
+        let store = Store::open_with(
+            selection.current,
+            &SCHEMA,
+            mode != OpenMode::Existing,
+            Some(Box::new(move |from, to| {
+                backup::snapshot_before_upgrade(&backup_root, &backup_source, from, to)
+            })),
+        )
+        .await?;
         Ok(Self {
             root,
             store,

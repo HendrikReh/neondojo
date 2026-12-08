@@ -52,7 +52,6 @@ impl OnLibrary {
             Engine::new(gnubg.into()),
             AssessmentProvider::unavailable(),
             None,
-            None,
         )
         .await
         .unwrap();

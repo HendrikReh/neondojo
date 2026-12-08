@@ -285,8 +285,19 @@ pub(crate) async fn export_deck_apkg_to_path_service(
     id: Uuid,
     locale: Option<ConfigurationLocale>,
     destination: &std::path::Path,
+    compatible_copy: bool,
 ) -> Result<std::path::PathBuf, crate::domain_error::DomainError> {
-    let bytes = anki::build_deck_package(state, id, ExportQuery { locale }).await?;
+    if !destination
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("apkg"))
+    {
+        return Err(crate::domain_error::DomainError::invalid(
+            "Choose an .apkg destination for the Anki-compatible copy",
+        ));
+    }
+    let bytes =
+        anki::build_deck_package(state, id, ExportQuery { locale }, compatible_copy).await?;
     crate::export_file::write(destination, std::io::Cursor::new(bytes), "Anki package").await?;
     Ok(destination.to_path_buf())
 }

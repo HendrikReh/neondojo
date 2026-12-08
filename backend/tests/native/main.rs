@@ -1,3 +1,4 @@
+mod anki_schedule;
 mod checker_turns;
 mod engine_installation;
 mod game_plan_rules;
@@ -23,7 +24,6 @@ async fn open_library() -> (tempfile::TempDir, Library, BackendFacade) {
         library.clone(),
         Engine::new("/missing/gnubg".into()),
         AssessmentProvider::unavailable(),
-        None,
         None,
     )
     .await

@@ -325,11 +325,30 @@ else
     printf 'Note: skipped AppIcon.icns generation (neondojo-logo.svg bundled in Resources)\n' >&2
 fi
 
+deck_documents=""
+if [ "$bundle_id" = dev.neondojo.desktop ]; then
+    deck_documents='<key>CFBundleDocumentTypes</key><array>
+      <dict><key>CFBundleTypeName</key><string>NeonDojo Deck</string>
+        <key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Owner</string>
+        <key>LSItemContentTypes</key><array><string>dev.neondojo.deck</string></array></dict>
+      <dict><key>CFBundleTypeName</key><string>Anki Package</string>
+        <key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string>
+        <key>CFBundleTypeExtensions</key><array><string>apkg</string><string>colpkg</string></array></dict>
+      </array>
+      <key>UTExportedTypeDeclarations</key><array><dict>
+        <key>UTTypeIdentifier</key><string>dev.neondojo.deck</string>
+        <key>UTTypeDescription</key><string>NeonDojo Deck</string>
+        <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
+        <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>ndeck</string></array></dict>
+      </dict></array>'
+fi
+
 cat > "$contents_dir/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+${deck_documents}
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>

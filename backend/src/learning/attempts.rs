@@ -1,40 +1,27 @@
 use super::*;
 
-/// The card `card` revealed with its `answer` in the session `session_id`,
-/// with its rating intervals at `now`.
-pub(super) fn revealed(
-    card: &CardRow,
-    answer: CardAnswer,
-    session_id: Uuid,
-    now: DateTime<Utc>,
-) -> ApiResult<RevealedCard> {
-    Ok(RevealedCard {
-        card_id: card.id,
-        version: card.version,
-        answer,
-        intervals: scheduler::previews(card, now)?,
-        session_id,
-    })
-}
-
-/// The card `card` with its `answer` after the first attempt `attempt`.
-pub(super) fn attempted(
-    card: &CardRow,
-    answer: CardAnswer,
-    attempt: AttemptData,
-) -> ApiResult<AttemptedCard> {
-    Ok(AttemptedCard {
-        revealed: revealed(card, answer, attempt.session_id, Utc::now())?,
-        submitted: attempt.submitted,
-        evaluation: attempt.evaluation,
-    })
-}
-
 pub(super) async fn evaluate_card(
     state: &AppState,
     card: &CardContent,
     answer: &PracticeAnswer,
 ) -> ApiResult<PracticeEvaluation> {
+    if let Some(context) = &card.source.xg2anki {
+        let best = card
+            .solution
+            .decision
+            .as_ref()
+            .map(|d| d.best.as_str())
+            .unwrap_or_default();
+        return evaluation::evaluate_xg2anki(
+            state,
+            &card.kind,
+            &card.position,
+            context,
+            best,
+            answer,
+        )
+        .await;
+    }
     evaluation::evaluate(
         state,
         &card.kind,

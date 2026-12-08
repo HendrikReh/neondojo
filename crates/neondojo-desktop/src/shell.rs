@@ -998,6 +998,7 @@ impl AppShell {
                             cx.set_global(app_ctx);
                             shell.watch_database_restores(restore_rx, true, window, cx);
                             shell.apply_loaded_configuration(cfg, window, cx);
+                            crate::deck_documents::open_pending(shell, window, cx);
                             if let Some(analysis) = shell.workspaces.analysis.as_ref()
                                 && analysis.read(cx).match_id.is_none()
                                 && let Some(sel) = cx

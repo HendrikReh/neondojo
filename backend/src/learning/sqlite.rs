@@ -35,10 +35,10 @@ use uuid::Uuid;
 
 /// A deck with its card and due counts at `?1`, the time due cards are
 /// counted at: `decks.rs` counts `due_at <= now()`.
-const DECK: &str = "SELECT d.id, d.name, d.version, d.created_at,
+pub(in crate::learning) const DECK: &str = "SELECT d.id, d.name, d.version, d.created_at,
         (SELECT count(*) FROM deck_cards dc WHERE dc.deck_id = d.id),
-        (SELECT count(*) FROM deck_cards dc JOIN learning_cards c ON c.id = dc.card_id
-            WHERE dc.deck_id = d.id AND c.due_at <= ?1)
+        (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
+            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1)
     FROM decks d";
 
 fn deck(row: &Row<'_>) -> rusqlite::Result<Deck> {
@@ -307,6 +307,13 @@ pub(super) async fn write_cards(
 
 /// Remove `cards` from `deck_id`; every one must be a member.
 fn remove_memberships(tx: &WriteTx<'_>, deck_id: Uuid, cards: &[Uuid]) -> ApiResult<()> {
+    tx.execute(
+        "INSERT INTO removed_deck_memberships(deck_id,card_id)
+         SELECT deck_id,card_id FROM deck_cards
+         WHERE deck_id=?1 AND card_id IN (SELECT unhex(value) FROM json_each(?2))
+         ON CONFLICT DO NOTHING",
+        params![Id(deck_id), Ids(cards)],
+    )?;
     let removed = tx.execute(
         "DELETE FROM deck_cards
          WHERE deck_id = ?1 AND card_id IN (SELECT unhex(value) FROM json_each(?2))",
