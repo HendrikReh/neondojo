@@ -288,16 +288,15 @@ pub(crate) async fn unrated_match_ids_on_library(
         .read(move |db| -> ApiResult<_> {
             let sql = format!(
                 "WITH sides AS MATERIALIZED ({sides}),
-                 candidates AS MATERIALIZED (SELECT m.id AS id, m.played_on AS played_on
+                 candidates AS MATERIALIZED (SELECT m.id, m.played_on, m.source_revision
                      FROM matches m
                      WHERE NOT m.collection_only AND m.id IN (SELECT match_id FROM sides)),
                  {analyzed}
                  SELECT x.id FROM analyzed x
                  WHERE coalesce(x.analysis_status, '') NOT IN ('queued', 'running', 'completed')
                    AND NOT EXISTS (SELECT 1 FROM jobs j
-                       WHERE j.id = CASE WHEN x.analysis_id LIKE 'job:%'
-                           THEN unhex(replace(substr(x.analysis_id, 5), '-', '')) END
-                         AND j.status = 'completed' AND j.kind <> 'analysis' AND j.game_no IS NULL)
+                       WHERE j.match_uuid = x.id AND j.source_revision = x.source_revision
+                         AND j.kind = 'match' AND j.game_no IS NULL AND j.status = 'completed')
                    AND EXISTS (SELECT 1 FROM sides s WHERE s.match_id = x.id AND CASE s.side
                        WHEN 0 THEN x.pr_result->>'$.performance_rating.players[0].value'
                        WHEN 1 THEN x.pr_result->>'$.performance_rating.players[1].value' END IS NULL)

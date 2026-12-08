@@ -154,6 +154,96 @@ async fn a_new_played_date_drops_the_match_from_the_decision_index() {
     library.close().await;
 }
 
+#[tokio::test]
+async fn unrated_matches_exclude_completed_whole_match_jobs_without_a_selection() {
+    use crate::sqlite_store::codec::Id;
+    use rusqlite::params;
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+    let id = facade
+        .import_match_path(&fixture("tutorial.bgf"), None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let store = library.store();
+    let player = store
+        .read(move |db| -> anyhow::Result<_> {
+            Ok(db.query_row(
+            "SELECT profile_id FROM player_match_sides WHERE match_id = ?1 AND side = 0 AND rated",
+            [Id(id)],
+            |row| row.get::<_, Id>(0),
+        )?.0)
+        })
+        .await
+        .unwrap();
+    let unrated = async || facade.unrated_match_ids(player, false).await.unwrap();
+    assert!(unrated().await.contains(&id));
+
+    let job = uuid::Uuid::new_v4();
+    store
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                r#"INSERT INTO jobs (id, match_uuid, kind, plies, status, created_at, updated_at,
+                               engine_config, engine_snapshot, source_revision, completed_games,
+                               total_games, game_no, result)
+             SELECT ?1, id, 'match', 1, 'completed', 0, 0, '', '{}', source_revision, 1, 1, 1,
+                    '{"completed_games":1,"total_games":1,"players":[{"unavailable":1}]}'
+             FROM matches WHERE id = ?2"#,
+                params![Id(job), Id(id)],
+            )?;
+            tx.execute(
+                r#"INSERT INTO match_analysis_games (job_id, game_no, summary)
+             VALUES (?1, 1, '{"completed_games":1,"total_games":1}')"#,
+                [Id(job)],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        unrated().await.contains(&id),
+        "a single game does not cover the match"
+    );
+    store
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "UPDATE jobs SET game_no = NULL, total_games = 2,
+                    result = json_set(result, '$.total_games', 2) WHERE id = ?1",
+                [Id(job)],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let shown = facade.get_match_metadata(id).await.unwrap();
+    assert_eq!(shown.analysis_status.as_deref(), Some("partial"));
+    assert_eq!((shown.white_pr, shown.black_pr), (None, None));
+    assert!(
+        !unrated().await.contains(&id),
+        "a finished whole-match job must not be requeued"
+    );
+
+    store
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "UPDATE matches SET source_revision = source_revision + 1 WHERE id = ?1",
+                [Id(id)],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        unrated().await.contains(&id),
+        "the job for the old source is stale"
+    );
+    library.close().await;
+}
+
 /// Browse timings and query plans on a real library file, for the numbers a
 /// change to the browse SQL reports. The times are facade calls in this
 /// process: database execution plus row decoding, without the UI.
