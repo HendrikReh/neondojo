@@ -66,8 +66,10 @@ impl BackgroundWork {
 }
 
 pub(crate) struct Access {
-    /// Shared so background tasks can hold an owned read guard while they run.
+    /// Shared access for facade requests and background work that a restore must let finish.
     pub(crate) requests: Arc<RwLock<()>>,
+    /// Analysis jobs are paused only after facade requests have drained.
+    analysis_jobs: Arc<RwLock<()>>,
     transfer: Arc<Semaphore>,
     background: Arc<Background>,
     /// Monotonic counter incremented when a restore starts draining/replacing
@@ -138,6 +140,7 @@ impl Access {
         let (restore_started, _) = watch::channel(0u64);
         Self {
             requests: Arc::new(RwLock::new(())),
+            analysis_jobs: Arc::new(RwLock::new(())),
             transfer: Arc::new(Semaphore::new(1)),
             background: Arc::default(),
             restore_started,
@@ -175,14 +178,14 @@ impl Access {
         })
     }
 
-    /// Database access for an analysis job, which a restore stops, or `None`
+    /// Database access for an analysis job, which a restore pauses, or `None`
     /// while the database is being restored or prepared for a restore.
     pub(crate) fn try_job(&self) -> Option<OwnedRwLockReadGuard<()>> {
         let state = self.background.lock();
         if state.restoring {
             return None;
         }
-        self.requests.clone().try_read_owned().ok()
+        self.analysis_jobs.clone().try_read_owned().ok()
     }
 
     /// Close admission for a restore once no background work runs. Work that
@@ -273,32 +276,31 @@ where
             "Database is busy; retry the restore when current work finishes ({running} running)"
         ))
     })?;
-    // Terminate long-lived job-event streams so they release database activity
-    // before exclusive locks or generation replacement take effect.
+    let deadline = tokio::time::Instant::now() + state.backup.drain;
+    let timed_out =
+        |_| DomainError::conflict("Database is busy; retry the restore when current work finishes");
+    // Finish incoming requests before asking any analysis to give up its slot.
+    let maintenance = tokio::time::timeout_at(deadline, state.backup.requests.write())
+        .await
+        .map_err(timed_out)?;
     state.backup.notify_restore_started();
-    // Analysis jobs can hold their read access for hours, and the restore
-    // replaces their data anyway: stop them instead of waiting. The drain also
-    // stops a job claimed just before admission closed once it registers.
-    let drain = state
-        .running_jobs
-        .drain(crate::jobs::RESTORE_INTERRUPTED_ERROR);
+    // Jobs paused for a restore release their claims with checkpoints intact.
+    // The drain also catches a job claimed before admission closed.
+    let drain = state.running_jobs.drain_for_restore();
     if drain.interrupted > 0 {
         tracing::info!(
             interrupted = drain.interrupted,
-            "Database restore stops running analysis jobs"
+            "Pausing running analysis jobs for database restore"
         );
     }
-    // Drain requests already using the destination and reject new ones until
-    // the replacement finishes.
-    let maintenance = tokio::time::timeout(state.backup.drain, state.backup.requests.write())
+    let analysis = tokio::time::timeout_at(deadline, state.backup.analysis_jobs.write())
         .await
-        .map_err(|_| {
-            DomainError::conflict("Database is busy; retry the restore when current work finishes")
-        })?;
+        .map_err(timed_out)?;
     replace().await?;
-    drop(maintenance);
-    drop(admission);
     drop(drain);
+    drop(analysis);
+    drop(admission);
+    drop(maintenance);
     state.notify_database_restored();
     Ok(())
 }

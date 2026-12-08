@@ -70,7 +70,7 @@ Restore keeps the local GNUbg installation, engine thread counts and analysis co
 
 If Analysis has unsaved notes, choose **Save**, **Don’t Save**, or **Cancel** before replacing the library. **Save** stores the drafts in the current library before the restore activates the backup snapshot. If NeonDojo receives a restore notification after the library has already changed, use **Copy Unsaved Notes** to recover the drafts.
 
-Wait for any active benchmark, engine duel, AI assessment, or Anki sync to finish before restoring. NeonDojo stops running analysis jobs in the current library as it prepares to switch.
+Wait for any active benchmark, engine duel, AI assessment, or Anki sync to finish before restoring. NeonDojo waits for active library requests before pausing running analysis jobs. If the restore fails after jobs have paused, they return to the queue with their saved checkpoints.
 
 ### Import from NeonDojo Standalone
 

@@ -1,4 +1,88 @@
 use super::*;
+use crate::{
+    domain_error::ErrorKind,
+    library::test_support::{MISSING_GNUBG, OnLibrary},
+    settings::EngineSnapshot,
+};
+
+#[tokio::test]
+async fn restore_request_timeout_leaves_running_analysis_untouched() -> Result<()> {
+    let library = OnLibrary::open(MISSING_GNUBG, |state| {
+        state.with_restore_waits(Duration::from_millis(50), Duration::from_millis(100))
+    })
+    .await;
+    let facade = &library.facade;
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analysis-game1.sgf");
+    facade.import_match_path(&source, None).await?;
+    let backup_dir = tempfile::tempdir()?;
+    let path = facade.export_backup_to_path(backup_dir.path()).await?;
+
+    let position_id = library
+        .store()
+        .read(|db| {
+            Ok::<_, anyhow::Error>(
+                db.query_row("SELECT id FROM positions LIMIT 1", [], |row| {
+                    row.get::<_, crate::sqlite_store::codec::Id>(0)
+                })?
+                .0,
+            )
+        })
+        .await?;
+    let job = sqlite::create_position_job(
+        library.store(),
+        position_id,
+        "analysis",
+        1,
+        EngineSnapshot::gnubg(MISSING_GNUBG),
+    )
+    .await?;
+    let state = facade.state().clone();
+    let access = state.backup.try_job().context("job admission")?;
+    let claimed = claim(&state).await?.context("queued analysis")?;
+    assert_eq!(claimed.job.id, job.id);
+    let token = claimed.token;
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let running = tokio::spawn(async move {
+        let _access = access;
+        run_claimed_with(&state, &claimed.job, token, async move {
+            started
+                .send(())
+                .map_err(|_| anyhow::anyhow!("job test abandoned"))?;
+            std::future::pending().await
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), ready).await??;
+
+    let request = facade.db_access_guard()?;
+    let active_path = library.store().path();
+    let error = facade.restore_backup_path(&path, true).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert!(error.body.error.contains("retry the restore"));
+    assert_eq!(library.store().path(), active_path);
+    drop(request);
+    let unchanged = facade.get_job(job.id).await?;
+    assert_eq!(unchanged.status, "running");
+    assert_eq!(unchanged.attempts, 1);
+    assert_eq!(unchanged.error, None);
+    assert!(sqlite::renew(library.store(), job.id, token).await?);
+    assert!(!running.is_finished());
+
+    // If activation fails after it starts draining jobs, the old library
+    // can claim this job again without losing an attempt or accepting stale writes.
+    let drain = facade.state().running_jobs.drain_for_restore();
+    assert_eq!(drain.interrupted, 1);
+    tokio::time::timeout(Duration::from_secs(5), running).await???;
+    drop(drain);
+    let queued = facade.get_job(job.id).await?;
+    assert_eq!(queued.status, "queued");
+    assert_eq!(queued.attempts, 0);
+    assert_eq!(queued.error, None);
+    assert!(!sqlite::renew(library.store(), job.id, token).await?);
+    library.close().await;
+    Ok(())
+}
 
 #[tokio::test]
 async fn heartbeat_interval_defaults_and_must_fit_into_half_the_lease() {
@@ -46,11 +130,11 @@ fn an_expired_claim_cannot_unregister_its_successor() {
 #[test]
 fn a_job_registering_during_a_drain_is_stopped_until_the_drain_ends() {
     let jobs = RunningJobs::default();
-    let drain = jobs.drain(RESTORE_INTERRUPTED_ERROR);
+    let drain = jobs.drain_for_restore();
     assert_eq!(drain.interrupted, 0);
     let late = jobs.register(Uuid::new_v4(), Uuid::new_v4());
     assert!(late.stop.token.is_cancelled());
-    assert_eq!(late.stop.reason.get(), Some(&RESTORE_INTERRUPTED_ERROR));
+    assert_eq!(late.stop.reason.get(), Some(&StopReason::Restore));
     drop(drain);
     let after = jobs.register(Uuid::new_v4(), Uuid::new_v4());
     assert!(!after.stop.token.is_cancelled());

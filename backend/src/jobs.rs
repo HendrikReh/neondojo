@@ -25,7 +25,7 @@ pub const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(20);
 /// stop a job; the desktop client recognizes this text and labels it as cancelled.
 pub const CANCELLED_ERROR: &str = "Cancelled by user";
 
-/// Error of a job that a database restore stopped or found unfinished.
+/// Error of an unfinished job found in the restored snapshot.
 pub const RESTORE_INTERRUPTED_ERROR: &str = "Interrupted by database restore";
 
 /// Cancellation tokens of the jobs this process is running, so that cancelling
@@ -38,21 +38,25 @@ pub(crate) struct RunningJobs(std::sync::Mutex<Running>);
 #[derive(Default)]
 struct Running {
     jobs: std::collections::HashMap<(Uuid, Uuid), Stop>,
-    /// Set while a database restore drains running work. A job that a worker
-    /// claimed before the restore began but registers only now is stopped at
-    /// once with this reason instead of slipping past the drain.
-    draining: Option<&'static str>,
+    /// A claim registered during a drain also pauses for restore.
+    draining: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopReason {
+    Failed(&'static str),
+    Restore,
 }
 
 /// Stops one running job and records why; the first reason wins.
 #[derive(Clone, Default)]
 struct Stop {
     token: CancellationToken,
-    reason: std::sync::Arc<std::sync::OnceLock<&'static str>>,
+    reason: std::sync::Arc<std::sync::OnceLock<StopReason>>,
 }
 
 impl Stop {
-    fn stop(&self, reason: &'static str) {
+    fn stop(&self, reason: StopReason) {
         let _ = self.reason.set(reason);
         self.token.cancel();
     }
@@ -82,7 +86,7 @@ pub(crate) struct Drain<'a> {
 
 impl Drop for Drain<'_> {
     fn drop(&mut self) {
-        self.jobs.lock().draining = None;
+        self.jobs.lock().draining = false;
     }
 }
 
@@ -96,8 +100,8 @@ impl RunningJobs {
     fn register(&self, id: Uuid, lease: Uuid) -> RegisteredClaim<'_> {
         let stop = Stop::default();
         let mut running = self.lock();
-        if let Some(reason) = running.draining {
-            stop.stop(reason);
+        if running.draining {
+            stop.stop(StopReason::Restore);
         }
         let claim = (id, lease);
         running.jobs.insert(claim, stop.clone());
@@ -115,18 +119,18 @@ impl RunningJobs {
     pub(crate) fn cancel_with_reason(&self, id: Uuid, reason: &'static str) {
         for ((job, _), stop) in &self.lock().jobs {
             if *job == id {
-                stop.stop(reason);
+                stop.stop(StopReason::Failed(reason));
             }
         }
     }
 
-    /// Stop every running job, for example before a database restore, and
-    /// keep stopping jobs that register until the returned guard is dropped.
-    pub(crate) fn drain(&self, reason: &'static str) -> Drain<'_> {
+    /// Pause every running job, including jobs that register before the
+    /// returned guard is dropped.
+    pub(crate) fn drain_for_restore(&self) -> Drain<'_> {
         let mut running = self.lock();
-        running.draining = Some(reason);
+        running.draining = true;
         for stop in running.jobs.values() {
-            stop.stop(reason);
+            stop.stop(StopReason::Restore);
         }
         Drain {
             jobs: self,
@@ -305,9 +309,16 @@ async fn fill(
 
 /// Runs one queued benchmark or analysis job to completion.
 pub async fn run_one(state: &AppState) -> Result<bool> {
-    if crate::benchmarks::run_one(state).await? {
+    if let Some(_access) = state
+        .backup
+        .try_background(crate::database_backup::BackgroundWork::Benchmark)
+        && crate::benchmarks::run_one(state).await?
+    {
         return Ok(true);
     }
+    let Some(_access) = state.backup.try_job() else {
+        return Ok(false);
+    };
     let Some(claimed) = claim(state).await? else {
         return Ok(false);
     };
@@ -351,9 +362,27 @@ async fn claim_keeping(state: &AppState, owned: Vec<Uuid>) -> Result<Option<Clai
 
 async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     let Claimed { job, token } = claimed;
-    let result = execute_with_heartbeat(state, &job, token).await;
+    run_claimed_with(state, &job, token, execute(state, &job, token)).await
+}
+
+async fn run_claimed_with(
+    state: &AppState,
+    job: &Job,
+    token: Uuid,
+    execution: impl std::future::Future<Output = Result<Value>>,
+) -> Result<bool> {
+    let result = execute_with_heartbeat(state, job, token, execution).await;
     let (status, data, error) = match result {
-        Ok(data) => ("completed", Some(data), None),
+        Ok(None) => {
+            if !release_leases_in(state, vec![(job.id, token)])
+                .await?
+                .is_empty()
+            {
+                state.notify_job_status(job.id);
+            }
+            return Ok(true);
+        }
+        Ok(Some(data)) => ("completed", Some(data), None),
         Err(error) => ("failed", None, Some(format!("{error:#}"))),
     };
     let changed = { sqlite::finish(state.library(), job.id, token, status, data, error).await? };
@@ -363,24 +392,31 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     Ok(true)
 }
 
-async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
+async fn execute_with_heartbeat(
+    state: &AppState,
+    job: &Job,
+    token: Uuid,
+    execution: impl std::future::Future<Output = Result<Value>>,
+) -> Result<Option<Value>> {
     let claim = state.running_jobs.register(job.id, token);
     // The job future is large; keep it on the heap rather than in this frame.
     let work = Box::pin(with_heartbeat(
         state.library(),
         job.id,
         token,
-        execute(state, job, token),
+        execution,
         state.job_heartbeat,
     ));
     // Dropping the work on cancellation terminates its engine processes. A
     // job stopped before it registered never starts its work.
     tokio::select! {
         biased;
-        () = claim.stop.token.cancelled() => Err(anyhow::anyhow!(
-            claim.stop.reason.get().copied().unwrap_or(CANCELLED_ERROR)
-        )),
-        result = work => result,
+        () = claim.stop.token.cancelled() => match claim.stop.reason.get() {
+            Some(StopReason::Restore) => Ok(None),
+            Some(StopReason::Failed(reason)) => Err(anyhow::anyhow!(*reason)),
+            None => Err(anyhow::anyhow!(CANCELLED_ERROR)),
+        },
+        result = work => result.map(Some),
     }
 }
 
