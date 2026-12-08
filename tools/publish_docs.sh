@@ -55,6 +55,10 @@ else
   fi
 fi
 if ! "$docs_python" -c 'from importlib.metadata import version; assert version("zensical") == "0.1.4"' 2>/dev/null; then
+  if [ -n "${NEONDOJO_DOCS_PYTHON:-}" ]; then
+    echo "NEONDOJO_DOCS_PYTHON must point to an environment with Zensical 0.1.4." >&2
+    exit 1
+  fi
   "$docs_python" -m pip install -q zensical==0.1.4
 fi
 
