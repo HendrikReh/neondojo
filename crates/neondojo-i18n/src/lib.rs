@@ -222,9 +222,9 @@ mod tests {
         }
     }
 
-    /// The German interface names each backgammon concept one way: the cube
-    /// is "Doppler" ("Dopplerentscheidung", "mit Doppler"), checkers are
-    /// "Checker" ("Checkerzug"), and depths read "3-Ply".
+    /// Keep the German terms consistent across workspaces. Cube responses
+    /// use "annehmen" and "passen". Match types and phases use "Moneygame",
+    /// "Rennen", and "Auswürfeln".
     #[test]
     fn german_catalog_uses_one_term_per_concept() {
         let banned = [
@@ -235,6 +235,21 @@ mod tests {
             "Doppler-",
             "-ply",
             " Ply",
+            "Doppel / Annahme",
+            "Doppel / Ablehnung",
+            "Doppel/Annahme",
+            "Annahmevariante",
+            "minus Ablehnung",
+            "Doppler abgelehnt",
+            "Doppel ablehnen",
+            "Falsches Take",
+            "Falsches Pass",
+            "Money Game",
+            "Money-Game",
+            "Money-Spiel",
+            "Race",
+            "Bear-off",
+            "Ausspiel",
         ];
         for (group, entries) in catalog(Locale::De) {
             for (key, text) in entries {
