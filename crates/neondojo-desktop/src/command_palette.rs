@@ -65,7 +65,7 @@ fn build_palette_sections(
     current_mode: ThemeMode,
     has_open_match: bool,
 ) -> Vec<PaletteSection> {
-    let nav_entries = vec![
+    let mut nav_entries = vec![
         PaletteEntry {
             label: I18n::t(locale, "workspace", "homeTitle").to_owned(),
             keywords: vec!["home", "start", "welcome"],
@@ -115,6 +115,15 @@ fn build_palette_sections(
             checked: active_workspace == Some(WorkspaceId::Extras),
         },
     ];
+
+    if active_workspace.is_some_and(WorkspaceId::has_resizable_panes) {
+        nav_entries.push(PaletteEntry {
+            label: I18n::t(locale, "app", "menu.resetWidths").to_owned(),
+            keywords: vec!["reset", "pane", "width", "layout", "spalten"],
+            command: PaletteCommand::ResetPaneWidths,
+            checked: false,
+        });
+    }
 
     let mut action_entries = vec![
         PaletteEntry {
@@ -281,12 +290,6 @@ fn build_palette_sections(
                     command: PaletteCommand::CopyPositionId,
                     checked: false,
                 },
-                PaletteEntry {
-                    label: I18n::t(locale, "app", "menu.resetWidths").to_owned(),
-                    keywords: vec!["reset", "pane", "width", "layout", "spalten"],
-                    command: PaletteCommand::ResetPaneWidths,
-                    checked: false,
-                },
             ],
         });
     }
@@ -431,6 +434,34 @@ pub(crate) fn open_command_palette_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_pane_widths_follows_the_active_workspace() {
+        for (workspace, expected) in [
+            (Some(WorkspaceId::Study), true),
+            (Some(WorkspaceId::Analysis), true),
+            (Some(WorkspaceId::Library), false),
+            (None, false),
+        ] {
+            for has_open_match in [false, true] {
+                let sections = build_palette_sections(
+                    Locale::En,
+                    workspace,
+                    NeonPaletteId::Graphite,
+                    ThemeMode::System,
+                    has_open_match,
+                );
+                let offered = sections
+                    .iter()
+                    .flat_map(|section| &section.entries)
+                    .any(|entry| matches!(entry.command, PaletteCommand::ResetPaneWidths));
+                assert_eq!(
+                    offered, expected,
+                    "{workspace:?}, has_open_match = {has_open_match}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn find_is_offered_only_in_workspaces_with_a_search() {

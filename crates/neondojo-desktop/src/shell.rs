@@ -2351,15 +2351,12 @@ impl AppShell {
                     && let Some(study) = self.workspaces.study.clone()
                 {
                     study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
-                } else {
-                    if self.view != AppView::Workspace(WorkspaceId::Analysis) {
-                        self.select_workspace(WorkspaceId::Analysis, window, cx);
-                    }
-                    if let Some(analysis) = self.workspaces.analysis.clone() {
-                        analysis.update(cx, |ws, cx| {
-                            ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
-                        });
-                    }
+                } else if self.view == AppView::Workspace(WorkspaceId::Analysis)
+                    && let Some(analysis) = self.workspaces.analysis.clone()
+                {
+                    analysis.update(cx, |ws, cx| {
+                        ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
+                    });
                 }
             }
         }
