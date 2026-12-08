@@ -3,7 +3,7 @@
 use crate::app_context::{DesktopAppContext, library_error_message};
 use crate::i18n::{UiText, current_locale};
 use crate::local_state::LocalUiState;
-use crate::shell::AppShell;
+use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
@@ -99,7 +99,7 @@ fn current_library(cx: &App) -> Option<PathBuf> {
 impl AppShell {
     /// Open the Library File sheet.
     pub fn open_library_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
+        if self.request_close_dirty_settings(window, cx) || window.has_active_dialog(cx) {
             return;
         }
         let busy = ModalBusyLock::new_entity(false, cx);
@@ -254,6 +254,15 @@ impl AppShell {
                 return;
             }
             sheet.update(cx, |s, cx| s.set_phase(Phase::Opening, cx));
+            let Ok(allowed) = this.update_in(cx, |shell, window, cx| {
+                shell.confirm_library_change(LibraryChange::Switch, window, cx)
+            }) else {
+                return;
+            };
+            if !allowed.await {
+                sheet.update(cx, |s, cx| s.set_phase(Phase::Idle, cx));
+                return;
+            }
             let target = path.clone();
             let Ok(task) = cx.update(|_, cx| {
                 TokioBridge::spawn_write(cx, async move {

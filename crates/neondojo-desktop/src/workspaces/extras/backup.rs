@@ -9,6 +9,7 @@
 //!   `ExtrasWorkspace` emits `WorkspaceEvent::TriggerAppReset { reason: "backup_restore" }`
 
 use crate::i18n::{current_locale, format_domain_error};
+use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -22,8 +23,8 @@ use crate::workspaces::extras::{spawn_facade_read, spawn_facade_write};
 use chrono::Utc;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, PathPromptOptions, Render, SharedString, Styled, Task, TestSupportExt, Window,
-    base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
+    ParentElement, PathPromptOptions, Render, SharedString, Styled, Task, TestSupportExt,
+    WeakEntity, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::database_backup::{
     BackupCheck, BackupCompatibility, BackupContents, BackupTargetCounts,
@@ -234,6 +235,36 @@ impl RestoreReviewDialog {
         !self.restoring
             && !self.restored
             && matches!(self.target_counts, TargetCountsState::Ready(_))
+    }
+
+    fn request_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_replace() || self.busy.is_busy_cx(cx) {
+            return;
+        }
+        let shell = self.parent.read(cx).shell.clone();
+        let allowed = shell.map_or_else(
+            || Task::ready(true),
+            |shell| {
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.confirm_library_change(LibraryChange::Restore, window, cx)
+                    })
+                    .unwrap_or_else(|_| Task::ready(false))
+            },
+        );
+        self.busy.set_busy_cx(true, cx);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let allowed = allowed.await;
+            let _ = this.update_in(cx, |dlg, window, cx| {
+                dlg.busy.set_busy_cx(false, cx);
+                if allowed {
+                    dlg.execute_restore(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn execute_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -520,6 +551,7 @@ pub fn format_standalone_import_counts(
 
 /// Complete GPUI Database Backup sub-workspace.
 pub struct DatabaseBackupWorkspace {
+    shell: Option<WeakEntity<AppShell>>,
     visible: bool,
     export_phase: ExportPhase,
     selected_file: Option<PathBuf>,
@@ -531,8 +563,9 @@ pub struct DatabaseBackupWorkspace {
 }
 
 impl DatabaseBackupWorkspace {
-    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    pub fn new(shell: Option<WeakEntity<AppShell>>, _cx: &mut Context<Self>) -> Self {
         Self {
+            shell,
             visible: false,
             export_phase: ExportPhase::Idle,
             selected_file: None,
@@ -698,7 +731,7 @@ impl DatabaseBackupWorkspace {
                 let loc = current_locale(cx);
                 let state = footer_dlg.read(cx);
                 let can_replace = state.can_replace();
-                let restoring = state.restoring;
+                let busy = state.busy.is_busy_cx(cx);
                 let replace_dlg = footer_dlg.clone();
                 div()
                     .h_flex()
@@ -707,7 +740,7 @@ impl DatabaseBackupWorkspace {
                         ActionButton::new("backup-modal-cancel")
                             .icon(ActionIconName::Cancel)
                             .label(I18n::t(loc, "database-backup", "cancel"))
-                            .disabled(restoring)
+                            .disabled(busy)
                             .palette(p)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
@@ -716,10 +749,10 @@ impl DatabaseBackupWorkspace {
                             .icon(ActionIconName::Import)
                             .label(I18n::t(loc, "database-backup", "replace"))
                             .danger_solid()
-                            .disabled(!can_replace)
+                            .disabled(busy || !can_replace)
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                replace_dlg.update(cx, |d, cx| d.execute_restore(window, cx));
+                                replace_dlg.update(cx, |d, cx| d.request_restore(window, cx));
                             }),
                     )
                     .into_any_element()
@@ -1290,6 +1323,83 @@ mod tests {
         assert!(parse_backup_filename_timestamp("other.neondojo-sqlite").is_none());
     }
 
+    #[gpui_kit::test]
+    fn cancelling_restore_keeps_unsaved_notes(cx: &mut gpui_kit::TestAppContext) {
+        use crate::local_state::LocalUiState;
+        use crate::shell::WorkspaceId;
+        use crate::workspaces::analysis::state::NoteTargetKey;
+        use gpui_kit::WindowOptions;
+        use neondojo::annotations::AnnotationKind;
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let (dialog, analysis) = cx
+            .update_window(window, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.select_workspace(WorkspaceId::Analysis, window, cx)
+                });
+                let analysis = shell.read(cx).analysis_workspace().unwrap();
+                analysis
+                    .read(cx)
+                    .notes_drafts
+                    .clone()
+                    .update(cx, |drafts, _| {
+                        drafts
+                            .ensure_entry(NoteTargetKey {
+                                kind: AnnotationKind::Position,
+                                target_id: uuid::Uuid::new_v4(),
+                            })
+                            .set_comment("Keep this draft".into())
+                            .unwrap();
+                    });
+                let busy = ModalBusyLock::new_entity(false, cx);
+                let backup = cx.new(|cx| DatabaseBackupWorkspace::new(Some(shell.downgrade()), cx));
+                let dialog = cx.new(|cx| {
+                    let mut dialog = RestoreReviewDialog::new(
+                        PathBuf::from("unused.neondojo-sqlite"),
+                        BackupContents {
+                            created_at: None,
+                            matches: 0,
+                            saved_positions: 0,
+                            learning_cards: 0,
+                        },
+                        busy,
+                        backup,
+                        cx,
+                    );
+                    dialog.target_counts = TargetCountsState::Ready(BackupTargetCounts {
+                        matches: 0,
+                        saved_positions: 0,
+                        learning_cards: 0,
+                    });
+                    dialog
+                });
+                dialog.update(cx, |dlg, cx| dlg.request_restore(window, cx));
+                (dialog, analysis)
+            })
+            .unwrap();
+
+        cx.run_until_parked();
+        let (title, _) = cx
+            .pending_prompt()
+            .expect("restore asks about unsaved notes");
+        assert_eq!(title, "Save your notes before restoring the backup?");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert_eq!(analysis.read(cx).unsaved_note_count(cx), 1);
+            let dialog = dialog.read(cx);
+            assert!(dialog.can_replace());
+            assert!(!dialog.busy.is_busy_cx(cx));
+        });
+    }
+
     #[test]
     fn classifies_409_busy_and_503_drain_restore_errors_distinctly() {
         let busy = DomainError::conflict("Database backup or restore is already in progress");
@@ -1407,8 +1517,8 @@ mod tests {
         let imported_events_sub = Arc::clone(&imported_events);
         let (window, workspace) = cx
             .update(|cx| {
-                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                    let ws = cx.new(|cx| DatabaseBackupWorkspace::new(window, cx));
+                gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
+                    let ws = cx.new(|cx| DatabaseBackupWorkspace::new(None, cx));
                     cx.subscribe(&ws, move |_, event: &DatabaseBackupEvent, _| {
                         if matches!(event, DatabaseBackupEvent::StandaloneImported) {
                             imported_events_sub.fetch_add(1, Ordering::SeqCst);

@@ -72,7 +72,7 @@ use neondojo::api::{VersionInfo, version_info};
 use neondojo::runtime::CoreRuntime;
 use neondojo_i18n::{I18n, Locale, Param};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 /// Copyright line displayed in NeonDojo's About dialog and macOS app metadata.
@@ -314,6 +314,18 @@ pub enum AppView {
 
 /// Event emitted when the entire desktop shell resets workspace entities
 /// (e.g. after restoring a database backup).
+#[derive(Clone, Copy)]
+pub(crate) enum LibraryChange {
+    Switch,
+    Restore,
+}
+
+enum NotesReview {
+    Proceed,
+    Cancel,
+    KeepEditing,
+}
+
 #[derive(Debug, Clone)]
 pub struct AppResetEvent {
     pub generation: u64,
@@ -526,6 +538,7 @@ pub struct AppShell {
     config_load_generation: u64,
     last_window_title: SharedString,
     notices: Vec<AppNotice>,
+    recovered_notes: Vec<String>,
     benchmark_busy: bool,
     profile: ProfileHeaderSummary,
     play_defaults: Option<SavedPlayDefaults>,
@@ -545,6 +558,7 @@ pub struct AppShell {
     state_persist_path: Option<PathBuf>,
     /// An exit confirmation or unsaved-notes prompt is open for this intent.
     exit_prompt_intent: Option<ExitIntent>,
+    library_change_prompt: Weak<()>,
     /// The user confirmed the pending exit; it may proceed without re-prompting.
     exit_confirmed: bool,
     _config_load_task: Option<Task<()>>,
@@ -620,6 +634,7 @@ impl AppShell {
             config_load_generation: 0,
             last_window_title: SharedString::from("NeonDojo"),
             notices: Vec::new(),
+            recovered_notes: Vec::new(),
             benchmark_busy: false,
             profile: ProfileHeaderSummary::default(),
             play_defaults: None,
@@ -636,6 +651,7 @@ impl AppShell {
             last_dropped_files: Vec::new(),
             state_persist_path,
             exit_prompt_intent: None,
+            library_change_prompt: Weak::new(),
             exit_confirmed: false,
             _config_load_task: None,
             _restore_watch_task: None,
@@ -673,20 +689,17 @@ impl AppShell {
             }
             return false;
         }
-        if self.settings_modal_busy.is_busy_cx(cx) {
+        if self.settings_modal_busy.is_busy_cx(cx) || self.library_change_prompt.upgrade().is_some()
+        {
             if intent == ExitIntent::Quit {
                 exit_guard::cancel_quit();
             }
             return false;
         }
-        if window.has_active_dialog(cx)
-            && let Some(settings) = self.active_settings_view.clone()
-            && settings.read(cx).has_unsaved_changes()
-        {
+        if self.request_close_dirty_settings(window, cx) {
             if intent == ExitIntent::Quit {
                 exit_guard::cancel_quit();
             }
-            settings.update(cx, |view, cx| view.request_close(window, cx));
             return false;
         }
         if self.exit_confirmed {
@@ -728,8 +741,62 @@ impl AppShell {
             .map_or(0, |analysis| analysis.read(cx).unsaved_note_count(cx))
     }
 
-    /// Asks Save / Don't Save / Cancel for unsaved Analysis notes, then
-    /// completes or abandons `intent`.
+    pub(crate) fn request_close_dirty_settings(&self, window: &mut Window, cx: &mut App) -> bool {
+        if window.has_active_dialog(cx)
+            && let Some(settings) = self.active_settings_view.as_ref()
+            && settings.read(cx).has_unsaved_changes()
+        {
+            settings.update(cx, |view, cx| view.request_close(window, cx));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Keep library replacement on hold while drafts can still be saved to
+    /// the library they belong to.
+    pub(crate) fn confirm_library_change(
+        &mut self,
+        change: LibraryChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        if self.exit_prompt_intent.is_some()
+            || self.library_change_prompt.upgrade().is_some()
+            || self.settings_modal_busy.is_busy_cx(cx)
+            || self.request_close_dirty_settings(window, cx)
+        {
+            return Task::ready(false);
+        }
+        let count = self.unsaved_note_count(cx);
+        if count == 0 {
+            return Task::ready(true);
+        }
+        let pending = Rc::new(());
+        self.library_change_prompt = Rc::downgrade(&pending);
+        let (title, detail) = match change {
+            LibraryChange::Switch => ("switchLibraryTitle", "exitDetail"),
+            LibraryChange::Restore => ("restoreLibraryTitle", "restoreLibraryDetail"),
+        };
+        let generation = self.reset_generation;
+        let review = self.review_unsaved_notes(title, detail, "exitDiscard", count, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = review.await;
+            drop(pending);
+            this.update_in(cx, |shell, window, cx| {
+                if shell.reset_generation != generation {
+                    return false;
+                }
+                if matches!(outcome, NotesReview::KeepEditing) {
+                    window.close_dialog(cx);
+                    shell.select_workspace(WorkspaceId::Analysis, window, cx);
+                }
+                matches!(outcome, NotesReview::Proceed)
+            })
+            .unwrap_or(false)
+        })
+    }
+
     fn confirm_unsaved_notes(
         &mut self,
         intent: ExitIntent,
@@ -738,111 +805,17 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.exit_prompt_intent = Some(intent);
-        let locale = current_locale(cx);
-        let text = |key| I18n::t(locale, "annotation", key);
-        let title = text(match intent {
-            ExitIntent::Quit => "exitQuitTitle",
-            ExitIntent::CloseWindow => "exitCloseTitle",
-        });
-        let detail = I18n::format(
-            locale,
-            "annotation",
-            "exitDetail",
-            &[("count", Param::from(count as i64))],
-        );
-        let choice = window.prompt(
-            PromptLevel::Warning,
-            title,
-            Some(&detail),
-            &[
-                PromptButton::new(text("exitSave")),
-                PromptButton::new(text("exitDiscard")),
-                PromptButton::cancel(text("exitCancel")),
-            ],
-            cx,
-        );
+        let (title, discard) = match intent {
+            ExitIntent::Quit => ("exitQuitTitle", "exitDiscardQuit"),
+            ExitIntent::CloseWindow => ("exitCloseTitle", "exitDiscardClose"),
+        };
+        let review = self.review_unsaved_notes(title, "exitDetail", discard, count, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let choice = choice.await;
-            let save = match this.update_in(cx, |shell, window, cx| match choice {
-                Ok(0) => {
-                    if let Some(analysis) = shell.workspaces.analysis.clone() {
-                        Some(analysis.update(cx, |ws, cx| ws.save_unsaved_notes(window, cx)))
-                    } else {
-                        shell.finish_exit(intent, window, cx);
-                        None
-                    }
-                }
-                Ok(1) => {
-                    shell.finish_exit(intent, window, cx);
-                    None
-                }
-                _ => {
-                    shell.cancel_exit(intent);
-                    None
-                }
-            }) {
-                Ok(save) => save,
-                Err(_) => {
-                    if intent == ExitIntent::Quit {
-                        exit_guard::cancel_quit();
-                    }
-                    return;
-                }
-            };
-            let Some(save) = save else {
-                return;
-            };
-            let unsaved = save.await;
-            let updated = this.update_in(cx, |shell, window, cx| {
-                if unsaved == 0 {
-                    shell.finish_exit(intent, window, cx);
-                } else {
-                    shell.report_unsaved_notes(intent, unsaved, window, cx);
-                }
-            });
-            if updated.is_err() && intent == ExitIntent::Quit {
-                exit_guard::cancel_quit();
-            }
-        })
-        .detach();
-    }
-
-    /// Saving failed for some notes (for example an edit conflict). Offers to
-    /// discard them or keep editing in Analysis.
-    fn report_unsaved_notes(
-        &mut self,
-        intent: ExitIntent,
-        count: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let locale = current_locale(cx);
-        let text = |key| I18n::t(locale, "annotation", key);
-        let detail = I18n::format(
-            locale,
-            "annotation",
-            "exitSaveFailedDetail",
-            &[("count", Param::from(count as i64))],
-        );
-        let choice = window.prompt(
-            PromptLevel::Warning,
-            text("exitSaveFailedTitle"),
-            Some(&detail),
-            &[
-                PromptButton::cancel(text("exitKeepEditing")),
-                PromptButton::new(text(match intent {
-                    ExitIntent::Quit => "exitDiscardQuit",
-                    ExitIntent::CloseWindow => "exitDiscardClose",
-                })),
-            ],
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let choice = choice.await;
-            let updated = this.update_in(cx, |shell, window, cx| {
-                if choice == Ok(1) {
-                    shell.finish_exit(intent, window, cx);
-                } else {
+            let outcome = review.await;
+            let updated = this.update_in(cx, |shell, window, cx| match outcome {
+                NotesReview::Proceed => shell.finish_exit(intent, window, cx),
+                NotesReview::Cancel => shell.cancel_exit(intent),
+                NotesReview::KeepEditing => {
                     shell.cancel_exit(intent);
                     shell.select_workspace(WorkspaceId::Analysis, window, cx);
                 }
@@ -854,6 +827,86 @@ impl AppShell {
         .detach();
     }
 
+    /// Ask about every unsaved Analysis note, and wait for an attempted save
+    /// before allowing whichever operation would drop the drafts.
+    fn review_unsaved_notes(
+        &self,
+        title: &'static str,
+        detail: &'static str,
+        discard_after_failure: &'static str,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<NotesReview> {
+        let locale = current_locale(cx);
+        let text = |key| I18n::t(locale, "annotation", key);
+        let detail = I18n::format(
+            locale,
+            "annotation",
+            detail,
+            &[("count", Param::from(count as i64))],
+        );
+        let choice = window.prompt(
+            PromptLevel::Warning,
+            text(title),
+            Some(&detail),
+            &[
+                PromptButton::new(text("exitSave")),
+                PromptButton::new(text("exitDiscard")),
+                PromptButton::cancel(text("exitCancel")),
+            ],
+            cx,
+        );
+        let generation = self.reset_generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let save = match choice.await {
+                Ok(0) => this.update_in(cx, |shell, window, cx| {
+                    if shell.reset_generation != generation {
+                        return None;
+                    }
+                    shell.workspaces.analysis.as_ref().map(|analysis| {
+                        analysis.update(cx, |ws, cx| ws.save_unsaved_notes(window, cx))
+                    })
+                }),
+                Ok(1) => return NotesReview::Proceed,
+                _ => return NotesReview::Cancel,
+            };
+            let Ok(Some(save)) = save else {
+                return NotesReview::Cancel;
+            };
+            let unsaved = save.await;
+            if unsaved == 0 {
+                return NotesReview::Proceed;
+            }
+            let choice = cx.update(|window, cx| {
+                let locale = current_locale(cx);
+                let text = |key| I18n::t(locale, "annotation", key);
+                let detail = I18n::format(
+                    locale,
+                    "annotation",
+                    "exitSaveFailedDetail",
+                    &[("count", Param::from(unsaved as i64))],
+                );
+                window.prompt(
+                    PromptLevel::Warning,
+                    text("exitSaveFailedTitle"),
+                    Some(&detail),
+                    &[
+                        PromptButton::cancel(text("exitKeepEditing")),
+                        PromptButton::new(text(discard_after_failure)),
+                    ],
+                    cx,
+                )
+            });
+            if let Ok(choice) = choice
+                && choice.await == Ok(1)
+            {
+                return NotesReview::Proceed;
+            }
+            NotesReview::KeepEditing
+        })
+    }
+
     fn cancel_exit(&mut self, intent: ExitIntent) {
         self.exit_prompt_intent = None;
         if intent == ExitIntent::Quit {
@@ -862,6 +915,41 @@ impl AppShell {
     }
 
     fn finish_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.recovered_notes.is_empty() {
+            self.exit_prompt_intent = Some(intent);
+            let locale = current_locale(cx);
+            let text = |key| I18n::t(locale, "annotation", key);
+            let choice = window.prompt(
+                PromptLevel::Warning,
+                text("exitRecoveredTitle"),
+                Some(text("recoveredNotes")),
+                &[
+                    PromptButton::new(text("copyRecoveredNotes")),
+                    PromptButton::new(text("exitDiscard")),
+                    PromptButton::cancel(text("exitCancel")),
+                ],
+                cx,
+            );
+            cx.spawn_in(window, async move |this, cx| {
+                let choice = choice.await;
+                let updated = this.update_in(cx, |shell, window, cx| {
+                    match choice {
+                        Ok(0) => shell.copy_recovered_notes(cx),
+                        Ok(1) => shell.recovered_notes.clear(),
+                        _ => {
+                            shell.cancel_exit(intent);
+                            return;
+                        }
+                    }
+                    shell.finish_exit(intent, window, cx);
+                });
+                if updated.is_err() && intent == ExitIntent::Quit {
+                    exit_guard::cancel_quit();
+                }
+            })
+            .detach();
+            return;
+        }
         self.exit_prompt_intent = None;
         self.exit_confirmed = true;
         exit_guard::finish(intent, window, cx);
@@ -1249,6 +1337,7 @@ impl AppShell {
                 }
                 if this
                     .update_in(cx, |shell, window, cx| {
+                        shell.recover_notes_after_external_restore(cx);
                         shell.trigger_app_reset("backup_restore", window, cx);
                     })
                     .is_err()
@@ -1257,6 +1346,30 @@ impl AppShell {
                 }
             }
         }));
+    }
+
+    fn recover_notes_after_external_restore(&mut self, cx: &App) {
+        let Some(analysis) = self.workspaces.analysis.as_ref() else {
+            return;
+        };
+        let drafts = analysis.read(cx).notes_drafts.read(cx);
+        for key in drafts.dirty_keys() {
+            if let Some(draft) = drafts.get(key) {
+                self.recovered_notes.push(format!(
+                    "{:?} {}\n{}\n{}",
+                    key.kind,
+                    key.target_id,
+                    draft.tags.join(", "),
+                    draft.comment,
+                ));
+            }
+        }
+    }
+
+    fn copy_recovered_notes(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.recovered_notes.join("\n\n")));
+        self.recovered_notes.clear();
+        cx.notify();
     }
 
     pub fn active_view(&self) -> AppView {
@@ -1444,7 +1557,8 @@ impl AppShell {
                 id
             }
             WorkspaceId::Extras => {
-                let entity = cx.new(|cx| ExtrasWorkspace::new(window, cx));
+                let shell = cx.weak_entity();
+                let entity = cx.new(|cx| ExtrasWorkspace::new(window, Some(shell), cx));
                 Self::subscribe_workspace(&entity, window, cx);
                 let id = entity.entity_id();
                 self.workspaces.extras = Some(entity);
@@ -3299,7 +3413,7 @@ impl Render for AppShell {
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| db_failure(ctx, locale));
 
-        let notices_strip = if self.notices.is_empty() {
+        let notices_strip = if self.notices.is_empty() && self.recovered_notes.is_empty() {
             None
         } else {
             let mut list = div()
@@ -3327,6 +3441,23 @@ impl Render for AppShell {
                     });
                 }
                 list = list.child(banner);
+            }
+            if !self.recovered_notes.is_empty() {
+                let shell = cx.entity();
+                list = list.child(
+                    StatusBanner::new(
+                        "restore-recovered-notes",
+                        BannerKind::Warning,
+                        I18n::t(locale, "annotation", "recoveredNotes"),
+                    )
+                    .palette(p)
+                    .on_retry(
+                        I18n::t(locale, "annotation", "copyRecoveredNotes"),
+                        move |_, _, cx| {
+                            shell.update(cx, |shell, cx| shell.copy_recovered_notes(cx));
+                        },
+                    ),
+                );
             }
             Some(list)
         };
@@ -3846,6 +3977,67 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn cancelling_library_switch_keeps_unsaved_notes(cx: &mut gpui_kit::TestAppContext) {
+        use crate::workspaces::analysis::state::NoteTargetKey;
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use neondojo::annotations::AnnotationKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.sqlite3");
+        let replacement = dir.path().join("replacement.sqlite3");
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+                ctx.bootstrap.library = Some(original.clone());
+                ctx.bootstrap.bootstrap_file = dir.path().join("bootstrap.json");
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_workspace(WorkspaceId::Analysis, window, cx);
+                let analysis = shell.analysis_workspace().unwrap();
+                analysis
+                    .read(cx)
+                    .notes_drafts
+                    .clone()
+                    .update(cx, |drafts, _| {
+                        drafts
+                            .ensure_entry(NoteTargetKey {
+                                kind: AnnotationKind::Position,
+                                target_id: uuid::Uuid::new_v4(),
+                            })
+                            .set_comment("Prime before hitting".into())
+                            .unwrap();
+                    });
+                shell.open_library_file_dialog(window, cx);
+            });
+            window.render_frame(cx);
+            window.click("library-file-new", cx);
+        })
+        .unwrap();
+        cx.simulate_new_path_selection(|_| Some(replacement.clone()));
+        cx.run_until_parked();
+        let (title, _) = cx
+            .pending_prompt()
+            .expect("library switch asks about notes");
+        assert_eq!(title, "Save your notes before switching libraries?");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| shell.read(cx).unsaved_note_count(cx)), 1);
+        assert_eq!(
+            cx.read(|cx| cx.global::<DesktopAppContext>().bootstrap.library.clone()),
+            Some(original)
+        );
+        assert!(!replacement.exists());
+    }
+
+    #[gpui_kit::test]
     fn retention_hidden_analysis_ticks_reuse_shell_in_play(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{WindowOptions, test::TestWindowExt};
         let (window, shell) = cx.update(|cx| {
@@ -4181,7 +4373,9 @@ mod tests {
     async fn restore_watch_triggers_out_of_band_reset_and_deduplicates_self_restore(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use gpui_kit::WindowOptions;
+        use crate::workspaces::analysis::state::NoteTargetKey;
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use neondojo::annotations::AnnotationKind;
 
         let (window, shell) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -4224,11 +4418,33 @@ mod tests {
             );
         });
 
-        // 2. Out-of-band restore (no in-app guard): a restore notification triggers reset automatically.
+        let target_id = uuid::Uuid::new_v4();
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Analysis, window, cx);
+                let analysis = s.analysis_workspace().unwrap();
+                analysis
+                    .read(cx)
+                    .notes_drafts
+                    .clone()
+                    .update(cx, |drafts, _| {
+                        drafts
+                            .ensure_entry(NoteTargetKey {
+                                kind: AnnotationKind::Position,
+                                target_id,
+                            })
+                            .set_comment("Save this unsaved draft".into())
+                            .unwrap();
+                    });
+            });
+        })
+        .unwrap();
+
+        // An external restore is already committed when the notification arrives.
         tx.send_replace(());
         cx.run_until_parked();
 
-        cx.update(|cx| {
+        cx.update_window(window, |_, window, cx| {
             assert_eq!(
                 shell.read(cx).reset_generation(),
                 2,
@@ -4241,7 +4457,16 @@ mod tests {
                     .iter()
                     .any(|n| n.id.as_ref() == "backup-restored")
             );
-        });
+            assert!(shell.read(cx).analysis_workspace().is_none());
+            window.render_frame(cx);
+            assert!(window.find("restore-recovered-notes").visible());
+            shell.update(cx, |shell, cx| shell.copy_recovered_notes(cx));
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some(format!("Position {target_id}\n\nSave this unsaved draft"))
+            );
+        })
+        .unwrap();
     }
 
     /// The macOS menu enables an item when its action has a handler, so Find

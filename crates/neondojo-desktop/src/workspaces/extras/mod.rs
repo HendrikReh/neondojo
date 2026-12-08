@@ -14,6 +14,7 @@ pub mod versions;
 use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::current_locale;
 use crate::local_state::LocalUiState;
+use crate::shell::AppShell;
 use crate::theme::{NeonTheme, NeonTypographyExt};
 pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
@@ -23,7 +24,7 @@ use engine_matches::{EngineMatchEvent, EngineMatchWorkspace};
 use gpui_kit::{
     AppContext, BorrowAppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window, base::StyledExt, div, px,
+    TestSupportExt, WeakEntity, Window, base::StyledExt, div, px,
 };
 use neondojo_i18n::I18n;
 
@@ -84,7 +85,11 @@ pub struct ExtrasWorkspace {
 }
 
 impl ExtrasWorkspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: &mut Window,
+        shell: Option<WeakEntity<AppShell>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let initial_tool = cx
             .try_global::<LocalUiState>()
             .map(|s| ExtrasTool::parse_lossy(&s.extras_tool))
@@ -92,7 +97,7 @@ impl ExtrasWorkspace {
 
         let benchmark = cx.new(|cx| BenchmarkWorkspace::new(window, cx));
         let duels = cx.new(|cx| EngineMatchWorkspace::new(window, cx));
-        let backup = cx.new(|cx| DatabaseBackupWorkspace::new(window, cx));
+        let backup = cx.new(|cx| DatabaseBackupWorkspace::new(shell, cx));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(
@@ -309,7 +314,7 @@ mod tests {
         let (window, workspace) = cx
             .update(|cx| {
                 gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                    let ws = cx.new(|cx| ExtrasWorkspace::new(window, cx));
+                    let ws = cx.new(|cx| ExtrasWorkspace::new(window, None, cx));
                     cx.subscribe(&ws, move |_, event: &WorkspaceEvent, _| match event {
                         WorkspaceEvent::SetBenchmarkBusy(active) => {
                             busy_flag.store(*active, Ordering::SeqCst);

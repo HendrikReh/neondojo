@@ -68,6 +68,8 @@ Under **Restore backup**, choose a compatible main-library SQLite snapshot to re
 
 Restore keeps the local GNUbg installation, engine thread counts and analysis concurrency setting, opening-book paths, and benchmark machine identity. It resets derived caches and rebuilds analysis revisions. Queued and running analyses, AI assessments, and benchmarks from the backup are marked failed. Queued and running engine duels from the backup are marked cancelled. Anki auto-sync requires a fresh opt-in.
 
+If Analysis has unsaved notes, choose **Save**, **Don’t Save**, or **Cancel** before replacing the library. **Save** stores the drafts in the current library before the restore activates the backup snapshot. If NeonDojo receives a restore notification after the library has already changed, use **Copy Unsaved Notes** to recover the drafts.
+
 Wait for any active benchmark, engine duel, AI assessment, or Anki sync to finish before restoring. NeonDojo stops running analysis jobs in the current library as it prepares to switch.
 
 ### Import from NeonDojo Standalone
