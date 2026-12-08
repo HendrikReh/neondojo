@@ -1,6 +1,6 @@
 use super::{APP_ID, BUSY_TIMEOUT_MS, SCHEMA_VERSION, identity, open_reader};
 use crate::sqlite_store::lock::FileLock;
-use crate::untrusted_sqlite::is_regular_table;
+use crate::untrusted_sqlite::{self, is_regular_table};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior,
@@ -10,6 +10,7 @@ use rusqlite::{
 use std::{
     fs::{self, File},
     io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
     time::SystemTime,
@@ -59,11 +60,11 @@ impl Session {
 
     pub(super) fn stage(&self, source: &Path) -> Result<Staged> {
         ensure!(source.is_file(), "Choose a standalone SQLite backup file");
-        let from = snapshot(source)?;
         ensure!(
-            from.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))? == "delete",
+            untrusted_sqlite::has_rollback_header(source)?,
             "Choose a portable standalone backup file"
         );
+        let from = pin_snapshot(untrusted_sqlite::open(source)?)?;
         validate_schema(&from)?;
         let current = read_selection(&self.root)?.current;
         let generations = sibling(&self.root, ".generations");
@@ -326,7 +327,7 @@ pub(super) fn export(source: &Path, destination: &Path) -> Result<()> {
         "A file already exists at the backup destination"
     );
     let staged = NamedTempFile::new_in(parent(destination))?;
-    let from = snapshot(source)?;
+    let from = pin_snapshot(untrusted_sqlite::open_with_wal(source)?)?;
     let matches: i64 = from.query_row("SELECT count(*) FROM matches", [], |row| row.get(0))?;
     tracing::info!(matches, "SQLite backup snapshot pinned");
     copy_snapshot(from, staged.path(), false)?;
@@ -336,8 +337,7 @@ pub(super) fn export(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn snapshot(path: &Path) -> Result<Connection> {
-    let db = crate::untrusted_sqlite::open(path)?;
+fn pin_snapshot(db: Connection) -> Result<Connection> {
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; BEGIN; SELECT name FROM sqlite_schema LIMIT 1;"
     ))?;
@@ -770,7 +770,10 @@ pub(crate) fn selected_library_path(root: &Path) -> Result<PathBuf> {
 fn read_selection(root: &Path) -> Result<Selection> {
     let selector = sibling(root, ".current");
     let file = match fs::symlink_metadata(&selector) {
-        Ok(_) => File::open(&selector)?,
+        Ok(_) => File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&selector)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Selection {
                 current: root.into(),
@@ -779,6 +782,10 @@ fn read_selection(root: &Path) -> Result<Selection> {
         }
         Err(error) => return Err(error.into()),
     };
+    ensure!(
+        file.metadata()?.is_file(),
+        "Invalid standalone library selector"
+    );
     let mut value = String::new();
     // Two canonical UUIDs and two newlines fit in 74 bytes.
     file.take(75).read_to_string(&mut value)?;

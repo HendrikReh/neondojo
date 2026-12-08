@@ -127,7 +127,11 @@ pub fn with_offer_from(id: &str, doubler: i32) -> Option<String> {
 }
 
 /// GNUbg encodes the opponent's checkers first, then the player on roll.
+/// Returns an empty string if the board or player is invalid.
 pub fn position_id(board: &[i32; 26], player: i32) -> String {
+    if !matches!(player, 0 | 1) || super::board::validate(board).is_err() {
+        return String::new();
+    }
     let mut bytes = [0u8; 10];
     let mut bit = 0usize;
     for side in [1 - player, player] {
@@ -232,6 +236,17 @@ mod tests {
             match_id(7, [2, 4], 2, 1, false, false, 1, [5, 2]),
             MATCH_2_4
         );
+    }
+
+    #[test]
+    fn position_id_rejects_invalid_boards_and_players() {
+        let mut board = crate::backgammon::initial_board();
+        assert_eq!(position_id(&board, 2), "");
+        board[25] = 1;
+        assert_eq!(position_id(&board, 0), "");
+        board[25] = 0;
+        board[0] = i32::MIN;
+        assert_eq!(position_id(&board, 1), "");
     }
 
     #[test]

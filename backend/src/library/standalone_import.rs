@@ -46,8 +46,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs,
-    path::{Path, PathBuf},
+    fs::{self, File, Metadata, OpenOptions},
+    io::{self, Read},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
 };
 use uuid::Uuid;
 
@@ -294,33 +296,115 @@ async fn resolve_target_database(
         .await
 }
 
-fn resolve_standalone_active_path(path: &Path) -> Result<PathBuf, DomainError> {
-    let selected = crate::decision_library::selected_library_path(path).map_err(|error| {
-        DomainError::invalid(format!("Cannot select Standalone library: {error}"))
-    })?;
-    let metadata = fs::metadata(&selected).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            DomainError::missing()
-        } else {
-            DomainError::invalid(format!("Cannot read Standalone library: {error}"))
-        }
-    })?;
+fn open_standalone_source(path: &Path) -> io::Result<File> {
+    // Refuse to block on paths such as FIFOs before checking the opened file.
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+fn copy_standalone_file(
+    file: &File,
+    metadata: &Metadata,
+    destination: &Path,
+) -> Result<(), DomainError> {
     if !metadata.is_file() {
         return Err(DomainError::invalid(
             "Select a NeonDojo Standalone SQLite library file",
         ));
     }
+    let too_large = || {
+        DomainError::payload_too_large("Standalone library or WAL exceeds the 16 GiB file limit")
+    };
     if metadata.len() > MAX_STANDALONE_BYTES {
-        return Err(DomainError::payload_too_large(
-            "Standalone library exceeds the 16 GiB file limit",
-        ));
+        return Err(too_large());
     }
-    Ok(selected)
+    let mut copy = File::create(destination).context("Creating a private Standalone snapshot")?;
+    let copied = io::copy(&mut file.take(MAX_STANDALONE_BYTES + 1), &mut copy)
+        .context("Copying the Standalone snapshot")?;
+    if copied > MAX_STANDALONE_BYTES {
+        return Err(too_large());
+    }
+    if copied != metadata.len() {
+        return Err(standalone_source_changed());
+    }
+    Ok(())
+}
+
+fn file_version(metadata: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
+    (
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    )
+}
+
+fn standalone_source_changed() -> DomainError {
+    DomainError::invalid(
+        "The Standalone library changed during import. Try again or export a Standalone backup.",
+    )
 }
 
 fn read_standalone_snapshot(path: &Path) -> Result<StandaloneSnapshot, DomainError> {
-    let resolved = resolve_standalone_active_path(path)?;
-    let db = untrusted_sqlite::open(&resolved)
+    let source_path = crate::decision_library::selected_library_path(path).map_err(|error| {
+        DomainError::invalid(format!("Cannot select Standalone library: {error}"))
+    })?;
+    let source_error =
+        |error: io::Error| DomainError::invalid(format!("Cannot read Standalone library: {error}"));
+    let source_open_error = |error: io::Error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            DomainError::missing()
+        } else {
+            source_error(error)
+        }
+    };
+    // SQLite resolves symlinks before deriving the database's sidecar paths.
+    let source_path = fs::canonicalize(source_path).map_err(source_open_error)?;
+    let source = open_standalone_source(&source_path).map_err(source_open_error)?;
+    let source_metadata = source.metadata().map_err(source_error)?;
+    let mut wal_name = source_path.as_os_str().to_os_string();
+    wal_name.push("-wal");
+    let wal_path = Path::new(&wal_name);
+    let wal = match open_standalone_source(wal_path) {
+        Ok(wal) => Some(wal),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(source_error(error)),
+    };
+    let wal_metadata = wal
+        .as_ref()
+        .map(File::metadata)
+        .transpose()
+        .map_err(source_error)?;
+
+    // A selected Standalone library can have committed changes in the WAL.
+    // Rebuild its WAL index privately and reject a copy made across a source change.
+    let directory =
+        tempfile::tempdir().context("Creating a private Standalone snapshot directory")?;
+    let snapshot_path = directory.path().join("library.sqlite3");
+    copy_standalone_file(&source, &source_metadata, &snapshot_path)?;
+    if let Some((wal, metadata)) = wal.as_ref().zip(wal_metadata.as_ref()) {
+        copy_standalone_file(wal, metadata, &directory.path().join("library.sqlite3-wal"))?;
+    }
+    let current_wal = match fs::metadata(wal_path) {
+        Ok(metadata) => Some(file_version(&metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(source_error(error)),
+    };
+    if fs::metadata(&source_path)
+        .map(|metadata| file_version(&metadata))
+        .ok()
+        != Some(file_version(&source_metadata))
+        || current_wal != wal_metadata.as_ref().map(file_version)
+    {
+        return Err(standalone_source_changed());
+    }
+
+    let db = untrusted_sqlite::open_with_wal(&snapshot_path)
         .map_err(|_| DomainError::invalid("Select a NeonDojo Standalone SQLite library file"))?;
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; BEGIN; SELECT name FROM sqlite_schema LIMIT 1;"

@@ -93,17 +93,30 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
     standalone.set_saved(&retained_checker, true).await?;
     standalone.delete_match(retained_id).await?;
 
-    // Export a portable Standalone backup as well, then close the Standalone library.
+    // Leave the Standalone writer open with a committed match edit in its WAL.
     standalone.backup(standalone_backup.clone()).await?;
-    drop(standalone);
+    {
+        let checkpoint = Connection::open(&standalone_path)?;
+        let busy: i32 =
+            checkpoint.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        assert_eq!(busy, 0);
+    }
+    let live_name = "WC2014 Final (live)";
+    let mut live_edit = standalone.match_details(wc_id).await?;
+    live_edit.display_name = live_name.into();
+    standalone.update_match_details(wc_id, live_edit).await?;
+    assert!(fs::metadata(standalone_dir.path().join("standalone.sqlite3-wal"))?.len() > 0);
 
-    // 2. Import the live Standalone library into a fresh main SQLite library.
+    // 2. Import through a symlink. The WAL lives next to the real database.
+    let source_link = standalone_dir.path().join("live-library.sqlite3");
+    std::os::unix::fs::symlink(&standalone_path, &source_link)?;
     let main = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let report = main
         .facade
-        .import_standalone_library_path(&standalone_path, None)
+        .import_standalone_library_path(&source_link, None)
         .await
         .unwrap();
+    drop(standalone);
 
     assert_eq!(report.matches_imported, 1);
     assert_eq!(report.matches_skipped, 0);
@@ -126,7 +139,7 @@ async fn imports_standalone_matches_details_notes_saved_positions_retained_hosts
         .unwrap();
     assert_eq!(library_page.items.len(), 1);
     let m = &library_page.items[0];
-    assert_eq!(m.display_name, "WC2014 Final");
+    assert_eq!(m.display_name, live_name);
     assert_eq!(m.played_on, NaiveDate::from_ymd_opt(2014, 8, 3));
     assert_eq!(
         m.tournament.as_deref(),

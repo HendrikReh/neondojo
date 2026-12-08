@@ -271,15 +271,6 @@ pub(crate) fn check_snapshot(path: &Path) -> Result<BackupCheck, DomainError> {
     validate_backup_file_metadata(path)?;
     let db = open_untrusted_main_snapshot(path)?;
 
-    let journal_mode: String = db
-        .pragma_query_value(None, "journal_mode", |row| row.get(0))
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
-    if journal_mode != "delete" {
-        return Err(DomainError::invalid(
-            "Select a portable NeonDojo SQLite backup file",
-        ));
-    }
-
     match sqlite_store::validate_snapshot(&db, &SCHEMA)? {
         SnapshotSchema::Foreign(_) => Err(DomainError::invalid("Select a NeonDojo backup file")),
         SnapshotSchema::Incompatible(_) => Ok(BackupCheck {
@@ -312,14 +303,6 @@ pub(crate) fn stage_restore(
 ) -> Result<StagedRestore, DomainError> {
     validate_backup_file_metadata(source)?;
     let from = open_untrusted_main_snapshot(source)?;
-    let journal_mode: String = from
-        .pragma_query_value(None, "journal_mode", |row| row.get(0))
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
-    if journal_mode != "delete" {
-        return Err(DomainError::invalid(
-            "Select a portable NeonDojo SQLite backup file",
-        ));
-    }
     match sqlite_store::validate_snapshot(&from, &SCHEMA)? {
         SnapshotSchema::Foreign(_) => {
             return Err(DomainError::invalid("Select a NeonDojo backup file"));
@@ -331,10 +314,6 @@ pub(crate) fn stage_restore(
         }
         SnapshotSchema::Compatible => {}
     }
-
-    // Pin a read snapshot before copying so the backup cannot change underneath.
-    from.execute_batch("BEGIN; SELECT name FROM sqlite_schema LIMIT 1;")
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
 
     stage_generation(root, active_host_path, from, default_gnubg).map_err(restore_staging_error)
 }
@@ -570,7 +549,7 @@ pub(crate) fn prune_generations(root: &Path, selected: &Selection) -> Result<()>
 }
 
 fn open_pinned_snapshot(path: &Path) -> Result<Connection, DomainError> {
-    let db = untrusted_sqlite::open(path)
+    let db = untrusted_sqlite::open_with_wal(path)
         .with_context(|| format!("Opening SQLite library {}", path.display()))?;
     functions::register(&db).context("Registering SQLite library functions")?;
     db.execute_batch(&format!(
@@ -581,11 +560,20 @@ fn open_pinned_snapshot(path: &Path) -> Result<Connection, DomainError> {
 }
 
 fn open_untrusted_main_snapshot(path: &Path) -> Result<Connection, DomainError> {
+    if !untrusted_sqlite::has_rollback_header(path)
+        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?
+    {
+        return Err(DomainError::invalid(
+            "Select a portable NeonDojo SQLite backup file",
+        ));
+    }
     let db = untrusted_sqlite::open(path)
         .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
     functions::register(&db).context("Registering SQLite library functions")?;
-    db.execute_batch(&format!("PRAGMA busy_timeout={BUSY_TIMEOUT_MS};"))
-        .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
+    db.execute_batch(&format!(
+        "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; BEGIN; SELECT name FROM sqlite_schema LIMIT 1;"
+    ))
+    .map_err(|_| DomainError::invalid("Select a NeonDojo backup file"))?;
     Ok(db)
 }
 
