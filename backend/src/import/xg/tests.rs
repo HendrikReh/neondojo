@@ -227,6 +227,25 @@ fn wrap(records: &[u8], declared_size: Option<u32>) -> Vec<u8> {
 }
 
 #[test]
+fn invalid_played_dice_report_the_location_and_values() {
+    let source = include_bytes!("../../../tests/fixtures/WC2014.xg");
+    let mut records = main_records(source).unwrap();
+    let index = 3;
+    let offset = index * RECORD_BYTES;
+    assert_eq!(records[offset + 8], 3);
+    assert_eq!(records[offset + 2308], 1);
+    assert_eq!(i32_at(&records, offset + 2480).unwrap(), 0);
+    set_u32(&mut records, offset + 100, 6);
+    set_u32(&mut records, offset + 104, 0);
+
+    let error = xg_to_sgf(&wrap(&records, None)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "XG: invalid dice (6, 0) in game 1, checker ply 1 (record 3)"
+    );
+}
+
+#[test]
 fn unavailable_cube_placeholder_can_have_no_active_player() {
     let sample = include_bytes!("../../../tests/fixtures/WC2014.xg");
     let expected = xg_to_sgf(sample).unwrap();

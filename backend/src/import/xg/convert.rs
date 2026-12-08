@@ -412,7 +412,9 @@ impl XgConverter {
         let d2 = i32_at(record, 104)?;
         ensure!(
             (1..=6).contains(&d1) && (1..=6).contains(&d2),
-            "XG: invalid dice"
+            "XG: invalid dice ({d1}, {d2}) in game {}, checker ply {} (record {index})",
+            self.game_count,
+            self.checker_no
         );
         let runs = checker_runs(record, active)?;
         let steps = crate::backgammon::expand_joined_play(&mut self.board, player, [d1, d2], &runs)
