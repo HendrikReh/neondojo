@@ -383,7 +383,7 @@ const CANDIDATES: &str = "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
                  ELSE '?' END, '' ORDER BY g.game_no)
              FROM match_games g WHERE g.match_uuid = m.id), ''),
          n.revision, i.revision,
-         coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch')),
+         coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch', 'localtime')),
          m.white, m.black, n.job_id, i.match_id, x.fingerprint
      FROM matches m
      LEFT JOIN effective_analysis_selections sel ON sel.match_id = m.id
@@ -423,6 +423,8 @@ fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
     ];
     parts.extend(imported_revision.filter(|revision| !revision.is_empty()));
     let played: String = row.get(11)?;
+    // The fallback date can change when the Mac changes time zones.
+    parts.push(played.clone());
     let candidate = Candidate {
         id: row.get::<_, Id>(0)?.0,
         fingerprint: parts.join("|"),
@@ -889,12 +891,16 @@ pub(super) async fn record_attempt(
         .await
 }
 
-/// `history::list_history_service`: days in UTC.
+/// Group native attempts by the Mac's local day. Standalone imports already
+/// supply a calendar day, which the importer encodes as noon UTC.
 pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory> {
     let items = library
         .read(|db| -> ApiResult<Vec<MistakePracticeDay>> {
             db.prepare(
-                "SELECT date(attempted_at / 1000000, 'unixepoch') AS day, player, game_plan,
+                "SELECT CASE game_plan
+                         WHEN 'Standalone' THEN date(attempted_at / 1000000, 'unixepoch')
+                         ELSE date(attempted_at / 1000000, 'unixepoch', 'localtime')
+                     END AS day, player, game_plan,
                      mistake_kind, count(*), count(*) FILTER (WHERE verdict = 'best'),
                      sum(equity_loss)
                  FROM mistake_practice_attempts
@@ -1107,6 +1113,174 @@ mod tests {
         let (limit, offset) = (50_i64, 0_i64);
         values.extend([&limit as &dyn ToSql, &offset]);
         Ok([counted, plan(&page, &values)?])
+    }
+
+    #[tokio::test]
+    async fn practice_days_and_indexed_fallback_dates_use_local_time() {
+        const ZONE: &str = "NEONDOJO_PRACTICE_DAY_TEST_ZONE";
+        let Some(zone) = std::env::var_os(ZONE) else {
+            // Local time is a process-wide setting. Give each test run a fresh zone
+            // without mutating the environment of any concurrent library tests.
+            let module = module_path!().split_once("::").unwrap().1;
+            let name = format!("{module}::practice_days_and_indexed_fallback_dates_use_local_time");
+            for zone in ["Europe/Berlin", "Pacific/Auckland"] {
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", &name, "--nocapture"])
+                    .env("TZ", zone)
+                    .env(ZONE, zone)
+                    .output()
+                    .unwrap();
+                assert!(
+                    child.status.success()
+                        && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                    "{zone}: {}{}",
+                    String::from_utf8_lossy(&child.stdout),
+                    String::from_utf8_lossy(&child.stderr)
+                );
+            }
+            return;
+        };
+
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let fixture =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg");
+        let match_id = library
+            .facade
+            .import_match_path(&fixture, None)
+            .await
+            .unwrap()
+            .r#match
+            .id;
+        let store = library.store();
+        store
+            .write(move |tx| -> ApiResult<()> {
+                let micros =
+                    |time| Micros(chrono::DateTime::parse_from_rfc3339(time).unwrap().to_utc());
+                for (time, plan, verdict, loss) in [
+                    ("2026-12-06T22:30:00Z", "Opening", "error", 0.3),
+                    ("2026-12-06T23:30:00Z", "Opening", "best", 0.0),
+                    ("2026-12-06T23:45:00Z", "Opening", "error", 0.2),
+                    ("2026-07-06T21:30:00Z", "Opening", "error", 0.1),
+                    ("2026-07-06T22:30:00Z", "Opening", "best", 0.0),
+                    ("2026-01-01T12:00:00Z", "Standalone", "best", 0.0),
+                ] {
+                    tx.execute(
+                        "INSERT INTO mistake_practice_attempts
+                         (id, attempted_at, player, game_plan, mistake_kind, verdict, equity_loss)
+                         VALUES (?1, ?2, 'Alice', ?3, 'checker', ?4, ?5)",
+                        params![Id(Uuid::new_v4()), micros(time), plan, verdict, loss],
+                    )?;
+                }
+                tx.execute(
+                    "UPDATE matches SET created_at = ?2, played_on = NULL WHERE id = ?1",
+                    params![Id(match_id), micros("2026-12-06T23:30:00Z")],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let days = library
+            .facade
+            .list_mistake_practice_history()
+            .await
+            .unwrap()
+            .items;
+        let groups: Vec<_> = days
+            .iter()
+            .map(|day| {
+                (
+                    day.day.to_string(),
+                    day.game_plan.as_str(),
+                    day.attempts,
+                    day.best,
+                )
+            })
+            .collect();
+        let wanted = if zone == "Europe/Berlin" {
+            vec![
+                ("2026-12-07", "Opening", 2, 1),
+                ("2026-12-06", "Opening", 1, 0),
+                ("2026-07-07", "Opening", 1, 1),
+                ("2026-07-06", "Opening", 1, 0),
+                ("2026-01-01", "Standalone", 1, 1),
+            ]
+        } else {
+            vec![
+                ("2026-12-07", "Opening", 3, 1),
+                ("2026-07-07", "Opening", 2, 1),
+                ("2026-01-01", "Standalone", 1, 1),
+            ]
+        };
+        assert_eq!(
+            groups
+                .iter()
+                .map(|(day, plan, attempts, best)| (day.as_str(), *plan, *attempts, *best))
+                .collect::<Vec<_>>(),
+            wanted,
+        );
+        let wanted_mean = if zone == "Europe/Berlin" {
+            0.1
+        } else {
+            0.5 / 3.0
+        };
+        assert!((days[0].average_equity_loss - wanted_mean).abs() < 1e-12);
+
+        publish(store, match_id).await.unwrap();
+        store
+            .write(move |tx| -> ApiResult<()> {
+                let row = candidate_on(tx, match_id)?.unwrap();
+                // The old index wrote UTC days and omitted the resolved date from its fingerprint.
+                let suffix = format!("|{}", row.played);
+                let previous = row
+                    .fingerprint
+                    .strip_suffix(&suffix)
+                    .unwrap_or(&row.fingerprint);
+                assert!(
+                    tx.execute(
+                        "UPDATE decision_index SET played_on = '2026-12-06' WHERE match_id = ?1",
+                        [Id(match_id)],
+                    )? > 0
+                );
+                tx.execute(
+                    "UPDATE decision_index_matches SET fingerprint = ?2 WHERE match_id = ?1",
+                    params![Id(match_id), previous],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        publish(store, match_id).await.unwrap();
+        let assert_index_day = |expected: &'static str| async move {
+            store
+                .read(move |db| -> ApiResult<()> {
+                    let dates = db
+                        .prepare(
+                            "SELECT DISTINCT played_on FROM decision_index WHERE match_id = ?1",
+                        )?
+                        .query_map([Id(match_id)], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    assert_eq!(dates, [expected]);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        };
+        assert_index_day("2026-12-07").await;
+
+        store
+            .write(move |tx| -> ApiResult<()> {
+                tx.execute(
+                    "UPDATE matches SET played_on = '2014-08-10' WHERE id = ?1",
+                    [Id(match_id)],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        publish(store, match_id).await.unwrap();
+        assert_index_day("2014-08-10").await;
+        library.close().await;
     }
 
     #[tokio::test]

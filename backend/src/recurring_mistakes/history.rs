@@ -57,7 +57,7 @@ pub(super) async fn record(
 
 #[derive(Serialize)]
 pub struct MistakePracticeDay {
-    /// Day in the database server's time zone; on a library, in UTC.
+    /// The local practice day, or the calendar day carried by a Standalone import.
     pub day: NaiveDate,
     pub player: String,
     pub game_plan: String,
