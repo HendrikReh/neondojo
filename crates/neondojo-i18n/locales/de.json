@@ -2291,6 +2291,7 @@
     "title": "Die Bibliothek konnte nicht geöffnet werden.",
     "label": "Bibliothek",
     "missing": "Die Bibliotheksdatei {path} wurde nicht gefunden. Schließe das Laufwerk an oder wähle unter Ablage → Bibliotheksdatei… eine andere Bibliothek.",
+    "bootstrapProblem": "NeonDojo konnte {path} nicht lesen. Korrigiere die Datei, bevor du eine Bibliothek auswählst. Details: {error}",
     "alreadyOpen": "Die Bibliothek {path} ist bereits in einem anderen NeonDojo-Fenster oder -Prozess geöffnet.",
     "networkVolume": "{folder} liegt auf einem Netzwerkvolume. Lege die Bibliothek auf einem lokalen Laufwerk ab.",
     "notALibrary": "Diese Datei ist keine NeonDojo-Bibliothek.",

@@ -3425,6 +3425,9 @@ impl Render for AppShell {
         let db_failure = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| db_failure(ctx, locale));
+        let bootstrap_problem = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.bootstrap.problem_message(locale));
 
         let notices_strip = if self.notices.is_empty() && self.recovered_notes.is_empty() {
             None
@@ -3741,6 +3744,14 @@ impl Render for AppShell {
                         .flex_shrink_0(),
                 ),
             )
+            .when_some(bootstrap_problem, |this, problem| {
+                this.child(
+                    div().px(px(16.0)).pt(px(10.0)).child(
+                        StatusBanner::new("bootstrap-error-banner", BannerKind::Error, problem)
+                            .palette(p),
+                    ),
+                )
+            })
             .when_some(db_failure, |this, failure| {
                 let retry_shell = shell_for_db_retry.clone();
                 this.child(

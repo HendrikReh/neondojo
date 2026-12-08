@@ -7,6 +7,7 @@ use crate::shell::{AppShell, LibraryChange};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
+use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use anyhow::Context as _;
 use gpui_kit::{
@@ -132,12 +133,25 @@ impl AppShell {
                 };
                 let phase = body_sheet.read(cx).phase.clone();
                 let failed = matches!(phase, Phase::Failed(_));
+                let problem = cx
+                    .try_global::<DesktopAppContext>()
+                    .and_then(|context| context.bootstrap.problem_message(locale));
                 div()
                     .id("library-file-body")
                     .test_support()
                     .v_flex()
                     .gap(px(10.0))
                     .child(div().text_body().child(current))
+                    .when_some(problem, |this, problem| {
+                        this.child(
+                            StatusBanner::new(
+                                "library-file-bootstrap-error",
+                                BannerKind::Error,
+                                problem,
+                            )
+                            .palette(p),
+                        )
+                    })
                     .child(div().text_body().text_color(p.muted).child(I18n::t(
                         locale,
                         "library-file",
@@ -220,6 +234,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !cx.update_global::<DesktopAppContext, _>(|context, _| context.can_select_library()) {
+            cx.notify();
+            return;
+        }
         let locale = current_locale(cx);
         let prompt: Pin<Box<dyn Future<Output = Option<PathBuf>>>> = match choice {
             Choice::Create => {
@@ -327,6 +345,37 @@ mod tests {
         })
         .unwrap();
         assert!(!dir.path().join(DEFAULT_FILE_NAME).exists());
+    }
+
+    #[gpui_kit::test]
+    fn malformed_bootstrap_is_explained_in_the_library_file_sheet(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app_context::resolve_bootstrap_from_path;
+        use gpui_kit::test::TestWindowExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("bootstrap.json");
+        std::fs::write(&config_path, br#"{"library_path":}"#).unwrap();
+        let window = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            cx.set_global(DesktopAppContext::new(resolve_bootstrap_from_path(
+                &config_path,
+                &[],
+            )));
+            crate::open_main_window(dir.path().join("ui-state.json"), cx);
+            cx.windows()[0]
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let banner = window.find("library-file-bootstrap-error");
+            assert!(banner.visible());
+            let text = banner.label().unwrap();
+            assert!(text.contains("bootstrap.json"), "{text}");
+            assert!(text.contains("expected value"), "{text}");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

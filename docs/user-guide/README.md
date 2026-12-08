@@ -873,6 +873,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | Symptom | What to check |
 | --- | --- |
 | NeonDojo cannot open the library | Check that the selected file is on a connected local volume and close any other NeonDojo instance using it. Open **File → Library File…** to select the existing file. |
+| NeonDojo could not read `bootstrap.json` | Use the path and error shown at startup to correct the file or make it readable, then select the library again. NeonDojo preserves the unreadable file. |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
 | NeonGammon is unavailable or a preset is disabled | NeonGammon runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source extract the NeonGammon 5.0.0 assets and rebuild. Presets need NeonGammon to be available. [NeonGammon](../neongammon-native.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
 | TachiAI is unavailable | TachiAI reads its weights from BGBlitz. Install BGBlitz in `/Applications/BGBlitz`, or set `NEONDOJO_BGBLITZ_HOME` to its folder before starting NeonDojo. [TachiAI](../reference/settings.md#tachiai) |

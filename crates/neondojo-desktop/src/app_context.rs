@@ -15,8 +15,9 @@ use neondojo_board::themes::{BoardThemeConfig, ThemeAtlasCache};
 use neondojo_board::{BoardLabels, BoardView};
 use neondojo_i18n::{I18n, Locale};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -37,6 +38,8 @@ pub struct BootstrapConfig {
     pub gnubg_binary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_themes_dir: Option<PathBuf>,
+    #[serde(flatten)]
+    additional_fields: BTreeMap<String, serde_json::Value>,
 }
 
 impl BootstrapConfig {
@@ -45,11 +48,20 @@ impl BootstrapConfig {
         LocalUiState::app_support_dir().join("bootstrap.json")
     }
 
-    pub fn load_or_default(path: &Path) -> Self {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or_default()
+    fn read(path: &Path) -> io::Result<Option<Self>> {
+        match fs::read(path) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map(Some)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && fs::symlink_metadata(path)
+                        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Writes `bootstrap.json` atomically (`tmp` → `rename`) with `0600`
@@ -102,9 +114,23 @@ pub struct ResolvedBootstrap {
     pub custom_themes_dir: Option<PathBuf>,
     pub anki_connect_key: Option<String>,
     pub bootstrap_file: PathBuf,
+    pub(crate) bootstrap_problem: Option<String>,
 }
 
 impl ResolvedBootstrap {
+    pub(crate) fn problem_message(&self, locale: Locale) -> Option<String> {
+        let reason = self.bootstrap_problem.as_deref()?;
+        Some(I18n::format(
+            locale,
+            "library-file",
+            "bootstrapProblem",
+            &[
+                ("path", self.bootstrap_file.display().to_string().into()),
+                ("error", reason.into()),
+            ],
+        ))
+    }
+
     /// Builds a [`CoreConfig`] from this resolved bootstrap specification.
     pub fn to_core_config(&self) -> anyhow::Result<CoreConfig> {
         let path = self
@@ -380,7 +406,16 @@ fn resolve_bootstrap_with_lookups(
     env_lookup: impl Fn(&str) -> Option<String>,
     dotenv_lookup: impl Fn(&str) -> Option<String>,
 ) -> ResolvedBootstrap {
-    let file_cfg = BootstrapConfig::load_or_default(bootstrap_file);
+    let (file_cfg, missing_bootstrap, bootstrap_problem) =
+        match BootstrapConfig::read(bootstrap_file) {
+            Ok(Some(file_cfg)) => (file_cfg, false, None),
+            Ok(None) => (BootstrapConfig::default(), true, None),
+            Err(error) => (
+                BootstrapConfig::default(),
+                false,
+                Some(record_bootstrap_problem(bootstrap_file, &error)),
+            ),
+        };
 
     let gnubg_binary = env_lookup("GNUBG_BIN")
         .or_else(|| {
@@ -408,7 +443,7 @@ fn resolve_bootstrap_with_lookups(
     let default_library = directory.join(crate::library_file::DEFAULT_FILE_NAME);
     // Without a saved path, let an existing installation choose its library.
     let library = selected.or_else(|| {
-        let use_default = !bootstrap_file.exists()
+        let use_default = missing_bootstrap
             && (default_library.is_file() || !directory.join("ui-state.json").exists());
         use_default.then_some(default_library)
     });
@@ -420,7 +455,14 @@ fn resolve_bootstrap_with_lookups(
         custom_themes_dir,
         anki_connect_key,
         bootstrap_file: bootstrap_file.to_path_buf(),
+        bootstrap_problem,
     }
+}
+
+fn record_bootstrap_problem(path: &Path, error: &io::Error) -> String {
+    let reason = crate::diagnostics::redact_uri_passwords(&error.to_string());
+    tracing::warn!(path = %path.display(), %reason, "Could not read the desktop bootstrap configuration");
+    reason
 }
 
 /// Lifecycle state of the in-process [`CoreRuntime`] backend.
@@ -684,9 +726,27 @@ impl DesktopAppContext {
         Ok(())
     }
 
+    fn read_bootstrap_for_selection(&mut self) -> io::Result<BootstrapConfig> {
+        let path = &self.bootstrap.bootstrap_file;
+        match BootstrapConfig::read(path) {
+            Ok(config) => {
+                self.bootstrap.bootstrap_problem = None;
+                Ok(config.unwrap_or_default())
+            }
+            Err(error) => {
+                self.bootstrap.bootstrap_problem = Some(record_bootstrap_problem(path, &error));
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn can_select_library(&mut self) -> bool {
+        self.read_bootstrap_for_selection().is_ok()
+    }
+
     /// Save a selected library for subsequent Finder launches.
-    pub fn update_library_path(&mut self, library: PathBuf) -> std::io::Result<()> {
-        let mut cfg = BootstrapConfig::load_or_default(&self.bootstrap.bootstrap_file);
+    pub fn update_library_path(&mut self, library: PathBuf) -> io::Result<()> {
+        let mut cfg = self.read_bootstrap_for_selection()?;
         cfg.library_path = Some(library.clone());
         cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
         self.bootstrap.library = Some(library);
@@ -927,9 +987,10 @@ mod tests {
             library_path: None,
             gnubg_binary: Some("/opt/homebrew/bin/gnubg".into()),
             custom_themes_dir: Some(dir.path().join("themes")),
+            ..BootstrapConfig::default()
         };
         cfg.save_atomic(&cfg_path).unwrap();
-        let loaded = BootstrapConfig::load_or_default(&cfg_path);
+        let loaded = BootstrapConfig::read(&cfg_path).unwrap().unwrap();
         assert_eq!(loaded, cfg);
 
         #[cfg(unix)]
@@ -941,6 +1002,45 @@ mod tests {
                 "bootstrap.json must be written with mode 0600, got {mode:o}"
             );
         }
+    }
+
+    #[test]
+    fn bootstrap_selection_preserves_malformed_files_and_forward_fields() {
+        let directory = tempdir().unwrap();
+        let config_path = directory.path().join("bootstrap.json");
+        let library = directory.path().join("chosen.sqlite3");
+        let malformed = br#"{"gnubg_binary": "/opt/homebrew/bin/gnubg",}"#;
+        fs::write(&config_path, malformed).unwrap();
+
+        let mut context = DesktopAppContext::new(resolve_bootstrap_with_lookups(
+            &config_path,
+            &[],
+            |_| None,
+            |_| None,
+        ));
+        assert!(context.bootstrap.library.is_none());
+        let error = context.update_library_path(library.clone()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(context.bootstrap.library.is_none());
+        assert_eq!(fs::read(&config_path).unwrap(), malformed);
+
+        fs::write(
+            &config_path,
+            br#"{
+            "gnubg_binary": "/opt/homebrew/bin/gnubg",
+            "future_option": {"enabled": true}
+        }"#,
+        )
+        .unwrap();
+        context.update_library_path(library.clone()).unwrap();
+        assert_eq!(context.bootstrap.library.as_ref(), Some(&library));
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        assert_eq!(stored["gnubg_binary"], "/opt/homebrew/bin/gnubg");
+        assert_eq!(
+            stored["future_option"],
+            serde_json::json!({"enabled": true})
+        );
     }
 
     #[test]
@@ -994,7 +1094,9 @@ mod tests {
         ctx.remember_default_library().unwrap();
         runtime.shutdown().await.unwrap();
         assert_eq!(
-            BootstrapConfig::load_or_default(&config_path)
+            BootstrapConfig::read(&config_path)
+                .unwrap()
+                .unwrap()
                 .library_path
                 .as_ref(),
             Some(&path)
