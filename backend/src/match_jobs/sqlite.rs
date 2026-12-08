@@ -1,17 +1,11 @@
 //! Match analysis on the SQLite library.
 //!
-//! Submission, the latest job and the comparison runs of a match, the
-//! worker's game checkpoints and timing, the remaining-time sample and the
-//! pages of move analyses: the same rows and fences as on PostgreSQL. Every
-//! lease check compares the lease's expiry with the transaction's `now()`.
+//! The worker's writes use the same claim fence as [`crate::jobs::sqlite`].
+//! [`assert_lease`] checks the job ID, token, and running status. The remaining-time
+//! sample also uses lease expiry to determine whether a job appears active.
 //!
-//! The library writes here what PostgreSQL derives in triggers:
-//!
-//! | PostgreSQL trigger | Here |
-//! | --- | --- |
-//! | `jobs_source_revision` | [`create_match_job`] reads the match's source revision |
-//! | `move_analyses_revision_insert`, `match_analysis_games_revision_insert` | [`write_checkpoint`] gives the job's saved analysis a new revision |
-//! | `move_analyses_drop_review_hits` | none: it acts on updates, and nothing updates a saved decision |
+//! [`create_match_job`] records the match's source revision, and
+//! [`write_checkpoint`] updates the revision of the saved analysis.
 
 use crate::{
     configuration::ErrorThresholds,

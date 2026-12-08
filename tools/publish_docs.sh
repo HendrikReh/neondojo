@@ -5,7 +5,7 @@
 #   tools/publish_docs.sh --ref <ref>           verify and publish another git ref (default: origin/main)
 #   tools/publish_docs.sh --dry-run             build and run tools/check_docs_site.py from git archive only
 #   tools/publish_docs.sh --zip <tag>           build target/local-release/NeonDojo-Handbook-<ver>-<sha>.zip
-#   tools/publish_docs.sh --zip <tag> --upload  also attach the ZIP to GitHub Release <tag>
+#   tools/publish_docs.sh --zip <tag> --upload  attach the ZIP to a release without SHA256SUMS
 #
 # Uses Zensical 0.1.4 from NEONDOJO_DOCS_PYTHON or local-data/docs-venv/bin/python
 # (creating it automatically if absent) and, for publishing or --upload, the
@@ -55,6 +55,10 @@ else
   fi
 fi
 if ! "$docs_python" -c 'from importlib.metadata import version; assert version("zensical") == "0.1.4"' 2>/dev/null; then
+  if [ -n "${NEONDOJO_DOCS_PYTHON:-}" ]; then
+    echo "NEONDOJO_DOCS_PYTHON must point to an environment with Zensical 0.1.4." >&2
+    exit 1
+  fi
   "$docs_python" -m pip install -q zensical==0.1.4
 fi
 
@@ -86,8 +90,20 @@ if [ -n "$zip_tag" ]; then
   git -C "$checkout" rev-parse --verify --quiet "refs/tags/$zip_tag" >/dev/null \
     || { echo "Tag $zip_tag does not exist in this checkout." >&2; exit 1; }
   commit="$(git -C "$checkout" rev-parse --verify "$zip_tag^{commit}")"
-  short="$(git -C "$checkout" rev-parse --short "$commit")"
-  version="${zip_tag#v}"
+  short="$(git -C "$checkout" rev-parse --short=12 "$commit")"
+  version="$(git -C "$checkout" show "$commit:crates/neondojo-desktop/Cargo.toml" |
+    "$docs_python" -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["package"]["version"])')"
+  if [ "${zip_tag#v}" != "$version" ]; then
+    printf 'Tag %s does not match the NeonDojo version %s at that commit.\n' "$zip_tag" "$version" >&2
+    exit 1
+  fi
+  if [ "$upload" = 1 ]; then
+    assets="$(gh release view "$zip_tag" --repo "$repo" --json assets --jq '.assets[].name')"
+    if grep -Fxq SHA256SUMS <<< "$assets"; then
+      printf 'Release %s has SHA256SUMS. Publish the handbook with the verified release assets.\n' "$zip_tag" >&2
+      exit 1
+    fi
+  fi
   printf '==> Building handbook ZIP from %s (%s)\n' "$zip_tag" "$short"
   build_and_check "$commit" "$tmp/src"
   out_dir="$main/target/local-release"
@@ -97,7 +113,7 @@ if [ -n "$zip_tag" ]; then
   ditto -c -k "$tmp/src/target/docs-site" "$zip_path"
   shasum -a 256 "$zip_path"
   if [ "$upload" = 1 ]; then
-    gh release upload "$zip_tag" "$zip_path" --repo "$repo" --clobber
+    gh release upload "$zip_tag" "$zip_path" --repo "$repo"
     echo "Uploaded $(basename "$zip_path") to https://github.com/$repo/releases/tag/$zip_tag"
   fi
   exit 0

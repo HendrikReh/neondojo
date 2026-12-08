@@ -62,4 +62,19 @@ New duels retain NeonGammon's checker evaluations from play, including up to fiv
 
 ## Database backup
 
-With a main SQLite library open, **Export backup** saves a `.neondojo-sqlite` snapshot. Choose a main-library snapshot under **Restore backup** to replace the current library. To add decisions from a NeonDojo Standalone library or its snapshot, use **Import NeonDojo Standalone library** in this workspace. The Standalone import adds records to the current library.
+With a main SQLite library open, **Export backup** saves a `.neondojo-sqlite` snapshot of the whole database, including derived browse tables. The backup must fit within the 16 GiB restore limit.
+
+Under **Restore backup**, choose a compatible main-library SQLite snapshot to replace the current library. PostgreSQL `.neondojo-backup` archives are incompatible.
+
+Restore keeps the local GNUbg installation, engine thread counts and analysis concurrency setting, opening-book paths, and benchmark machine identity. It resets derived caches and rebuilds analysis revisions. Queued and running analyses, AI assessments, and benchmarks from the backup are marked failed. Queued and running engine duels from the backup are marked cancelled. Anki auto-sync requires a fresh opt-in.
+
+Wait for any active benchmark, engine duel, AI assessment, or Anki sync to finish before restoring. NeonDojo stops running analysis jobs in the current library as it prepares to switch.
+
+### Import from NeonDojo Standalone
+
+In **Extras → Database backup**, use **Import NeonDojo Standalone library** and select a Standalone library file or a Standalone backup. The import adds records to the current main library.
+
+- Full matches and their imported analyses go to the default match collection. Saved checker positions retained after a match was deleted in Standalone go to the **Saved positions** system collection.
+- Checker bookmarks carry over. The import skips cube bookmarks and reports how many it skipped. Checker and cube notes carry over where NeonDojo can find the matching decision. If the main library already has a note on that decision, it keeps that note and reports the Standalone note as already present.
+- Imported practice attempts appear under the **Standalone** game plan. Imported cube attempts are unclassified.
+- Running the import again skips matches already present in the destination collection and skips existing bookmarks and practice attempts.
