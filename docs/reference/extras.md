@@ -74,7 +74,7 @@ Wait for any active benchmark, engine duel, AI assessment, or Anki sync to finis
 
 In **Extras → Database backup**, use **Import NeonDojo Standalone library** and select a Standalone library file or a Standalone backup. The import adds records to the current main library.
 
-- Full matches and their imported analyses go to the default match collection. Saved checker positions retained after a match was deleted in Standalone go to the **Saved positions** system collection.
+- New full matches and their imported analyses go to the default match collection. The import preserves dates and tournaments that were cleared in Standalone when adding a new match. Saved checker positions retained after a match was deleted in Standalone go to the **Saved positions** system collection.
 - Checker bookmarks carry over. The import skips cube bookmarks and reports how many it skipped. Checker and cube notes carry over where NeonDojo can find the matching decision. If the main library already has a note on that decision, it keeps that note and reports the Standalone note as already present.
 - Imported practice attempts appear under the **Standalone** game plan. Imported cube attempts are unclassified.
-- Running the import again skips matches already present in the destination collection and skips existing bookmarks and practice attempts.
+- Running the import again skips full matches already present in the main library, including matches moved to another collection. Existing bookmarks and practice attempts are skipped as well.

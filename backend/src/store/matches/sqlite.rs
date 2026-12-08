@@ -53,6 +53,25 @@ pub(crate) async fn get_match(library: &Store, id: Uuid) -> Result<Option<MatchS
         .await
 }
 
+/// Find an existing full match by its original source, preferring the named collection.
+pub(crate) fn full_match_by_source(
+    db: &Connection,
+    hash: &str,
+    preferred: Uuid,
+) -> rusqlite::Result<Option<MatchSummary>> {
+    db.query_row(
+        "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
+                 m.match_length, m.position_count, m.created_at
+             FROM databases d
+             JOIN matches m ON m.database_id = d.id AND m.sha256 = ?1
+             WHERE NOT d.collection_only AND NOT m.collection_only AND d.id <> ?3
+             ORDER BY d.id = ?2 DESC, m.created_at, m.id LIMIT 1",
+        params![hash, Id(preferred), Id(PAUSED_MATCHES_DATABASE_ID)],
+        summary,
+    )
+    .optional()
+}
+
 /// The collection imports go to when the caller names none.
 pub(crate) fn default_database_id(db: &Connection) -> Result<Uuid> {
     Ok(db
@@ -76,6 +95,12 @@ pub(crate) struct OwnedImport {
     beaver_enabled: Option<bool>,
     max_cube_value: Option<i32>,
     warnings: Vec<ImportWarning>,
+}
+
+impl OwnedImport {
+    pub(crate) fn source_hash(&self) -> &str {
+        &self.hash
+    }
 }
 
 impl From<MatchImport<'_>> for OwnedImport {

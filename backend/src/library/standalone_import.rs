@@ -36,7 +36,7 @@ use crate::{
     },
     store::{
         MatchImport,
-        matches_sqlite::{OwnedImport, default_database_id, write_import},
+        matches_sqlite::{OwnedImport, default_database_id, full_match_by_source, write_import},
     },
     untrusted_sqlite,
 };
@@ -207,15 +207,20 @@ pub async fn import_standalone_library(
         let delta: StandaloneImportReport = target_library
             .write_with(Priority::Background, move |tx| -> Result<_> {
                 let mut delta = StandaloneImportReport::default();
-                let response = write_import(tx, target_db, insert)?;
-                let match_id = response.r#match.id;
-                if response.duplicate {
-                    delta.matches_skipped += 1;
+                let existing = full_match_by_source(tx, insert.source_hash(), target_db)?;
+                let (match_id, newly_imported) = if let Some(existing) = existing {
+                    (existing.id, false)
                 } else {
+                    let response = write_import(tx, target_db, insert)?;
+                    (response.r#match.id, !response.duplicate)
+                };
+                if newly_imported {
                     delta.matches_imported += 1;
+                } else {
+                    delta.matches_skipped += 1;
                 }
                 if let Some(details) = details
-                    && apply_match_details(tx, match_id, &details, !response.duplicate)?
+                    && apply_match_details(tx, match_id, &details, newly_imported)?
                 {
                     delta.match_details_applied += 1;
                 }
@@ -731,15 +736,15 @@ fn apply_match_details(
     } else {
         cur_display.clone()
     };
-    let next_played = if newly_imported || cur_played.is_none() {
-        desired_played.or(cur_played.clone())
+    let next_played = if newly_imported {
+        desired_played
     } else {
-        cur_played.clone()
+        cur_played.clone().or(desired_played)
     };
-    let next_tournament = if newly_imported || cur_tournament.is_none() {
-        desired_tournament.or(cur_tournament.clone())
+    let next_tournament = if newly_imported {
+        desired_tournament
     } else {
-        cur_tournament.clone()
+        cur_tournament.clone().or(desired_tournament)
     };
 
     if next_display == cur_display && next_played == cur_played && next_tournament == cur_tournament
