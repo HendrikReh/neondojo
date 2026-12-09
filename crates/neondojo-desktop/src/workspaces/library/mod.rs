@@ -34,8 +34,9 @@ use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::drop_zone::{DroppedMatchBatch, collect_match_files_in_background};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, Styled, Subscription, TestSupportExt, Window,
+    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ListAlignment,
+    ListState, ParentElement, PathPromptOptions, Render, SharedString, Styled, Subscription,
+    TestSupportExt, Window,
     base::StyledExt,
     component::{
         input::{InputEvent, InputState},
@@ -73,6 +74,7 @@ pub(super) struct LibraryInputs {
     pub match_name: Entity<InputState>,
     pub tournament: Entity<InputState>,
     pub round: Entity<InputState>,
+    pub place: Entity<InputState>,
     pub date_from: Entity<InputState>,
     pub date_to: Entity<InputState>,
     pub tag: Entity<InputState>,
@@ -127,6 +129,7 @@ pub struct LibraryWorkspace {
     // Native import & Finder drop zone
     pub(super) show_drop_zone: bool,
     pub(super) import_run: Option<ImportRunState>,
+    import_result_list: ListState,
 
     // Deferred window-scoped actions requested from window-less public hooks
     pending_position_input_sync: Option<String>,
@@ -169,6 +172,7 @@ impl LibraryWorkspace {
             match_name: cx.new(|cx| InputState::new(window, cx)),
             tournament: cx.new(|cx| InputState::new(window, cx)),
             round: cx.new(|cx| InputState::new(window, cx)),
+            place: cx.new(|cx| InputState::new(window, cx)),
             date_from: localized_input("library", "datePlaceholder", window, cx),
             date_to: localized_input("library", "datePlaceholder", window, cx),
             tag: cx.new(|cx| InputState::new(window, cx)),
@@ -219,6 +223,14 @@ impl LibraryWorkspace {
             window,
             cx,
             |this, val| this.filters.tournament = val,
+            true,
+        );
+        Self::subscribe_filter_input(
+            &mut subscriptions,
+            &inputs.place,
+            window,
+            cx,
+            |this, val| this.filters.place = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -363,6 +375,11 @@ impl LibraryWorkspace {
             bulk_tracker,
             show_drop_zone: false,
             import_run: None,
+            import_result_list: ListState::new(
+                0,
+                ListAlignment::Top,
+                px(import_panel::RESULTS_MAX_HEIGHT),
+            ),
             pending_position_input_sync: None,
             pending_bulk_analysis_ids: None,
             db_epoch: 0,
@@ -685,12 +702,13 @@ impl LibraryWorkspace {
     }
 
     fn sync_filter_inputs_to_window(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let pairs: [(&Entity<InputState>, &str); 12] = [
+        let pairs = [
             (&self.inputs.q, &self.filters.q),
             (&self.inputs.player, &self.filters.player),
             (&self.inputs.match_name, &self.filters.match_name),
             (&self.inputs.tournament, &self.filters.tournament),
             (&self.inputs.round, &self.filters.round),
+            (&self.inputs.place, &self.filters.place),
             (&self.inputs.date_from, &self.filters.date_from),
             (&self.inputs.date_to, &self.filters.date_to),
             (&self.inputs.tag, &self.filters.tag),
@@ -1138,6 +1156,7 @@ impl LibraryWorkspace {
     }
 
     pub(crate) fn start_import_batch(&mut self, batch: DroppedMatchBatch, cx: &mut Context<Self>) {
+        self.import_result_list.reset(0);
         let locale = current_locale(cx);
         let target_db_id = self.effective_import_database_id();
         let dest_name = target_db_id

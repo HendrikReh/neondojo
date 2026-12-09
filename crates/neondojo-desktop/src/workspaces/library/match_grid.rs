@@ -150,6 +150,7 @@ impl MatchColumn {
             Self::Data(Data::PlayedAt) => format_naive_date(item.played_on),
             Self::Data(Data::CreatedAt) => format_utc_date(item.created_at),
             Self::Data(Data::Tournament) => item.tournament.clone().unwrap_or_else(|| "—".into()),
+            Self::Data(Data::Place) => item.place.clone().unwrap_or_else(|| "—".into()),
             Self::Data(Data::PositionCount) => item.position_count.to_string(),
             Self::Data(Data::AnalysisStatus) => {
                 let stored = item.analysis_status.as_deref();

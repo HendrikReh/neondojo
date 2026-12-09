@@ -315,6 +315,12 @@ impl LibraryWorkspace {
                 &self.inputs.tournament,
                 None,
             ))
+            .child(input(
+                "place",
+                "library-filter-location-input",
+                &self.inputs.place,
+                None,
+            ))
             .child(input("tag", "library-filter-tag-input", &self.inputs.tag, None).max_w(px(240.)))
             .child(input(
                 "comment",

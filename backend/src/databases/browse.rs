@@ -43,6 +43,7 @@ pub(crate) fn sort_spec(sort: &str) -> Option<(&'static str, &'static str)> {
         "black" => ("lower(m.black)", "text"),
         "match_length" => ("m.match_length", "integer"),
         "tournament" => ("lower(nullif(m.tournament,''))", "text"),
+        "place" => ("lower(nullif(m.place,''))", "text"),
         "play_mode" => ("m.play_mode", "text"),
         "format" => ("lower(m.format)", "text"),
         "position_count" => ("m.position_count", "integer"),
@@ -137,6 +138,7 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
         &p.position_id,
         &p.tournament,
         &p.round,
+        &p.place,
         &p.match_name,
     ] {
         bounded_text(v)?;

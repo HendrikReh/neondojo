@@ -383,6 +383,7 @@ fn sort_expr(sort: &str, sides: &str) -> String {
         "black" => "nd_lower(m.black)".into(),
         "match_length" => "m.match_length".into(),
         "tournament" => "nd_lower(nullif(m.tournament, ''))".into(),
+        "place" => "nd_lower(nullif(m.place, ''))".into(),
         "play_mode" => "m.play_mode".into(),
         "format" => "nd_lower(m.format)".into(),
         "position_count" => "m.position_count".into(),
@@ -546,6 +547,7 @@ fn filters(
     }
     like(q, "nd_lower(m.tournament)", &p.tournament);
     like(q, "nd_lower(m.round)", &p.round);
+    like(q, "nd_lower(m.place)", &p.place);
     like(
         q,
         "nd_lower(coalesce(nullif(m.display_name, ''), m.filename))",

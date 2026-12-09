@@ -609,8 +609,9 @@ fn row_click_routing_sends_paused_and_unfinished_competition_to_play_never_analy
 #[test]
 fn column_layout_visibility_min_one_reorder_resize_hidden_sort_and_prefs_round_trip() {
     let mut layout = ColumnLayoutState::default();
-    assert_eq!(layout.order().len(), 15);
+    assert_eq!(layout.order().len(), 16);
     assert_eq!(layout.ordered_visible().len(), 13);
+    assert!(!layout.is_visible(LibraryDataColumn::from_id("place").unwrap()));
     assert!(!layout.is_visible(LibraryDataColumn::Tournament));
     assert!(!layout.is_visible(LibraryDataColumn::Comment));
 
@@ -631,7 +632,7 @@ fn column_layout_visibility_min_one_reorder_resize_hidden_sort_and_prefs_round_t
 
     // Show all, reorder, and resize with clamping.
     layout.show_all();
-    assert_eq!(layout.ordered_visible().len(), 15);
+    assert_eq!(layout.ordered_visible().len(), 16);
     assert!(layout.move_column(LibraryDataColumn::White, -1));
     assert_eq!(layout.order()[0], LibraryDataColumn::White);
     assert_eq!(layout.order()[1], LibraryDataColumn::Id);
@@ -904,6 +905,7 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
         "library-filter-player-input",
         "library-filter-match-name-input",
         "library-filter-tournament-input",
+        "library-filter-location-input",
         "library-filter-tag-input",
         "library-filter-comment-input",
         "library-filter-round-input",
@@ -953,7 +955,7 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
                     assert!(last.left() > first.right());
                 }
                 let fields = controls.map(|id| window.find(id).bounds());
-                for (i, field) in fields[..6].iter().enumerate() {
+                for (i, field) in fields[..7].iter().enumerate() {
                     assert_eq!(field.left(), fields[i % text_columns].left());
                     assert_eq!(field.top(), fields[i - i % text_columns].top());
                 }
@@ -982,6 +984,33 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
         })
         .unwrap();
     }
+
+    let input = "library-filter-location-input";
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(input, cx);
+        window.input("Zürich", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let query =
+            workspace
+                .read(cx)
+                .filters
+                .to_library_query(None, "created_at", SortDirection::Desc, 1);
+        assert_eq!(query.place.as_deref(), Some("Zürich"));
+        window.click("filter-chip-remove-place", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(workspace.read(cx).filters.place.is_empty());
+        assert_eq!(window.find(input).value(), Some(""));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -1858,6 +1887,17 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         window.click("library-columns-picker-btn", cx);
         window.render_frame(cx);
         assert!(window.find("library-columns-popover").visible());
+        let place_toggle = "library-col-toggle-place";
+        assert_eq!(window.find(place_toggle).checked(), Some(false));
+        window.click(place_toggle, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(place_toggle).checked(), Some(true));
+        assert!(
+            workspace
+                .read(cx)
+                .columns
+                .is_visible(LibraryDataColumn::Place)
+        );
 
         assert_eq!(
             window.find("library-col-toggle-created_at").checked(),
@@ -1925,6 +1965,97 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         assert!(run.error.is_some());
     })
     .expect("headless import checks");
+}
+
+#[gpui_kit::test]
+async fn import_report_rows_expand_to_fit_warnings_and_errors(cx: &mut gpui_kit::TestAppContext) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds::new(
+                    Default::default(),
+                    gpui_kit::size(px(1120.), px(900.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| LibraryWorkspace::new(window, cx)),
+        )
+        .unwrap()
+    });
+    let imported_id = Uuid::from_u128(1);
+    let duplicate_id = Uuid::from_u128(2);
+    let mut run = ImportRunState::start(3, 0, 0, "Unsorted");
+    for (name, status) in [
+        (
+            "first.mat",
+            ImportFileStatus::Imported {
+                match_id: imported_id,
+                position_count: 7,
+                warnings: Vec::new(),
+            },
+        ),
+        (
+            "warning.mat",
+            ImportFileStatus::Duplicate {
+                match_id: duplicate_id,
+                warnings: vec![
+                    ImportWarning::at(ImportWarningKind::CustomStartPosition, 1, None),
+                    ImportWarning::at(ImportWarningKind::UnfinishedGame, 2, None),
+                ],
+            },
+        ),
+        (
+            "error.mat",
+            ImportFileStatus::Failed(
+                "MAT game 1 cannot be read because the source contains no checker-play decisions. "
+                    .repeat(3),
+            ),
+        ),
+    ] {
+        run.record_row(ImportFileRow {
+            path: name.into(),
+            display_name: name.into(),
+            status,
+        });
+    }
+    run.finish(false);
+
+    workspace.update(cx, |ws, cx| {
+        ws.import_run = Some(run);
+        cx.notify();
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let imported_row = format!("library-import-row-{imported_id}-0");
+        let duplicate_row = format!("library-import-row-{duplicate_id}-1");
+        let failed_row = "library-import-row-error.mat-2";
+        let warning = window
+            .within(duplicate_row.clone())
+            .find("library-import-warnings")
+            .bounds();
+        let failure = window.find(failed_row).bounds();
+        assert!(
+            warning.bottom() <= failure.top(),
+            "import warning {warning:?} overlaps the following row {failure:?}"
+        );
+        let imported_status = window
+            .within(imported_row)
+            .find("library-import-status")
+            .bounds();
+        let error = window
+            .within(failed_row)
+            .find("library-import-status")
+            .bounds();
+        assert!(
+            error.size.height > imported_status.size.height,
+            "the long error should wrap"
+        );
+        assert!(error.right() <= failure.right() && error.bottom() <= failure.bottom());
+    })
+    .unwrap();
 }
 
 #[test]

@@ -265,13 +265,15 @@ pub struct LibraryQuery {
     pub position_id: Option<String>,
     pub tournament: Option<String>,
     pub round: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     pub match_name: Option<String>,
     pub match_type: Option<String>,
     pub result: Option<String>,
     pub match_points_min: Option<i32>,
     pub match_points_max: Option<i32>,
     /// Sort field: id (or match_no), created_at, played_at, name, white, black,
-    /// white_pr, black_pr, match_length, score, result, tournament, format,
+    /// white_pr, black_pr, match_length, score, result, tournament, place, format,
     /// position_count, analysis_status, tags, comment, or play_mode. With position_id, also
     /// occurrence_database (case-insensitive name), occurrence_game, occurrence_move.
     /// With a player profile, opponent, player_score and player_pr use that profile's perspective.

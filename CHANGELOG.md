@@ -6,6 +6,11 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-09
+
+- Show saved locations with **Columns → Location** in **Match database**. Use **Filters → Location** to find matches by all or part of the location. The column also supports sorting. [Match database](docs/reference/library.md#match-databases)
+- Expand each import result row to fit its warnings and errors. Long messages wrap within the row and the report stays scrollable. [Match database](docs/reference/library.md#match-databases)
+
 ## [2.1.0] - 2026-12-09
 
 - Edit match details such as player names, event, played date, result, scores, comments and tags. Select one match for **Edit match details**, or use **Edit selected matches** for up to 100 matches. Bulk edits apply checked fields and can add or remove tags across the selection. Clear a manual PR override to restore the calculated PR when available. [Match Library](docs/reference/library.md#bulk-actions-and-exports)
@@ -452,7 +457,9 @@ First tagged release. It covers everything since the first commit on 2026-11-08.
 - An illustrated English user guide, reference pages for each workspace, and development guides for the API, architecture and verification. [#4](https://github.com/HendrikReh/neondojo/pull/4) · [#5](https://github.com/HendrikReh/neondojo/pull/5) · [#6](https://github.com/HendrikReh/neondojo/pull/6) · [#7](https://github.com/HendrikReh/neondojo/pull/7)
 - The local restart procedure on port 8787 and the local Open Sage setup.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/HendrikReh/neondojo/compare/v2.1.0...v2.2.0
+[2.1.0]: https://github.com/HendrikReh/neondojo/compare/v2.0.1...v2.1.0
 [2.0.0]: https://github.com/HendrikReh/neondojo/compare/v1.6.1...v2.0.0
 [1.6.1]: https://github.com/HendrikReh/neondojo/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/HendrikReh/neondojo/compare/v1.5.1...v1.6.0

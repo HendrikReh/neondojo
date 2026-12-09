@@ -437,9 +437,9 @@ pub fn format_import_warning(warning: &ImportWarning, locale: Locale) -> String 
     }
 }
 
-// ── 15 Toggleable / Reorderable / Resizable Table Columns ────────────────────
+// ── Toggleable / Reorderable / Resizable Table Columns ────────────────────
 
-/// All 15 toggleable data columns in the Match Library table.
+/// All toggleable data columns in the Match Library table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LibraryDataColumn {
     Id,
@@ -453,6 +453,7 @@ pub enum LibraryDataColumn {
     PlayedAt,
     CreatedAt,
     Tournament,
+    Place,
     PositionCount,
     AnalysisStatus,
     Tags,
@@ -460,7 +461,7 @@ pub enum LibraryDataColumn {
 }
 
 impl LibraryDataColumn {
-    /// Canonical order of all 15 data columns.
+    /// Canonical order of all data columns.
     pub const ALL: &'static [Self] = &[
         Self::Id,
         Self::White,
@@ -473,13 +474,14 @@ impl LibraryDataColumn {
         Self::PlayedAt,
         Self::CreatedAt,
         Self::Tournament,
+        Self::Place,
         Self::PositionCount,
         Self::AnalysisStatus,
         Self::Tags,
         Self::Comment,
     ];
 
-    /// Default visible columns (all 15 except `Tournament` and `Comment`).
+    /// Default visible columns (excluding `Tournament`, `Place`, and `Comment`).
     pub const DEFAULT_VISIBLE: &'static [Self] = &[
         Self::Id,
         Self::White,
@@ -509,6 +511,7 @@ impl LibraryDataColumn {
             Self::PlayedAt => "played_at",
             Self::CreatedAt => "created_at",
             Self::Tournament => "tournament",
+            Self::Place => "place",
             Self::PositionCount => "position_count",
             Self::AnalysisStatus => "analysis_status",
             Self::Tags => "tags",
@@ -528,6 +531,7 @@ impl LibraryDataColumn {
             Self::PlayedAt
             | Self::CreatedAt
             | Self::Tournament
+            | Self::Place
             | Self::PositionCount
             | Self::AnalysisStatus => 70,
             Self::PlayMode => 90,
@@ -544,7 +548,7 @@ impl LibraryDataColumn {
             Self::MatchLength => 86,
             Self::Score => 76,
             Self::PlayedAt | Self::CreatedAt => 100,
-            Self::Tournament => 140,
+            Self::Tournament | Self::Place => 140,
             Self::PositionCount => 96,
             Self::AnalysisStatus => 126,
             Self::Tags => 160,
@@ -570,6 +574,7 @@ impl LibraryDataColumn {
             Self::PlayedAt => I18n::t(locale, "library", "played").to_string(),
             Self::CreatedAt => I18n::t(locale, "library", "imported").to_string(),
             Self::Tournament => I18n::t(locale, "library", "tournament").to_string(),
+            Self::Place => I18n::t(locale, "library", "place").to_string(),
             Self::PositionCount => I18n::t(locale, "workspace", "positions").to_string(),
             Self::AnalysisStatus => I18n::t(locale, "library", "analysis").to_string(),
             Self::Tags => I18n::t(locale, "library", "tags").to_string(),
@@ -906,6 +911,7 @@ pub struct LibraryFilterState {
     pub match_name: String,
     pub tournament: String,
     pub round: String,
+    pub place: String,
     pub date_field: String,
     pub date_from: String,
     pub date_to: String,
@@ -927,6 +933,7 @@ impl Default for LibraryFilterState {
             match_name: String::new(),
             tournament: String::new(),
             round: String::new(),
+            place: String::new(),
             date_field: "played".to_string(),
             date_from: String::new(),
             date_to: String::new(),
@@ -962,6 +969,7 @@ impl LibraryFilterState {
             &self.match_name,
             &self.tournament,
             &self.round,
+            &self.place,
             &self.date_from,
             &self.date_to,
             &self.tag,
@@ -995,6 +1003,7 @@ impl LibraryFilterState {
             "match_name" => self.match_name.clear(),
             "tournament" => self.tournament.clear(),
             "round" => self.round.clear(),
+            "place" => self.place.clear(),
             "date_from" => self.date_from.clear(),
             "date_to" => self.date_to.clear(),
             "tag" => self.tag.clear(),
@@ -1051,6 +1060,7 @@ impl LibraryFilterState {
             position_id: valid_pos,
             tournament: non_empty_trimmed(&self.tournament),
             round: non_empty_trimmed(&self.round),
+            place: non_empty_trimmed(&self.place),
             match_name: non_empty_trimmed(&self.match_name),
             match_type: non_empty_trimmed(&self.match_type),
             result: non_empty_trimmed(&self.result),
@@ -1106,6 +1116,11 @@ impl LibraryFilterState {
             "round",
             I18n::t(locale, "library", "round").to_string(),
             &self.round,
+        );
+        push(
+            "place",
+            I18n::t(locale, "library", "place").to_string(),
+            &self.place,
         );
         // A date the filter cannot read is not applied, so it gets no chip.
         let date_chip = |raw: &str| {

@@ -13,7 +13,7 @@ pub(super) fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-const SORTS: [&str; 19] = [
+const SORTS: [&str; 20] = [
     "id",
     "match_no",
     "created_at",
@@ -23,6 +23,7 @@ const SORTS: [&str; 19] = [
     "black",
     "match_length",
     "tournament",
+    "place",
     "play_mode",
     "format",
     "position_count",
@@ -106,6 +107,55 @@ fn metadata(m: &crate::databases::DatabaseMatch) -> MetadataWrite {
         white_score: m.white_score,
         black_score: m.black_score,
     }
+}
+
+#[tokio::test]
+async fn location_filter_matches_saved_places_case_insensitively_and_literally() {
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+    let mut ids = Vec::new();
+    for (name, place) in [
+        ("tutorial.bgf", "Zürich _ West"),
+        ("analysis-game1.sgf", "Zürich A West"),
+    ] {
+        let id = facade
+            .import_match_path(&fixture(name), None)
+            .await
+            .unwrap()
+            .r#match
+            .id;
+        let current = facade.get_match_metadata(id).await.unwrap();
+        facade
+            .update_match_metadata(
+                id,
+                MetadataWrite {
+                    place: Some(place.into()),
+                    ..metadata(&current)
+                },
+            )
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let query = serde_json::from_value::<LibraryQuery>(serde_json::json!({
+        "place": "ZÜRICH _",
+        "page": 1,
+    }))
+    .unwrap();
+    let page = facade.search_matches(query).await.unwrap();
+    assert_eq!(page.total, Some(1));
+    assert_eq!(page.items[0].id, ids[0]);
+    assert_eq!(page.items[0].place.as_deref(), Some("Zürich _ West"));
+
+    let sorted = facade
+        .search_matches(sorted("place", "asc", 50))
+        .await
+        .unwrap();
+    assert_eq!(
+        sorted.items.iter().map(|row| row.id).collect::<Vec<_>>(),
+        ids
+    );
+    library.close().await;
 }
 
 #[tokio::test]
