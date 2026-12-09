@@ -187,11 +187,26 @@ def fetch(url, content_type):
         raise ValueError(f"{url}: {error}") from error
 
 
+def user_guide_page_paths(root=ROOT):
+    guide_dir = root / "docs/user-guide"
+    paths = []
+    if (guide_dir / "README.md").is_file():
+        paths.append("user-guide/")
+    for file in sorted(guide_dir.glob("*.md")):
+        if file.name == "README.md":
+            continue
+        paths.append(f"user-guide/{file.stem}/")
+    if not paths:
+        raise ValueError(f"No markdown pages found under {guide_dir}")
+    return paths
+
+
 def check_published_guide(base_url):
     base = urlsplit(base_url)
     if base.scheme not in ("http", "https") or not base.netloc:
         raise ValueError("--published-url requires an absolute HTTP or HTTPS URL")
-    guide_url = urljoin(base_url.rstrip("/") + "/", "user-guide/")
+    base_root = base_url.rstrip("/") + "/"
+    guide_url = urljoin(base_root, "user-guide/")
     expected = {
         urljoin(guide_url, f"images/{file.name}"): file
         for file in (ROOT / "docs/user-guide/images").glob("*.webp")
@@ -199,12 +214,13 @@ def check_published_guide(base_url):
     if len(expected) != SCREENSHOT_COUNT:
         raise ValueError(f"Expected {SCREENSHOT_COUNT} source screenshots, found {len(expected)}")
 
-    page = Page(fetch(guide_url, "text/html").decode("utf-8"))
-    references = Counter(
-        urljoin(guide_url, src)
-        for src in page.images
-        if urlsplit(src).path.endswith(".webp")
-    )
+    page_urls = [urljoin(base_root, rel_path) for rel_path in user_guide_page_paths()]
+    references = Counter()
+    for page_url in page_urls:
+        page = Page(fetch(page_url, "text/html").decode("utf-8"))
+        for src in page.images:
+            if urlsplit(src).path.endswith(".webp"):
+                references[urljoin(page_url, src)] += 1
     errors = []
     for url in sorted(expected.keys() - references.keys()):
         errors.append(f"{url}: missing screenshot reference")
@@ -228,7 +244,10 @@ def check_published_guide(base_url):
         errors = [error for error in pool.map(check_image, sorted(expected.items())) if error]
     if errors:
         raise ValueError("\n".join(errors))
-    print(f"Verified all {SCREENSHOT_COUNT} published user guide screenshots at {guide_url}")
+    print(
+        f"Verified all {SCREENSHOT_COUNT} published user guide screenshots "
+        f"across {len(page_urls)} pages under {guide_url}"
+    )
 
 
 def check_built_guide(site):

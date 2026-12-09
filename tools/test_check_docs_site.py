@@ -30,12 +30,28 @@ class PublishedGuideTests(unittest.TestCase):
             path.name: path.read_bytes() for path in sorted(image_dir.glob("*.webp"))
         }
         cls.screenshot, cls.other_screenshot = list(cls.images)[:2]
+        cls.page_paths = check_docs_site.user_guide_page_paths(ROOT)
 
-    def run_checker(self, *, references=None, responses=None):
-        if references is None:
-            references = self.images
-        html = "".join(f'<img src="images/{name}">' for name in references)
-        routes = {GUIDE_PATH: (HTTPStatus.OK, "text/html", html.encode("utf-8"))}
+    def run_checker(self, *, references=None, page_references=None, responses=None):
+        if page_references is None:
+            if references is None:
+                references = list(self.images)
+            else:
+                references = list(references)
+            page_references = {path: [] for path in self.page_paths}
+            for idx, name in enumerate(references):
+                page_references[self.page_paths[idx % len(self.page_paths)]].append(name)
+
+        routes = {}
+        for rel_path in self.page_paths:
+            names = page_references.get(rel_path, [])
+            prefix = "images/" if rel_path == "user-guide/" else "../images/"
+            html = "".join(f'<img src="{prefix}{name}">' for name in names)
+            routes[f"/manual/{rel_path}"] = (
+                HTTPStatus.OK,
+                "text/html",
+                html.encode("utf-8"),
+            )
         routes.update(
             {
                 f"{GUIDE_PATH}images/{name}": (HTTPStatus.OK, "image/webp", content)
@@ -118,6 +134,23 @@ class PublishedGuideTests(unittest.TestCase):
             responses={GUIDE_PATH: (HTTPStatus.SERVICE_UNAVAILABLE, "text/html", b"")}
         )
         self.assert_rejected(result, f"{GUIDE_PATH}: HTTP Error 503")
+
+    def test_rejects_http_error_for_a_chapter_page(self):
+        chapter_path = f"/manual/{self.page_paths[1]}"
+        result = self.run_checker(
+            responses={chapter_path: (HTTPStatus.NOT_FOUND, "text/html", b"")}
+        )
+        self.assert_rejected(result, f"{chapter_path}: HTTP Error 404")
+
+    def test_rejects_duplicate_reference_across_chapters(self):
+        page_references = {path: [] for path in self.page_paths}
+        for idx, name in enumerate(self.images):
+            page_references[self.page_paths[idx % len(self.page_paths)]].append(name)
+        page_references[self.page_paths[1]].append(self.screenshot)
+        result = self.run_checker(page_references=page_references)
+        self.assert_rejected(
+            result, f"{self.screenshot}: duplicate screenshot reference (2)"
+        )
 
     def test_rejects_html_at_a_screenshot_url(self):
         path = f"{GUIDE_PATH}images/{self.screenshot}"

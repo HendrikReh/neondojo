@@ -36,7 +36,7 @@ The files are loaded once per process and verified against the SHA-256 digests N
 
 ## Developer setup
 
-Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe4e28c3b972882f737f8470a2ea329e20e`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Run the commands from the repository root.
+Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit `4433ebe4e28c3b972882f737f8470a2ea329e20e`, cp312 wheel SHA-256 `ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7`). Extract them once under `local-data/` of the main checkout; NeonDojo does not need a Python virtual environment, `pip`, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling `../puretd` checkout for the embedded PureTD crates declared in `backend/Cargo.toml`. Run the commands from the repository root.
 
 ### Download and extract the verified wheel
 

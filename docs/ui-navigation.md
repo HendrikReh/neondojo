@@ -1,6 +1,6 @@
 # Navigation style
 
-The native macOS app uses `TextNavBar` for header and workspace tabs. Add native keyboard actions in `keybindings.rs` and connect them to the owning workspace. [Native text navigation](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/text_nav.rs) · [Native keyboard actions](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/keybindings.rs) · [Keyboard reference](user-guide/README.md#11-keyboard-reference)
+The native macOS app uses `TextNavBar` for header and workspace tabs. Add native keyboard actions in `keybindings.rs` and connect them to the owning workspace. [Native text navigation](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/text_nav.rs) · [Native keyboard actions](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/keybindings.rs) · [Keyboard reference](user-guide/reference-and-help.md#keyboard-reference)
 
 NeonDojo uses the same text-navigation language in its workspaces, analysis
 subviews, board views, sources, opening books, decision kinds, note scopes,

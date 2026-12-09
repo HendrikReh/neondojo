@@ -12,29 +12,40 @@ exclude_docs = """
 /design/logo/
 """
 nav = [
-  { "NeonDojo manual" = "index.md" },
-  { "NeonGammon manual" = "https://hendrikreh.github.io/neongammon/" },
-  { "User guide" = "user-guide/README.md" },
-  { "Feature reference" = [
+  { "Home" = "index.md" },
+  { "For Players (User Guide)" = [
+    { "Overview & Quick Start" = "user-guide/README.md" },
+    { "1. Playing" = "user-guide/playing.md" },
+    { "2. Analysis" = "user-guide/analysis.md" },
+    { "3. Study & Flashcards" = "user-guide/study.md" },
+    { "4. Library, Positions & Players" = "user-guide/library.md" },
+    { "5. Extras, Profiles & Settings" = "user-guide/settings-and-extras.md" },
+    { "6. Learning Paths, Shortcuts & Help" = "user-guide/reference-and-help.md" },
+  ] },
+  { "Feature Reference" = [
     { "Playing" = "reference/playing.md" },
     { "Analysis" = "reference/analysis.md" },
-    { "Match library, positions and players" = "reference/library.md" },
-    { "Study" = "reference/study.md" },
-    { "Settings and profiles" = "reference/settings.md" },
-    { "Extras" = "reference/extras.md" },
-    { "HedgeHog comparison" = "reference/hedgehog-comparison.md" },
+    { "Match Library, Positions & Players" = "reference/library.md" },
+    { "Study & Anki" = "reference/study.md" },
+    { "Settings, Engines & Profiles" = "reference/settings.md" },
+    { "Extras & Backup" = "reference/extras.md" },
+    { "HedgeHog Comparison" = "reference/hedgehog-comparison.md" },
   ] },
-  { "Development" = [
-    { "Architecture" = "development/architecture.md" },
-    { "API reference" = "development/api.md" },
-    { "Verification and tests" = "development/testing.md" },
-    { "NeonGammon" = "neongammon-native.md" },
-    { "Import corpus results" = "import-corpus-results.md" },
-    { "Engine duel CPU budget" = "engine-duel-cpu-budget.md" },
-    { "UI navigation" = "ui-navigation.md" },
+  { "For Testers & QA" = [
+    { "Tester & QA Guide" = "testing/README.md" },
+    { "Automated Verification & Tests" = "development/testing.md" },
+    { "Import Corpus Results" = "import-corpus-results.md" },
+  ] },
+  { "For Developers" = [
+    { "Architecture & Storage" = "development/architecture.md" },
+    { "Backend Facade & API" = "development/api.md" },
+    { "NeonGammon Engine" = "neongammon-native.md" },
+    { "Engine Duel CPU Budget" = "engine-duel-cpu-budget.md" },
+    { "UI Navigation" = "ui-navigation.md" },
     { "Typography" = "typography.md" },
-    { "Action icons" = "design/action-icons-proposal.md" },
+    { "Action Icons" = "design/action-icons-proposal.md" },
   ] },
+  { "NeonGammon Manual" = "https://hendrikreh.github.io/neongammon/" },
 ]
 
 [project.theme]

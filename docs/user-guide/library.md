@@ -1,0 +1,130 @@
+# 4. Library, Positions & Players
+
+Manage all your matches in **Match database**, bookmark or query individual decisions in **Positions**, and track performance trends across online accounts and bot games in **Player database**.
+
+[← Study & Flashcards](study.md) · [Next: Extras, Profiles & Settings →](settings-and-extras.md) · [Full Library, Positions & Players reference](../reference/library.md)
+
+---
+
+## Positions
+
+**Positions** offers two views at the top of the workspace: **Saved positions** and **All analyzed decisions**.
+
+### Saved positions
+
+![Saved positions with filters, the results table and a board preview](images/positions-saved.webp)
+
+Your personal collection of bookmarked decisions added via **Save position** in Analysis. Bookmarked positions retain their full match context, notes, and position analyses even if you later delete the source match.
+
+- **Search & Saved searches:** Filter by text, player on roll, and database, or load a named search from **Saved searches** (use **⋯** to save, delete, or reload searches).
+- **More filters:** Grouped into **Match**, **Position**, **Analysis**, and **Tags and comments** (position ID, dice — one die matches either die, a pair matches in either order — score, Crawford, cube, game plan, local analysis, and equity loss). Applied filters appear as removable chips.
+- **Show played moves:** Off by default so recorded answers stay hidden while studying.
+- **Preview & similar positions:** Select a row (or navigate with arrow keys) for a resizable preview with equity loss, decks, tags, and notes. Press **Enter**, double-click, or click **Open analysis** to jump to the exact occurrence. Click the **Find similar positions** icon beside it to search across your library for the 50 nearest checker boards and practice them with **Practice results** ([Similar positions](../reference/library.md#similar-positions)).
+- **Batch actions:** Select up to 200 rows to **Add to deck** or **Remove from collection** (with **Undo**).
+
+### All analyzed decisions
+
+![All analyzed decisions for one player, sorted by equity loss, with a checker-play preview](images/positions-decisions.webp)
+
+Search **every** checker and cube decision of one player across displayed analyses, whether or not you bookmarked the position:
+
+1. Select a **Player** (pre-filled and searched immediately if **My player profile** is set in Settings). Combine database, decision type (checker or cube), error type, equity-loss range, and **More filters** (game plan, away scores, cube value, cube owner).
+2. Click **Search decisions** to apply edits. Results start with the largest equity loss (click **Loss** to reverse).
+3. Select a row to preview the board and cube context; press **Enter**, double-click, or click **Open in Analysis** to jump directly to the checker or cube decision.
+4. Click **Practice results** to drill up to 20 errors from the current page, or **Add to deck** / **Add page to deck** to convert decisions (including cube decisions) into flashcards.
+
+> **Pro:** Combine **More filters** with away scores (for example *2-away / 4-away*) and cube state to build focused drill decks for double-match-point, post-Crawford, or high-cube situations.
+
+Details: [Saved positions and searches](../reference/library.md#saved-positions-and-searches)
+
+---
+
+## Match database
+
+**Match database** stores your matches in named collections inside the active SQLite library.
+
+![Match database with numbered areas](images/database-list.webp)
+
+| # | Area | Purpose |
+| --- | --- | --- |
+| 1 | **Import match**, **Import folder** & destination | Import individual files or an entire directory tree recursively into the collection selected beside **Into:**. |
+| 2 | **Databases** | Filter by collection or view **All databases**. Click **+** to create a new collection. |
+| 3 | **Search** | Quick search by player, filename, display name, event, round, tags, or comments. |
+| 4 | **Filters / Notes / Position ID / Duplicates** | Expandable panels for advanced filters, annotation search, exact GNUbg Position ID search, and duplicate detection. |
+| 5 | **Actions** | Toolbar for single-match and bulk actions on selected rows. |
+| 6 | **Match table** | Sortable, resizable, customizable columns showing PR, score, play mode, dates, event, analysis status, and tags. |
+
+### System and custom databases
+
+NeonDojo automatically provides four protected system databases:
+
+| Database | Contents |
+| --- | --- |
+| **Unsorted** | Imports without another target, plus Two Humans matches |
+| **Bot Matches** | Matches played against an engine in **Playing** |
+| **Paused Matches** | Paused play sessions ready to resume |
+| **Engine Duels** | Completed matches and cubeless money blocks from [Engine duels](settings-and-extras.md#engine-duels) |
+
+Create, rename, describe, or delete your own databases freely. **Empty database** clears *Unsorted*, *Bot Matches*, or *Engine Duels* after confirmation while preserving bookmarked positions, flashcards, and review history.
+
+### Importing
+
+Import via **Import match**, **Import folder** (⌘⇧O, scans subfolders in the background), **⌘O**, or by dragging files/folders onto the Analysis welcome screen or Library window.
+
+- **Supported formats** (up to 16 MiB per file): **XG** (eXtreme Gammon XG2 v24–40), **MAT** and `.txt` match transcripts (converted via GNUbg), **SGF** (GNUbg), **BGF** (BGBlitz 1.0), and **OGXM** (HedgeHog v2).
+- **Imported analyses:** Existing XG, GNUbg SGF, BGBlitz, and OGXM evaluations are preserved as *imported analysis* with their original units and depths.
+- **Irregularities & import notes:** Transcribed XG and MAT files with recoverable issues (such as a MAT illegal move, score mismatch, unfinished game, or mid-game XG start) are imported with read-only **Import notes** recorded on the match and a warning icon next to PR in the match list.
+
+Details: [Import formats](../reference/library.md#import-formats)
+
+### Search and filters
+
+![Match database with the advanced filter panel expanded](images/database-filters.webp)
+
+- **Filters:** Combine player, match name, event, round, played/import date range (`YYYY-MM-DD`, German `D.M.YYYY`, or English `M/D/YYYY`), tag, comment, match/money type, result, and match length range.
+- **Notes:** Search tags and comments (free text 3–200 characters) across all notes, matches, or positions.
+- **Position ID:** Lists every exact occurrence of a 14-character GNUbg Position ID with **Database**, **Game**, and **Move** columns. Click a move number to open that exact occurrence.
+- **Duplicates:** Finds matches with the same played record across formats, filenames, or swapped colors (**Identical files** vs **Same moves**). **Select copies** selects all but the oldest match in each group (up to 100) for bulk cleanup.
+- **Table customization:** Click column headers to sort, drag header edges to resize, and open **Columns** to show, hide, reorder, or reset column widths.
+
+### Bulk actions
+
+| Action | Selection | Notes |
+| --- | --- | --- |
+| **Open match** | 1 match | Opens in Analysis (**Enter** or double-click). |
+| **Resume match** | 1 paused/unfinished bot match | Continues the match in Playing. |
+| **Edit match details** | 1 match | Edit players, match name, played date, event, round, location, result, scores, PR, comment, and tags. |
+| **Edit selected matches** | 2 to 100 matches | Check the fields you want to apply to every selected match. You can also add or remove tags. |
+| **Analyze selected matches …** | 1 or more | Queues background analysis with one engine and depth; **Bulk analysis** tracks progress. |
+| **Copy** / **Move** | up to 100 | Copies receive new IDs and retain notes and completed analyses; moves keep IDs. |
+| **Tags** | up to 100 | Batch edit tags across selected matches. |
+| **Export** | up to 50 | Export **Original files**, **SGF**, or **XG** (multiple matches download as a ZIP). |
+| **Delete** | up to 100 | Skips matches with active analysis jobs; saved positions and flashcards survive. |
+
+> **Novice:** After importing a match, select it and choose **Analyze selected matches …** at the default 3-ply. Keep the dialog open to jump straight to **Statistics** when it finishes, or close it to let it run in the background.
+>
+> **Pro:** The **ID** column is a stable match number that survives renames and moves. Combine **Position ID** search with **Database**, **Game**, and **Move** to check how often a reference position has appeared across your archive.
+
+Details: [Match databases](../reference/library.md#match-databases) · [Bulk actions and exports](../reference/library.md#bulk-actions-and-exports)
+
+---
+
+## Player database
+
+![Player database with the result table and a selected player profile](images/players.webp)
+
+**Player database** catalogues everyone in your imported and played matches (the human side of NeonDojo bot matches is catalogued under platform `neondojo`; bot opponents have no profile).
+
+- **Search & sort:** Find players by display name or alias; sort by name, matches, or games. Duplicate names across platforms display their platform badges underneath.
+- **Profile view:** Shows known aliases, overall/checker/cube **PR** per analysis profile, opponent breakdown for the current page, match history, and (from two fully analyzed matches on) a **PR trend chart** with a rolling 10-match weighted average.
+- **Edit & Merge …:** Rename a player, add platform-scoped aliases (`backgammongalaxy.com`, `opengammon.com`, `NeonDojo`, or `Other sources`), or merge duplicate profiles irreversibly.
+- **Analyze unrated matches …:** Finds every eligible match of the player that still lacks a PR and opens the batch analysis dialog.
+- **Virtual profiles:** Reversible groups that combine multiple real profiles (for example your Galaxy, OpenGammon, and NeonDojo accounts) into one consolidated PR, chart, and match list without altering the underlying profiles.
+
+> **Advanced:** Group all your own accounts — including your NeonDojo bot-play name — into one virtual profile and select it under **Settings → General → My player profile**. Study, *My recurring mistakes*, and *All analyzed decisions* will then default to your complete match history. Bot matches count toward PR only when finished in Competition mode without learning aids.
+
+Details: [Player database](../reference/library.md#player-database) · [Virtual player profiles](../reference/library.md#virtual-player-profiles)
+
+---
+
+[← Study & Flashcards](study.md) · [Next: Extras, Profiles & Settings →](settings-and-extras.md)

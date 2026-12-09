@@ -3,141 +3,166 @@
 # NeonDojo
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
-[![NeonDojo 2.0.0 release notes](https://img.shields.io/badge/release-2.0.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.0.0)
+[![NeonDojo 2.0.1 release notes](https://img.shields.io/badge/release-2.0.1-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.0.1)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
 [![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
-NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare your checker plays and cube decisions against engine analysis, turn mistakes into FSRS flashcards, and play point matches or money games against the built-in **NeonGammon** Rust engine, **GNU Backgammon (GNUbg)**, or optional **TachiAI** (NeonDojo’s native port of BGBlitz’s evaluator).
+NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare checker plays and cube decisions across engines, run local rollouts, turn mistakes into FSRS flashcards (with native `.ndeck` and Anki `.apkg`/`.colpkg` support), and play matches or money sessions against built-in **NeonGammon**, embedded **PureTD**, **GNU Backgammon (GNUbg)**, or optional **TachiAI** (NeonDojo's native port of BGBlitz's evaluator).
 
-> **Name & architecture.** “Neon” is a nod to Arm’s Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in-process and is NeonDojo’s only user interface; the former React browser client has been removed ([maintenance decision](docs/reviews/gpui-client-retirement.md)).
->
-> **Library storage.** NeonDojo keeps matches, analyses and study history in a local SQLite library. Both desktop apps use SQLite 3.51.3, bundled by the pinned `rusqlite` 0.39.0 dependency.
+> **Name & architecture.** “Neon” nods to Arm's Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in process over a local SQLite 3.51.3 library (`rusqlite` 0.39.0) and is NeonDojo's only user interface ([maintenance decision](docs/reviews/gpui-client-retirement.md)). Mobile devices are outside the product scope.
 
-[Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [Configuration](#configuration) · [User guide](docs/user-guide/README.md) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
+[Start by role](#start-by-role) · [Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [Configuration](#configuration) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
+
+---
+
+## Start by role
+
+| Who you are | Go here |
+| --- | --- |
+| **Player / Learner** | [Analyze your first match](#analyze-your-first-match) · [Illustrated User Guide](docs/user-guide/README.md) · [Feature Reference](docs/index.md#feature-reference) |
+| **Tester / QA** | [Tester & QA Guide](docs/testing/README.md) · [Automated Verification & Test Suites](docs/development/testing.md) · [Standalone decision reviewer](#standalone-sqlite-decision-review) |
+| **Developer / Contributor** | [Building from source](#native-macos-desktop-app-gpui) · [Architecture & Storage](docs/development/architecture.md) · [Backend Facade & API](docs/development/api.md) · [Repository guidance](AGENTS.md) |
+
+---
 
 ## Quick start
 
-Run the following commands from the repository root on an Apple Silicon Mac.
-
 ### Requirements
 
-- **Mac & toolchain:** Apple Silicon Mac running macOS 14 or later, Rust (tested with 1.100.1), and Xcode with the Metal toolchain for building the release `.app` bundle.
-- **NeonGammon — built in:** The default analysis and playing engine for new installations. Bundles the networks and bearoff database of NeonGammon 5.0.0 and runs its in-process Rust port (`crates/neongammon-engine`) with no Python setup. Supports 1–4 ply analysis, 1–3 ply play, **2-ply + Top-2**, opponent presets, rollouts, benchmarks, and duels. To build the app from source, extract the pinned NeonGammon 5.0.0 wheel's assets under `local-data/`. [NeonGammon](docs/neongammon-native.md#developer-setup)
-- **GNUbg:** Required for GNUbg analysis (1–5 ply), MAT conversion, and play rules (playing against GNUbg also requires its embedded Python module). Tested with GNUbg 1.08.003.
-- **TachiAI — optional:** NeonDojo’s native Rust port of BGBlitz’s evaluator (`crates/neondojo-tachiai`) for analysis, play, benchmarks, duels, and rollouts at 1–4 ply. NeonDojo does not ship BGBlitz’s weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) so TachiAI can read its `v6_192_nf` networks and Bebop bearoff database. [TachiAI](docs/reference/settings.md#tachiai)
-- **PureTD — optional:** Embedded Apple Silicon Rust engine (`puretd-search` / `puretd-nn`) for [1–4 ply analysis](docs/reference/settings.md#puretd) (4-ply cube decisions, checker plays up to 3-ply), 1–3 ply bot play and engine duels, practice grading, play feedback, benchmarks, and all-core stratified variance-reduced position rollouts. Place the exported BGNV weights and `bg_bearoff_c.bin` in `local-data/puretd` or set `NEONDOJO_PURETD_HOME` (dev builds also detect a sibling `puretd/local-exports`). [PureTD](docs/reference/settings.md#puretd)
+- **Mac:** Apple Silicon Mac running macOS 14 or later.
+- **NeonGammon (5.0.0) — built in:** Default analysis and playing engine for new installations. Runs in process (`crates/neongammon-engine`) with bundled `stage11r` networks and bearoff database, requiring no Python setup. Supports 1–4 ply analysis, 1–2 ply play, **2-ply + Top-2 (10 mEq)**, four calibrated difficulty presets (including Full Strength at 3-ply checker / 2-ply cube), rollouts, benchmarks, and duels. When building from source, extract the pinned 5.0.0 wheel's assets under `local-data/` ([developer setup](docs/neongammon-native.md#developer-setup)).
+- **PureTD (0.1.2) — embedded:** Self-play reinforcement-learning Rust engine (`puretd-search` / `puretd-nn`) supporting 1–4 ply analysis (4-ply cube, 3-ply checker), 1–3 ply play and duels, practice grading, benchmarks, and all-core stratified variance-reduced rollouts. Release bundles include its two production networks and `bg_bearoff_c.bin`; for local source builds, place exported assets in `local-data/puretd`, set `NEONDOJO_PURETD_HOME`, or keep a sibling `../puretd/local-exports` directory ([PureTD](docs/reference/settings.md#puretd)).
+- **GNUbg — required for GNUbg analysis, MAT imports, and play rules:** Supports 1–5 ply analysis and 1–3 ply play; playing against any engine also requires GNUbg's embedded Python module for rules and scoring. Tested with GNUbg 1.08.003.
+- **TachiAI — optional:** Native Rust port of BGBlitz's evaluator (`crates/neondojo-tachiai`) for 1–4 ply analysis, play, duels, benchmarks, and bit-exact rollouts. NeonDojo never ships BGBlitz's weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) to read its `v6_192_nf` networks and Bebop bearoff database ([TachiAI](docs/reference/settings.md#tachiai)).
+- **Building from source:** Rust (tested with 1.100.1), Xcode with the Metal toolchain (`xcrun -f metal`), the sibling `../puretd` checkout (referenced as path crates in `backend/Cargo.toml`), and extracted NeonGammon 5.0.0 assets under `local-data/`.
 
 ### Library storage
 
-The main app uses `~/Library/Application Support/NeonDojo/library.sqlite3` by default. **File → Library File…** shows the current library and lets you create or open another file.
+NeonDojo stores matches, analyses, notes, and study history in `~/Library/Application Support/NeonDojo/library.sqlite3` by default. Use **File → Library File…** to create or switch libraries, or pass `--main-library <path>` to override `bootstrap.json` for a single launch.
 
-If NeonDojo finds existing bootstrap settings without a selected file, it asks you to open or create a library. To bring in a Standalone library, use **Extras → Database backup → Import NeonDojo Standalone library**.
+- On its first open of an older main library, NeonDojo saves a pre-upgrade `NeonDojo-before-v…` snapshot beside the file before migrating.
+- To import an existing `NeonDojo Standalone` library, choose **Extras → Database backup → Import NeonDojo Standalone library**.
 
 ### Native macOS desktop app (GPUI)
 
-Build the release `.app` bundle and launch it:
+Build the release `.app` bundle from the repository root and launch it:
 
 ```sh
 ./tools/build_local_desktop.sh --locked
 open target/local-desktop/NeonDojo.app
 ```
 
-When rebuilding while an older `NeonDojo.app` from that path is open, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) to quit the running instance cleanly before replacing the bundle and relaunching; overwriting a running macOS `.app` bundle invalidates its code signature and breaks Accessibility window managers such as Raycast for the old process. For rapid development launches from the checkout, run `cargo run --locked -p neondojo-desktop`.
+When rebuilding while an older `NeonDojo.app` from that path is running, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) so the script quits the running instance cleanly before replacing the bundle (overwriting a running `.app` invalidates its macOS code signature and breaks Accessibility window managers such as Raycast for the old process). For fast dev launches from the checkout, run `cargo run --locked -p neondojo-desktop`.
 
 After launching:
 
-- **NeonGammon** is ready immediately and is the default analysis and playing engine; the workspace footer reports its status alongside GNUbg.
-- Open **Settings → Engines** and choose **Check installation** to verify GNUbg and its weights against a real position. If GNUbg is not found automatically, enter its executable path, run the check, and choose **Apply**.
+1. **NeonGammon** is ready immediately as the default engine; check status dots in the workspace footer and full engine details in **NeonDojo → About NeonDojo**.
+2. Open **Settings → Engines** and click **Check installation** to verify GNUbg and its weights against a real position (if not found automatically, enter its path, run the check, and click **Apply**).
 
 ### Standalone SQLite decision review
 
-**NeonDojo Standalone** reviews imported XG matches in its own SQLite library. Build and open it with the following commands.
+**NeonDojo Standalone** is a lightweight companion app for reviewing imported XG matches in its own SQLite library (`~/Library/Application Support/NeonDojo Standalone/library.sqlite3`; override with `--sqlite-library <path>`):
 
 ```sh
 ./tools/build_local_desktop.sh --standalone-sqlite --locked
 open "target/local-desktop/NeonDojo Standalone.app"
 ```
 
-The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. Pass `--sqlite-library /path/to/library.sqlite3` to the executable to open another file.
+It supports recursive XG folder import, checker and cube review with persistent notes, filterable match decision lists, cross-library error search and practice, match metadata editing, bookmarked **Saved Positions**, and online `.neondojo-sqlite` backup, restore, and previous-library switching. See the [Standalone QA checklist](docs/testing/README.md#standalone-sqlite-app-smoke-checklist) and [Standalone storage architecture](docs/development/architecture.md#standalone-sqlite-library).
 
-- **Single-file and folder XG import:** Choose **Import XG…** (for example with the included [WC2014.xg](backend/tests/fixtures/WC2014.xg)) or **Import XG folder…** to import a directory tree recursively, skipping hidden files and reporting duplicates, failures, and unsupported files. [Import catalog measurements](docs/reviews/sqlite-gpui-import-catalogs.md) · [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
-- **Checker & cube review with notes:** Step through checker plays (or jump with **Last** to game 10, ply 65 in WC2014) and cube actions (**Next cube** / **Previous cube**), inspect imported analyses, and save notes. Relaunching reopens the most recently saved note and its board. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
-- **Match decision list:** Open **Decisions** to browse checker plays and cube decisions in game order, filter by type, player, or **All errors**, and inspect **No double** pre-roll boards with dice hidden. [WC2014 decision list comparison](docs/reviews/sqlite-gpui-decision-list.md)
-- **Cross-library error search & practice:** Open **Error search** to rank one player’s imported checker and cube mistakes across the library by equity loss, then choose **Practice results** to replay the current page against imported XG evaluations and review daily accuracy in **Practice history**. [Library-wide error search comparison](docs/reviews/sqlite-gpui-error-search.md) · [WC2014 practice comparison](docs/reviews/sqlite-gpui-practice-results.md)
-- **Match library, editing & saved positions:** Search matches by filename or player (3+ characters), edit display name, played date (`YYYY-MM-DD`), and event via **Edit match details**, bookmark decisions in **Saved Positions**, and delete source matches while retaining saved positions and their notes. [Match edit verification](docs/reviews/sqlite-gpui-match-details.md) · [Match deletion comparison](docs/reviews/sqlite-gpui-match-deletion.md)
-- **Online backup & restore:** Choose **Back up…** to write a portable `.neondojo-sqlite` snapshot (even while a folder import is running), **Restore…** to validate and switch to a backup while keeping the prior library on disk, and **Switch to previous library** to toggle back. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
-
-Pass `--main-library <path>` to the main desktop executable to override the library saved in `bootstrap.json` for one launch.
+---
 
 ## Analyze your first match
 
-1. Press **⌘O** and select the included [WC2014.xg](backend/tests/fixtures/WC2014.xg) (Akiko Yazawa vs. Douglas Mayfield, 10 games, 460 positions) or the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat). It opens directly in **Analysis**.
-2. In the header, pick a game between the arrows (for example, **Game 1/10 (0–0)**) and select a checker play in the move history to view the pre-move board. Open **Checker → Candidate moves** to inspect available evaluations.
-3. Open **Analysis options** (the gear beside **Analyze**), choose **NeonGammon** or **GNUbg**, select a depth and scope (a single game or **Entire match**), and click **Start**. Progress updates live in the header.
-4. Once the job finishes, switch **Displayed analysis** in the header selector (initially **Automatic**) to the saved engine result. Compare played lines with candidates or switch to **Cube** to inspect cube decisions. [Analysis reference](docs/reference/analysis.md#analysis-workspace)
-5. To drill a decision later, open **Study cards**, pick or create a deck, and choose **Add current position**. Then open **Study → Flashcards & Anki**, select the deck, click **Review due cards**, check your answer, and submit an FSRS rating. [Studying a card](docs/user-guide/README.md#studying-a-card)
+1. Press **⌘O** and select the included [WC2014.xg](backend/tests/fixtures/WC2014.xg) (Akiko Yazawa vs. Douglas Mayfield, 10 games, 460 positions) or [tutorial.mat](backend/tests/fixtures/tutorial.mat). It opens directly in **Analysis**.
+2. Pick a game in the header (for example **Game 1/10 (0–0)**) and select a checker move in the move history to view the pre-move board and **Checker → Candidate moves**.
+3. Open **Analysis options** (the gear beside **Analyze**), choose **NeonGammon**, **PureTD**, **GNUbg**, or **TachiAI**, pick a depth and scope (current game or **Entire match**), and click **Start**. Progress and remaining time update live in the header.
+4. Once finished, select the saved result under **Displayed analysis** in the header (initially **Automatic**), inspect candidate moves or **Compare moves**, or switch to **Cube** to review doubling decisions ([Analysis guide](docs/user-guide/analysis.md)).
+5. Open **Study cards**, pick or create a deck, and click **Add current position**. Then open **Study → Flashcards & Anki**, click **Review due cards**, play your answer on the board, and submit an FSRS rating ([Studying a card](docs/user-guide/study.md#studying-a-card)).
+
+---
 
 ## Features
 
-- **Match library:** Import MAT (including `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder (scanned in the background). Review import warnings, detect duplicates, filter by player or localized date, and export original files, SGF, or XG. [Match library](docs/reference/library.md#match-databases)
-- **Positions:** Search by exact 80-bit GNUbg Position ID to jump to every occurrence in its game and match context, query analyzed decisions across the library, save positions and filters, and practice similar positions. [Saved positions](docs/reference/library.md#saved-positions-and-searches)
-- **Analysis:** Evaluate positions, games, and matches with built-in **NeonGammon** (1–4 ply), **GNUbg** (1–5 ply), optional [**TachiAI**](docs/reference/settings.md#tachiai) (1–4 ply, reading a local BGBlitz install), or optional [**PureTD**](docs/reference/settings.md#puretd) (1–4 ply analysis, with 4-ply for cube decisions). Review dice equity, error statistics, game plans, and opening books. Inspect imported XG rollouts or run local checker and cube rollouts with NeonGammon or TachiAI. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
-- **Playing:** Play point matches and money games in **Competition**, **Training**, **Coach**, or **Tutor** mode against NeonGammon, GNUbg, TachiAI, or PureTD, with calibrated NeonGammon difficulty presets and **2-ply + Top-2 (10 mEq)** for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
-- **Study:** Review performance reports, optional OpenAI / Chat Completions AI match assessments, and recurring mistakes. Practice with FSRS-scheduled flashcards graded against your configured error threshold, and exchange decks and reviews with Anki. [Study](docs/reference/study.md#study)
-- **Players and extras:** Merge player aliases, manage virtual player profiles, run engine benchmarks and resumable engine duels, and create portable database backups. [Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)
+- **Match library:** Import MAT (including `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder (scanned in the background), detect duplicates by played record, filter by player/metadata/localized date, inspect import notes, and export originals, SGF, or XG ([Match library](docs/reference/library.md#match-databases)).
+- **Positions:** Search exact 80-bit GNUbg Position IDs, query all analyzed decisions of a player by away score/cube/game plan/loss, bookmark positions, find and practice similar boards, and save reusable searches ([Saved positions](docs/reference/library.md#saved-positions-and-searches)).
+- **Analysis & rollouts:** Evaluate positions, games, matches, and 36-roll **Dice equity** grids with **NeonGammon** (1–4 ply), **GNUbg** (1–5 ply), **PureTD** (1–4 ply), or optional **TachiAI** (1–4 ply). Compare candidates across engines, consult BackgammonDB or XG opening books, inspect imported XG rollouts, and run local checker and cube rollouts with NeonGammon, TachiAI, or PureTD ([Analysis](docs/reference/analysis.md#analysis-workspace) · [Rollouts](docs/reference/analysis.md#position-rollouts)).
+- **Playing:** Play point matches or money games in **Competition**, **Training**, **Coach**, or **Tutor** mode against NeonGammon (with calibrated presets and **2-ply + Top-2**), GNUbg, PureTD, or TachiAI — or play **Two Humans** with optional **Manual** dice and **Take back** ([Playing](docs/reference/playing.md#playing-against-an-engine)).
+- **Study & Anki:** Drill recurring mistakes by game plan, inspect learning reports and optional AI match assessments, practice with FSRS flashcards graded against your configured **Error** threshold, export portable `.ndeck` or `.apkg` decks, import third-party `.apkg`/`.colpkg` packages up to 1 GiB natively in Rust (including interactive XG2Anki boards), and sync reviews with Anki Desktop via AnkiConnect ([Study](docs/reference/study.md#study)).
+- **Players & Extras:** Merge player aliases, consolidate accounts under virtual profiles, track PR trends, run engine benchmarks and resumable paired engine duels, and create portable `.neondojo-sqlite` backups ([Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)).
+
+---
 
 ## Configuration
 
 ### Board artwork and appearance
 
-NeonDojo ships with nine built-in boards and three interface themes (**Graphite**, **Club**, **Paper** in Light, Dark, or System mode). In **Settings → Board**, mix and match the playing surface, checker set, doubling cube, and dice independently, save combinations as named custom themes with **Save theme…**, or import third-party BGBlitz archives via **Import BGBlitz ZIPs…**. [Board artwork](docs/reference/settings.md#board-artwork)
+Nine built-in boards (**Forest**, **Walnut**, **Slate**, **Moonstone**, **Viridian**, **Terra Rossa**, **Ion**, **Pelagic**, **Carbon**) and three interface themes (**Graphite**, **Club**, **Paper** in Light, Dark, or System mode). In **Settings → Board**, mix surfaces, checkers, cubes, and dice independently, customize hover move-preview arrows, save custom combinations with **Save theme…**, or import BGBlitz archives via **Import BGBlitz ZIPs…** ([Board artwork](docs/reference/settings.md#board-artwork)).
 
 ### Optional AI assessments
 
-Open **Settings → AI provider** to configure OpenAI (default `gpt-6.2-sol` with configurable reasoning effort) or any HTTPS Chat Completions endpoint. Credentials are stored in a private local file. Alternatively, configure `OPENAI_API_KEY` and `NEONDOJO_ASSESSMENT_MODEL` in `~/Library/Application Support/NeonDojo/.env` (values in the process environment take precedence over the file; restart the app after editing `.env`). [AI assessment](docs/reference/study.md#ai-assessment)
+Configure OpenAI (default `gpt-6.2-sol`, configurable reasoning effort) or any HTTPS Chat Completions endpoint in **Settings → AI provider** (credentials are saved with `0600` permissions in `~/Library/Application Support/NeonDojo/assessment-provider.json`). Environment fallback via `~/Library/Application Support/NeonDojo/.env` or process environment variables is also supported ([AI assessment](docs/reference/study.md#ai-assessment)).
 
 ### Supported desktop resolutions
 
-NeonDojo supports `1710×1112`, `1920×1080`, `2560×1440`, `2560×1664`, `3008×1692`, `3360×1890`, and `3840×2160` logical points (including macOS “Looks like” scaled sizes). The native app centers its window on first launch and restores its saved position and size afterwards. Mobile devices are outside the product scope.
+`1710×1112`, `1920×1080`, `2560×1440`, `2560×1664`, `3008×1692`, `3360×1890`, and `3840×2160` logical points (including macOS “Looks like” scaled sizes). The app centers its window on first launch and persists window bounds locally.
 
 ### Environment variables
 
-The native app reads bootstrap settings and `~/Library/Application Support/NeonDojo/.env`, plus a checkout’s `.env` during development launches. [Native settings lookup](crates/neondojo-desktop/src/app_context.rs)
+The native app reads `~/Library/Application Support/NeonDojo/bootstrap.json` and `.env` (plus a checkout `.env` during dev launches; see [`app_context.rs`](crates/neondojo-desktop/src/app_context.rs)).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GNUBG_BIN` | `gnubg` | GNUbg executable until saved in Settings (the native app also checks standard macOS binary directories) |
-| `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory from which optional TachiAI reads its `v6_192_nf` networks and Bebop bearoff database |
-| `NEONDOJO_PURETD_HOME` | unset (`local-data/puretd` or sibling `puretd/local-exports`) | Directory holding PureTD's exported BGNV weights and `bg_bearoff_c.bin` bearoff tables |
+| `GNUBG_BIN` | `gnubg` | GNUbg executable fallback until saved in Settings (app also probes `/opt/homebrew/bin` and `/usr/local/bin`) |
+| `NEONDOJO_NEONGAMMON_ASSETS` | bundled / `local-data/neongammon-5.0.0/assets` | Override directory for NeonGammon 5.0.0 models and `bearoff_1sided.db` |
+| `NEONDOJO_PURETD_HOME` | bundled / `local-data/puretd` / sibling `puretd/local-exports` | Directory holding PureTD's BGNV weights and `bg_bearoff_c.bin` |
+| `NEONDOJO_BGBLITZ_HOME` | `/Applications/BGBlitz` | Local BGBlitz installation directory for optional TachiAI weights and Bebop bearoff DB |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | API key for a local AnkiConnect add-on when required |
-| `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` | unset, `gpt-6.2-sol`, `high` | Environment fallback for optional AI assessments (`low`, `medium`, `high`, `xhigh`, or `max`) |
+| `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` | unset, `gpt-6.2-sol`, `high` | Environment fallback for optional AI assessments (`low`, `medium`, `high`, `xhigh`, `max`) |
+
+---
 
 ## Documentation
 
-Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local verification and releases](docs/development/testing.md#local-verification) before committing or packaging.
+Browse the [Documentation Home](docs/index.md) or jump straight to the track for your role:
 
-| Audience | Document | Contents |
-| --- | --- | --- |
-| Players | [User guide](docs/user-guide/README.md) | Guided tour of every workspace, learning paths by level, keyboard reference, troubleshooting, and glossary |
-| Feature reference | [Analysis](docs/reference/analysis.md) | Analysis workspace, candidate and cube review, displayed and imported analysis, opening books, game plans, error statistics, notes, time estimates, and analysis jobs |
-| | [Match library, positions and players](docs/reference/library.md) | Match databases, duplicate detection, import formats and notes, saved positions, analyzed-decision search, similar positions and practice, player database, and virtual profiles |
-| | [Playing](docs/reference/playing.md) | Matches against NeonGammon, GNUbg, or TachiAI, difficulty presets, 2-ply + Top-2, resigning, game results, feedback modes, and the play API |
-| | [Study](docs/reference/study.md) | Overview, reports, AI assessment, recurring mistakes, flashcards, and Anki |
-| | [Settings, engines and profiles](docs/reference/settings.md) | Settings, engine installations and thread budgets, configuration profiles, custom board themes, and languages |
-| | [Extras](docs/reference/extras.md) | Version information, engine benchmarks, engine duels, and database backup |
-| | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
-| Developers | [API reference](docs/development/api.md) | In-process desktop backend and archived REST contract |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite library and GNUbg tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
-| | [Architecture and data](docs/development/architecture.md) | Repository layout, SQLite library selection, stores and schemas, match/position storage, and private demo data |
-| | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md), and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens, and Lucide action icons |
-| | [NeonGammon](docs/neongammon-native.md) | The built-in NeonGammon engine, its bundled assets, verification, measurements, and the history of the retired Python engine |
-| | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Comparing engines under an equal CPU budget |
-| | [Import corpus results](docs/import-corpus-results.md) | Results of importing the local match corpus |
-| | [Repository guidance](AGENTS.md) | Rules and verification checklist for repository changes |
+### For Players & Learners
 
-Historical design specs under [`docs/superpowers/`](docs/superpowers/) and product research under [`docs/research/`](docs/research/) document how features were planned; the reference docs above reflect current behavior.
+| Document | Contents |
+| --- | --- |
+| [User Guide: Overview](docs/user-guide/README.md) | Getting started, workspace map, typical study loop, and chapter index |
+| [1. Playing](docs/user-guide/playing.md) | Bot and Two Humans setup, manual dice, play modes, moving checkers, cube, and hints |
+| [2. Analysis](docs/user-guide/analysis.md) | Candidate moves, opening books, Compare moves, rollouts, dice equity, Statistics, Cube, Notes, and Study cards |
+| [3. Study & Flashcards](docs/user-guide/study.md) | Daily overview, FSRS flashcards, `.ndeck` & Anki packages, AI assessments, recurring mistakes, and history |
+| [4. Library, Positions & Players](docs/user-guide/library.md) | Saved positions, all analyzed decisions, match collections, imports, duplicates, and player profiles |
+| [5. Extras, Profiles & Settings](docs/user-guide/settings-and-extras.md) | Benchmarks, engine duels, database backups, configuration profiles, themes, error grades, and engines |
+| [6. Learning Paths, Shortcuts & Help](docs/user-guide/reference-and-help.md) | Study plans (Novice / Advanced / Pro), full keyboard reference, troubleshooting, and glossary |
+| [Feature Reference](docs/index.md#feature-reference) | Exact rules, limits, and edge cases for [Playing](docs/reference/playing.md), [Analysis](docs/reference/analysis.md), [Library & Positions](docs/reference/library.md), [Study & Anki](docs/reference/study.md), [Settings & Engines](docs/reference/settings.md), [Extras](docs/reference/extras.md), and [HedgeHog comparison](docs/reference/hedgehog-comparison.md) |
+
+### For Testers & QA
+
+| Document | Contents |
+| --- | --- |
+| [Tester & QA Guide](docs/testing/README.md) | Disposable library setup, release smoke checklists, opening-book & Anki `.apkg` checks, Standalone checklist |
+| [Automated Verification & Test Suites](docs/development/testing.md) | `tools/verify_local.sh`, Cargo/SQLite/query-plan tests, NeonGammon & TachiAI oracle parity, Anki fidelity, handbook checks, and release packaging |
+| [Import Corpus Results](docs/import-corpus-results.md) | Historical local match-corpus import checks and corpus testing workflow |
+
+### For Developers
+
+| Document | Contents |
+| --- | --- |
+| [Architecture & Storage](docs/development/architecture.md) | Workspace crate layout, engine providers, SQLite single-writer stores and schemas, match/position storage, demo data |
+| [Backend Facade & API](docs/development/api.md) | In-process `CoreRuntime`, `BackendFacade` domain modules, `TokioBridge`, errors, and push event streams |
+| [NeonGammon Engine](docs/neongammon-native.md) | Built-in NeonGammon 5.0.0 Rust port, wheel extraction, packaging, parity checks, and history |
+| [Engine Duel CPU Budget](docs/engine-duel-cpu-budget.md) | Measuring and comparing engines under a fair CPU budget |
+| [UI Navigation](docs/ui-navigation.md), [Typography](docs/typography.md), [Action Icons](docs/design/action-icons-proposal.md) | Native GPUI navigation patterns, keyboard focus rules, type scale, and Lucide icon catalog |
+| [Repository Guidance](AGENTS.md) & [Backend Guidance](backend/AGENTS.md) | Contributor rules, invariants, and verification checklists |
+
+Historical design specs under [`docs/superpowers/`](docs/superpowers/), engineering measurements under [`docs/reviews/`](docs/reviews/), and product research under [`docs/research/`](docs/research/) document how features were planned and evaluated; the guides and references above reflect current behavior.
+
+---
 
 ## License
 
