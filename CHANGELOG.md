@@ -6,7 +6,11 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-09
+
 - Edit match details such as player names, event, played date, result, scores, comments and tags. Select one match for **Edit match details**, or use **Edit selected matches** for up to 100 matches. Bulk edits apply checked fields and can add or remove tags across the selection. Clear a manual PR override to restore the calculated PR when available. [Match Library](docs/reference/library.md#bulk-actions-and-exports)
+- On first open, upgrade the main library to SQLite schema v11 after saving a pre-upgrade snapshot. To reopen the library with 2.0.1, open a separate copy of that snapshot. [Library backup and restore](docs/reference/extras.md#database-backup)
+- Browse the reorganized handbook by audience, with an illustrated user guide, feature reference, testing guide, and developer documentation. [Handbook](docs/index.md)
 
 ## [2.0.1] - 2026-12-08
 
