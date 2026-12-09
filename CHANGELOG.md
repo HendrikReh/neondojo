@@ -6,6 +6,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+- Edit match details such as player names, event, played date, result, scores, comments and tags. Select one match for **Edit match details**, or use **Edit selected matches** for up to 100 matches. Bulk edits apply checked fields and can add or remove tags across the selection. Clear a manual PR override to restore the calculated PR when available. [Match Library](docs/reference/library.md#bulk-actions-and-exports)
+
 ## [2.0.1] - 2026-12-08
 
 - Build the Apple Silicon release with NeonGammon 5.0.0 and PureTD 0.1.2. The release bundles include PureTD’s two production networks and bearoff table.
