@@ -629,7 +629,8 @@ Click a column heading to sort ascending, and click it again to sort descending.
 | **Open match** | 1 match | Opens it in Analysis. **Enter** or a double-click does the same. |
 | **Resume match** | 1 paused or unfinished bot match | Continues it in Playing. |
 | **Analyze selected matches …** | 1 or more | Uses one engine and depth for all of them. For a single match the dialog also shows a time estimate. **Bulk analysis** above the list shows the progress. |
-| **Edit match details** | 1 match | Display name, played date, event, round, venue and result. |
+| **Edit match details** | 1 match | Edit players, match name, played date, event, round, location, result, scores, PR, comment and tags. |
+| **Edit selected matches** | 2 to 100 matches | Check the fields you want to apply to every selected match. You can also add or remove tags. |
 | **Copy** / **Move** | up to 100 | Copies get new IDs and keep their notes and analyses. Moves keep their IDs. |
 | **Tags** | up to 100 | Edit the tags of the selected matches. |
 | **Export** | up to 50 | Original file, SGF or XG. XG files contain the played moves without analysis, for example for BG Sage. Several matches are exported as a ZIP. |

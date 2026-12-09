@@ -54,8 +54,8 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    // Includes the package source tables and local deck membership edits.
-    assert_eq!(tables.len(), 85);
+    assert_eq!(tables.len(), 86);
+    assert!(tables.iter().any(|name| name == "match_pr_overrides"));
     assert_eq!(
         collections,
         [
@@ -194,6 +194,10 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         steps: super::SCHEMA.steps.split_at(9).0,
         ..V1
     };
+    static V10: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(10).0,
+        ..V1
+    };
     for (schema, has_source) in [
         (&V1, false),
         (&V1, true),
@@ -205,6 +209,7 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         (&V7, true),
         (&V8, true),
         (&V9, true),
+        (&V10, true),
     ] {
         let fixture = fixture();
         let store = Store::open(fixture.path.clone(), schema).await?;
@@ -216,6 +221,15 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
                  VALUES (zeroblob(16), 'old', '{}', 0, 0, 0, 7);
                  INSERT INTO anki_card_faces VALUES (zeroblob(16), 'pkg', '', 'Q', 'A', 1);",
                 )?;
+                if schema.steps.len() == 10 {
+                    tx.execute_batch(
+                        "INSERT INTO matches
+                         (id, filename, format, sha256, white, black, match_length, position_count,
+                          created_at, match_no, played_on, tournament, original, sgf)
+                         VALUES (zeroblob(16), 'match.sgf', 'sgf', 'old', 'White', 'Black',
+                                 7, 0, 0, 1, '2026-01-03', 'Winter Open', x'', '')",
+                    )?;
+                }
                 if has_source {
                     if schema.steps.len() == 1 {
                         tx.execute_batch(include_str!("schema_v2.sql"))?;
@@ -298,6 +312,30 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
             .read(move |db| -> Result<()> {
                 let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
                 assert_eq!(version as usize, super::SCHEMA.steps.len());
+                if schema.steps.len() == 10 {
+                    let match_row = db.query_row(
+                        "SELECT m.white, m.tournament, m.played_on, pr.white_pr
+                         FROM matches m LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id",
+                        [],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, Option<f64>>(3)?,
+                            ))
+                        },
+                    )?;
+                    assert_eq!(
+                        match_row,
+                        (
+                            "White".into(),
+                            "Winter Open".into(),
+                            "2026-01-03".into(),
+                            None
+                        )
+                    );
+                }
                 let row = db.query_row(
                     "SELECT c.review_count, f.front, f.back, n.tags, l.audio
                  FROM learning_cards c JOIN anki_card_faces f ON c.id = f.card_id

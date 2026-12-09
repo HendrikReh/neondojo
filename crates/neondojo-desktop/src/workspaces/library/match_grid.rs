@@ -750,31 +750,53 @@ impl TableDelegate for MatchGrid {
         };
 
         let is_pr = matches!(kind, MatchColumn::Data(Data::WhitePr | Data::BlackPr));
+        let manual_pr = can_show_match_pr(item)
+            && match kind {
+                MatchColumn::Data(Data::WhitePr) => item.white_pr_override.is_some(),
+                MatchColumn::Data(Data::BlackPr) => item.black_pr_override.is_some(),
+                _ => false,
+            };
+        let text = if manual_pr {
+            let tip = I18n::t(locale, "library", "manualPr");
+            text.id(SharedString::from(format!(
+                "library-manual-pr-{}-{}",
+                library_row_key(item),
+                kind.id()
+            )))
+            .aria_label(format!("{} ({tip})", kind.text(ws, item, locale)))
+            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+            .into_any_element()
+        } else {
+            text.into_any_element()
+        };
         base()
-            .text_color(color)
+            .text_color(if manual_pr { p.accent } else { color })
             .child(text)
-            .when(is_pr && has_pr_warning(item), |el| {
-                let tip = if item.import_warning_count > 0 {
-                    I18n::format(
-                        locale,
-                        "library",
-                        "importNotesCount",
-                        &[("count", Param::from(item.import_warning_count as i64))],
+            .when(
+                is_pr && has_pr_warning(item) && (!manual_pr || item.import_warning_count > 0),
+                |el| {
+                    let tip = if item.import_warning_count > 0 {
+                        I18n::format(
+                            locale,
+                            "library",
+                            "importNotesCount",
+                            &[("count", Param::from(item.import_warning_count as i64))],
+                        )
+                    } else {
+                        I18n::t(locale, "library", "partial").into()
+                    };
+                    el.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "library-pr-warn-{}-{}",
+                                library_row_key(item),
+                                kind.id()
+                            )))
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .child(action_icon(ActionIconName::Warning, 12.0, p.warning_text)),
                     )
-                } else {
-                    I18n::t(locale, "library", "partial").into()
-                };
-                el.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "library-pr-warn-{}-{}",
-                            library_row_key(item),
-                            kind.id()
-                        )))
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .child(action_icon(ActionIconName::Warning, 12.0, p.warning_text)),
-                )
-            })
+                },
+            )
             .into_any_element()
     }
 }

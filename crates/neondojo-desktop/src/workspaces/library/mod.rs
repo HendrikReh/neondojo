@@ -15,6 +15,7 @@
 mod dialogs;
 mod import_panel;
 mod job_watch;
+mod match_edit;
 mod match_grid;
 mod search_panels;
 mod sidebar;

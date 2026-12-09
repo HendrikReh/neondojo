@@ -96,6 +96,8 @@ pub fn clone_database_match(m: &DatabaseMatch) -> DatabaseMatch {
         black_score: m.black_score,
         white_pr: m.white_pr,
         black_pr: m.black_pr,
+        white_pr_override: m.white_pr_override,
+        black_pr_override: m.black_pr_override,
         pr_method: m.pr_method.clone(),
         pr_profile: m.pr_profile.clone(),
         analysis_status: m.analysis_status.clone(),
@@ -103,6 +105,7 @@ pub fn clone_database_match(m: &DatabaseMatch) -> DatabaseMatch {
         import_warning_count: m.import_warning_count,
         tags: m.tags.clone(),
         comment: m.comment.clone(),
+        annotation_version: m.annotation_version,
         version: m.version,
     }
 }

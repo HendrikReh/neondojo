@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 mod actions;
 mod browse;
+pub(crate) mod match_edit;
+pub use match_edit::{MatchEdit, MatchEditTarget, MatchTagEdit};
 mod repo;
 mod routes;
 mod source_metadata;
@@ -220,6 +222,10 @@ pub struct DatabaseMatch {
     pub black_score: Option<i32>,
     pub white_pr: Option<f64>,
     pub black_pr: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_pr_override: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub black_pr_override: Option<f64>,
     pub pr_method: Option<String>,
     pub pr_profile: Option<String>,
     pub analysis_status: Option<String>,
@@ -228,6 +234,8 @@ pub struct DatabaseMatch {
     pub import_warning_count: i32,
     pub tags: Vec<String>,
     pub comment: String,
+    #[serde(default)]
+    pub annotation_version: i64,
     pub version: i64,
 }
 #[derive(Serialize, Deserialize)]

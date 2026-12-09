@@ -79,7 +79,11 @@ fn target_exists(db: &Connection, kind: AnnotationKind, id: Uuid) -> rusqlite::R
 }
 
 /// The note of a target, or an empty one at version zero.
-fn note(db: &Connection, kind: AnnotationKind, id: Uuid) -> rusqlite::Result<Annotation> {
+pub(crate) fn note(
+    db: &Connection,
+    kind: AnnotationKind,
+    id: Uuid,
+) -> rusqlite::Result<Annotation> {
     let found = db
         .query_row(
             &format!("SELECT {COLUMNS} FROM annotations WHERE target_kind = ?1 AND target_id = ?2"),
@@ -127,56 +131,66 @@ pub(super) async fn save(
             if !target_exists(tx, kind, id)? {
                 return Err(DomainError::missing());
             }
-            let now = Micros(tx.now());
-            let tags = Json(&update.tags);
-            let saved = if update.expected_version == 0 {
-                let target = |wanted: AnnotationKind| (kind == wanted).then_some(Id(id));
-                tx.query_row(
-                    &format!(
-                        "INSERT INTO annotations (id, match_uuid, position_uuid, game_uuid,
+            save_on(tx, kind, id, update)
+        })
+        .await
+}
+
+/// Write a validated annotation for an existing canonical target in a caller's transaction.
+pub(crate) fn save_on(
+    tx: &crate::sqlite_store::WriteTx<'_>,
+    kind: AnnotationKind,
+    id: Uuid,
+    update: AnnotationUpdate,
+) -> Result<Annotation, DomainError> {
+    let now = Micros(tx.now());
+    let tags = Json(&update.tags);
+    let saved = if update.expected_version == 0 {
+        let target = |wanted: AnnotationKind| (kind == wanted).then_some(Id(id));
+        tx.query_row(
+            &format!(
+                "INSERT INTO annotations (id, match_uuid, position_uuid, game_uuid,
                              move_uuid, tags, comment, version, updated_at, search_text)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, {})
                          ON CONFLICT (target_kind, target_id) DO NOTHING
                          RETURNING {COLUMNS}",
-                        derived::annotation_search_text("?7", "?6"),
-                    ),
-                    params![
-                        Id(Uuid::new_v4()),
-                        target(AnnotationKind::Match),
-                        target(AnnotationKind::Position),
-                        target(AnnotationKind::Game),
-                        target(AnnotationKind::Move),
-                        tags,
-                        update.comment,
-                        now,
-                    ],
-                    annotation,
-                )
-                .optional()?
-            } else {
-                tx.query_row(
-                    &format!(
-                        "UPDATE annotations SET tags = ?1, comment = ?2, version = version + 1,
+                derived::annotation_search_text("?7", "?6"),
+            ),
+            params![
+                Id(Uuid::new_v4()),
+                target(AnnotationKind::Match),
+                target(AnnotationKind::Position),
+                target(AnnotationKind::Game),
+                target(AnnotationKind::Move),
+                tags,
+                update.comment,
+                now,
+            ],
+            annotation,
+        )
+        .optional()?
+    } else {
+        tx.query_row(
+            &format!(
+                "UPDATE annotations SET tags = ?1, comment = ?2, version = version + 1,
                              updated_at = ?3, search_text = {}
                          WHERE target_kind = ?4 AND target_id = ?5 AND version = ?6
                          RETURNING {COLUMNS}",
-                        derived::annotation_search_text("?2", "?1"),
-                    ),
-                    params![
-                        tags,
-                        update.comment,
-                        now,
-                        kind.as_str(),
-                        Id(id),
-                        update.expected_version
-                    ],
-                    annotation,
-                )
-                .optional()?
-            };
-            saved.ok_or_else(|| DomainError::conflict("Annotation changed; reload before saving"))
-        })
-        .await
+                derived::annotation_search_text("?2", "?1"),
+            ),
+            params![
+                tags,
+                update.comment,
+                now,
+                kind.as_str(),
+                Id(id),
+                update.expected_version
+            ],
+            annotation,
+        )
+        .optional()?
+    };
+    saved.ok_or_else(|| DomainError::conflict("Annotation changed; reload before saving"))
 }
 
 /// The saved position and move notes of one game of a match.

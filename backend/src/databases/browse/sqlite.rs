@@ -11,6 +11,7 @@
 //!   matching row when the page is sorted by an analysis value.
 
 use super::*;
+use crate::databases::match_edit::can_display_pr_sql;
 use crate::{
     play::{active_competition_sqlite, finished_session_sqlite},
     sqlite_store::{
@@ -131,8 +132,16 @@ fn analysis_ctes(input: &str, output: &str) -> String {
     )
 }
 
-const WHITE_PR: &str = "CAST(x.pr_result->>'$.performance_rating.players[0].value' AS REAL)";
-const BLACK_PR: &str = "CAST(x.pr_result->>'$.performance_rating.players[1].value' AS REAL)";
+const WHITE_PR: &str = concat!(
+    "CASE WHEN ",
+    can_display_pr_sql!(),
+    " THEN coalesce(pr.white_pr, CAST(x.pr_result->>'$.performance_rating.players[0].value' AS REAL)) END"
+);
+const BLACK_PR: &str = concat!(
+    "CASE WHEN ",
+    can_display_pr_sql!(),
+    " THEN coalesce(pr.black_pr, CAST(x.pr_result->>'$.performance_rating.players[1].value' AS REAL)) END"
+);
 
 /// `MATCH_COLUMNS` on a library, for an analyzed row `x`, its match `m`, its
 /// session `ps` and its match note `a`. Read by [`database_match`].
@@ -153,15 +162,16 @@ fn match_columns() -> String {
          CAST(x.pr_result->>'$.performance_rating.profile' AS TEXT), x.analysis_status,
          (SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id),
          json_array_length(m.import_warnings), coalesce(a.tags, '[]'), coalesce(a.comment, ''),
-         m.metadata_version"
+         m.metadata_version, pr.white_pr, pr.black_pr, coalesce(a.version, 0)"
     )
 }
 
-const MATCH_COLUMN_COUNT: usize = 35;
+const MATCH_COLUMN_COUNT: usize = 38;
 
 const SHOWN_JOINS: &str = " FROM shown x JOIN matches m ON m.id = x.id
     LEFT JOIN play_sessions ps ON ps.library_match_id = m.id
-    LEFT JOIN annotations a ON a.match_uuid = m.id";
+    LEFT JOIN annotations a ON a.match_uuid = m.id
+    LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id";
 
 fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
     let play_mode = row
@@ -227,6 +237,9 @@ fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
         tags: row.get::<_, Json<Vec<String>>>(32)?.0,
         comment: row.get(33)?,
         version: row.get(34)?,
+        white_pr_override: row.get(35)?,
+        black_pr_override: row.get(36)?,
+        annotation_version: row.get(37)?,
     })
 }
 
@@ -771,7 +784,9 @@ fn browse_on(
         from_filtered(&mut q, plan, p, player, false)?;
         q.push(&format!(
             "), {}, page AS MATERIALIZED (SELECT x.id{carried}, {expr} AS page_sort
-                 FROM rated x JOIN matches m ON m.id = x.id WHERE true",
+                 FROM rated x JOIN matches m ON m.id = x.id
+                 LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id
+                 LEFT JOIN play_sessions ps ON ps.library_match_id = m.id WHERE true",
             analysis_ctes("candidates", "rated")
         ));
         if let Some((c, key)) = &cursor {

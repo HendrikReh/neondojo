@@ -5,7 +5,7 @@ use crate::{
     api,
     databases::{
         self, ActionResponse, Database, DatabaseMatch, DatabaseWrite, ExportFormat, ExportRequest,
-        LibraryAction, LibraryPage, LibraryQuery, MetadataWrite,
+        LibraryAction, LibraryPage, LibraryQuery, MatchEdit, MatchEditTarget, MetadataWrite,
     },
     duplicate_matches::{self, DuplicateMatchPage, DuplicateMatchQuery},
     library::standalone_import::{StandaloneImportReport, import_standalone_library},
@@ -123,6 +123,24 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             databases::update_metadata_service(&self.state, id, input).await
+        })
+    }
+
+    pub fn get_match_edit_rows(&self, ids: Vec<Uuid>) -> FacadeFuture<'_, Vec<DatabaseMatch>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            databases::match_edit::load(self.state.library(), ids).await
+        })
+    }
+
+    pub fn edit_matches(
+        &self,
+        targets: Vec<MatchEditTarget>,
+        edit: MatchEdit,
+    ) -> FacadeFuture<'_, Vec<Uuid>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            databases::match_edit::save(self.state.library(), targets, edit).await
         })
     }
 

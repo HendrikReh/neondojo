@@ -422,3 +422,112 @@ pub(super) fn recreate_views(tx: &rusqlite::Connection) -> anyhow::Result<()> {
     tx.execute_batch(views)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn match_edits_preserve_unselected_fields_and_commit_as_a_batch() {
+    use crate::databases::{MatchEdit, MatchEditTarget, MatchTagEdit};
+    use crate::domain_error::ErrorKind;
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+    let first = facade
+        .import_match_path(&fixture("tutorial.bgf"), None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let second = facade
+        .import_match_path(&fixture("WC2014.xg"), None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let first = facade.get_match_metadata(first).await.unwrap();
+    let second = facade.get_match_metadata(second).await.unwrap();
+    let targets = vec![
+        MatchEditTarget::from(&first),
+        MatchEditTarget::from(&second),
+    ];
+
+    facade
+        .edit_matches(
+            targets.clone(),
+            MatchEdit {
+                tournament: Some(Some("Winter Open".into())),
+                white_pr: Some(Some(4.5)),
+                tags: Some(MatchTagEdit::Modify {
+                    add: vec!["To Study".into()],
+                    remove: vec![],
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let page = facade
+        .search_matches(LibraryQuery {
+            tournament: Some("Winter Open".into()),
+            tag: Some("to study".into()),
+            sort: Some("white_pr".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    for row in &page.items {
+        let before = if row.id == first.id { &first } else { &second };
+        assert_eq!(
+            (&row.white, &row.black, row.played_on),
+            (&before.white, &before.black, before.played_on)
+        );
+        assert_eq!(row.white_pr, Some(4.5));
+        assert_eq!(row.white_pr_override, Some(4.5));
+    }
+    let current = facade.get_match_metadata(first.id).await.unwrap();
+    let error = facade
+        .edit_matches(
+            vec![MatchEditTarget::from(&current), targets[1]],
+            MatchEdit {
+                comment: Some("Should roll back".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert_eq!(
+        facade.get_match_metadata(first.id).await.unwrap().comment,
+        first.comment
+    );
+
+    facade
+        .edit_matches(
+            vec![MatchEditTarget::from(&current)],
+            MatchEdit {
+                white: Some("Corrected White".into()),
+                played_on: Some(None),
+                white_pr: Some(None),
+                comment: Some("Check the cube.\nReview the opening.".into()),
+                tags: Some(MatchTagEdit::Replace(vec!["review".into()])),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let row = facade.get_match_metadata(first.id).await.unwrap();
+    assert_eq!(row.white, "Corrected White");
+    assert_eq!(row.played_on, None);
+    assert_eq!(row.white_pr_override, None);
+    assert_eq!(row.tags, vec!["review"]);
+    assert_eq!(row.comment, "Check the cube.\nReview the opening.");
+    let catalogued = library.store().read(move |db| -> anyhow::Result<bool> {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM match_players mp JOIN player_aliases pa ON pa.id = mp.alias_id
+                 WHERE mp.match_id = ?1 AND mp.side = 0 AND pa.name = 'Corrected White')",
+            [crate::sqlite_store::codec::Id(row.id)],
+            |row| row.get(0),
+        )?)
+    }).await.unwrap();
+    assert!(catalogued);
+    library.close().await;
+}

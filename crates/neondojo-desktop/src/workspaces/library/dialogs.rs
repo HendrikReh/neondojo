@@ -1,4 +1,4 @@
-//! Modal dialogs for Match Library CRUD, metadata editing, batch operations
+//! Modal dialogs for Match Library CRUD and batch operations
 //! (Copy, Move, Tags, Delete), and Bulk Match Analysis.
 
 use crate::events::ChangedMatches;
@@ -21,22 +21,19 @@ use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
     BatchMatch, accepts_library_matches, clone_database_match, database_display_name, parse_tag_csv,
 };
-use chrono::NaiveDate;
 use gpui_kit::{
     App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::{Radio, RadioGroup},
+    component::radio::Radio,
     div,
     prelude::FluentBuilder,
     px, uniform_list,
 };
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
-use neondojo::databases::{
-    Database, DatabaseMatch, DatabaseWrite, LibraryAction, METADATA_RESULT_STATES, MetadataWrite,
-};
+use neondojo::databases::{Database, DatabaseMatch, DatabaseWrite, LibraryAction};
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Param};
@@ -365,268 +362,6 @@ impl Render for ConfirmDatabaseView {
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 ent.update(cx, |v, cx| v.confirm(window, cx));
-                            }),
-                    ),
-            )
-    }
-}
-
-// ── 3. Edit Match Metadata Modal ─────────────────────────────────────────────
-
-struct EditMatchMetadataView {
-    workspace: Entity<LibraryWorkspace>,
-    facade: BackendFacade,
-    target: DatabaseMatch,
-    display_name: Entity<InputState>,
-    played_on: Entity<InputState>,
-    tournament: Entity<InputState>,
-    round: Entity<InputState>,
-    place: Entity<InputState>,
-    white_score: Entity<InputState>,
-    black_score: Entity<InputState>,
-    result_state: String,
-    busy: ModalBusyLock,
-    error: Option<SharedString>,
-}
-
-impl EditMatchMetadataView {
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy_cx(cx) {
-            return;
-        }
-        let played_raw = self.played_on.read(cx).value().trim().to_string();
-        let played_on = if played_raw.is_empty() {
-            None
-        } else {
-            match NaiveDate::parse_from_str(&played_raw, "%Y-%m-%d") {
-                Ok(d) => Some(d),
-                Err(_) => {
-                    self.error =
-                        Some(I18n::t(current_locale(cx), "library", "playedOnInvalid").into());
-                    cx.notify();
-                    return;
-                }
-            }
-        };
-        let parse_opt_score = |inp: &Entity<InputState>, cx: &App| -> Result<Option<i32>, String> {
-            let s = inp.read(cx).value().trim().to_string();
-            if s.is_empty() {
-                Ok(None)
-            } else {
-                s.parse::<i32>().map(Some).map_err(|_| {
-                    I18n::t(current_locale(cx), "library", "scoresWholeNumbers").to_string()
-                })
-            }
-        };
-        let white_score = match parse_opt_score(&self.white_score, cx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.error = Some(SharedString::from(e));
-                cx.notify();
-                return;
-            }
-        };
-        let black_score = match parse_opt_score(&self.black_score, cx) {
-            Ok(v) => v,
-            Err(e) => {
-                self.error = Some(SharedString::from(e));
-                cx.notify();
-                return;
-            }
-        };
-
-        let non_empty = |inp: &Entity<InputState>, cx: &App| {
-            let s = inp.read(cx).value().trim().to_string();
-            if s.is_empty() { None } else { Some(s) }
-        };
-
-        let payload = MetadataWrite {
-            version: self.target.version,
-            display_name: self.display_name.read(cx).value().trim().to_string(),
-            played_on,
-            tournament: non_empty(&self.tournament, cx),
-            round: non_empty(&self.round, cx),
-            place: non_empty(&self.place, cx),
-            result_state: self.result_state.clone(),
-            white_score,
-            black_score,
-        };
-
-        let facade = self.facade.clone();
-        let match_id = self.target.id;
-        let workspace = self.workspace.clone();
-        let locale = current_locale(cx);
-        self.busy.set_busy_cx(true, cx);
-        self.error = None;
-        cx.notify();
-
-        let task = TokioBridge::write(cx, move || async move {
-            facade.update_match_metadata(match_id, payload).await
-        });
-
-        let window_handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match result {
-                    Ok(Ok(_updated)) => {
-                        workspace.update(cx, |ws, cx| {
-                            ws.on_library_mutation_completed(
-                                ChangedMatches::Some(vec![match_id]),
-                                cx,
-                            )
-                        });
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
-                    }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-}
-
-impl Render for EditMatchMetadataView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = NeonTheme::current_palette(cx);
-        let locale = current_locale(cx);
-        let busy = self.busy.is_busy_cx(cx);
-        let ent = cx.entity();
-
-        let field = |label: &str, id: &'static str, input: &Entity<InputState>| {
-            div()
-                .v_flex()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(label.to_string()),
-                )
-                .child(Input::new(input).id(id))
-        };
-
-        let state_row = RadioGroup::horizontal("library-edit-result-group")
-            .flex_none()
-            .selected_index(
-                METADATA_RESULT_STATES
-                    .iter()
-                    .position(|&value| value == self.result_state),
-            )
-            .children(METADATA_RESULT_STATES.map(|key| I18n::t(locale, "library", key)))
-            .disabled(busy)
-            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                view.result_state = METADATA_RESULT_STATES[index].to_owned();
-                cx.notify();
-            }));
-
-        div()
-            .id("library-edit-match-modal")
-            .test_support()
-            .v_flex()
-            .gap(px(10.0))
-            .when_some(self.error.clone(), |el, err| {
-                el.child(
-                    StatusBanner::new("library-edit-match-error", BannerKind::Error, err)
-                        .palette(p),
-                )
-            })
-            .child(field(
-                I18n::t(locale, "library", "matchName"),
-                "library-meta-name",
-                &self.display_name,
-            ))
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .child(div().flex_1().child(field(
-                        I18n::t(locale, "library", "played"),
-                        "library-meta-date",
-                        &self.played_on,
-                    )))
-                    .child(div().flex_1().child(field(
-                        I18n::t(locale, "library", "tournament"),
-                        "library-meta-tournament",
-                        &self.tournament,
-                    ))),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .child(div().flex_1().child(field(
-                        I18n::t(locale, "library", "round"),
-                        "library-meta-round",
-                        &self.round,
-                    )))
-                    .child(div().flex_1().child(field(
-                        I18n::t(locale, "library", "place"),
-                        "library-meta-place",
-                        &self.place,
-                    ))),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "library", "result")),
-                    )
-                    .child(state_row),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .child(div().flex_1().child(field(
-                        I18n::t(locale, "library", "white"),
-                        "library-meta-white-score",
-                        &self.white_score,
-                    )))
-                    .child(div().flex_1().child(field(
-                        I18n::t(locale, "library", "black"),
-                        "library-meta-black-score",
-                        &self.black_score,
-                    ))),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
-                    .child(
-                        ActionButton::new("library-edit-match-cancel")
-                            .label(I18n::t(locale, "library", "cancel"))
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        ActionButton::new("library-edit-match-save")
-                            .icon(ActionIconName::Save)
-                            .label(I18n::t(locale, "library", "save"))
-                            .primary()
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                ent.update(cx, |v, cx| v.submit(window, cx));
                             }),
                     ),
             )
@@ -1502,89 +1237,6 @@ impl LibraryWorkspace {
             busy,
             move |_, _| view.clone().into_any_element(),
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-        );
-    }
-
-    pub(super) fn open_edit_match_modal(
-        &mut self,
-        target: DatabaseMatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(facade) = self.facade.clone() else {
-            return;
-        };
-        let locale = current_locale(cx);
-        let busy = ModalBusyLock::new_entity(false, cx);
-        let workspace = cx.entity();
-
-        let view = cx.new(|cx| {
-            let display_name =
-                cx.new(|cx| InputState::new(window, cx).default_value(target.display_name.clone()));
-            let played_on = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("YYYY-MM-DD")
-                    .default_value(
-                        target
-                            .played_on
-                            .map(|d| d.format("%Y-%m-%d").to_string())
-                            .unwrap_or_default(),
-                    )
-            });
-            let tournament = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .default_value(target.tournament.clone().unwrap_or_default())
-            });
-            let round = cx.new(|cx| {
-                InputState::new(window, cx).default_value(target.round.clone().unwrap_or_default())
-            });
-            let place = cx.new(|cx| {
-                InputState::new(window, cx).default_value(target.place.clone().unwrap_or_default())
-            });
-            let white_score = cx.new(|cx| {
-                InputState::new(window, cx).default_value(
-                    target
-                        .white_score
-                        .map(|s| s.to_string())
-                        .unwrap_or_default(),
-                )
-            });
-            let black_score = cx.new(|cx| {
-                InputState::new(window, cx).default_value(
-                    target
-                        .black_score
-                        .map(|s| s.to_string())
-                        .unwrap_or_default(),
-                )
-            });
-            let result_state = target.result_state.clone();
-            EditMatchMetadataView {
-                workspace,
-                facade,
-                target,
-                display_name,
-                played_on,
-                tournament,
-                round,
-                place,
-                white_score,
-                black_score,
-                result_state,
-                busy: busy.clone(),
-                error: None,
-            }
-        });
-
-        let config = ModalConfig::new(I18n::t(locale, "library", "editMatch"))
-            .size(ModalSize::Wide)
-            .busy_lock(busy);
-        open_modal_dialog(
-            window,
-            cx,
-            config,
-            move |_, _| view.clone().into_any_element(),
-            None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-            None,
         );
     }
 

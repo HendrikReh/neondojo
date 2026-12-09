@@ -2247,6 +2247,8 @@ mod tests {
                 black_score: Some(4),
                 white_pr: Some(3.9),
                 black_pr: Some(5.4),
+                white_pr_override: None,
+                black_pr_override: None,
                 pr_method: None,
                 pr_profile: None,
                 analysis_status: Some("completed".into()),
@@ -2254,6 +2256,7 @@ mod tests {
                 import_warning_count: 0,
                 tags: Vec::new(),
                 comment: String::new(),
+                annotation_version: 0,
                 version: 1,
             })
             .collect::<Vec<_>>();

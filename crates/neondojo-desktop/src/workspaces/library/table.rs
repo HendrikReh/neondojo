@@ -585,24 +585,27 @@ impl LibraryWorkspace {
                                 }),
                         )
                     })
-                    .when_some(single, |bar, m| {
+                    .child({
                         let ent = entity.clone();
-                        bar.child(
-                            ActionButton::new("library-batch-edit-btn")
-                                .icon(ActionIconName::Edit)
-                                .label(I18n::t(locale, "library", "editMatch"))
-                                .disabled(self.facade.is_none())
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    ent.update(cx, |this, cx| {
-                                        this.open_edit_match_modal(
-                                            clone_database_match(&m),
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        )
+                        ActionButton::new("library-batch-edit-btn")
+                            .icon(ActionIconName::Edit)
+                            .label(I18n::t(
+                                locale,
+                                "library",
+                                if single.is_some() {
+                                    "editMatch"
+                                } else {
+                                    "editSelectedMatches"
+                                },
+                            ))
+                            .disabled(
+                                self.facade.is_none()
+                                    || self.selection.items().iter().any(|m| !m.source_available),
+                            )
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent.update(cx, |this, cx| this.open_match_editor(window, cx));
+                            })
                     })
                     .child({
                         let analyzable_clone: Vec<_> =

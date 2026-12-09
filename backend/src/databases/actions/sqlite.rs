@@ -146,6 +146,11 @@ fn copy_match(tx: &WriteTx<'_>, source: Uuid, target: Uuid) -> ApiResult<Uuid> {
          FROM matches WHERE id = ?1",
         params![Id(source), Id(copy), Id(target), platform, match_no],
     )?;
+    tx.execute(
+        "INSERT INTO match_pr_overrides (match_id, white_pr, black_pr)
+         SELECT ?2, white_pr, black_pr FROM match_pr_overrides WHERE match_id = ?1",
+        params![Id(source), Id(copy)],
+    )?;
     derived::catalog_match_players(tx, copy)?;
     copy_children(tx, source, copy)?;
     Ok(copy)

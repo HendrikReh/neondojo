@@ -62,7 +62,7 @@ pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
     steps: &[
         version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
-        version_9, version_10,
+        version_9, version_10, version_11,
     ],
     functions: functions::register,
     // Released schemas are immutable. Add future changes in a new step.
@@ -158,6 +158,11 @@ fn version_9(tx: &Transaction<'_>) -> Result<()> {
 
 fn version_10(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("schema_v10.sql"))?;
+    Ok(())
+}
+
+fn version_11(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v11.sql"))?;
     Ok(())
 }
 

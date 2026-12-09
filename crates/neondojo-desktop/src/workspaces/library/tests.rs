@@ -93,6 +93,8 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         black_score: Some(5),
         white_pr: Some(4.12),
         black_pr: Some(6.85),
+        white_pr_override: None,
+        black_pr_override: None,
         pr_method: Some("gnubg".to_string()),
         pr_profile: Some("3-ply".to_string()),
         analysis_status: Some("completed".to_string()),
@@ -100,6 +102,7 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         import_warning_count: 0,
         tags: vec!["holding game".to_string()],
         comment: "Strong cube decision in game 3.".to_string(),
+        annotation_version: 0,
         version: 1,
     }
 }
@@ -1411,7 +1414,10 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
         });
         window.render_frame(cx);
         assert!(window.try_find("library-batch-open-btn").is_none());
-        assert!(window.try_find("library-batch-edit-btn").is_none());
+        assert_eq!(
+            window.find("library-batch-edit-btn").label(),
+            Some("Edit selected matches")
+        );
         window.find("library-batch-export-btn");
         assert_eq!(
             window.find(progress_row.clone()).label(),
@@ -1513,46 +1519,6 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
         })
         .unwrap();
     }
-}
-
-#[gpui_kit::test]
-fn edit_result_radios_show_the_saved_result_and_cancel_discards_changes(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    let source = Uuid::new_v4();
-    let (window, _) = open_library_for_batch_action(
-        cx,
-        vec![sample_database(source, "Source", false, false, 1)],
-        source,
-    );
-    cx.update_window(window, |_, window, cx| {
-        let group = "library-edit-result-group";
-        window.render_frame(cx);
-        window.click("library-batch-edit-btn", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.within(group).find_by_label("Completed").checked(),
-            Some(true)
-        );
-        let labels = ["Unknown", "Ongoing", "Completed"];
-        for (index, label) in labels.iter().enumerate() {
-            window.within(group).click(index, cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.within(group).find_by_label(label).checked(),
-                Some(true)
-            );
-        }
-        window.click("library-edit-match-cancel", cx);
-        window.render_frame(cx);
-        window.click("library-batch-edit-btn", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.within(group).find_by_label("Completed").checked(),
-            Some(true)
-        );
-    })
-    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -2294,4 +2260,169 @@ async fn batch_actions_report_the_matches_they_changed(cx: &mut gpui_kit::TestAp
         })
         .collect();
     assert_eq!(changed, [ChangedMatches::Some(vec![deleted, busy])]);
+}
+
+#[gpui_kit::test]
+async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app_context::DesktopAppContext;
+    use gpui_kit::BorrowAppContext;
+    use neondojo::runtime::{CoreConfig, CoreRuntime};
+    use std::time::{Duration, Instant};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        TokioBridge::init(cx).unwrap();
+        configure_app(LocalUiState::default(), false, cx);
+        cx.background_executor().allow_parking();
+    });
+    let directory = tempdir().unwrap();
+    let handle = cx.update(|cx| TokioBridge::handle(cx));
+    let (runtime, rows) = handle.block_on(async {
+        let runtime = Arc::new(
+            CoreRuntime::start(CoreConfig::on_library(
+                directory.path().join("library.sqlite3"),
+            ))
+            .await
+            .unwrap(),
+        );
+        let facade = runtime.facade();
+        let mut rows = Vec::new();
+        for filename in ["tutorial.bgf", "analysis-game1.sgf"] {
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../backend/tests/fixtures")
+                .join(filename);
+            let id = facade
+                .import_match_path(&path, None)
+                .await
+                .unwrap()
+                .r#match
+                .id;
+            rows.push(facade.get_match_metadata(id).await.unwrap());
+        }
+        (runtime, rows)
+    });
+
+    let (window, workspace) = cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+            ctx.set_connected(runtime.clone(), runtime.facade());
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let wait_for = |cx: &mut gpui_kit::TestAppContext, id, visible| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            let ready = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find(id).is_some_and(|element| element.visible()) == visible
+                })
+                .unwrap();
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {id}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    for count in [1, 2] {
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.selection.clear();
+                ws.selection.set_many(&rows[..count], true);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click("library-batch-edit-btn", cx);
+        })
+        .unwrap();
+        wait_for(cx, "library-meta-tournament", true);
+        if count == 1 {
+            let group = "library-edit-result-group";
+            let saved = I18n::t(Locale::En, "library", &rows[0].result_state);
+            cx.update_window(window, |_, window, cx| {
+                assert_eq!(
+                    window.within(group).find_by_label(saved).checked(),
+                    Some(true)
+                );
+                for (index, label) in ["Unknown", "Ongoing", "Completed"].iter().enumerate() {
+                    window.within(group).click(index, cx);
+                    window.render_frame(cx);
+                    assert_eq!(
+                        window.within(group).find_by_label(label).checked(),
+                        Some(true)
+                    );
+                }
+                if saved == "Completed" {
+                    window.within(group).click(1usize, cx);
+                }
+                window.click("library-edit-match-cancel", cx);
+                window.render_frame(cx);
+                window.click("library-batch-edit-btn", cx);
+            })
+            .unwrap();
+            wait_for(cx, "library-meta-tournament", true);
+            cx.update_window(window, |_, window, _| {
+                assert_eq!(
+                    window.within(group).find_by_label(saved).checked(),
+                    Some(true)
+                );
+            })
+            .unwrap();
+        }
+        cx.update_window(window, |_, window, cx| {
+            if count == 2 {
+                assert_eq!(
+                    window.find("library-meta-tournament-apply").checked(),
+                    Some(false)
+                );
+                window.click("library-meta-tournament-apply", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("library-meta-tournament-apply").checked(),
+                    Some(true)
+                );
+                window.click("library-meta-tournament", cx);
+            } else {
+                window.click("library-meta-white", cx);
+            }
+        })
+        .unwrap();
+        if count == 1 {
+            cx.simulate_keystrokes(window, "cmd-a");
+        }
+        cx.simulate_input(
+            window,
+            if count == 1 {
+                "Corrected player"
+            } else {
+                "Club finals"
+            },
+        );
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("library-edit-match-save", cx);
+        })
+        .unwrap();
+        wait_for(cx, "library-edit-match-modal", false);
+    }
+
+    handle.block_on(async {
+        let facade = runtime.facade();
+        let first = facade.get_match_metadata(rows[0].id).await.unwrap();
+        let second = facade.get_match_metadata(rows[1].id).await.unwrap();
+        assert_eq!(first.white, "Corrected player");
+        assert_eq!(second.white, rows[1].white);
+        assert_eq!(first.black, rows[0].black);
+        assert_eq!(second.black, rows[1].black);
+        assert_eq!(first.tournament.as_deref(), Some("Club finals"));
+        assert_eq!(second.tournament.as_deref(), Some("Club finals"));
+    });
+    cx.update(|cx| {
+        cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+    });
+    handle.block_on(crate::app_context::shutdown_core_runtime(runtime));
 }

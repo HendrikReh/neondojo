@@ -777,6 +777,12 @@ impl AnalysisWorkspace {
         let Some(match_id) = self.match_id.filter(|id| changed.includes(*id)) else {
             return;
         };
+        if let Some(key) = self
+            .current_note_target_key()
+            .filter(|key| key.kind == AnnotationKind::Match)
+        {
+            self.refresh_note(key, cx);
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -2463,10 +2469,12 @@ impl AnalysisWorkspace {
         let key = self.current_note_target_key();
         self.comment_binding
             .sync(&self.notes_drafts, key, &self.comment_input, window, cx);
-        let Some(key) = self.current_note_target_key() else {
-            return;
-        };
+        if let Some(key) = key {
+            self.refresh_note(key, cx);
+        }
+    }
 
+    fn refresh_note(&self, key: NoteTargetKey, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -2478,7 +2486,7 @@ impl AnalysisWorkspace {
             facade.get_annotations(key.kind, key.target_id).await
         });
 
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let Ok(Ok(ann)) = read.await else {
                 return;
             };

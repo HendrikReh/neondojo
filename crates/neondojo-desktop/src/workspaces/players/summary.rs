@@ -313,6 +313,8 @@ mod tests {
             black_score: Some(5),
             white_pr,
             black_pr,
+            white_pr_override: None,
+            black_pr_override: None,
             pr_method: None,
             pr_profile: None,
             analysis_status: None,
@@ -320,6 +322,7 @@ mod tests {
             import_warning_count: 0,
             tags: Vec::new(),
             comment: String::new(),
+            annotation_version: 0,
             version: 1,
         }
     }
