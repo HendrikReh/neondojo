@@ -254,6 +254,8 @@ impl RenderOnce for MoveHistoryRow {
                                 .px(px(6.0))
                                 .py(px(if self.show_player_name { 2.0 } else { 1.0 }))
                                 .rounded(px(4.0))
+                                .border_1()
+                                .border_color(style.border)
                                 .bg(style.bg)
                                 .text_color(style.fg)
                                 .child(style.label(locale)),
@@ -295,11 +297,15 @@ impl RenderOnce for MoveHistoryRow {
             )
         };
 
-        let row_bg = if self.selected { p.selected } else { p.surface };
-        let hover_bg = if self.selected {
-            p.selected
+        let row_bg: gpui_kit::Background = if self.selected {
+            p.selected_row_bg()
         } else {
-            p.surface_alt
+            p.surface.into()
+        };
+        let hover_bg: gpui_kit::Background = if self.selected {
+            p.selected_row_bg()
+        } else {
+            p.surface_alt.into()
         };
 
         gpui_kit::base::Button::new(self.id)

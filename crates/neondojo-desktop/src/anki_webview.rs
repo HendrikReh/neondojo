@@ -1488,7 +1488,7 @@ mod tests {
         assert!(light.starts_with("<!doctype html><html><head><meta http-equiv="));
         assert!(light.contains(r#"<body class="card card12 mac">"#));
         assert!(light.contains("color-scheme:light"));
-        assert!(light.contains("background:#fbfdf9;color:#24352e"));
+        assert!(light.contains("background:#fbfdf9;color:#22332c"));
         assert!(!light.contains("nightMode"));
 
         let paper_dark = NeonPalette::resolve(NeonPaletteId::Paper, ResolvedMode::Dark);
@@ -1500,7 +1500,7 @@ mod tests {
             r#"<base href="neondojo-anki://media/{VALID_PKG}/">"#
         )));
         assert!(dark.contains("color-scheme:dark"));
-        assert!(dark.contains("background:#2b2525;color:#eee5da"));
+        assert!(dark.contains("background:#28221f;color:#f0e7dc"));
         assert!(dark.contains(r#"<body class="card card12 mac nightMode night_mode">"#));
         assert!(dark.contains(&parts.css));
 
@@ -1519,7 +1519,7 @@ mod tests {
         let fragment = fragment_doc.html;
         assert!(fragment.contains(&fragment_doc.policy));
         assert!(fragment.contains("nightMode"));
-        assert!(fragment.contains("background:#1e242d;color:#e5eaf2"));
+        assert!(fragment.contains("background:#1f232a;color:#e8ecf2"));
         assert!(fragment.contains("<p>Hello</p>"));
     }
 

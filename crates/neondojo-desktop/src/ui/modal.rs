@@ -309,6 +309,7 @@ pub fn open_modal_dialog<B, F>(
             .border_1()
             .border_color(palette.border)
             .rounded(px(10.0))
+            .shadow(palette.card_shadow())
             .close_button(false)
             .entrance(DialogEntrance::None)
             .keyboard(config.keyboard_closable)

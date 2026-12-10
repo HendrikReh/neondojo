@@ -43,6 +43,7 @@ pub fn root(id: impl Into<ElementId>, p: NeonPalette) -> Table {
         .border_1()
         .border_color(p.border)
         .bg(p.surface)
+        .shadow(p.card_shadow())
         .overflow_hidden()
 }
 

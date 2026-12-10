@@ -6,9 +6,10 @@
 //! decoupled from interface palettes.
 
 use gpui_kit::{
-    App, FontFeatures, FontWeight, Global, Hsla, Pixels, SharedString, Styled, WindowAppearance,
+    App, Background, BoxShadow, FontFeatures, FontWeight, Global, Hsla, Pixels, SharedString,
+    Styled, WindowAppearance,
     component::theme::{Theme, ThemeMode as GpuiThemeMode},
-    px, rgb, rgba,
+    linear_color_stop, linear_gradient, point, px, rgb, rgba,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -214,6 +215,56 @@ impl RgbHex {
         Self((r << 16) | (g << 8) | b)
     }
 
+    /// Perceptual OKLab linear interpolation between `self` (weight `w`) and `other` (`1 - w`),
+    /// avoiding muddy desaturated midpoints when blending tinted neutrals with warm/cool stops.
+    pub fn mix_oklab(self, weight: f32, other: Self) -> Self {
+        let w = f64::from(weight.clamp(0.0, 1.0));
+        let to_oklab = |hex: Self| -> (f64, f64, f64) {
+            let (r, g, b) = hex.channels();
+            let lin = |ch: u8| {
+                let c = f64::from(ch) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let (rl, gl, bl) = (lin(r), lin(g), lin(b));
+            let l = (0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl).cbrt();
+            let m = (0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl).cbrt();
+            let s = (0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl).cbrt();
+            (
+                0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+            )
+        };
+        let (l1, a1, b1) = to_oklab(self);
+        let (l2, a2, b2) = to_oklab(other);
+        let l_mix = l1 * w + l2 * (1.0 - w);
+        let a_mix = a1 * w + a2 * (1.0 - w);
+        let b_mix = b1 * w + b2 * (1.0 - w);
+
+        let l_ = (l_mix + 0.3963377774 * a_mix + 0.2158037573 * b_mix).powi(3);
+        let m_ = (l_mix - 0.1055613458 * a_mix - 0.0638541728 * b_mix).powi(3);
+        let s_ = (l_mix - 0.0894841775 * a_mix - 1.2914855480 * b_mix).powi(3);
+
+        let rl = 4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_;
+        let gl = -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_;
+        let bl = -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_;
+
+        let encode = |c: f64| -> u32 {
+            let clamped = c.clamp(0.0, 1.0);
+            let srgb = if clamped <= 0.0031308 {
+                clamped * 12.92
+            } else {
+                1.055 * clamped.powf(1.0 / 2.4) - 0.055
+            };
+            (srgb * 255.0).round().clamp(0.0, 255.0) as u32
+        };
+        Self((encode(rl) << 16) | (encode(gl) << 8) | encode(bl))
+    }
+
     /// WCAG 2.1 relative luminance (`Y`).
     pub fn relative_luminance(self) -> f64 {
         let (r, g, b) = self.channels();
@@ -255,6 +306,8 @@ pub struct NeonPalette {
     pub border_hex: RgbHex,
     pub control_border_hex: RgbHex,
     pub accent_hex: RgbHex,
+    pub accent_hover_hex: RgbHex,
+    pub accent_text_hex: RgbHex,
     pub selected_hex: RgbHex,
     pub danger_button_hex: RgbHex,
     pub danger_button_text_hex: RgbHex,
@@ -292,10 +345,17 @@ pub struct NeonPalette {
     pub border_strong: Hsla,
     pub danger_border: Hsla,
     pub compact_disabled: Hsla,
+
+    // Subtle elevation & semantic pill hairline tokens
+    pub surface_highlight: Hsla,
+    pub success_border: Hsla,
+    pub warning_border: Hsla,
+    pub bad_border: Hsla,
+    pub danger_pill_border: Hsla,
 }
 
 impl NeonPalette {
-    /// Resolves one of the 6 approved NeonDojo palettes.
+    /// Resolves one of the 10 approved NeonDojo palettes (5 families × Light/Dark).
     pub fn resolve(id: NeonPaletteId, mode: ResolvedMode) -> Self {
         let (
             bg_hex,
@@ -309,119 +369,124 @@ impl NeonPalette {
             selected_hex,
         ) = match (id, mode) {
             (NeonPaletteId::Graphite, ResolvedMode::Light) => (
-                RgbHex(0xeef1f5),
+                RgbHex(0xedeff2),
                 RgbHex(0xffffff),
-                RgbHex(0xf5f7fa),
-                RgbHex(0x202833),
-                RgbHex(0x596779),
-                RgbHex(0xdce2ea),
-                RgbHex(0x7c899b),
-                RgbHex(0x315bc5),
-                RgbHex(0xeaf0ff),
+                RgbHex(0xf2f4f7),
+                RgbHex(0x1e242c),
+                RgbHex(0x586270),
+                RgbHex(0xd8dde4),
+                RgbHex(0x7a8594),
+                RgbHex(0x2e58c4),
+                RgbHex(0xe8eefc),
             ),
             (NeonPaletteId::Graphite, ResolvedMode::Dark) => (
-                RgbHex(0x15191f),
-                RgbHex(0x1e242d),
-                RgbHex(0x252d38),
-                RgbHex(0xe5eaf2),
-                RgbHex(0xa9b5c6),
-                RgbHex(0x35404f),
-                RgbHex(0x7e8da3),
-                RgbHex(0x98b6ff),
-                RgbHex(0x2c3c59),
+                RgbHex(0x15171b),
+                RgbHex(0x1f232a),
+                RgbHex(0x282d36),
+                RgbHex(0xe8ecf2),
+                RgbHex(0xa9b1be),
+                RgbHex(0x363c47),
+                RgbHex(0x828c9c),
+                RgbHex(0x90b2ff),
+                RgbHex(0x283650),
             ),
             (NeonPaletteId::Club, ResolvedMode::Light) => (
-                RgbHex(0xedf2ee),
+                RgbHex(0xeaf0eb),
                 RgbHex(0xfbfdf9),
-                RgbHex(0xf0f5ee),
-                RgbHex(0x24352e),
-                RgbHex(0x536b5d),
-                RgbHex(0xd6e1d5),
-                RgbHex(0x768b7c),
-                RgbHex(0x30664c),
-                RgbHex(0xe2efe3),
+                RgbHex(0xeef4ed),
+                RgbHex(0x22332c),
+                RgbHex(0x50675a),
+                RgbHex(0xd2dfd2),
+                RgbHex(0x738879),
+                RgbHex(0x2d644a),
+                RgbHex(0xe0eee2),
             ),
             (NeonPaletteId::Club, ResolvedMode::Dark) => (
-                RgbHex(0x151e1a),
-                RgbHex(0x1d2a23),
-                RgbHex(0x25342b),
-                RgbHex(0xe4ebdf),
-                RgbHex(0xacbcac),
-                RgbHex(0x3c4e40),
-                RgbHex(0x7e9787),
-                RgbHex(0xacce9a),
-                RgbHex(0x314634),
+                RgbHex(0x131c18),
+                RgbHex(0x1c2922),
+                RgbHex(0x24342c),
+                RgbHex(0xe4ede6),
+                RgbHex(0xa8bcb0),
+                RgbHex(0x384c40),
+                RgbHex(0x7a9685),
+                RgbHex(0x92d2ad),
+                RgbHex(0x284134),
             ),
             (NeonPaletteId::Paper, ResolvedMode::Light) => (
-                RgbHex(0xf2eee7),
-                RgbHex(0xfffcf5),
-                RgbHex(0xf5efe6),
-                RgbHex(0x362d2e),
-                RgbHex(0x726563),
-                RgbHex(0xe0d6ca),
-                RgbHex(0x8a7c75),
-                RgbHex(0x78528e),
-                RgbHex(0xefe5f1),
+                RgbHex(0xeee8df),
+                RgbHex(0xfffcf6),
+                RgbHex(0xf4ede3),
+                RgbHex(0x342b29),
+                RgbHex(0x6f615d),
+                RgbHex(0xddd2c4),
+                RgbHex(0x887970),
+                RgbHex(0x754e8c),
+                RgbHex(0xeee3f2),
             ),
             (NeonPaletteId::Paper, ResolvedMode::Dark) => (
-                RgbHex(0x211d1d),
-                RgbHex(0x2b2525),
-                RgbHex(0x352d2e),
-                RgbHex(0xeee5da),
-                RgbHex(0xc1afa9),
-                RgbHex(0x514342),
-                RgbHex(0x968583),
-                RgbHex(0xd0aae6),
-                RgbHex(0x453248),
+                RgbHex(0x1c1816),
+                RgbHex(0x28221f),
+                RgbHex(0x322b27),
+                RgbHex(0xf0e7dc),
+                RgbHex(0xc2b1a4),
+                RgbHex(0x4c423b),
+                RgbHex(0x98887c),
+                RgbHex(0xd0a8e8),
+                RgbHex(0x413046),
             ),
             (NeonPaletteId::Ocean, ResolvedMode::Light) => (
-                RgbHex(0xe5ecfb),
-                RgbHex(0xf7faff),
-                RgbHex(0xedf3fd),
-                RgbHex(0x192e50),
-                RgbHex(0x4c6285),
-                RgbHex(0xcad7ec),
-                RgbHex(0x667fa8),
-                RgbHex(0x2255ad),
-                RgbHex(0xd8e6fc),
+                RgbHex(0xe6eff8),
+                RgbHex(0xf8fbff),
+                RgbHex(0xecf3fb),
+                RgbHex(0x162d47),
+                RgbHex(0x49637e),
+                RgbHex(0xc9daec),
+                RgbHex(0x64819e),
+                RgbHex(0x1b5da6),
+                RgbHex(0xdbeaf9),
             ),
             (NeonPaletteId::Ocean, ResolvedMode::Dark) => (
-                RgbHex(0x10182d),
-                RgbHex(0x172541),
-                RgbHex(0x202f50),
-                RgbHex(0xe6efff),
-                RgbHex(0xa9bbdc),
-                RgbHex(0x30466d),
-                RgbHex(0x789ac4),
-                RgbHex(0x8cb9ff),
-                RgbHex(0x263d66),
+                RgbHex(0x0f1a2b),
+                RgbHex(0x17273f),
+                RgbHex(0x203452),
+                RgbHex(0xe5f0fc),
+                RgbHex(0xa5bdd9),
+                RgbHex(0x2f496c),
+                RgbHex(0x7599bf),
+                RgbHex(0x80c0ff),
+                RgbHex(0x223e63),
             ),
             (NeonPaletteId::Leonie, ResolvedMode::Light) => (
-                RgbHex(0xf7e5ef),
-                RgbHex(0xfff7fb),
-                RgbHex(0xfaeaf3),
-                RgbHex(0x43223b),
-                RgbHex(0x785268),
-                RgbHex(0xe8cadc),
-                RgbHex(0x936585),
-                RgbHex(0x9b326d),
-                RgbHex(0xf2d8e8),
+                RgbHex(0xf5e8f0),
+                RgbHex(0xfff8fc),
+                RgbHex(0xf7edf3),
+                RgbHex(0x3f2037),
+                RgbHex(0x745068),
+                RgbHex(0xe4cade),
+                RgbHex(0x906584),
+                RgbHex(0x8c2e6b),
+                RgbHex(0xf0d9e8),
             ),
             (NeonPaletteId::Leonie, ResolvedMode::Dark) => (
-                RgbHex(0x211522),
-                RgbHex(0x2c1b2d),
-                RgbHex(0x382337),
-                RgbHex(0xfaeaf4),
-                RgbHex(0xd2afc6),
-                RgbHex(0x573a52),
-                RgbHex(0xa57c99),
-                RgbHex(0xf1a4ce),
-                RgbHex(0x513049),
+                RgbHex(0x1c121d),
+                RgbHex(0x2b1b2c),
+                RgbHex(0x382439),
+                RgbHex(0xfbeaf5),
+                RgbHex(0xd2b0c7),
+                RgbHex(0x563954),
+                RgbHex(0xa47c9b),
+                RgbHex(0xf2a0ce),
+                RgbHex(0x4f2d4b),
             ),
         };
 
+        let accent_text_hex = match mode {
+            ResolvedMode::Light => RgbHex(0xffffff),
+            // Palette-matched deep ink keeps >= 8.5:1 contrast while honoring warm/cool/plum hues.
+            ResolvedMode::Dark => bg_hex,
+        };
+
         let (
-            accent_text_hex,
             success_text_hex,
             success_bg_hex,
             warning_text_hex,
@@ -434,7 +499,6 @@ impl NeonPalette {
             shadow,
         ) = match mode {
             ResolvedMode::Light => (
-                RgbHex(0xffffff),
                 RgbHex(0x25633c),
                 RgbHex(0xe3f2e7),
                 RgbHex(0x805d13),
@@ -444,10 +508,9 @@ impl NeonPalette {
                 RgbHex(0xa13428),
                 RgbHex(0xf8ddd8),
                 rgba(0x10182099).into(),
-                rgba(0x10182024).into(),
+                rgba(0x1018201c).into(),
             ),
             ResolvedMode::Dark => (
-                RgbHex(0x15191f),
                 RgbHex(0x99d9ac),
                 RgbHex(0x20392a),
                 RgbHex(0xedcc7a),
@@ -469,14 +532,30 @@ impl NeonPalette {
         };
         let danger_button_text_hex = RgbHex(0xffffff);
         let danger_button_hover_hex = match mode {
-            ResolvedMode::Light => danger_button_hex.mix_srgb(0.86, text_hex),
-            ResolvedMode::Dark => danger_button_hex.mix_srgb(0.88, bg_hex),
+            ResolvedMode::Light => danger_button_hex.mix_srgb(0.82, text_hex),
+            ResolvedMode::Dark => danger_button_hex.mix_srgb(0.84, bg_hex),
         };
 
-        let accent_hover_hex = accent_hex.mix_srgb(0.88, text_hex);
+        let accent_hover_hex = match mode {
+            ResolvedMode::Light => accent_hex.mix_srgb(0.78, text_hex),
+            ResolvedMode::Dark => accent_hex.mix_srgb(0.76, RgbHex(0xffffff)),
+        };
         let border_strong_hex = muted_hex.mix_srgb(0.55, border_hex);
         let danger_border_hex = danger_text_hex.mix_srgb(0.45, control_border_hex);
         let compact_disabled_hex = muted_hex.mix_srgb(0.85, surface_hex);
+        let surface_highlight_hex = match mode {
+            ResolvedMode::Light => RgbHex(0xffffff),
+            ResolvedMode::Dark => border_hex.mix_srgb(0.72, text_hex),
+        };
+        let pill_border_alpha = match mode {
+            ResolvedMode::Light => 0.26,
+            ResolvedMode::Dark => 0.30,
+        };
+        let pill_border = |fg: RgbHex| -> Hsla {
+            let mut c = fg.to_hsla();
+            c.a = pill_border_alpha;
+            c
+        };
 
         Self {
             id,
@@ -489,6 +568,8 @@ impl NeonPalette {
             border_hex,
             control_border_hex,
             accent_hex,
+            accent_hover_hex,
+            accent_text_hex,
             selected_hex,
             danger_button_hex,
             danger_button_text_hex,
@@ -520,6 +601,167 @@ impl NeonPalette {
             border_strong: border_strong_hex.to_hsla(),
             danger_border: danger_border_hex.to_hsla(),
             compact_disabled: compact_disabled_hex.to_hsla(),
+            surface_highlight: surface_highlight_hex.to_hsla(),
+            success_border: pill_border(success_text_hex),
+            warning_border: pill_border(warning_text_hex),
+            bad_border: pill_border(bad_text_hex),
+            danger_pill_border: pill_border(danger_text_hex),
+        }
+    }
+
+    /// Subtle top-to-bottom atmospheric wash for the main app shell canvas.
+    pub fn canvas_bg(&self) -> Background {
+        let (top, bottom) = match self.mode {
+            ResolvedMode::Light => (
+                self.bg_hex.mix_srgb(0.66, self.surface_hex).to_hsla(),
+                self.bg_hex.mix_srgb(0.84, self.border_hex).to_hsla(),
+            ),
+            ResolvedMode::Dark => (
+                self.bg_hex.mix_srgb(0.72, self.surface_hex).to_hsla(),
+                self.bg_hex.mix_srgb(0.84, RgbHex(0x000000)).to_hsla(),
+            ),
+        };
+        linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(bottom, 1.0),
+        )
+    }
+
+    /// Gentle vertical sheen for the top navigation/header bar.
+    pub fn header_bg(&self) -> Background {
+        let (top, bottom) = match self.mode {
+            ResolvedMode::Light => (
+                self.surface,
+                self.surface_hex
+                    .mix_srgb(0.55, self.surface_alt_hex)
+                    .to_hsla(),
+            ),
+            ResolvedMode::Dark => (
+                self.surface_hex
+                    .mix_srgb(0.68, self.surface_alt_hex)
+                    .to_hsla(),
+                self.surface,
+            ),
+        };
+        linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(bottom, 1.0),
+        )
+    }
+
+    /// Grounded vertical wash for the bottom status bar.
+    pub fn footer_bg(&self) -> Background {
+        let (top, bottom) = match self.mode {
+            ResolvedMode::Light => (
+                self.bg_hex.mix_srgb(0.55, self.surface_alt_hex).to_hsla(),
+                self.bg_hex.mix_srgb(0.86, self.border_hex).to_hsla(),
+            ),
+            ResolvedMode::Dark => (
+                self.bg_hex.mix_srgb(0.62, self.surface_hex).to_hsla(),
+                self.bg_hex.mix_srgb(0.88, RgbHex(0x000000)).to_hsla(),
+            ),
+        };
+        linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(bottom, 1.0),
+        )
+    }
+
+    /// Subtle top-to-bottom sheen for primary accent buttons.
+    pub fn primary_button_bg(&self) -> Background {
+        let (top, bottom) = match self.mode {
+            ResolvedMode::Light => (
+                self.accent_hex.mix_srgb(0.90, RgbHex(0xffffff)).to_hsla(),
+                self.accent_hex.mix_srgb(0.92, self.text_hex).to_hsla(),
+            ),
+            ResolvedMode::Dark => (
+                self.accent_hex.mix_srgb(0.90, RgbHex(0xffffff)).to_hsla(),
+                self.accent_hex.mix_srgb(0.90, self.bg_hex).to_hsla(),
+            ),
+        };
+        linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(bottom, 1.0),
+        )
+    }
+
+    /// Subtle top-to-bottom sheen for hovered primary accent buttons.
+    pub fn primary_button_hover_bg(&self) -> Background {
+        let (top, bottom) = match self.mode {
+            ResolvedMode::Light => (
+                self.accent_hover_hex
+                    .mix_srgb(0.92, RgbHex(0xffffff))
+                    .to_hsla(),
+                self.accent_hover_hex
+                    .mix_srgb(0.90, self.text_hex)
+                    .to_hsla(),
+            ),
+            ResolvedMode::Dark => (
+                self.accent_hover_hex
+                    .mix_srgb(0.92, RgbHex(0xffffff))
+                    .to_hsla(),
+                self.accent_hover_hex.mix_srgb(0.90, self.bg_hex).to_hsla(),
+            ),
+        };
+        linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(bottom, 1.0),
+        )
+    }
+
+    /// Directional left-to-right fade for selected table/list rows so emphasis
+    /// anchors near the leading column without overwhelming wide numeric rows.
+    pub fn selected_row_bg(&self) -> Background {
+        let right = self.selected_hex.mix_srgb(0.58, self.surface_hex).to_hsla();
+        linear_gradient(
+            90.0,
+            linear_color_stop(self.selected, 0.0),
+            linear_color_stop(right, 1.0),
+        )
+    }
+
+    /// Subtle elevation shadow for workspace cards and floating surfaces.
+    pub fn card_shadow(&self) -> Vec<BoxShadow> {
+        match self.mode {
+            ResolvedMode::Light => vec![BoxShadow {
+                color: self.shadow,
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(3.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }],
+            ResolvedMode::Dark => vec![
+                BoxShadow {
+                    color: self.shadow,
+                    offset: point(px(0.0), px(2.0)),
+                    blur_radius: px(6.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: self.surface_highlight.opacity(0.32),
+                    offset: point(px(0.0), px(1.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(0.0),
+                    inset: true,
+                },
+            ],
+        }
+    }
+
+    /// Returns the subtle translucent hairline border matching a semantic severity level.
+    pub fn severity_border(&self, severity: SeverityLevel) -> Hsla {
+        match severity {
+            SeverityLevel::None => self.border,
+            SeverityLevel::Best => self.success_border,
+            SeverityLevel::Doubtful => self.warning_border,
+            SeverityLevel::Bad => self.bad_border,
+            SeverityLevel::Blunder | SeverityLevel::VeryBad => self.danger_pill_border,
         }
     }
 
@@ -578,7 +820,7 @@ impl NeonPalette {
             let (t1, bg1, fg1) = pair[1];
             if t <= t1 {
                 let w = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-                return (bg1.mix_srgb(w, bg0), fg1.mix_srgb(w, fg0));
+                return (bg1.mix_oklab(w, bg0), fg1.mix_oklab(w, fg0));
             }
         }
         let (_, bg, fg) = stops[stops.len() - 1];
@@ -944,72 +1186,72 @@ mod tests {
             (
                 NeonPaletteId::Graphite,
                 ResolvedMode::Light,
-                0xeef1f5,
+                0xedeff2,
                 0xffffff,
-                0x315bc5,
+                0x2e58c4,
             ),
             (
                 NeonPaletteId::Graphite,
                 ResolvedMode::Dark,
-                0x15191f,
-                0x1e242d,
-                0x98b6ff,
+                0x15171b,
+                0x1f232a,
+                0x90b2ff,
             ),
             (
                 NeonPaletteId::Club,
                 ResolvedMode::Light,
-                0xedf2ee,
+                0xeaf0eb,
                 0xfbfdf9,
-                0x30664c,
+                0x2d644a,
             ),
             (
                 NeonPaletteId::Club,
                 ResolvedMode::Dark,
-                0x151e1a,
-                0x1d2a23,
-                0xacce9a,
+                0x131c18,
+                0x1c2922,
+                0x92d2ad,
             ),
             (
                 NeonPaletteId::Paper,
                 ResolvedMode::Light,
-                0xf2eee7,
-                0xfffcf5,
-                0x78528e,
+                0xeee8df,
+                0xfffcf6,
+                0x754e8c,
             ),
             (
                 NeonPaletteId::Paper,
                 ResolvedMode::Dark,
-                0x211d1d,
-                0x2b2525,
-                0xd0aae6,
+                0x1c1816,
+                0x28221f,
+                0xd0a8e8,
             ),
             (
                 NeonPaletteId::Ocean,
                 ResolvedMode::Light,
-                0xe5ecfb,
-                0xf7faff,
-                0x2255ad,
+                0xe6eff8,
+                0xf8fbff,
+                0x1b5da6,
             ),
             (
                 NeonPaletteId::Ocean,
                 ResolvedMode::Dark,
-                0x10182d,
-                0x172541,
-                0x8cb9ff,
+                0x0f1a2b,
+                0x17273f,
+                0x80c0ff,
             ),
             (
                 NeonPaletteId::Leonie,
                 ResolvedMode::Light,
-                0xf7e5ef,
-                0xfff7fb,
-                0x9b326d,
+                0xf5e8f0,
+                0xfff8fc,
+                0x8c2e6b,
             ),
             (
                 NeonPaletteId::Leonie,
                 ResolvedMode::Dark,
-                0x211522,
-                0x2c1b2d,
-                0xf1a4ce,
+                0x1c121d,
+                0x2b1b2c,
+                0xf2a0ce,
             ),
         ];
 
@@ -1082,17 +1324,36 @@ mod tests {
                 let (keycap_bg_hex, keycap_fg_hex) = match mode {
                     ResolvedMode::Light => (
                         RgbHex(0x000000).mix_srgb(0.18, p.accent_hex),
-                        RgbHex(0xffffff),
+                        p.accent_text_hex,
                     ),
                     ResolvedMode::Dark => (
                         RgbHex(0xffffff).mix_srgb(0.16, p.accent_hex),
-                        RgbHex(0x15191f),
+                        p.accent_text_hex,
                     ),
                 };
                 let keycap_ratio = keycap_fg_hex.contrast_ratio(keycap_bg_hex);
                 assert!(
                     keycap_ratio >= 4.5,
                     "{id:?} {mode:?} primary keycap contrast {keycap_ratio:.2} < 4.5"
+                );
+
+                // Primary hover state must be visibly distinct (>= 1.15:1) while preserving >= 4.5:1 text contrast.
+                let hover_shift = p.accent_hover_hex.contrast_ratio(p.accent_hex);
+                assert!(
+                    hover_shift >= 1.15,
+                    "{id:?} {mode:?} accent_hover shift {hover_shift:.2} < 1.15"
+                );
+                let hover_text_ratio = p.accent_text_hex.contrast_ratio(p.accent_hover_hex);
+                assert!(
+                    hover_text_ratio >= 4.5,
+                    "{id:?} {mode:?} accent_text on accent_hover contrast {hover_text_ratio:.2} < 4.5"
+                );
+
+                // Card surface elevation vs canvas background must remain clearly legible.
+                let surf_bg_ratio = p.surface_hex.contrast_ratio(p.bg_hex);
+                assert!(
+                    surf_bg_ratio >= 1.11,
+                    "{id:?} {mode:?} surface vs bg contrast {surf_bg_ratio:.2} < 1.11"
                 );
             }
         }

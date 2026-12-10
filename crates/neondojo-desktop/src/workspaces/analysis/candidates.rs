@@ -417,11 +417,11 @@ fn render_candidates_subtab(
                 )
                 .gap(px(4.))
                 .bg(if is_preview {
-                    p.selected
+                    p.selected_row_bg()
                 } else if is_played {
-                    p.surface_alt
+                    p.surface_alt.into()
                 } else {
-                    p.surface
+                    p.surface.into()
                 })
                 .cursor_pointer()
                 .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
@@ -478,6 +478,8 @@ fn render_candidates_subtab(
                                 div()
                                     .px(px(4.0))
                                     .rounded(px(3.0))
+                                    .border_1()
+                                    .border_color(p.success_border)
                                     .bg(p.success_bg)
                                     .text_micro()
                                     .text_color(p.success_text)

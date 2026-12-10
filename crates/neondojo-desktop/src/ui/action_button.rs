@@ -295,56 +295,68 @@ impl RenderOnce for ActionButton {
             self.id
         );
 
-        let (bg, fg, border_color, hover_bg, hover_border) = match self.variant {
+        let (bg, fg, border_color, hover_bg, hover_border): (
+            gpui_kit::Background,
+            gpui_kit::Hsla,
+            gpui_kit::Hsla,
+            gpui_kit::Background,
+            gpui_kit::Hsla,
+        ) = match self.variant {
             ActionButtonVariant::Default => {
                 if self.active {
-                    (p.selected, p.accent, p.accent, p.selected, p.accent)
+                    (
+                        p.selected.into(),
+                        p.accent,
+                        p.accent,
+                        p.selected.into(),
+                        p.accent,
+                    )
                 } else {
                     (
-                        p.surface,
+                        p.surface.into(),
                         p.text,
                         p.control_border,
-                        p.selected,
+                        p.selected.into(),
                         p.control_border,
                     )
                 }
             }
             ActionButtonVariant::Primary => (
-                p.accent,
+                p.primary_button_bg(),
                 p.accent_text,
                 p.accent,
-                p.accent_hover,
+                p.primary_button_hover_bg(),
                 p.accent_hover,
             ),
             ActionButtonVariant::Danger => (
-                p.surface,
+                p.surface.into(),
                 p.danger_text,
                 p.danger_border,
-                p.danger_bg,
+                p.danger_bg.into(),
                 p.danger_text,
             ),
             ActionButtonVariant::DangerSolid => (
-                p.danger_button,
+                p.danger_button.into(),
                 p.danger_button_text,
                 p.danger_button,
-                p.danger_button_hover,
+                p.danger_button_hover.into(),
                 p.danger_button_hover,
             ),
             ActionButtonVariant::Ghost => {
                 if self.active {
                     (
-                        p.selected,
+                        p.selected.into(),
                         p.accent,
                         p.control_border,
-                        p.selected,
+                        p.selected.into(),
                         p.control_border,
                     )
                 } else {
                     (
-                        gpui_kit::hsla(0.0, 0.0, 0.0, 0.0),
+                        gpui_kit::hsla(0.0, 0.0, 0.0, 0.0).into(),
                         p.muted,
                         gpui_kit::hsla(0.0, 0.0, 0.0, 0.0),
-                        p.surface_alt,
+                        p.surface_alt.into(),
                         p.control_border,
                     )
                 }
@@ -363,7 +375,7 @@ impl RenderOnce for ActionButton {
         };
 
         let effective_bg = if self.disabled && !matches!(self.variant, ActionButtonVariant::Ghost) {
-            p.surface_alt
+            p.surface_alt.into()
         } else {
             bg
         };

@@ -40,6 +40,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
             I18n::t(locale, "ui-appearance", "best"),
             preview.success_text,
             preview.success_bg,
+            preview.success_border,
             0.214,
         ),
         (
@@ -47,6 +48,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
             I18n::t(locale, "ui-appearance", "warning"),
             preview.warning_text,
             preview.warning_bg,
+            preview.warning_border,
             0.172,
         ),
         (
@@ -54,6 +56,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
             I18n::t(locale, "ui-appearance", "error"),
             preview.danger_text,
             preview.danger_bg,
+            preview.danger_pill_border,
             -0.021,
         ),
     ];
@@ -66,6 +69,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
         .border_1()
         .border_color(preview.border)
         .bg(preview.surface)
+        .shadow(preview.card_shadow())
         .child(
             div()
                 .text_label()
@@ -81,7 +85,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
                 (Fill(0.), I18n::t(locale, "ui-appearance", "move")),
                 (Fixed(76.), I18n::t(locale, "ui-appearance", "equity")),
             ],
-            rows.into_iter().map(|(mv, badge, fg, bg, eq)| {
+            rows.into_iter().map(|(mv, badge, fg, bg, border, eq)| {
                 (
                     [table::SortKey::text(mv), table::SortKey::number(eq)],
                     [
@@ -92,6 +96,8 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
                                 .px(px(5.))
                                 .py(px(1.))
                                 .rounded(px(4.))
+                                .border_1()
+                                .border_color(border)
                                 .bg(bg)
                                 .text_color(fg)
                                 .child(badge),
@@ -111,7 +117,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
         .rounded(px(8.0))
         .border_1()
         .border_color(preview.control_border)
-        .bg(preview.bg)
+        .bg(preview.canvas_bg())
         .child(div().text_meta().text_color(preview.muted).child(I18n::t(
             locale,
             "ui-appearance",
@@ -127,7 +133,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(preview.border)
-                .bg(preview.surface)
+                .bg(preview.header_bg())
                 .child(
                     div()
                         .text_label()

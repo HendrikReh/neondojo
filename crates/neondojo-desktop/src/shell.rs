@@ -2899,7 +2899,7 @@ impl Render for ShellHeaderView {
             .gap(px(16.0))
             .px(px(16.0))
             .py(px(6.0))
-            .bg(p.surface)
+            .bg(p.header_bg())
             .border_b_1()
             .border_color(p.border)
             .child(
@@ -3273,7 +3273,7 @@ impl Render for ShellFooterView {
                 .gap(px(16.0))
                 .px(px(16.0))
                 .py(px(6.0))
-                .bg(p.bg)
+                .bg(p.footer_bg())
                 .border_color(p.border)
                 .left(
                     div()
@@ -3478,7 +3478,7 @@ impl Render for AppShell {
             .key_context(CTX_APP)
             .v_flex()
             .size_full()
-            .bg(p.bg)
+            .bg(p.canvas_bg())
             .text_color(p.text)
             .on_action(|_: &CloseWindow, window, cx| {
                 exit_guard::request_close(window.window_handle(), cx);

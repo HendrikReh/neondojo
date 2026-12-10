@@ -13,6 +13,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ### Changed
 
+- **Refined interface themes and subtle surface grading.** Tuned all five interface palettes (`Graphite`, `Club`, `Paper`, `Ocean`, and `Leonie`) in Light and Dark modes for clearer family separation, surface elevation, and hover feedback; added subtle ambient gradients on the app shell, header, footer, primary buttons, and selected rows, translucent hairline borders on severity badges, card elevation shadows/catch-lights, and OKLab interpolation for equity heatmaps. [Interface appearance](docs/reference/settings.md#interface-appearance-and-language)
 - **3D Material Families built-in boards and pieces.** Reworked all ten built-in boards (`Forest`, `Walnut`, `Slate`, `Moonstone`, `Viridian`, `Terra Rossa`, `Ion`, `Pelagic`, `Carbon`, and `Leonie`) with recessed 3D cabinets, wood/Alcantara/technical-felt surfaces, six checker variants per side with baked cast shadows, pre-rendered 3D doubling cubes placed in the left recessed tray, and 3D dice sprites. [Board artwork](docs/reference/settings.md#board-artwork)
 
 ## [2.3.0] - 2026-12-10
