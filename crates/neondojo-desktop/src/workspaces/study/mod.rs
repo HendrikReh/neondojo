@@ -3895,6 +3895,9 @@ impl StudyWorkspace {
 
     // ── Keyboard Shortcuts (Study Exercise + Splitter + Report Escape/Arrows)
 
+    /// Whether the card of an FSRS review or practice round is on screen. A
+    /// review keeps running while another tab is shown; its shortcuts and
+    /// splitter keys must not reach a card the user cannot see.
     fn is_review_board_active(&self, cx: &App) -> bool {
         self.active_tab == StudyTab::Flashcards
             && (self.fsrs.read(cx).active || self.practice_round.read(cx).round.is_some())
@@ -4165,8 +4168,14 @@ impl Render for StudyWorkspace {
             .key_context(CTX_STUDY_EXERCISE)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
-            // Study exercise keyboard shortcuts (`A`, `Enter`, `Z`, `N`, `D`, `T`, `P`, `1`–`4`)
+            // Study exercise keyboard shortcuts (`A`, `Enter`, `Z`, `N`, `D`, `T`, `P`, `1`–`4`).
+            // This root carries the exercise key context on every tab, and a
+            // review stays active behind the other tabs, so each handler acts
+            // only while the card is on screen.
             .on_action(cx.listener(|this, _: &ShowAnswer, window, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     this.reveal_fsrs_card(cx);
                 } else if this.practice_round.read(cx).round.is_some() {
@@ -4174,6 +4183,9 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CheckOrContinue, window, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     if this.fsrs.read(cx).effective_revealed().is_none() {
                         if this.fsrs.read(cx).build_pending_answer().is_some() {
@@ -4204,6 +4216,9 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &UndoCheckerStep, _, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     if let Some(c) = this.fsrs.as_mut(cx).checker.as_mut() {
                         c.undo_step();
@@ -4220,6 +4235,9 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CubeNoDouble, _, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     this.fsrs.as_mut(cx).selected_cube_offer = Some(CubeOfferAction::NoDouble);
                     cx.notify();
@@ -4230,6 +4248,9 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CubeDouble, _, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     this.fsrs.as_mut(cx).selected_cube_offer = Some(CubeOfferAction::Double);
                     cx.notify();
@@ -4240,6 +4261,9 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CubeTake, _, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     this.fsrs.as_mut(cx).selected_cube_response = Some(CubeResponseAction::Take);
                     cx.notify();
@@ -4250,6 +4274,9 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CubeDrop, _, cx| {
+                if !this.is_review_board_active(cx) {
+                    return;
+                }
                 if this.fsrs.read(cx).active {
                     this.fsrs.as_mut(cx).selected_cube_response = Some(CubeResponseAction::Drop);
                     cx.notify();
@@ -4260,16 +4287,24 @@ impl Render for StudyWorkspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &RateAgain, _, cx| {
-                this.submit_fsrs_rating(Rating::Again, cx);
+                if this.is_review_board_active(cx) {
+                    this.submit_fsrs_rating(Rating::Again, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &RateHard, _, cx| {
-                this.submit_fsrs_rating(Rating::Hard, cx);
+                if this.is_review_board_active(cx) {
+                    this.submit_fsrs_rating(Rating::Hard, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &RateGood, _, cx| {
-                this.submit_fsrs_rating(Rating::Good, cx);
+                if this.is_review_board_active(cx) {
+                    this.submit_fsrs_rating(Rating::Good, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &RateEasy, _, cx| {
-                this.submit_fsrs_rating(Rating::Easy, cx);
+                if this.is_review_board_active(cx) {
+                    this.submit_fsrs_rating(Rating::Easy, cx);
+                }
             }))
             // Splitter keyboard actions:
             // - In FSRS Review / Practice Round, the board sits on the left so Right grows it.
@@ -4551,6 +4586,137 @@ mod tests {
                 assert!(review.effective_revealed().is_none());
             });
         }
+    }
+
+    /// A review keeps running behind the other tabs. Its shortcuts must not
+    /// check, reveal or grade the card while it is off screen: a grade moves
+    /// the card's FSRS schedule and cannot be undone.
+    #[gpui_kit::test]
+    async fn review_shortcuts_reach_the_card_only_on_the_flashcards_tab(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        const OTHER_TABS: [StudyTab; 4] = [
+            StudyTab::Overview,
+            StudyTab::Reports,
+            StudyTab::Mistakes,
+            StudyTab::History,
+        ];
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let facade = cx.update(|cx| crate::app_context::closed_test_facade(cx));
+        let grade = cx
+            .update_window(window, |_, window, cx| {
+                cx.set_global(TestStudyBackend(facade));
+                let card_id = study.update(cx, |ws, cx| {
+                    ws.initialized_backend = true;
+                    ws.select_tab(StudyTab::Flashcards, window, cx);
+                    let card = study_card_question("cube_offer");
+                    let card_id = card.id;
+                    ws.fsrs.update(cx, |review, cx| {
+                        review.active = true;
+                        review.deck_id = Some(Uuid::new_v4());
+                        review.apply_next_card(
+                            NextCard {
+                                card: Some(card),
+                                counts: ReviewCounts {
+                                    total: 1,
+                                    due: 1,
+                                    new: 0,
+                                    new_available: 0,
+                                },
+                                active_attempt: None,
+                            },
+                            None,
+                            cx,
+                        );
+                        review.selected_cube_offer = Some(CubeOfferAction::Double);
+                    });
+                    card_id
+                });
+                let generation = study.read(cx).fsrs_action_gen;
+                // Presses the keys on every other tab: first with the focus
+                // where the click on the tab left it, then on the Study root.
+                let press_off_screen = |keys: &[&str], window: &mut Window, cx: &mut App| {
+                    for tab in OTHER_TABS {
+                        window.click(tab.element_id(), cx);
+                        window.render_frame(cx);
+                        assert_eq!(study.read(cx).active_tab, tab);
+                        for on_root in [false, true] {
+                            if on_root {
+                                window.focus(&study.read(cx).focus_handle.clone(), cx);
+                                window.render_frame(cx);
+                            }
+                            for key in keys {
+                                window.press(key, cx);
+                            }
+                        }
+                        let ws = study.read(cx);
+                        let review = ws.fsrs.read(cx);
+                        assert!(review.active && !review.busy, "{tab:?}");
+                        assert_eq!(ws.fsrs_action_gen, generation, "{tab:?}");
+                        assert!(ws.fsrs_action_task.is_none(), "{tab:?}");
+                        assert!(
+                            matches!(review.selected_cube_offer, Some(CubeOfferAction::Double)),
+                            "{tab:?}"
+                        );
+                    }
+                };
+                // An unanswered card: no check, no reveal, no changed answer.
+                press_off_screen(&["a", "enter", "n"], window, cx);
+                assert!(study.read(cx).fsrs.read(cx).effective_revealed().is_none());
+
+                // A revealed card accepts a grade, but only where it is shown.
+                study.update(cx, |ws, cx| {
+                    ws.fsrs.update(cx, |review, cx| {
+                        review.apply_revealed(
+                            RevealedCard {
+                                card_id,
+                                version: 1,
+                                session_id: Uuid::new_v4(),
+                                answer: CardAnswer {
+                                    solution: None,
+                                    notes: String::new(),
+                                    tags: vec![],
+                                    played: String::new(),
+                                },
+                                intervals: RatingIntervals {
+                                    again: 600,
+                                    hard: 3600,
+                                    good: 86400,
+                                    easy: 345600,
+                                },
+                            },
+                            cx,
+                        )
+                    });
+                });
+                assert!(study.read(cx).fsrs.read(cx).can_submit_rating());
+                press_off_screen(&["1", "2", "3", "4", "enter", "a"], window, cx);
+
+                window.click(StudyTab::Flashcards.element_id(), cx);
+                window.focus(&study.read(cx).focus_handle.clone(), cx);
+                window.render_frame(cx);
+                window.press("3", cx);
+                study.update(cx, |ws, cx| {
+                    assert!(ws.fsrs.read(cx).busy);
+                    assert_eq!(ws.fsrs_action_gen, generation + 1);
+                    ws.fsrs_action_task.take().unwrap()
+                })
+            })
+            .unwrap();
+        grade.await;
+        cx.update(|cx| {
+            let review = study.read(cx).fsrs.read(cx);
+            assert!(!review.busy && review.error.is_some());
+        });
     }
 
     #[gpui_kit::test]

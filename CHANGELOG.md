@@ -23,6 +23,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 ### Fixed
 
 - **No copy of a running Competition match.** **Copy** in **Match database** is unavailable for a Competition match that is still being played, and the library refuses such a copy. A copy made mid-match could be analyzed before the match ended and counted toward the performance rating next to the original. [Match database](docs/reference/library.md#match-databases) · [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+- **Flashcard shortcuts only on the visible card.** **1**–**4**, **Enter**, **A**, **Z** and the cube keys act on a flashcard or practice card only while **Flashcards & Anki** shows it. With a review left open, a key pressed on another Study tab no longer checks, reveals or rates the hidden card. [Native card review and FSRS scheduling](docs/reference/study.md#native-card-review-and-fsrs-scheduling)
 
 ## [2.4.1] - 2026-12-10
 
