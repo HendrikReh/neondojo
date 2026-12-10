@@ -6,6 +6,12 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Fixed
+
+- **No copy of a running Competition match.** **Copy** in **Match database** is unavailable for a Competition match that is still being played, and the library refuses such a copy. A copy made mid-match could be analyzed before the match ended and counted toward the performance rating next to the original. [Match database](docs/reference/library.md#match-databases) · [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+- **Flashcard shortcuts only on the visible card.** **1**–**4**, **Enter**, **A**, **Z** and the cube keys act on a flashcard or practice card only while **Flashcards & Anki** shows it. With a review left open, a key pressed on another Study tab no longer checks, reveals or rates the hidden card. [Native card review and FSRS scheduling](docs/reference/study.md#native-card-review-and-fsrs-scheduling)
+- **PureTD files in the app bundle.** The packager copies PureTD's two networks, `bg_bearoff_c.bin` and license into `NeonDojo.app`, and a release is not archived without them. The published 2.3.0, 2.4.0, 2.4.1 and 2.5.0 archives lack these files, so PureTD is unavailable there unless `NEONDOJO_PURETD_HOME` names a directory that holds them. A packaged app no longer reads PureTD files from the checkout it was built in. [PureTD](docs/reference/settings.md#puretd)
+
 ## [2.5.0] - 2026-12-10
 
 ### Added
@@ -19,12 +25,6 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 ### Removed
 
 - **Retired `NeonDojo Standalone.app` and NDJ1 importer.** Removed the legacy standalone decision-reviewer binary, its embedded NDJ1 decision library, and the **Import from Standalone** workflow; all analysis, study, and practice workflows live in the main `NeonDojo.app`. [Database backup](docs/reference/extras.md#database-backup)
-
-### Fixed
-
-- **No copy of a running Competition match.** **Copy** in **Match database** is unavailable for a Competition match that is still being played, and the library refuses such a copy. A copy made mid-match could be analyzed before the match ended and counted toward the performance rating next to the original. [Match database](docs/reference/library.md#match-databases) · [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
-- **Flashcard shortcuts only on the visible card.** **1**–**4**, **Enter**, **A**, **Z** and the cube keys act on a flashcard or practice card only while **Flashcards & Anki** shows it. With a review left open, a key pressed on another Study tab no longer checks, reveals or rates the hidden card. [Native card review and FSRS scheduling](docs/reference/study.md#native-card-review-and-fsrs-scheduling)
-- **PureTD files in the app bundle.** The packager copies PureTD's two networks, `bg_bearoff_c.bin` and license into `NeonDojo.app`, and a release is not archived without them. The published 2.3.0, 2.4.0 and 2.4.1 archives lack these files, so PureTD is unavailable there unless `NEONDOJO_PURETD_HOME` names a directory that holds them. A packaged app no longer reads PureTD files from the checkout it was built in. [PureTD](docs/reference/settings.md#puretd)
 
 ## [2.4.1] - 2026-12-10
 
