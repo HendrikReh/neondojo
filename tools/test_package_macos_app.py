@@ -82,8 +82,8 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
 
             target_exec = app_out / "Contents" / "MacOS" / "neondojo-desktop"
-            standalone_exec = (
-                out_dir / "NeonDojo Standalone.app" / "Contents" / "MacOS" / "neondojo-desktop"
+            sibling_exec = (
+                out_dir / "NeonDojo Preview.app" / "Contents" / "MacOS" / "neondojo-desktop"
             )
             other_exec = tmp / "other" / "NeonDojo.app" / "Contents" / "MacOS" / "neondojo-desktop"
 
@@ -91,7 +91,7 @@ class PackageMacosAppGuardTest(unittest.TestCase):
                 "#!/bin/sh\n"
                 f"printf ' 41001 %s\\n' '{target_exec}'\n"
                 f"printf '41002 %s --main-library /tmp/lib.sqlite3\\n' '{target_exec}'\n"
-                f"printf '41003 %s\\n' '{standalone_exec}'\n"
+                f"printf '41003 %s\\n' '{sibling_exec}'\n"
                 f"printf '41004 %s\\n' '{other_exec}'\n"
             )
             env = self._make_stub_env(tmp, ps_body=ps_body)
@@ -112,7 +112,7 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             binary = tmp / "neondojo-desktop"
             binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
 
-            other_exec = tmp / "NeonDojo Standalone.app" / "Contents" / "MacOS" / "neondojo-desktop"
+            other_exec = tmp / "NeonDojo Preview.app" / "Contents" / "MacOS" / "neondojo-desktop"
             ps_body = f"#!/bin/sh\nprintf '42001 %s\\n' '{other_exec}'\n"
             env = self._make_stub_env(tmp, ps_body=ps_body)
 
@@ -229,10 +229,10 @@ class PackageMacosAppGuardTest(unittest.TestCase):
     def test_restart_uses_appkit_terminate_when_osascript_succeeds(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td).resolve()
-            app_out = tmp / "NeonDojo Standalone.app"
+            app_out = tmp / "NeonDojo.app"
             (app_out / "Contents" / "MacOS").mkdir(parents=True)
             binary = tmp / "neondojo-desktop"
-            binary.write_text("#!/bin/sh\necho new-standalone\n", encoding="utf-8")
+            binary.write_text("#!/bin/sh\necho new-binary\n", encoding="utf-8")
 
             proc = subprocess.Popen(
                 [sys.executable, "-c", "import time; time.sleep(30)"],
@@ -264,12 +264,12 @@ class PackageMacosAppGuardTest(unittest.TestCase):
                     binary,
                     app_out,
                     env,
-                    extra_args=["--standalone-sqlite", "--restart"],
+                    extra_args=["--restart"],
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 reaper.join(timeout=5)
                 self.assertEqual(osascript_log.read_text(encoding="utf-8").strip(), str(proc.pid))
-                self.assertIn("Stopping running NeonDojo Standalone instance(s)", res.stderr)
+                self.assertIn("Stopping running NeonDojo instance(s)", res.stderr)
                 self.assertEqual(open_log.read_text(encoding="utf-8").strip(), str(app_out))
             finally:
                 if proc.poll() is None:

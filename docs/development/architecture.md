@@ -22,9 +22,7 @@
 | [`backend/src/learning/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/learning), [`backend/src/recurring_mistakes.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/recurring_mistakes.rs), [`backend/src/practice.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/practice.rs) | Flashcards and FSRS, recurring mistakes, and shared answer evaluation |
 | [`backend/src/player_directory.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/player_directory.rs), [`backend/src/player_scope.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/player_scope.rs) | Player profiles, virtual player profiles, and PR scoping |
 | [`backend/src/sqlite_store/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/sqlite_store) | Main desktop [SQLite store](#library-storage): single-writer transactions, snapshot reads, schema versions, column codecs, schema functions and the library file lock |
-| [`backend/src/library/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/library) | The main SQLite library: schema version 10, its SQL functions, process ownership, backup and import from the Standalone reviewer |
-| [`backend/src/decision_library/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/decision_library) | Embedded SQLite library of the standalone decision reviewer, including single-writer storage, schema versions, `.neondojo-sqlite` backup and restore |
-| [`crates/neondojo-desktop/src/decision_review.rs`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/decision_review.rs), [`decision_review/`](https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-desktop/src/decision_review) | Standalone decision reviewer, backed by its own SQLite library |
+| [`backend/src/library/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/library) | The main SQLite library: schema versions, SQL functions, process ownership, and backup/restore |
 
 The desktop starts `CoreRuntime` on its SQLite library and obtains a typed `BackendFacade`. Each running instance owns its opening-book caches and its Study, Play and Anki operation limits.
 
@@ -46,11 +44,9 @@ The desktop stores matches, analyses, practice history, play sessions and settin
 
 A fresh installation creates `library.sqlite3` under the NeonDojo Application Support directory. Once a library path has been saved, a missing file produces an error. Existing bootstrap settings without a selected library prompt for a file.
 
-The Standalone reviewer uses its own SQLite format. Import an existing Standalone library under **Extras → Database backup** to bring it into a main library.
-
 ### Main-app SQLite store
 
-[`sqlite_store`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/mod.rs) provides transactions, readers and a writer for the main application. [`library`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/mod.rs) defines the schema, opens and locks the library file, and handles backups and Standalone imports.
+[`sqlite_store`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/sqlite_store/mod.rs) provides transactions, readers and a writer for the main application. [`library`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/mod.rs) defines the schema, opens and locks the library file, and handles backups.
 
 **Running on a library.** The desktop starts the core on its selected library. The process owns the sibling `<library>.lock` file while open. Shutdown closes the database connections and releases the lock. Keep the active library on a local volume.
 
@@ -76,19 +72,9 @@ The Standalone reviewer uses its own SQLite format. Import an existing Standalon
 
 `codec::finite` rejects non-finite numbers before they reach a `REAL` column.
 
-### Standalone SQLite library
-
-Standalone uses the same bundled SQLite 3.51.3 as the main app. Cargo builds it through the pinned `rusqlite` 0.39.0 dependency with the `bundled` feature. Packaging checks the version reported by the binary.
-
-**Connections.** [`sqlite.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/sqlite.rs) sends every write to one writer thread (`neondojo-sqlite-writer`) and serves reads from a pool of four read-only connections (`query_only`). Both run off Tokio's async worker threads. The writer uses WAL with 4 KiB pages, `synchronous=FULL`, `fullfsync=ON`, enforced foreign keys, `trusted_schema=OFF` and a five-second busy timeout. It starts a passive checkpoint after 128 commits, 32 imported matches, or about 4 MiB of new WAL.
-
-**Schema versions.** A library identifies itself by `application_id` `0x4e444a31` and `user_version`. [`schema.sql`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/schema.sql) defines the consolidated version 9 schema (`SCHEMA_VERSION = 9` in `sqlite.rs`): `matches` (including `collection_only`), `decisions`, `match_moves`, `imported_analyses`, `cube_notes`, `resume`, the FTS5 trigram index `match_search`, `saved_positions`, `match_details`, `review_errors`, and `practice_attempts`. `configure_writer` initializes a new library directly at version 9 in one transaction and refuses files with another application ID, `user_version < 9`, or a newer version. Tables are `STRICT`, IDs are 16-byte BLOB UUIDs, and structured values are JSON text. `validate_schema` rebuilds the expected v9 schema from `schema.sql` to check backups.
-
-**Backup and restore.** [`sqlite/backup.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/sqlite/backup.rs) writes a `.neondojo-sqlite` snapshot with SQLite's online backup API and checks its integrity and foreign keys. A restore accepts a file with the library's application ID, version 9, 4 KiB pages and the exact v9 schema. It stages the snapshot as a new generation in `library.sqlite3.generations/`, keeps the destination's host paths, retires restored running work and Anki auto-sync opt-ins where those tables exist, and then publishes the generation in `library.sqlite3.current` under `library.sqlite3.lock`. The previous generation stays on disk for **Switch to previous library**; older generations are pruned to two. Main and Standalone snapshots carry different application IDs.
-
 ## Database schema
 
-The main library has a versioned schema and an application identifier distinct from the Standalone reviewer. See the [main library schema](https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/schema_v1.sql) for tables and indexes.
+The library has a versioned SQLite schema (`application_id` `0x4e444a32`, `NDJ2`). See the [main library schema](https://github.com/HendrikReh/neondojo/blob/main/backend/src/library/schema_v1.sql) for tables and indexes.
 
 ### Settings
 
@@ -103,8 +89,6 @@ One NeonDojo process owns an open library. The single writer serializes changes.
 Imports store the original file, canonical SGF, resolved import warnings (`import_warnings`), and normalized positions together in the SQLite library. A position records 26 signed checker counts including the bar, the player on roll, the dice, the game and move numbers, and the played move. Each library match also stores a `played_record_fingerprint` derived from its positions and updated in the same write transaction for duplicate match detection. The game catalog also records games without checker moves, with their opening score and Crawford status. On first access, older imports build the catalog from stored SGF.
 
 The **80-bit GNUbg Position ID** encodes checker counts as 14 Base64 characters. Exact board searches use its B-tree index without reparsing the original file. The separate **72-bit GNUbg Match ID** records match length, score, cube, dice and rules. A match, game and move-order index gives direct access to a late game without loading earlier games. Derived read models (`decision_index`, `decision_index_matches`, `native_analysis_revisions`, `imported_analysis_revisions`, `review_hits`, `review_hit_sets`) are included in the exported snapshot. Restore clears their rows, rebuilds analysis revisions before activation, and lets the app rebuild browse indexes as needed.
-
-In the standalone SQLite library, `matches` holds the original file, its SHA-256 hash for duplicate detection, the canonical SGF and the player names. `decisions` holds each checker position with its note. `match_moves` lists every checker and cube event by game and move number and links a checker event to its position, and `imported_analyses` holds the imported evaluations of an event in source order. Deleting a match that hosts saved positions keeps those events and their analyses and marks the match `collection_only`.
 
 ## Private demo data
 

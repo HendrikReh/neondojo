@@ -1,6 +1,6 @@
 # Backend guidance (`backend/`)
 
-These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the two SQLite stores, and engine integration under `backend/`.
+These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite store, and engine integration under `backend/`.
 
 ## Rust and Tokio
 
@@ -22,22 +22,13 @@ Exercise desktop behavior through `BackendFacade` on a temporary SQLite library.
 - **Time and events.** Bind `WriteTx::now()` for the transaction timestamp. Publish notifications from `WriteTx::after_commit`, so no subscriber sees an uncommitted change.
 - **Columns.** Use the codecs in [codec.rs](src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
 - **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
-- **Library schema.** [src/library/](src/library/) holds the main schema in [schema_v1.sql](src/library/schema_v1.sql), the SQL functions it uses and the [Standalone importer](src/library/standalone_import.rs). Version 1 is frozen. Add each subsequent change as a new step in `SCHEMA.steps` and test opening a library from the previous release. Lead an index with every foreign key, with no condition or only `key IS NOT NULL`: SQLite looks up the children of a deleted row by the key alone and cannot use an index whose condition names another column, so a delete then scans the child table once per row (`library::tests::every_foreign_key_leads_an_index_its_lookups_can_use`).
+- **Library schema.** [src/library/](src/library/) holds the main schema in [schema_v1.sql](src/library/schema_v1.sql) and the SQL functions it uses. Version 1 is frozen. Add each subsequent change as a new step in `SCHEMA.steps` and test opening a library from the previous release. Lead an index with every foreign key, with no condition or only `key IS NOT NULL`: SQLite looks up the children of a deleted row by the key alone and cannot use an index whose condition names another column, so a delete then scans the child table once per row (`library::tests::every_foreign_key_leads_an_index_its_lookups_can_use`).
 - **Query shape.** Keep large values (source files, SGF, job results, session state) as the last columns of their table: SQLite walks a row's overflow pages to read any column stored after them, so a join that reads one small column per row otherwise reads every source file. SQLite does not push a correlated `match_id` into a `UNION ALL` view; look up each branch view on its own, as the analysis catalog views in `schema_v1.sql` are used. Check plans with `EXPLAIN QUERY PLAN` and time a change on a representative SQLite library (`library::browse_tests::timings_on_a_library_file`).
 - **Running on a library.** `CoreConfig::on_library(path)` starts the core on a library file that this process owns through [`library::Library`](src/library/mod.rs): a lock on `<library>.lock`, local volumes only, closed and unlocked by `CoreRuntime::shutdown`. Use temporary libraries for tests.
 - **Service operations.** Put queries for each area in its SQLite module. Where an engine check spans multiple transactions, read a snapshot, check, and commit only while its revisions still hold, as [configuration/sqlite.rs](src/configuration/sqlite.rs) does.
 - **Derived rows.** Update the player catalog, played-record fingerprint, analysis revisions, review hits, decision indexes and note search text in the same transaction as their source rows. Use [library::derived](src/library/derived.rs) and cover affected rows in [import tests](src/library/import_tests.rs) or [library action tests](src/library/actions_tests.rs). SQLite JSON extraction preserves numeric types, so compare a numeric JSON field to a number.
 - **Tests.** Run `cargo test -p neondojo --lib sqlite_store::` for the store and `cargo test -p neondojo --lib library::` for library behavior.
-
-## SQLite library
-
-The SQLite library in [src/decision_library/](src/decision_library/) backs NeonDojo Standalone. [Storage and user data](../AGENTS.md#storage-and-user-data)
-
-- **Connections.** All writes go through one writer thread (`neondojo-sqlite-writer`); reads go through the bounded pool of read-only connections (`Library::read`). Open connections through `configure_writer` and `open_reader` in [sqlite.rs](src/decision_library/sqlite.rs), which set WAL, `synchronous=FULL`, `fullfsync=ON`, foreign keys, `trusted_schema=OFF`, and the busy timeout. `rusqlite` calls block: run them on the writer thread or under `spawn_blocking`.
-- **Schema versions.** A library identifies itself by `application_id` and `user_version`. [schema.sql](src/decision_library/schema.sql) defines the consolidated version 9 baseline (`SCHEMA_VERSION = 9`); files with `user_version < 9` are rejected on open and backup validation. Released versions are immutable. Add future schema changes as the next version above 9: a new `.sql` file or migration function, the next `if current.1 < N` step in `configure_writer`, a raised `SCHEMA_VERSION`, and the same step in the expected-schema check of [sqlite/backup.rs](src/decision_library/sqlite/backup.rs), which otherwise rejects backups of the new version. Follow the existing table conventions: `STRICT` tables and 16-byte BLOB UUIDs.
-- **Backup and restore.** A Standalone backup is a `.neondojo-sqlite` snapshot. Restore validates it, stages a new generation and keeps the previous library for switching back. Preserve the destination’s host paths and retire restored running work and Anki auto-sync in `sanitize_staged_restore` when adding tables with these settings.
-- **Tests.** Add `#[test]` or `#[tokio::test]` cases next to the code using temporary files. Run `cargo test -p neondojo --lib decision_library::`.
-- **SQLite version.** Cargo and both app bundles use SQLite 3.51.3 bundled with the pinned `rusqlite` 0.39.0 dependency. Run `tools/verify_local.sh --standalone` for reviewer and packaging checks. [SQLite tests](../docs/development/testing.md#sqlite-tests)
+- **SQLite version.** Cargo and the app bundle use SQLite 3.51.3 bundled with the pinned `rusqlite` 0.39.0 dependency. [SQLite tests](../docs/development/testing.md#sqlite-tests)
 
 ## Engine integration
 

@@ -5,7 +5,6 @@
 pub(crate) mod backup;
 pub(crate) mod derived;
 pub mod functions;
-pub mod standalone_import;
 
 #[cfg(test)]
 mod actions_tests;
@@ -32,8 +31,6 @@ mod positions_tests;
 #[cfg(test)]
 mod practice_report_storage_tests;
 #[cfg(test)]
-mod standalone_import_tests;
-#[cfg(test)]
 mod study_storage_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -55,8 +52,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// `NDJ2`. The Standalone library uses `NDJ1`, so neither app opens the
-/// other's file by mistake.
+/// `NDJ2` SQLite application ID identifying a NeonDojo library file.
 pub const APPLICATION_ID: i32 = 0x4e44_4a32;
 
 pub static SCHEMA: Schema = Schema {

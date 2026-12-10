@@ -41,7 +41,7 @@ if ! git diff --quiet "$head" -- tools/verify_local.sh tools/merge_local_pr.sh; 
 fi
 
 printf 'Verifying PR #%s at %s against main at %s.\n' "$pr" "$head" "$base"
-./tools/verify_local.sh --commit "$head" --standalone --docs --neongammon --tachiai "$@"
+./tools/verify_local.sh --commit "$head" --docs --neongammon --tachiai "$@"
 if [ "$(pr_state)" != "$row" ]; then
   echo "The PR changed during verification. Verify its current head before merging." >&2
   exit 1

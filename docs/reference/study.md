@@ -75,7 +75,7 @@ Groups a selected player's errors by **game plan** and **decision type** (*Check
 #### Native card review and FSRS scheduling
 
 - Play checker moves on the interactive board (same GNUbg legal-step and last-checker bear-off rules as Playing; **Z** undoes a step) or pick cube actions (**N**/**D**/**T**/**P**). Press **Enter** to check (or **A** to reveal for self-assessment), toggle **Best decision** / **Your answer** on checker cards, then rate **Again** (**1**), **Hard** (**2**), **Good** (**3**), or **Easy** (**4**).
-- **Grading threshold:** Legal answers with equity loss below the **Error** threshold in **Settings → Analysis** (`0.020` by default; fixed `0.020` in `NeonDojo Standalone`) count as **playable**; losses at or above it count as errors. When grading requires live evaluation, NeonDojo uses the configured analysis engine capped at **3-ply (GNUbg, PureTD)** or **2-ply (NeonGammon, TachiAI)**.
+- **Grading threshold:** Legal answers with equity loss below the **Error** threshold in **Settings → Analysis** (`0.020` by default) count as **playable**; losses at or above it count as errors. When grading requires live evaluation, NeonDojo uses the configured analysis engine capped at **3-ply (GNUbg, PureTD)** or **2-ply (NeonGammon, TachiAI)**.
 - **FSRS scheduling:** Native cards use Rust `fsrs` at **90% target retention** (**Again** = 60 seconds; first **Hard** without prior reviews = 10 minutes; later intervals in whole days with `Hard ≤ Good < Easy`).
 - **Daily limits:** Native cards default to **10 new cards per local day** (configurable `0`–`1,000` in **Study → Overview**; due reviews have no cap). Imported Anki cards follow their Anki home deck's preset and day boundary.
 

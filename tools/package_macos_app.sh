@@ -13,16 +13,11 @@ restart_running=false
 neongammon_assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
 
 usage() {
-    printf 'Usage: %s [--binary PATH] [--output PATH] [--neongammon-assets DIR] [--standalone-sqlite] [--restart]\n' "$(basename -- "$0")" >&2
+    printf 'Usage: %s [--binary PATH] [--output PATH] [--neongammon-assets DIR] [--restart]\n' "$(basename -- "$0")" >&2
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --standalone-sqlite)
-            app_name="NeonDojo Standalone"
-            bundle_id=dev.neondojo.standalone
-            shift
-            ;;
         --restart)
             restart_running=true
             shift
@@ -325,9 +320,7 @@ else
     printf 'Note: skipped AppIcon.icns generation (neondojo-logo.svg bundled in Resources)\n' >&2
 fi
 
-deck_documents=""
-if [ "$bundle_id" = dev.neondojo.desktop ]; then
-    deck_documents='<key>CFBundleDocumentTypes</key><array>
+deck_documents='<key>CFBundleDocumentTypes</key><array>
       <dict><key>CFBundleTypeName</key><string>NeonDojo Deck</string>
         <key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Owner</string>
         <key>LSItemContentTypes</key><array><string>dev.neondojo.deck</string></array></dict>
@@ -341,7 +334,6 @@ if [ "$bundle_id" = dev.neondojo.desktop ]; then
         <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
         <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>ndeck</string></array></dict>
       </dict></array>'
-fi
 
 cat > "$contents_dir/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

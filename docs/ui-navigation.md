@@ -415,8 +415,8 @@ available. Next hides the solution again.
 Drag the vertical divider between the board and the controls panel to resize the
 board proportionally within the window's width and height limits; the centered
 dialog scales with the board and shares its saved width with Study card reviews,
-practice rounds, and the **Practice** dialog from **Positions → All analyzed decisions**
-and **NeonDojo Standalone**. Left/Right (Shift for larger steps), Home/End,
+practice rounds, and the **Practice** dialog from **Positions → All analyzed decisions**.
+Left/Right (Shift for larger steps), Home/End,
 Enter, double-click reset, and **View → Reset Pane Widths** work the same way.
 Escape during a drag cancels the resize without closing the dialog; otherwise
 Escape closes practice and returns focus to its trigger. Leaving the area or

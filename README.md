@@ -22,7 +22,7 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 | Who you are | Go here |
 | --- | --- |
 | **Player / Learner** | [Analyze your first match](#analyze-your-first-match) · [Illustrated User Guide](docs/user-guide/README.md) · [Feature Reference](docs/index.md#feature-reference) |
-| **Tester / QA** | [Tester & QA Guide](docs/testing/README.md) · [Automated Verification & Test Suites](docs/development/testing.md) · [Standalone decision reviewer](#standalone-sqlite-decision-review) |
+| **Tester / QA** | [Tester & QA Guide](docs/testing/README.md) · [Automated Verification & Test Suites](docs/development/testing.md) |
 | **Developer / Contributor** | [Building from source](#native-macos-desktop-app-gpui) · [Architecture & Storage](docs/development/architecture.md) · [Backend Facade & API](docs/development/api.md) · [Repository guidance](AGENTS.md) |
 
 ---
@@ -43,7 +43,6 @@ NeonDojo is a native macOS backgammon study and play application for Apple Silic
 NeonDojo stores matches, analyses, notes, and study history in `~/Library/Application Support/NeonDojo/library.sqlite3` by default. Use **File → Library File…** to create or switch libraries, or pass `--main-library <path>` to override `bootstrap.json` for a single launch.
 
 - On its first open of an older main library, NeonDojo saves a pre-upgrade `NeonDojo-before-v…` snapshot beside the file before migrating.
-- To import an existing `NeonDojo Standalone` library, choose **Extras → Database backup → Import NeonDojo Standalone library**.
 
 ### Native macOS desktop app (GPUI)
 
@@ -60,17 +59,6 @@ After launching:
 
 1. **NeonGammon** is ready immediately as the default engine; check status dots in the workspace footer and full engine details in **NeonDojo → About NeonDojo**.
 2. Open **Settings → Engines** and click **Check installation** to verify GNUbg and its weights against a real position (if not found automatically, enter its path, run the check, and click **Apply**).
-
-### Standalone SQLite decision review
-
-**NeonDojo Standalone** is a lightweight companion app for reviewing imported XG matches in its own SQLite library (`~/Library/Application Support/NeonDojo Standalone/library.sqlite3`; override with `--sqlite-library <path>`):
-
-```sh
-./tools/build_local_desktop.sh --standalone-sqlite --locked
-open "target/local-desktop/NeonDojo Standalone.app"
-```
-
-It supports recursive XG folder import, checker and cube review with persistent notes, filterable match decision lists, cross-library error search and practice, match metadata editing, bookmarked **Saved Positions**, and online `.neondojo-sqlite` backup, restore, and previous-library switching. See the [Standalone QA checklist](docs/testing/README.md#standalone-sqlite-app-smoke-checklist) and [Standalone storage architecture](docs/development/architecture.md#standalone-sqlite-library).
 
 ---
 
@@ -145,7 +133,7 @@ Browse the [Documentation Home](docs/index.md) or jump straight to the track for
 
 | Document | Contents |
 | --- | --- |
-| [Tester & QA Guide](docs/testing/README.md) | Disposable library setup, release smoke checklists, opening-book & Anki `.apkg` checks, Standalone checklist |
+| [Tester & QA Guide](docs/testing/README.md) | Disposable library setup, release smoke checklists, opening-book & Anki `.apkg` checks |
 | [Automated Verification & Test Suites](docs/development/testing.md) | `tools/verify_local.sh`, Cargo/SQLite/query-plan tests, NeonGammon & TachiAI oracle parity, Anki fidelity, handbook checks, and release packaging |
 | [Import Corpus Results](docs/import-corpus-results.md) | Historical local match-corpus import checks and corpus testing workflow |
 

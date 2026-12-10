@@ -24,7 +24,6 @@
 
 pub mod columns;
 mod decision_dialogs;
-pub(crate) use decision_dialogs::open_imported_practice;
 mod decision_grid;
 pub mod decision_search;
 pub mod practice_board;
