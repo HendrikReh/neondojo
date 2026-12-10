@@ -6,6 +6,11 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Added
+
+- **Ocean and Leonie interface themes.** Choose the blue **Ocean** or the pink and plum **Leonie** under **Settings → Appearance** in Light, Dark, or System mode. [Interface appearance](docs/reference/settings.md#interface-appearance-and-language)
+- **Leonie board.** Choose **Leonie** under **Settings → Board** for a pink playing field with a faint unicorn silhouette and matching cream and plum checkers. [Board artwork](docs/reference/settings.md#board-artwork)
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
