@@ -6,10 +6,15 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-10
+
 ### Added
 
+- **Native position editor.** Create or edit backgammon positions directly on the board with click placement, checker drag-and-drop, and GNUbg Position ID loading. [Position editor](docs/reference/library.md#position-editor)
+- **Shared tag management and searchable tag clouds.** Manage reusable tags with shared colors across matches and saved positions, and filter collections with searchable tag clouds. [Manage tags](docs/reference/library.md#manage-tags)
 - **Ocean and Leonie interface themes.** Choose the blue **Ocean** or the pink and plum **Leonie** under **Settings → Appearance** in Light, Dark, or System mode. [Interface appearance](docs/reference/settings.md#interface-appearance-and-language)
 - **Leonie board.** Choose **Leonie** under **Settings → Board** for a pink playing field with a faint unicorn silhouette and matching cream and plum checkers. [Board artwork](docs/reference/settings.md#board-artwork)
+- **PureTD and TachiAI in the footer.** Show status indicators for PureTD and TachiAI alongside GNUbg and NeonGammon in the main window status bar. [Engines on this computer and CPU budget](docs/reference/settings.md#engines-on-this-computer-and-cpu-budget)
 
 ### Changed
 
@@ -345,7 +350,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/HendrikReh/neondojo/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/HendrikReh/neondojo/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/HendrikReh/neondojo/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/HendrikReh/neondojo/compare/v2.0.1...v2.1.0
