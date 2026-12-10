@@ -2,7 +2,7 @@
 //!
 //! Two-column desktop layout:
 //! - Left: independently scrollable 2-column `BoardGalleryTile` grid covering
-//!   all 9 built-in miniature board previews and any discovered BGBlitz ZIPs.
+//!   the built-in miniature board previews and any discovered BGBlitz ZIPs.
 //! - Right (always visible, never scrolls out of view): selected theme header,
 //!   3 compact dropdown pickers for Checkers, Doubling cube, and Dice in a
 //!   single row, and a large live GPU `BoardView` preview directly underneath

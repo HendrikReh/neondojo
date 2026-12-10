@@ -147,6 +147,30 @@
       "expected_paths": []
     },
     {
+      "name": "ocean_interface_theme_is_a_profile_setting",
+      "changes": [
+        {
+          "path": "appearance.ui_theme",
+          "value": "ocean"
+        }
+      ],
+      "expected_paths": ["appearance.ui_theme"]
+    },
+    {
+      "name": "leonie_interface_and_board_are_profile_settings",
+      "changes": [
+        {
+          "path": "appearance.ui_theme",
+          "value": "leonie"
+        },
+        {
+          "path": "appearance.board_theme",
+          "value": "leonie"
+        }
+      ],
+      "expected_paths": ["appearance.board_theme", "appearance.ui_theme"]
+    },
+    {
       "name": "optional_null_is_absent",
       "changes": [
         {

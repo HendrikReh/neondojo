@@ -109,7 +109,7 @@ pub(crate) fn available_cpu_threads() -> Option<i32> {
 string_enum!(ConfigurationScope { Game=>"game", Match=>"match" });
 string_enum!(ConfigurationSearchFilter { EngineDefault=>"engine_default" });
 string_enum!(ConfigurationMode { Light=>"light", Dark=>"dark", System=>"system" });
-string_enum!(ConfigurationUiTheme { Graphite=>"graphite", Club=>"club", Paper=>"paper" });
+string_enum!(ConfigurationUiTheme { Graphite=>"graphite", Club=>"club", Paper=>"paper", Ocean=>"ocean", Leonie=>"leonie" });
 string_enum!(ConfigurationDirection { Left=>"left", Right=>"right" });
 string_enum!(ConfigurationBoardView { Before=>"before", Arrows=>"arrows", After=>"after" });
 string_enum!(ConfigurationBookProvider { Off=>"off", Automatic=>"automatic", Backgammondb=>"backgammondb", Xg=>"xg" });

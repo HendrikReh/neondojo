@@ -61,6 +61,8 @@ actions!(
         SetPaletteGraphite,
         SetPaletteClub,
         SetPalettePaper,
+        SetPaletteOcean,
+        SetPaletteLeonie,
         SetModeLight,
         SetModeDark,
         SetModeSystem,
@@ -382,6 +384,10 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                             .checked(state.palette == NeonPaletteId::Club),
                         MenuItem::action(I18n::t(l, "ui-appearance", "paper"), SetPalettePaper)
                             .checked(state.palette == NeonPaletteId::Paper),
+                        MenuItem::action(I18n::t(l, "ui-appearance", "ocean"), SetPaletteOcean)
+                            .checked(state.palette == NeonPaletteId::Ocean),
+                        MenuItem::action(I18n::t(l, "ui-appearance", "leonie"), SetPaletteLeonie)
+                            .checked(state.palette == NeonPaletteId::Leonie),
                         MenuItem::separator(),
                         MenuItem::action(I18n::t(l, "ui-appearance", "light"), SetModeLight)
                             .checked(state.mode == ThemeMode::Light),

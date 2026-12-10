@@ -99,7 +99,7 @@ Choose the interface language (**English** or **Deutsch**), your default player 
 
 ![Settings: Appearance](images/settings-appearance.webp)
 
-Choose **Graphite**, **Club**, or **Paper** in **Light**, **Dark**, or **System** mode with an instant live preview.
+Choose **Graphite**, **Club**, **Paper**, **Ocean**, or **Leonie** in **Light**, **Dark**, or **System** mode with an instant live preview. Ocean uses pale blue surfaces in Light mode and deep navy in Dark mode. Leonie pairs blush pink in Light mode with deep plum and pink accents in Dark mode.
 
 #### Analysis
 
@@ -117,7 +117,7 @@ Select the default **Engine for future games**, playing strength (including **2-
 
 ![Settings: Board](images/settings-board.webp)
 
-Choose from nine built-in boards or import third-party archives via **Import BGBlitz ZIPs…**. Mix and match **Playing surface**, **Checker set**, **Doubling cube**, and **Dice** independently (**Match board** follows the board; **Match checkers** follows the checker set), customize **Move preview arrows** color and opacity, and save combinations with **Save theme…**.
+Choose from ten built-in boards, including the pink **Leonie** board with a subtle unicorn silhouette, or import third-party archives via **Import BGBlitz ZIPs…**. Mix and match **Playing surface**, **Checker set**, **Doubling cube**, and **Dice** independently (**Match board** follows the board; **Match checkers** follows the checker set), customize **Move preview arrows** color and opacity, and save combinations with **Save theme…**.
 
 #### Profiles
 

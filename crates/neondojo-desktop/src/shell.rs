@@ -33,8 +33,8 @@ use crate::keybindings::{
     PrevPosition, ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis,
     SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
     SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem,
-    SetPaletteClub, SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity,
-    install_app_menus,
+    SetPaletteClub, SetPaletteGraphite, SetPaletteLeonie, SetPaletteOcean, SetPalettePaper,
+    ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -3617,6 +3617,20 @@ impl Render for AppShell {
                     .map(|t| t.mode)
                     .unwrap_or_default();
                 this.apply_appearance(NeonPaletteId::Paper, mode, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetPaletteOcean, window, cx| {
+                let mode = cx
+                    .try_global::<NeonTheme>()
+                    .map(|t| t.mode)
+                    .unwrap_or_default();
+                this.apply_appearance(NeonPaletteId::Ocean, mode, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetPaletteLeonie, window, cx| {
+                let mode = cx
+                    .try_global::<NeonTheme>()
+                    .map(|t| t.mode)
+                    .unwrap_or_default();
+                this.apply_appearance(NeonPaletteId::Leonie, mode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetModeLight, window, cx| {
                 let palette = cx

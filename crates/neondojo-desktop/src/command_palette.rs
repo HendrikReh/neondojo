@@ -192,6 +192,18 @@ fn build_palette_sections(
             checked: current_palette == NeonPaletteId::Paper,
         },
         PaletteEntry {
+            label: I18n::t(locale, "ui-appearance", "ocean").to_owned(),
+            keywords: vec!["theme", "palette", "ocean", "blue", "blau"],
+            command: PaletteCommand::SetPalette(NeonPaletteId::Ocean),
+            checked: current_palette == NeonPaletteId::Ocean,
+        },
+        PaletteEntry {
+            label: I18n::t(locale, "ui-appearance", "leonie").to_owned(),
+            keywords: vec!["theme", "palette", "leonie", "pink", "rosa"],
+            command: PaletteCommand::SetPalette(NeonPaletteId::Leonie),
+            checked: current_palette == NeonPaletteId::Leonie,
+        },
+        PaletteEntry {
             label: I18n::t(locale, "ui-appearance", "light").to_owned(),
             keywords: vec!["mode", "light", "hell", "appearance"],
             command: PaletteCommand::SetMode(ThemeMode::Light),
