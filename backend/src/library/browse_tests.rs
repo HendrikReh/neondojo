@@ -196,7 +196,7 @@ async fn a_new_played_date_drops_the_match_from_the_decision_index() {
     assert!(library.store().read(indexed).await.unwrap());
 
     let dated = MetadataWrite {
-        played_on: NaiveDate::from_ymd_opt(2021, 3, 4),
+        played_on: NaiveDate::from_ymd_opt(2021, 3, 4).map(Into::into),
         ..metadata(&current)
     };
     facade.update_match_metadata(id, dated).await.unwrap();
@@ -471,6 +471,62 @@ pub(super) fn recreate_views(tx: &rusqlite::Connection) -> anyhow::Result<()> {
     }
     tx.execute_batch(views)?;
     Ok(())
+}
+
+#[tokio::test]
+async fn played_year_round_trips_and_paginates_with_full_dates() {
+    use crate::databases::{MatchEdit, MatchEditTarget};
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+    let older = facade
+        .import_match_path(&fixture("tutorial.bgf"), None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let newer = facade
+        .import_match_path(&fixture("WC2014.xg"), None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    for (id, played) in [(older, "1998"), (newer, "1998-06-15")] {
+        let row = facade.get_match_metadata(id).await.unwrap();
+        let write: MetadataWrite = serde_json::from_value(serde_json::json!({
+            "version": row.version, "played_on": played, "result_state": row.result_state
+        }))
+        .unwrap();
+        facade
+            .edit_matches(
+                vec![MatchEditTarget::from(&row)],
+                MatchEdit {
+                    played_on: Some(write.played_on),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let row = facade.get_match_metadata(id).await.unwrap();
+        assert_eq!(serde_json::to_value(&row).unwrap()["played_on"], played);
+    }
+
+    let mut query = sorted("played_at", "asc", 1);
+    query.date_from = NaiveDate::from_ymd_opt(1998, 1, 1);
+    query.date_to = NaiveDate::from_ymd_opt(1998, 12, 31);
+    let first = facade.search_matches(query.clone()).await.unwrap();
+    assert_eq!(first.items[0].id, older);
+    query.after = Some(first.next_cursor.unwrap());
+    let second = facade.search_matches(query.clone()).await.unwrap();
+    assert_eq!(second.items[0].id, newer);
+
+    query.after = None;
+    query.date_from = NaiveDate::from_ymd_opt(1998, 7, 1);
+    let summer = facade.search_matches(query).await.unwrap();
+    assert_eq!(summer.items[0].id, older);
+    assert!(summer.next_cursor.is_none());
+
+    library.close().await;
 }
 
 #[tokio::test]

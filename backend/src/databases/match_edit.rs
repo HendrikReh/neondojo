@@ -1,6 +1,6 @@
 //! Selective, transactional Library edits to one or more matches.
 
-use super::{DatabaseMatch, MAX_ACTIONS, METADATA_RESULT_STATES, library_matches};
+use super::{DatabaseMatch, MAX_ACTIONS, METADATA_RESULT_STATES, MatchDate, library_matches};
 use crate::{
     annotations::{AnnotationKind, AnnotationUpdate, sqlite as notes, validate_update},
     domain_error::DomainError,
@@ -8,7 +8,6 @@ use crate::{
     play::finished_session_sqlite,
     sqlite_store::{Store, WriteTx, codec::Id},
 };
-use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, named_params, params};
 use std::collections::{BTreeSet, HashSet};
 use uuid::Uuid;
@@ -45,7 +44,7 @@ pub struct MatchEdit {
     pub display_name: Option<String>,
     pub white: Option<String>,
     pub black: Option<String>,
-    pub played_on: Option<Option<NaiveDate>>,
+    pub played_on: Option<Option<MatchDate>>,
     pub tournament: Option<Option<String>>,
     pub round: Option<Option<String>>,
     pub place: Option<Option<String>>,

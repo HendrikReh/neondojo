@@ -148,7 +148,7 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         created_at: Utc::now(),
         database_id: db_id,
         display_name: format!("Open {match_no}"),
-        played_on: NaiveDate::from_ymd_opt(2026, 4, 15),
+        played_on: NaiveDate::from_ymd_opt(2026, 4, 15).map(Into::into),
         tournament: Some("Berlin Open".to_string()),
         round: Some("Final".to_string()),
         place: Some("Berlin".to_string()),
@@ -2661,6 +2661,14 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
                 "Club finals"
             },
         );
+        if count == 1 {
+            cx.update_window(window, |_, window, cx| {
+                window.click("library-meta-date", cx);
+            })
+            .unwrap();
+            cx.simulate_keystrokes(window, "cmd-a");
+            cx.simulate_input(window, "1998");
+        }
         cx.update_window(window, |_, window, cx| {
             if count == 1 {
                 window.scroll(
@@ -2685,6 +2693,8 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
         let first = facade.get_match_metadata(rows[0].id).await.unwrap();
         let second = facade.get_match_metadata(rows[1].id).await.unwrap();
         assert_eq!(first.white, "Corrected player");
+        assert_eq!(first.played_on.unwrap().to_string(), "1998");
+        assert_eq!(second.played_on, rows[1].played_on);
         assert_eq!(second.white, rows[1].white);
         assert_eq!(first.black, rows[0].black);
         assert_eq!(second.black, rows[1].black);

@@ -179,6 +179,80 @@ async fn upgrading_v12_tags_keeps_the_catalog_and_adds_optional_colors() -> Resu
 }
 
 #[tokio::test]
+async fn upgrading_v14_preserves_exact_dates_and_accepts_a_played_year() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+
+    static V14: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(14).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let v14 = Store::open(fixture.path.clone(), &V14).await?;
+    v14.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO matches
+                 (id, filename, format, sha256, white, black, match_length, position_count,
+                  created_at, match_no, played_on, original, sgf)
+             VALUES (zeroblob(16), 'match.sgf', 'sgf', 'old', 'White', 'Black',
+                     7, 0, 0, 1, '2016-02-29', x'01', '');
+             INSERT INTO annotations
+                 (id, match_uuid, tags, comment, version, updated_at, search_text)
+             VALUES (zeroblob(16), zeroblob(16), '[]', 'Keep this note', 1, 0, 'keep this note');
+             INSERT INTO player_profiles (id, source_name, country_code, birth_year)
+             VALUES (zeroblob(16), 'White', 'DEU', 1980);",
+        )?;
+        Ok(())
+    })
+    .await?;
+    v14.close().await?;
+
+    let library = Library::open_existing(fixture.path.clone()).await?;
+    library
+        .store()
+        .write(|tx| -> Result<()> {
+            let (played, comment, original): (String, String, Vec<u8>) = tx.query_row(
+                "SELECT m.played_on, a.comment, m.original
+                 FROM matches m JOIN annotations a ON a.match_uuid = m.id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(played, "2016-02-29");
+            assert_eq!(comment, "Keep this note");
+            assert_eq!(original, [1]);
+            assert_eq!(tx.execute("UPDATE matches SET played_on = '1998'", [])?, 1);
+            Ok(())
+        })
+        .await?;
+    library.close().await?;
+
+    let library = open(fixture.path.clone()).await?;
+    library
+        .read(|db| -> Result<()> {
+            let played: String =
+                db.query_row("SELECT played_on FROM matches", [], |row| row.get(0))?;
+            assert_eq!(played, "1998");
+            let player: (String, i64) = db.query_row(
+                "SELECT country_code, birth_year FROM player_profiles",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(player, ("DEU".into(), 1980));
+            let integrity: String =
+                db.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
+            assert_eq!(integrity, "ok");
+            assert!(
+                db.prepare("PRAGMA foreign_key_check")?
+                    .query([])?
+                    .next()?
+                    .is_none()
+            );
+            Ok(())
+        })
+        .await?;
+    library.close().await
+}
+
+#[tokio::test]
 async fn upgrading_backfills_anki_home_and_preserves_a_moved_membership() -> Result<()> {
     use crate::sqlite_store::{Schema, Store};
     static V4: Schema = Schema {

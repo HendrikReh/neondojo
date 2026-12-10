@@ -15,7 +15,6 @@ use crate::{
         tags::{TagEditor, new_tag_input, render_tag_editor, tag_lines},
     },
 };
-use chrono::NaiveDate;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
@@ -221,7 +220,9 @@ impl MatchDraft {
                 })),
                 _ => Editor::Text(cx.new(|cx| {
                     let placeholder = match field {
-                        Played => "YYYY-MM-DD".to_owned(),
+                        Played => {
+                            I18n::t(current_locale(cx), "library", "playedOnPlaceholder").to_owned()
+                        }
                         WhitePr | BlackPr => {
                             let calculated = single.and_then(|row| {
                                 if field == WhitePr {
@@ -282,10 +283,7 @@ impl MatchDraft {
         let optional =
             |key| value(key).map(|s| (!s.trim().is_empty()).then(|| s.trim().to_owned()));
         let date = optional(Played)
-            .map(|s| {
-                s.map(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d"))
-                    .transpose()
-            })
+            .map(|s| s.map(|s| s.parse()).transpose())
             .transpose()
             .map_err(|_| I18n::t(locale, "library", "playedOnInvalid"))?;
         let score = |key| {

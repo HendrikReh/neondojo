@@ -13,7 +13,7 @@ use crate::ui::pagination::NumberedSearchPagination;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
     LibraryFilterState, MATCH_TYPE_OPTIONS, NOTES_PAGE_SIZE, RESULT_OPTIONS, SearchPanelKind,
-    clone_database_match, database_display_name, format_naive_date, format_utc_date,
+    clone_database_match, database_display_name, format_match_date, format_utc_date,
     is_valid_position_id,
 };
 use gpui_kit::{
@@ -959,7 +959,7 @@ impl LibraryWorkspace {
                                     "{} · {} · {}",
                                     db_name,
                                     item.format.to_uppercase(),
-                                    format_naive_date(item.played_on)
+                                    format_match_date(item.played_on)
                                 ))),
                         )
                         .child(

@@ -39,7 +39,7 @@ use neondojo::{
     databases::DatabaseMatch,
     model::{MatchGame, MatchSummary},
 };
-use neondojo_i18n::{I18n, Locale, Param, format_naive_date_medium, format_ply, format_pr};
+use neondojo_i18n::{I18n, Locale, Param, format_ply, format_pr};
 use uuid::Uuid;
 
 /// Callbacks wired from `AnalysisWorkspace` into `AnalysisHeaderBar`.
@@ -111,7 +111,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             meta_parts.push(format!("{ws}–{bs}"));
         }
         if let Some(date) = meta.played_on {
-            meta_parts.push(format_naive_date_medium(locale, date));
+            meta_parts.push(crate::i18n::format_match_date_medium(locale, date));
         }
         if let Some(t) = meta.tournament.as_deref().filter(|s| !s.trim().is_empty()) {
             meta_parts.push(t.to_string());

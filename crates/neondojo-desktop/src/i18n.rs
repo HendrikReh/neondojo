@@ -7,8 +7,19 @@
 use gpui_kit::{
     App, AppContext, Entity, Global, SharedString, Window, component::input::InputState,
 };
-use neondojo::domain_error::{DomainError, ErrorKind};
+use neondojo::{
+    databases::MatchDate,
+    domain_error::{DomainError, ErrorKind},
+};
 use neondojo_i18n::{AppError, I18n, Locale, Param};
+
+/// Localizes an exact match date and preserves the display of a standalone year.
+pub(crate) fn format_match_date_medium(locale: Locale, date: MatchDate) -> String {
+    date.exact_date().map_or_else(
+        || date.to_string(),
+        |day| neondojo_i18n::format_naive_date_medium(locale, day),
+    )
+}
 
 /// Creates an input whose placeholder follows live language changes.
 pub(crate) fn localized_input(

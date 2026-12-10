@@ -51,9 +51,7 @@ use neondojo::player_directory::{
     Country, PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
     VirtualPlayerDetails, VirtualPlayerProfile, country_for_code,
 };
-use neondojo_i18n::{
-    I18n, Locale, Param, format_decimal, format_int, format_naive_date_medium, format_pr,
-};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, format_pr};
 use rating_trend::PlayerRatingTrendView;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
@@ -1779,7 +1777,7 @@ impl PlayersWorkspace {
 
                 let date_text = m
                     .played_on
-                    .map(|d| format_naive_date_medium(locale, d))
+                    .map(|d| crate::i18n::format_match_date_medium(locale, d))
                     .unwrap_or_else(|| "—".to_string());
                 let format_text = I18n::match_length(locale, m.match_length);
                 let score_text = match (view.player_score, view.opponent_score) {
@@ -2319,7 +2317,7 @@ mod tests {
             rating_history: vec![
                 PlayerRatingPoint {
                     match_id: Uuid::new_v4(),
-                    date: NaiveDate::from_ymd_opt(2026, 2, 1).unwrap(),
+                    date: NaiveDate::from_ymd_opt(2026, 2, 1).unwrap().into(),
                     profile: "gnubg-2ply".into(),
                     value: 5.0,
                     decisions: 100,
@@ -2328,7 +2326,7 @@ mod tests {
                 },
                 PlayerRatingPoint {
                     match_id: Uuid::new_v4(),
-                    date: NaiveDate::from_ymd_opt(2026, 2, 10).unwrap(),
+                    date: NaiveDate::from_ymd_opt(2026, 2, 10).unwrap().into(),
                     profile: "gnubg-2ply".into(),
                     value: 3.5,
                     decisions: 100,
@@ -2533,7 +2531,7 @@ mod tests {
                 created_at: Utc::now(),
                 database_id: Uuid::new_v4(),
                 display_name: "club".into(),
-                played_on: NaiveDate::from_ymd_opt(2026, 3, 15),
+                played_on: NaiveDate::from_ymd_opt(2026, 3, 15).map(Into::into),
                 tournament: None,
                 round: None,
                 place: None,

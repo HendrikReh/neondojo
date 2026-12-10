@@ -278,7 +278,7 @@ fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> ApiResult<()> {
             "bigint" => key.parse::<i64>().is_ok(),
             "integer[]" => valid_score_key(key),
             "float8" => key.parse::<f64>().is_ok_and(f64::is_finite),
-            "date" => NaiveDate::parse_from_str(key, "%Y-%m-%d").is_ok(),
+            "date" => key.parse::<MatchDate>().is_ok(),
             "timestamptz" => DateTime::parse_from_str(key, "%Y-%m-%d %H:%M:%S%.f%#z").is_ok(),
             _ => c.anchor || key.chars().count() <= 2048,
         },

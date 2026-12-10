@@ -304,7 +304,7 @@ mod tests {
             created_at: Utc::now(),
             database_id: Uuid::new_v4(),
             display_name: "sample".into(),
-            played_on: NaiveDate::from_ymd_opt(2026, 3, 1),
+            played_on: NaiveDate::from_ymd_opt(2026, 3, 1).map(Into::into),
             tournament: None,
             round: None,
             place: None,

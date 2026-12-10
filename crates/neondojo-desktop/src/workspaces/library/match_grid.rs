@@ -3,7 +3,7 @@ use super::LibraryWorkspace;
 use super::state::BulkAnalysisTracker;
 use super::state::{
     LibraryDataColumn, MAX_COLUMN_WIDTH, OccurrenceColumn, SortDirection, can_show_match_pr,
-    clone_database_match, database_display_name, format_library_analysis_status, format_naive_date,
+    clone_database_match, database_display_name, format_library_analysis_status, format_match_date,
     format_play_mode, format_pr, format_utc_date, has_pr_warning, library_row_key, row_open_event,
 };
 use crate::theme::{NeonTheme, NeonTypographyExt};
@@ -151,7 +151,7 @@ impl MatchColumn {
                 (Some(w), Some(b)) => format!("{w}–{b}"),
                 _ => "n/a".into(),
             },
-            Self::Data(Data::PlayedAt) => format_naive_date(item.played_on),
+            Self::Data(Data::PlayedAt) => format_match_date(item.played_on),
             Self::Data(Data::CreatedAt) => format_utc_date(item.created_at),
             Self::Data(Data::Tournament) => item.tournament.clone().unwrap_or_else(|| "—".into()),
             Self::Data(Data::Place) => item.place.clone().unwrap_or_else(|| "—".into()),

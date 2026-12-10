@@ -422,15 +422,13 @@ fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
             .unwrap_or_else(|| "0:0".to_owned()),
     ];
     parts.extend(imported_revision.filter(|revision| !revision.is_empty()));
-    let played: String = row.get(11)?;
+    let played: crate::databases::MatchDate = row.get(11)?;
     // The fallback date can change when the Mac changes time zones.
-    parts.push(played.clone());
+    parts.push(played.to_string());
     let candidate = Candidate {
         id: row.get::<_, Id>(0)?.0,
         fingerprint: parts.join("|"),
-        played: NaiveDate::parse_from_str(&played, "%Y-%m-%d").map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, error.into())
-        })?,
+        played,
         white: row.get(12)?,
         black: row.get(13)?,
         stored: row.get(16)?,
@@ -556,7 +554,7 @@ fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResul
          VALUES (?1, ?2, ?3)",
         params![Id(candidate.id), candidate.fingerprint, Micros(tx.now())],
     )?;
-    let played = candidate.played.format("%Y-%m-%d").to_string();
+    let played = candidate.played.to_string();
     let mut insert = tx.prepare(
         "INSERT INTO decision_index (match_id, seq, game_no, decision_no, player_name,
              question_kind, game_plan, opportunity, mistake_kind, equity_loss, match_length,

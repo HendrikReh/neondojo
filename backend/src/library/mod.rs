@@ -59,7 +59,7 @@ pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
     steps: &[
         version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
-        version_9, version_10, version_11, version_12, version_13, version_14,
+        version_9, version_10, version_11, version_12, version_13, version_14, version_15,
     ],
     functions: functions::register,
     // Released schemas are immutable. Add future changes in a new step.
@@ -199,6 +199,29 @@ fn version_13(tx: &Transaction<'_>) -> Result<()> {
 
 fn version_14(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("schema_v14.sql"))?;
+    Ok(())
+}
+
+fn version_15(tx: &Transaction<'_>) -> Result<()> {
+    // Loosen the date checks without rewriting match records or their indexes.
+    // https://www.sqlite.org/lang_altertable.html#otheralter
+    const OLD: &str = "CHECK (played_on IS date(played_on))";
+    const NEW: &str =
+        "CHECK (played_on IS date(played_on) OR played_on GLOB '[0-9][0-9][0-9][0-9]')";
+    let version: i64 = tx.pragma_query_value(None, "schema_version", |row| row.get(0))?;
+    tx.pragma_update(None, "writable_schema", true)?;
+    let updated = tx.execute(
+        "UPDATE sqlite_schema SET sql = replace(sql, ?1, ?2)
+         WHERE type = 'table' AND name IN ('matches', 'decision_index') AND instr(sql, ?1) > 0",
+        (OLD, NEW),
+    );
+    tx.pragma_update(None, "writable_schema", "RESET")?;
+    ensure!(updated? == 2, "Expected both played date constraints");
+    tx.pragma_update(None, "schema_version", version + 1)?;
+    // Prepare with the reloaded schema before committing the upgrade.
+    tx.prepare(
+        "SELECT m.played_on, d.played_on FROM matches m JOIN decision_index d ON d.match_id = m.id",
+    )?;
     Ok(())
 }
 

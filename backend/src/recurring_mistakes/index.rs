@@ -9,8 +9,7 @@ use super::{
     search::{DecisionHit, context, owner_filter},
     source::SourceDecision,
 };
-use crate::api::ApiResult;
-use chrono::NaiveDate;
+use crate::{api::ApiResult, databases::MatchDate};
 use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
@@ -24,7 +23,7 @@ pub(super) const CHANGED: &str =
 pub(super) struct Candidate {
     pub(super) id: Uuid,
     pub(super) fingerprint: String,
-    pub(super) played: NaiveDate,
+    pub(super) played: MatchDate,
     pub(super) white: String,
     pub(super) black: String,
     pub(super) stored: Option<String>,

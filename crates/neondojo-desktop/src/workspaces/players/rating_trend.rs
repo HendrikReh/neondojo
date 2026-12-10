@@ -23,7 +23,7 @@ use gpui_kit::{
     prelude::FluentBuilder, px, size,
 };
 use neondojo::player_directory::PlayerRatingPoint;
-use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
+use neondojo_i18n::{I18n, Locale, Param, format_int, format_pr};
 use std::sync::{Arc, Mutex};
 
 /// Rolling window size in matches for the rating trend average.
@@ -388,7 +388,7 @@ impl PlayerRatingTrendView {
                             .child(format!(
                                 "#{} · {}",
                                 idx + 1,
-                                format_naive_date_medium(locale, pt.date)
+                                crate::i18n::format_match_date_medium(locale, pt.date)
                             )),
                     )
                     .child(
@@ -683,8 +683,8 @@ fn paint_rating_trend_canvas(
 
     // X-axis first/last date labels
     if let (Some(first), Some(last)) = (s.points.first(), s.points.last()) {
-        let first_label = format_naive_date_medium(s.locale, first.date);
-        let last_label = format_naive_date_medium(s.locale, last.date);
+        let first_label = crate::i18n::format_match_date_medium(s.locale, first.date);
+        let last_label = crate::i18n::format_match_date_medium(s.locale, last.date);
         let label_y = geom.height - 14.0;
         paint_axis_label(
             window,
@@ -855,7 +855,7 @@ mod tests {
     ) -> PlayerRatingPoint {
         PlayerRatingPoint {
             match_id: Uuid::new_v4(),
-            date: NaiveDate::from_ymd_opt(2026, 3, day).unwrap(),
+            date: NaiveDate::from_ymd_opt(2026, 3, day).unwrap().into(),
             profile: "gnubg-2ply".into(),
             value,
             decisions,

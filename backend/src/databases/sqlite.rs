@@ -2,7 +2,7 @@
 
 use super::{
     Database, DatabaseRemoval, ExportFormat, ExportSources, LibraryBulkJobStatus, MAX_EXPORT_BYTES,
-    MetadataWrite, XgSource, conflict,
+    MatchDate, MetadataWrite, XgSource, conflict,
 };
 use crate::{
     api::{ApiError, ApiResult},
@@ -14,7 +14,6 @@ use crate::{
     },
 };
 use axum::http::StatusCode;
-use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
@@ -331,22 +330,13 @@ pub(super) async fn load_export_sources(
                          WHERE id IN (SELECT unhex(value) FROM json_each(?1)) ORDER BY id",
                     )?
                     .query_map([Ids(&ids)], |row| {
-                        let played_on: Option<String> = row.get(3)?;
                         Ok(XgSource {
                             id: row.get::<_, Id>(0)?.0,
                             filename: row.get(1)?,
                             sgf: row.get(2)?,
-                            played_on: played_on
-                                .map(|date| {
-                                    NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|error| {
-                                        rusqlite::Error::FromSqlConversionFailure(
-                                            3,
-                                            rusqlite::types::Type::Text,
-                                            Box::new(error),
-                                        )
-                                    })
-                                })
-                                .transpose()?,
+                            played_on: row
+                                .get::<_, Option<MatchDate>>(3)?
+                                .and_then(MatchDate::exact_date),
                             tournament: row.get(4)?,
                             round: row.get(5)?,
                             place: row.get(6)?,

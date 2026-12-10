@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 mod actions;
 mod browse;
+mod match_date;
+pub use match_date::MatchDate;
 pub(crate) mod match_edit;
 pub use match_edit::{MatchEdit, MatchEditTarget, MatchTagEdit};
 mod repo;
@@ -213,7 +215,7 @@ pub struct DatabaseMatch {
     pub created_at: DateTime<Utc>,
     pub database_id: Uuid,
     pub display_name: String,
-    pub played_on: Option<NaiveDate>,
+    pub played_on: Option<MatchDate>,
     pub tournament: Option<String>,
     pub round: Option<String>,
     pub place: Option<String>,
@@ -314,7 +316,7 @@ pub struct MetadataWrite {
     pub version: i64,
     #[serde(default)]
     pub display_name: String,
-    pub played_on: Option<NaiveDate>,
+    pub played_on: Option<MatchDate>,
     pub tournament: Option<String>,
     pub round: Option<String>,
     pub place: Option<String>,

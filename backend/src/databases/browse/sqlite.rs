@@ -186,18 +186,6 @@ fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
             })
         })
         .transpose()?;
-    let played_on = row
-        .get::<_, Option<String>>(18)?
-        .map(|date| {
-            NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    18,
-                    rusqlite::types::Type::Text,
-                    error.into(),
-                )
-            })
-        })
-        .transpose()?;
     Ok(DatabaseMatch {
         occurrence: None,
         player_sides: None,
@@ -220,7 +208,7 @@ fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
         created_at: row.get::<_, Micros>(15)?.0,
         database_id: row.get::<_, Id>(16)?.0,
         display_name: row.get(17)?,
-        played_on,
+        played_on: row.get(18)?,
         tournament: row.get(19)?,
         round: row.get(20)?,
         place: row.get(21)?,
@@ -519,8 +507,12 @@ fn filters(
     }
     if date_field == "played" {
         if let Some(v) = p.date_from {
-            let v = q.bind(v.to_string());
-            q.push(&format!(" AND m.played_on >= {v}"));
+            // A year-only match overlaps any date range that intersects that year.
+            let year = q.bind(v.format("%Y").to_string());
+            let date = q.bind(v.to_string());
+            q.push(&format!(
+                " AND m.played_on >= {year} AND (length(m.played_on) = 4 OR m.played_on >= {date})"
+            ));
         }
         if let Some(v) = p.date_to {
             let v = q.bind(v.to_string());

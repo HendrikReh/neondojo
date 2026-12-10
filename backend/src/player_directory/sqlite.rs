@@ -268,10 +268,7 @@ pub(super) fn ratings(
     while let Some(row) = rows.next()? {
         let (match_id, side) = (row.get::<_, Id>(0)?.0, row.get::<_, i16>(1)?);
         let result = row.get::<_, Json<serde_json::Value>>(2)?.0;
-        let played = row.get::<_, String>(3)?;
-        let date = chrono::NaiveDate::parse_from_str(&played, "%Y-%m-%d").map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, error.into())
-        })?;
+        let date = row.get(3)?;
         let checker_loss = losses
             .query_map(params![row.get::<_, Id>(4)?, side], |row| {
                 row.get::<_, f64>(0)

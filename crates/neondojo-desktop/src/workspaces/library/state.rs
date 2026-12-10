@@ -335,12 +335,9 @@ pub fn format_pr(value: Option<f64>, locale: Locale) -> String {
     }
 }
 
-/// Formats a match date (`YYYY-MM-DD`) cleanly for dense table display.
-pub fn format_naive_date(date: Option<NaiveDate>) -> String {
-    match date {
-        Some(d) => d.format("%Y-%m-%d").to_string(),
-        None => "—".to_string(),
-    }
+/// Formats a match date as ISO text at its recorded precision.
+pub fn format_match_date(date: Option<neondojo::databases::MatchDate>) -> String {
+    date.map_or_else(|| "—".to_string(), |date| date.to_string())
 }
 
 /// Formats an imported timestamp (`YYYY-MM-DD`) cleanly for dense table display.

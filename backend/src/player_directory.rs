@@ -76,8 +76,8 @@ pub struct PlayerRating {
 #[derive(Debug, Clone, Serialize)]
 pub struct PlayerRatingPoint {
     pub match_id: Uuid,
-    /// Date played, or the import date when the match records none.
-    pub date: chrono::NaiveDate,
+    /// Date or year played, or the import date when the match records neither.
+    pub date: crate::databases::MatchDate,
     pub profile: String,
     pub value: f64,
     /// Unforced checker plays and close cube decisions behind the value.
@@ -302,7 +302,7 @@ impl RatingHistory {
         match_id: Uuid,
         side: i16,
         result: &serde_json::Value,
-        date: chrono::NaiveDate,
+        date: crate::databases::MatchDate,
         checker_loss: Option<f64>,
     ) {
         let Some(rating) = match_performance_rating(result) else {
