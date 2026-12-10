@@ -6,6 +6,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-10
+
+- Choose **50**, **75**, or **100** under **Rows per page** in Match database, Player Directory, player match lists, Saved Positions, analyzed-decision results, and Flashcards. Each table remembers its own choice. Changing the size returns to page 1 with the current filters and checked rows. [Library, positions and players](docs/reference/library.md) · [Flashcards](docs/reference/study.md#find-and-preview-cards)
+
 ## [2.2.0] - 2026-12-09
 
 - Show saved locations with **Columns → Location** in **Match database**. Use **Filters → Location** to find matches by all or part of the location. The column also supports sorting. [Match database](docs/reference/library.md#match-databases)
@@ -457,7 +461,8 @@ First tagged release. It covers everything since the first commit on 2026-11-08.
 - An illustrated English user guide, reference pages for each workspace, and development guides for the API, architecture and verification. [#4](https://github.com/HendrikReh/neondojo/pull/4) · [#5](https://github.com/HendrikReh/neondojo/pull/5) · [#6](https://github.com/HendrikReh/neondojo/pull/6) · [#7](https://github.com/HendrikReh/neondojo/pull/7)
 - The local restart procedure on port 8787 and the local Open Sage setup.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/HendrikReh/neondojo/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/HendrikReh/neondojo/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/HendrikReh/neondojo/compare/v2.0.1...v2.1.0
 [2.0.0]: https://github.com/HendrikReh/neondojo/compare/v1.6.1...v2.0.0
