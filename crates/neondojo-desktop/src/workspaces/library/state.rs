@@ -348,19 +348,6 @@ pub fn format_utc_date(dt: DateTime<Utc>) -> String {
     dt.format("%Y-%m-%d").to_string()
 }
 
-/// Splits a comma-separated tag input into trimmed, non-empty, deduplicated tags.
-pub fn parse_tag_csv(raw: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    for piece in raw.split(',') {
-        let trimmed = piece.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
-            out.push(trimmed.to_string());
-        }
-    }
-    out
-}
-
 /// Formats an [`ImportWarning`] into localized user-facing copy.
 pub fn format_import_warning(warning: &ImportWarning, locale: Locale) -> String {
     let game = warning.game_no.to_string();

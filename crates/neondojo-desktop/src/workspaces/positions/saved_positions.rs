@@ -47,7 +47,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::annotations::AnnotationTagStyle;
+use neondojo::annotations::{AnnotationKind, AnnotationTagStyle};
 use neondojo::databases::Database;
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
@@ -2827,8 +2827,10 @@ impl SavedPositionsView {
                                 return;
                             };
                             let parent = ent.clone();
-                            crate::ui::tags::open_position_tags(
+                            crate::ui::tags::open_record_tags(
+                                AnnotationKind::Position,
                                 hit_id,
+                                I18n::t(current_locale(cx), "annotation", "editPositionTags"),
                                 facade,
                                 move |cx| {
                                     parent.update(cx, |view, cx| view.load_page(view.page, cx))

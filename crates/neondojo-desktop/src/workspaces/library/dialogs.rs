@@ -18,21 +18,24 @@ use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_footer_row, dialog_section_card,
     open_modal_dialog,
 };
+use crate::ui::tags::{TagEditor, new_tag_input, open_record_tags, render_tag_editor, tag_lines};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
-    BatchMatch, accepts_library_matches, clone_database_match, database_display_name, parse_tag_csv,
+    BatchMatch, accepts_library_matches, clone_database_match, database_display_name,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window,
     base::StyledExt,
     component::WindowExt,
-    component::input::{Input, InputState},
+    component::input::{Input, InputState, TextareaState},
     component::radio::Radio,
     div,
     prelude::FluentBuilder,
     px, uniform_list,
 };
+use neondojo::annotations::{AnnotationKind, AnnotationTagStyle};
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::databases::{Database, DatabaseMatch, DatabaseWrite, LibraryAction};
 use neondojo::facade::BackendFacade;
@@ -386,8 +389,8 @@ struct BatchActionModalView {
     source_database_id: Option<Uuid>,
     target_databases: Vec<Database>,
     selected_target_db: Option<Uuid>,
-    add_tags_input: Entity<InputState>,
-    remove_tags_input: Entity<InputState>,
+    tag_inputs: Option<[Entity<TextareaState>; 2]>,
+    tag_styles: Option<Vec<AnnotationTagStyle>>,
     busy: ModalBusyLock,
     error: Option<SharedString>,
 }
@@ -415,16 +418,16 @@ impl BatchActionModalView {
             return;
         }
 
-        let add_tags = if self.kind == BatchDialogKind::Tags {
-            parse_tag_csv(&self.add_tags_input.read(cx).value())
-        } else {
-            Vec::new()
-        };
-        let remove_tags = if self.kind == BatchDialogKind::Tags {
-            parse_tag_csv(&self.remove_tags_input.read(cx).value())
-        } else {
-            Vec::new()
-        };
+        let (add_tags, remove_tags) = self
+            .tag_inputs
+            .as_ref()
+            .map(|[add, remove]| {
+                (
+                    tag_lines(&add.read(cx).value()),
+                    tag_lines(&remove.read(cx).value()),
+                )
+            })
+            .unwrap_or_default();
         if self.kind == BatchDialogKind::Tags && add_tags.is_empty() && remove_tags.is_empty() {
             self.error = Some(I18n::t(current_locale(cx), "library", "tagsRequired").into());
             cx.notify();
@@ -550,40 +553,50 @@ impl Render for BatchActionModalView {
                     })
                     .into_any_element()
             }
-            BatchDialogKind::Tags => dialog_card(p)
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_label()
-                                .text_color(p.muted)
-                                .child(I18n::t(locale, "library", "addTags")),
-                        )
-                        .child(
-                            Input::new(&self.add_tags_input)
-                                .id("library-batch-add-tags")
-                                .disabled(busy),
+            BatchDialogKind::Tags => {
+                let form = self.tag_styles.as_ref().zip(self.tag_inputs.as_ref());
+                if let Some((styles, [add, remove])) = form {
+                    let mut row = div().h_flex().items_start().gap(px(12.0));
+                    for (input, title_key, input_id, cloud_id) in [
+                        (
+                            add,
+                            "addTags",
+                            "library-batch-add-tags",
+                            "library-batch-add-tags-cloud",
                         ),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(4.0))
-                        .child(div().text_label().text_color(p.muted).child(I18n::t(
-                            locale,
-                            "library",
+                        (
+                            remove,
                             "removeTags",
-                        )))
-                        .child(
-                            Input::new(&self.remove_tags_input)
-                                .id("library-batch-remove-tags")
-                                .disabled(busy),
+                            "library-batch-remove-tags",
+                            "library-batch-remove-tags-cloud",
                         ),
-                )
-                .into_any_element(),
+                    ] {
+                        row = row.child(
+                            render_tag_editor(
+                                TagEditor {
+                                    title: I18n::t(locale, "library", title_key),
+                                    input,
+                                    input_id,
+                                    cloud_id,
+                                    styles,
+                                    disabled: busy,
+                                },
+                                window,
+                                cx,
+                            )
+                            .min_w_0()
+                            .flex_1(),
+                        );
+                    }
+                    row.into_any_element()
+                } else {
+                    div()
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "library", "loading"))
+                        .into_any_element()
+                }
+            }
             BatchDialogKind::Delete => {
                 const VIRTUALIZE_DELETE_THRESHOLD: usize = 25;
                 let delete_rows: Vec<(Uuid, SharedString, String)> = self
@@ -704,6 +717,9 @@ impl Render for BatchActionModalView {
             })
             .disabled(busy)
             .palette(p)
+            .when(self.kind == BatchDialogKind::Tags, |button| {
+                button.shortcut("Cmd+Enter")
+            })
             .on_click(move |_, window, cx| {
                 ent.update(cx, |v, cx| v.execute(window, cx));
             });
@@ -711,6 +727,14 @@ impl Render for BatchActionModalView {
         div()
             .id("library-batch-action-modal")
             .test_support()
+            .when(self.kind == BatchDialogKind::Tags, |el| {
+                el.on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.platform && event.keystroke.key == "enter" {
+                        cx.stop_propagation();
+                        view.execute(window, cx);
+                    }
+                }))
+            })
             .v_flex()
             .gap(px(12.0))
             .when_some(self.error.clone(), |el, err| {
@@ -1261,6 +1285,26 @@ impl LibraryWorkspace {
             return;
         }
         let locale = current_locale(cx);
+        if kind == BatchDialogKind::Tags
+            && let Some(row) = self.selection.single()
+        {
+            let id = row.id;
+            let workspace = cx.entity();
+            open_record_tags(
+                AnnotationKind::Match,
+                id,
+                I18n::t(locale, "annotation", "editMatchTags"),
+                facade,
+                move |cx| {
+                    workspace.update(cx, |ws, cx| {
+                        ws.on_library_mutation_completed(ChangedMatches::Some(vec![id]), cx);
+                    });
+                },
+                window,
+                cx,
+            );
+            return;
+        }
         let title = match kind {
             BatchDialogKind::Copy => I18n::t(locale, "library", "copy"),
             BatchDialogKind::Move => I18n::t(locale, "library", "move"),
@@ -1280,24 +1324,30 @@ impl LibraryWorkspace {
             .or_else(|| target_databases.first())
             .map(|d| d.id);
 
-        let busy = ModalBusyLock::new_entity(false, cx);
+        let editing_tags = kind == BatchDialogKind::Tags;
+        let busy = ModalBusyLock::new_entity(editing_tags, cx);
         let workspace = cx.entity();
         let matches = self.selection.batch_matches(&self.databases, locale);
         let source_database_id = self.selected_database_id;
 
         let view = cx.new(|cx| {
-            let add_tags_input = cx.new(|cx| InputState::new(window, cx));
-            let remove_tags_input = cx.new(|cx| InputState::new(window, cx));
+            let tag_inputs = editing_tags.then(|| {
+                std::array::from_fn(|_| {
+                    let input = new_tag_input(String::new(), window, cx);
+                    cx.observe(&input, |_, _, cx| cx.notify()).detach();
+                    input
+                })
+            });
             BatchActionModalView {
                 workspace,
-                facade,
+                facade: facade.clone(),
                 kind,
                 matches,
                 source_database_id,
                 target_databases,
                 selected_target_db: default_target,
-                add_tags_input,
-                remove_tags_input,
+                tag_inputs,
+                tag_styles: None,
                 busy: busy.clone(),
                 error: None,
             }
@@ -1310,7 +1360,24 @@ impl LibraryWorkspace {
             &[("count", Param::from(self.selection.len() as i64))],
         );
         let mut config = ModalConfig::new(title).subtitle(subtitle).busy_lock(busy);
-        if kind != BatchDialogKind::Delete {
+        if editing_tags {
+            config = config.size(ModalSize::Wide);
+            let task =
+                TokioBridge::read(
+                    cx,
+                    move || async move { facade.annotation_tag_styles().await },
+                );
+            let dialog = view.downgrade();
+            cx.spawn(async move |_, cx| {
+                let styles = task.await.ok().and_then(Result::ok).unwrap_or_default();
+                let _ = dialog.update(cx, |view, cx| {
+                    view.tag_styles = Some(styles);
+                    view.busy.set_busy_cx(false, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else if kind != BatchDialogKind::Delete {
             let view_for_confirm = view.clone();
             config = config.on_confirm(std::rc::Rc::new(move |_, window, cx| {
                 view_for_confirm.update(cx, |v, cx| v.execute(window, cx));

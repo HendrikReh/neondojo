@@ -2662,6 +2662,17 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
             },
         );
         cx.update_window(window, |_, window, cx| {
+            if count == 1 {
+                window.scroll(
+                    "library-match-editor-fields",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2400.))),
+                    cx,
+                );
+                let scope = "library-edit-tags-picker";
+                window.within(scope).click("tag-cloud-search", cx);
+                window.input("opening", cx);
+                window.within(scope).click("tag-cloud-opening", cx);
+            }
             window.render_frame(cx);
             window.click("library-edit-match-save", cx);
         })
@@ -2680,6 +2691,74 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
         assert_eq!(first.tournament.as_deref(), Some("Club finals"));
         assert_eq!(second.tournament.as_deref(), Some("Club finals"));
     });
+    for count in [1, 2] {
+        let cloud = if count == 1 {
+            "record-tag-cloud"
+        } else {
+            "library-batch-add-tags-cloud"
+        };
+        let save = if count == 1 {
+            "record-tag-save"
+        } else {
+            "library-batch-modal-confirm"
+        };
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.selection.clear();
+                ws.selection.set_many(&rows[..count], true);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click("library-batch-tags-btn", cx);
+        })
+        .unwrap();
+        wait_for(cx, cloud, true);
+        cx.update_window(window, |_, window, cx| {
+            if count == 1 {
+                window.within(cloud).click("tag-cloud-search", cx);
+                window.input("opening", cx);
+                assert_eq!(
+                    window.within(cloud).find("tag-cloud-opening").checked(),
+                    Some(true)
+                );
+                window.click("record-tag-lines-clear", cx);
+                assert_eq!(
+                    window.within(cloud).find("tag-cloud-opening").checked(),
+                    Some(false)
+                );
+                window.click("record-tag-lines", cx);
+                window.input("Study Plan", cx);
+            } else {
+                window.within(cloud).click("tag-cloud-search", cx);
+                window.input("bearoff", cx);
+                window.within(cloud).click("tag-cloud-bearoff", cx);
+                let remove = "library-batch-remove-tags-cloud";
+                window.within(remove).click("tag-cloud-search", cx);
+                window.input("study plan", cx);
+                window.within(remove).click("tag-cloud-study plan", cx);
+            }
+            window.click(save, cx);
+        })
+        .unwrap();
+        wait_for(cx, save, false);
+
+        handle.block_on(async {
+            let facade = runtime.facade();
+            let first = facade.get_match_metadata(rows[0].id).await.unwrap();
+            let second = facade.get_match_metadata(rows[1].id).await.unwrap();
+            assert_eq!(first.comment, rows[0].comment);
+            assert_eq!(second.comment, rows[1].comment);
+            assert_eq!(first.tournament.as_deref(), Some("Club finals"));
+            if count == 1 {
+                assert_eq!(first.tags, ["study plan"]);
+                assert_eq!(second.tags, rows[1].tags);
+            } else {
+                assert_eq!(first.tags, ["bearoff"]);
+                assert!(second.tags.iter().any(|tag| tag == "bearoff"));
+            }
+        });
+    }
+
     cx.update(|cx| {
         cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
     });
