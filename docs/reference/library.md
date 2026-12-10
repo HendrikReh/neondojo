@@ -63,7 +63,7 @@ Select matches with the checkboxes to open the action toolbar. Select one match 
 
 Open **Manage Tags** above the Match database or Saved Positions table. Both use the same tag catalog. It starts with backgammon terms such as `holding game`, `bearoff`, `cube`, `rollout`, and `study`. Create tags here or enter them when editing a match or position. NeonDojo saves tag names in lowercase.
 
-Search the tag cloud by name, sort by usage, or show unused tags. The number beside each tag counts the notes that use it. Click a tag to rename it or assign one of the eight colors. The color follows the tag across matches and positions and survives renames. **Rename tag** updates existing assignments. **Delete tag** removes the tag from the catalog and its assigned records after confirmation.
+Search the tag cloud by name, sort by usage, or show unused tags. The number beside each tag counts the notes that use it. Click a tag to rename it or assign one of the eight colors. The color follows the tag across matches and positions and survives renames. **Rename tag** updates existing assignments. Right-click a tag in **Manage Tags** and choose **Delete tag**. The confirmation shows how many records use it. Confirm to remove the tag from the catalog and those records.
 
 ---
 

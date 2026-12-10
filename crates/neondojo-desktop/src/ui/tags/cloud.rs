@@ -7,7 +7,10 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
     Pixels, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::{Button, StyledExt},
-    component::input::{Input, InputEvent, InputState},
+    component::{
+        input::{Input, InputEvent, InputState},
+        menu::{ContextMenuExt, PopupMenuItem},
+    },
     div,
     prelude::FluentBuilder,
     px, rgb,
@@ -183,14 +186,18 @@ pub(crate) fn edit_tag_cloud<V: 'static>(
             max_height: px(120.),
         },
         on_pick,
+        None,
         window,
         cx,
     )
 }
 
+type TagAction<V> = fn(&mut V, &str, &mut Context<V>);
+
 pub(super) fn tag_cloud<V: 'static>(
     cloud: TagCloud<'_>,
     on_pick: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
+    on_delete: Option<TagAction<V>>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -239,8 +246,8 @@ pub(super) fn tag_cloud<V: 'static>(
                     let name = SharedString::from(tag.name);
                     let target = name.clone();
                     let callback = on_pick.clone();
-                    let owner = owner.clone();
-                    Button::new(SharedString::from(format!("tag-cloud-{}", tag.name)))
+                    let click_owner = owner.clone();
+                    let chip = Button::new(SharedString::from(format!("tag-cloud-{}", tag.name)))
                         .accessibility_label(name.clone())
                         .aria_toggled(selected.into())
                         .disabled(cloud.disabled)
@@ -270,7 +277,7 @@ pub(super) fn tag_cloud<V: 'static>(
                         .text_color(palette.text)
                         .text_meta()
                         .children(tag.color.map(tag_dot))
-                        .child(div().min_w_0().truncate().child(name))
+                        .child(div().min_w_0().truncate().child(name.clone()))
                         .when_some(tag.uses, |button, uses| {
                             button.child(
                                 div()
@@ -281,11 +288,27 @@ pub(super) fn tag_cloud<V: 'static>(
                         })
                         .when(selected, |button| button.child("✓"))
                         .on_click(move |_, w, cx| {
-                            let _ = owner.update(cx, |view, cx| {
+                            let _ = click_owner.update(cx, |view, cx| {
                                 callback(view, &target, w, cx);
                                 cx.notify();
                             });
+                        });
+                    if let Some(delete) = on_delete.filter(|_| !cloud.disabled) {
+                        let owner = owner.clone();
+                        let label = I18n::t(locale, "annotation", "deleteTag");
+                        chip.context_menu(move |menu, _, _| {
+                            let owner = owner.clone();
+                            let name = name.clone();
+                            menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |view, cx| {
+                                    delete(view, &name, cx);
+                                });
+                            }))
                         })
+                        .into_any_element()
+                    } else {
+                        chip.into_any_element()
+                    }
                 })),
         );
 

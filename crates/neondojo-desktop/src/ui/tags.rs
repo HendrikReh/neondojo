@@ -9,8 +9,8 @@ use crate::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, IntoElement, ParentElement, Render, SharedString, Styled,
-    Window,
+    AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -80,7 +80,7 @@ struct TagManager {
     entries: Vec<AnnotationTag>,
     selected: Option<String>,
     name: gpui_kit::Entity<InputState>,
-    confirming_removal: bool,
+    pending_removal: Option<AnnotationTag>,
     sort_by_usage: bool,
     unused_only: bool,
     error: Option<SharedString>,
@@ -103,7 +103,7 @@ pub(crate) fn open_tag_manager(
             entries: Vec::new(),
             selected: None,
             name,
-            confirming_removal: false,
+            pending_removal: None,
             sort_by_usage: false,
             unused_only: false,
             error: None,
@@ -172,14 +172,24 @@ impl TagManager {
             input.set_value(name.clone().unwrap_or_default(), window, cx)
         });
         self.selected = name;
-        self.confirming_removal = false;
+        self.pending_removal = None;
         self.error = None;
         cx.notify();
     }
 
+    fn request_removal(&mut self, tag: AnnotationTag, cx: &mut Context<Self>) {
+        if !self.busy.is_busy_cx(cx) && self.pending_removal.is_none() {
+            self.pending_removal = Some(tag);
+            cx.notify();
+        }
+    }
+
     fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = lowercase_tag(&self.name.read(cx).value());
-        if self.confirming_removal || name.is_empty() || self.selected.as_ref() == Some(&name) {
+        if self.pending_removal.is_some()
+            || name.is_empty()
+            || self.selected.as_ref() == Some(&name)
+        {
             return;
         }
         let edit = match &self.selected {
@@ -197,7 +207,7 @@ impl TagManager {
             return;
         }
         self.busy.set_busy_cx(true, cx);
-        self.confirming_removal = false;
+        self.pending_removal = None;
         self.error = None;
         let facade = self.facade.clone();
         let task = TokioBridge::write(cx, move || async move {
@@ -254,6 +264,7 @@ impl Render for TagManager {
         let palette = NeonTheme::current_palette(cx);
         let t = |key| I18n::t(locale, "annotation", key);
         let busy = self.busy.is_busy_cx(cx);
+        let confirm = self.pending_removal.is_some();
         let selected = self
             .entries
             .iter()
@@ -281,15 +292,19 @@ impl Render for TagManager {
                     })
                     .collect(),
                 selected: self.selected.as_slice(),
-                disabled: busy || self.confirming_removal,
+                disabled: busy || confirm,
                 max_height: px(230.),
             },
             |view, name, window, cx| view.select(Some(name.to_owned()), window, cx),
+            Some(|view: &mut Self, name, cx| {
+                if let Some(tag) = view.entries.iter().find(|tag| tag.name == name).cloned() {
+                    view.request_removal(tag, cx);
+                }
+            }),
             window,
             cx,
         );
         let editing = selected.is_some();
-        let confirm = self.confirming_removal;
         div()
             .v_flex()
             .gap(px(10.))
@@ -339,7 +354,7 @@ impl Render for TagManager {
                     ),
             )
             .child(choice)
-            .when_some(selected.clone(), |el, tag| {
+            .when_some(selected.as_ref().filter(|_| !confirm), |el, tag| {
                 el.child(
                     div()
                         .text_meta()
@@ -374,16 +389,15 @@ impl Render for TagManager {
                                     cx.listener(|view, _, window, cx| view.save_name(window, cx)),
                                 ),
                         )
-                        .when(editing, |row| {
+                        .when_some(selected.clone(), |row, tag| {
                             row.child(
                                 ActionButton::new("tag-manager-delete")
                                     .label(t("deleteTag"))
                                     .palette(palette)
                                     .danger()
                                     .disabled(busy)
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.confirming_removal = true;
-                                        cx.notify();
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.request_removal(tag.clone(), cx);
                                     })),
                             )
                         }),
@@ -410,8 +424,8 @@ impl Render for TagManager {
                     cx,
                 ))
             })
-            .when_some(selected.filter(|_| confirm), |el, tag| {
-                el.child(div().text_body().child(I18n::format(
+            .when_some(self.pending_removal.clone(), |el, tag| {
+                let message = I18n::format(
                     locale,
                     "annotation",
                     "confirmDeleteTag",
@@ -419,7 +433,16 @@ impl Render for TagManager {
                         ("tag", Param::from(tag.name.as_str())),
                         ("count", Param::from(tag.uses)),
                     ],
-                )))
+                );
+                el.child(
+                    div()
+                        .id("tag-manager-delete-message")
+                        .role(Role::Label)
+                        .aria_label(message.clone())
+                        .test_support()
+                        .text_body()
+                        .child(message),
+                )
                 .child(
                     div()
                         .h_flex()
@@ -429,7 +452,7 @@ impl Render for TagManager {
                                 .label(I18n::t(locale, "library", "cancel"))
                                 .palette(palette)
                                 .on_click(cx.listener(|view, _, _, cx| {
-                                    view.confirming_removal = false;
+                                    view.pending_removal = None;
                                     cx.notify();
                                 })),
                         )
@@ -645,6 +668,118 @@ impl Render for PositionTagEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn right_click_delete_confirms_the_clicked_tag_and_its_usage(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, base::Root, test::TestWindowExt};
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+
+        struct ModalHost;
+
+        impl Render for ModalHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full()
+            }
+        }
+
+        let (tokio, window_handle) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            let (window_handle, _) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let host = cx.new(|_| ModalHost);
+                    cx.new(|cx| Root::new(host, window, cx))
+                })
+                .unwrap();
+            (TokioBridge::handle(cx), window_handle)
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = tokio
+            .block_on(CoreRuntime::start(CoreConfig::on_library(
+                directory.path().join("tags.sqlite3"),
+            )))
+            .unwrap();
+        cx.update_window(window_handle, |_, window, cx| {
+            let view = cx.new(|cx| TagManager {
+                facade: runtime.facade(),
+                entries: vec![
+                    AnnotationTag {
+                        name: "bearoff".into(),
+                        uses: 1,
+                        color: None,
+                    },
+                    AnnotationTag {
+                        name: "opening".into(),
+                        uses: 3,
+                        color: None,
+                    },
+                ],
+                selected: None,
+                name: localized_input("annotation", "tagName", window, cx),
+                pending_removal: None,
+                sort_by_usage: false,
+                unused_only: false,
+                error: None,
+                busy: ModalBusyLock::new_entity(false, cx),
+                on_change: Rc::new(|_| panic!("the catalog must remain intact until confirmation")),
+            });
+            let title = I18n::t(current_locale(cx), "annotation", "manageTags");
+            open_modal_dialog(
+                window,
+                cx,
+                ModalConfig::new(title).size(ModalSize::Wide),
+                move |_, _| view.clone().into_any_element(),
+                None::<fn(&mut Window, &mut App) -> AnyElement>,
+                None,
+            );
+            window.render_frame(cx);
+            window.click("tag-cloud-bearoff", cx);
+            window.right_click("tag-cloud-opening", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
+            let locale = current_locale(cx);
+            let item = window.within("popup-menu").find(0usize);
+            assert_eq!(
+                item.label(),
+                Some(I18n::t(locale, "annotation", "deleteTag"))
+            );
+            assert!(window.try_find("tag-manager-confirm-delete").is_none());
+
+            window.within("popup-menu").click(0usize, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
+            let confirmation = I18n::format(
+                current_locale(cx),
+                "annotation",
+                "confirmDeleteTag",
+                &[
+                    ("tag", Param::from("opening")),
+                    ("count", Param::from(3_i64)),
+                ],
+            );
+            let message = window.find("tag-manager-delete-message");
+            assert!(message.visible());
+            assert_eq!(message.label(), Some(confirmation.as_str()));
+            assert!(window.find("tag-manager-confirm-delete").visible());
+            window.click("tag-manager-keep", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("tag-manager-confirm-delete").is_none());
+            assert!(window.find("tag-cloud-opening").visible());
+            assert_eq!(window.find("tag-cloud-bearoff").checked(), Some(true));
+        })
+        .unwrap();
+    }
 
     #[test]
     fn clicking_a_tag_toggles_it_and_keeps_custom_tags_lowercase() {
