@@ -1722,19 +1722,36 @@ fn paint_board(
 
             // Live GPUI point numbers stay crisp and upright under every orientation.
             let mut number_color: Hsla = rgb(pal.point_number).into();
-            number_color.a = 0.78;
+            number_color.a = 0.88;
+            let mut number_shadow: Hsla = rgb(0x000000).into();
+            number_shadow.a = 0.44;
+            let shadow_offset = transform.scale_len(0.8);
             let font_size = transform.scale_len(11.5);
             for i in 0..12usize {
                 let top_pt = 13 + i as i32;
                 let bot_pt = 12 - i as i32;
                 let center = BoardGeometry::native_point_x(i);
+                let top_label = relative_point(top_pt, s.number_player).to_string();
+                let bot_label = relative_point(bot_pt, s.number_player).to_string();
+                let top_pos = transform.map_point(LogicalPoint::new(center, 15.0));
+                let bot_pos = transform.map_point(LogicalPoint::new(center, 455.0));
 
                 paint_centered_text_cached(
                     window,
                     cx,
                     &mut cache,
-                    &relative_point(top_pt, s.number_player).to_string(),
-                    transform.map_point(LogicalPoint::new(center, 15.0)),
+                    &top_label,
+                    point(top_pos.x, top_pos.y + shadow_offset),
+                    font_size,
+                    FontWeight::MEDIUM,
+                    number_shadow,
+                );
+                paint_centered_text_cached(
+                    window,
+                    cx,
+                    &mut cache,
+                    &top_label,
+                    top_pos,
                     font_size,
                     FontWeight::MEDIUM,
                     number_color,
@@ -1743,8 +1760,18 @@ fn paint_board(
                     window,
                     cx,
                     &mut cache,
-                    &relative_point(bot_pt, s.number_player).to_string(),
-                    transform.map_point(LogicalPoint::new(center, 455.0)),
+                    &bot_label,
+                    point(bot_pos.x, bot_pos.y + shadow_offset),
+                    font_size,
+                    FontWeight::MEDIUM,
+                    number_shadow,
+                );
+                paint_centered_text_cached(
+                    window,
+                    cx,
+                    &mut cache,
+                    &bot_label,
+                    bot_pos,
                     font_size,
                     FontWeight::MEDIUM,
                     number_color,
@@ -1793,12 +1820,14 @@ fn paint_board(
         }
         if let Some(badge_center) = stack.badge_center() {
             let mut cache = s.paint_cache.lock().expect("board paint cache lock");
+            let badge_theme =
+                BuiltInThemeId::parse(&s.checker_theme_id).unwrap_or(s.board_theme_builtin);
             paint_stack_badge(
                 window,
                 cx,
                 &mut cache,
                 &s.geom,
-                s.board_theme_builtin,
+                badge_theme,
                 transform,
                 badge_center,
                 stack.width,
@@ -2557,24 +2586,29 @@ fn paint_stack_badge(
         }
         BoardGeometry::BuiltIn => {
             let pal = board_builtin.palette();
-            let text_color: Hsla = if pal.inlay.is_some() {
-                rgb(if white {
-                    pal.black_checker
-                } else {
-                    pal.white_checker
-                })
-                .into()
+            let (mut pill_bg, text_color): (Hsla, Hsla) = if white {
+                (rgb(pal.white_checker).into(), rgb(pal.black_checker).into())
             } else {
-                rgb(if white { 0x3e5849 } else { 0xf4f3dc }).into()
+                (rgb(pal.black_checker).into(), rgb(pal.white_checker).into())
             };
+            pill_bg.a = 0.78;
+            let mut pill_ring = text_color;
+            pill_ring.a = 0.28;
+            paint_circle(
+                window,
+                screen_center,
+                transform.scale_len(checker_width * 0.28),
+                pill_bg,
+                Some((pill_ring, transform.scale_len(1.0))),
+            );
             paint_centered_text_cached(
                 window,
                 cx,
                 cache,
                 &label,
                 screen_center,
-                transform.scale_len(15.0),
-                FontWeight::SEMIBOLD,
+                transform.scale_len(14.5),
+                FontWeight::BOLD,
                 text_color,
             );
         }

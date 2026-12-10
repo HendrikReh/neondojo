@@ -342,9 +342,18 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
         frame_albedo, frame_bump = make_anodized_metal_texture(H, W, hex_rgb(cfg["frame_base"]), cfg["seed"])
         frame_spec_pow, frame_spec_str = 52.0, 0.34
     else:
-        frame_albedo, frame_bump = make_wood_texture(
+        # Mitered cabinet grain: top & bottom rails run horizontally, side rails & center bar vertically
+        frame_v, bump_v = make_wood_texture(
             H, W, hex_rgb(cfg["frame_base"]), hex_rgb(cfg["frame_grain"]), cfg["seed"], horizontal=False
         )
+        frame_h, bump_h = make_wood_texture(
+            H, W, hex_rgb(cfg["frame_base"]), hex_rgb(cfg["frame_grain"]), cfg["seed"] + 919, horizontal=True
+        )
+        dist_tb = np.minimum(yy, float(H) - yy)
+        dist_lr = np.minimum(xx, float(W) - xx)
+        horiz_rail = smoothstep(-2.0, 2.0, dist_lr - dist_tb) * (1.0 - smoothstep(FIELD_Y - 2.0, FIELD_Y + 4.0, dist_tb))
+        frame_albedo = frame_v * (1.0 - horiz_rail[:, :, None]) + frame_h * horiz_rail[:, :, None]
+        frame_bump = bump_v * (1.0 - horiz_rail) + bump_h * horiz_rail
         frame_spec_pow, frame_spec_str = 28.0, 0.18
 
     height = np.ones((H, W), dtype=np.float32)
@@ -421,7 +430,7 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
 
     felt_base = hex_rgb(cfg["felt"])
     if cfg["surface_style"] == "alcantara":
-        surf_mod = 0.88 + 0.28 * n_mottle + 0.06 * (n_micro - 0.5) + fine_grain
+        surf_mod = 0.89 + 0.25 * n_mottle + 0.06 * (n_micro - 0.5) + fine_grain
     elif cfg["surface_style"] == "wool_baize":
         weave = 0.018 * (np.sin(xx * 1.4) * np.sin(yy * 1.4))
         surf_mod = 0.93 + 0.14 * n_mottle + 0.06 * (n_micro - 0.5) + weave + fine_grain
@@ -434,7 +443,14 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
     pt_len = 186.0 * SCALE
     half_pw = POINT_PITCH * 0.495
 
-    field_albedo = np.broadcast_to(felt_base[None, None, :], (H, W, 3)).copy()
+    # Optional subtle vertical felt gradient (e.g., Leonie rose-petal blush fade, Pelagic coastal depth)
+    if cfg.get("felt_top") is not None and cfg.get("felt_bottom") is not None:
+        ft = hex_rgb(cfg["felt_top"])
+        fb = hex_rgb(cfg["felt_bottom"])
+        fy_t = np.clip((yy - FIELD_Y) / FIELD_H, 0.0, 1.0)
+        field_albedo = ft[None, None, :] * (1.0 - fy_t[:, :, None]) + fb[None, None, :] * fy_t[:, :, None]
+    else:
+        field_albedo = np.broadcast_to(felt_base[None, None, :], (H, W, 3)).copy()
     # Optional tonal suede emblem inlaid into the playing field underneath the points
     # (e.g., Leonie's signature unicorn silhouette on the left half).
     if cfg.get("field_emblem") is not None:
@@ -452,6 +468,20 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
 
     stitch_mask = np.zeros((H, W), dtype=np.float32)
     pt_edge_ao = np.zeros((H, W), dtype=np.float32)
+    tip_fade_str = float(cfg.get("tip_fade", 0.10))
+    by = FIELD_Y + FIELD_H
+
+    # Longitudinal point grading factors (t = 0 at rail base, t = 1 at triangle tip):
+    # anchors point bases slightly richer and softly blends tips toward the felt to quiet the dice corridor.
+    t_top = np.clip((yy - FIELD_Y) / pt_len, 0.0, 1.0)
+    t_bot = np.clip((by - yy) / pt_len, 0.0, 1.0)
+    grade_top = (0.94 + 0.09 * smoothstep(0.0, 0.65, t_top))[:, :, None]
+    grade_bot = (0.94 + 0.09 * smoothstep(0.0, 0.65, t_bot))[:, :, None]
+    fade_top = (tip_fade_str * smoothstep(0.32, 1.0, t_top))[:, :, None]
+    fade_bot = (tip_fade_str * smoothstep(0.32, 1.0, t_bot))[:, :, None]
+    stitch_dash_y = (np.sin(yy * 1.15) > 0.12).astype(np.float32)
+    stitch_top_body = smoothstep(FIELD_Y + 4.0, FIELD_Y + 9.0, yy)
+    stitch_bot_body = 1.0 - smoothstep(by - 9.0, by - 4.0, yy)
 
     for i in range(12):
         col_x = FIELD_X + (i + (1.0 if i >= 6 else 0.0) + 0.5) * POINT_PITCH
@@ -460,28 +490,34 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
 
         sdf_t = sdf_triangle(xx, yy, col_x - half_pw, FIELD_Y, col_x + half_pw, FIELD_Y, col_x, FIELD_Y + pt_len)
         mt = 1.0 - smoothstep(-0.9, 0.9, sdf_t)
-        field_albedo = field_albedo * (1.0 - mt[:, :, None]) + top_col[None, None, :] * mt[:, :, None]
-        pt_edge_ao = np.maximum(pt_edge_ao, np.exp(-(sdf_t / 1.5) ** 2) * 0.10)
+        top_graded = np.clip(top_col[None, None, :] * grade_top, 0.0, 1.0)
+        top_graded = top_graded * (1.0 - fade_top) + field_albedo * fade_top
+        field_albedo = field_albedo * (1.0 - mt[:, :, None]) + top_graded * mt[:, :, None]
+        pt_edge_ao = np.maximum(pt_edge_ao, np.exp(-(sdf_t / 1.5) ** 2) * (0.10 * (1.0 - 0.35 * t_top)))
         if cfg["stitched_points"]:
-            st = np.exp(-((sdf_t + 4.0) / 0.9) ** 2) * (np.sin((xx + yy) * 0.85) > 0.1).astype(np.float32)
+            st = np.exp(-((sdf_t + 4.0) / 0.9) ** 2) * stitch_dash_y * stitch_top_body
             stitch_mask = np.maximum(stitch_mask, st)
 
-        by = FIELD_Y + FIELD_H
         sdf_b = sdf_triangle(xx, yy, col_x - half_pw, by, col_x + half_pw, by, col_x, by - pt_len)
         mb = 1.0 - smoothstep(-0.9, 0.9, sdf_b)
-        field_albedo = field_albedo * (1.0 - mb[:, :, None]) + bot_col[None, None, :] * mb[:, :, None]
-        pt_edge_ao = np.maximum(pt_edge_ao, np.exp(-(sdf_b / 1.5) ** 2) * 0.10)
+        bot_graded = np.clip(bot_col[None, None, :] * grade_bot, 0.0, 1.0)
+        bot_graded = bot_graded * (1.0 - fade_bot) + field_albedo * fade_bot
+        field_albedo = field_albedo * (1.0 - mb[:, :, None]) + bot_graded * mb[:, :, None]
+        pt_edge_ao = np.maximum(pt_edge_ao, np.exp(-(sdf_b / 1.5) ** 2) * (0.10 * (1.0 - 0.35 * t_bot)))
         if cfg["stitched_points"]:
-            sb = np.exp(-((sdf_b + 4.0) / 0.9) ** 2) * (np.sin((xx - yy) * 0.85) > 0.1).astype(np.float32)
+            sb = np.exp(-((sdf_b + 4.0) / 0.9) ** 2) * stitch_dash_y * stitch_bot_body
             stitch_mask = np.maximum(stitch_mask, sb)
 
     field_albedo = np.clip(field_albedo * surf_mod[:, :, None], 0.0, 1.0)
     field_albedo *= (1.0 - pt_edge_ao[:, :, None])
     if cfg["stitched_points"]:
-        field_albedo = np.clip(field_albedo + 0.16 * stitch_mask[:, :, None], 0.0, 1.0)
+        field_albedo = np.clip(field_albedo + 0.15 * stitch_mask[:, :, None], 0.0, 1.0)
 
-    tray_floor = frame_albedo * (0.46 if cfg["frame_type"] != "monolith" else 0.58)
-    tray_albedo = tray_floor * (1.0 - slot_mask[:, :, None]) + (frame_albedo * 0.78) * slot_mask[:, :, None]
+    # Felt-lined recessed tray bed (lifted so 7 briefcase bays & bear-off divider remain clearly legible)
+    tray_felt_tint = np.clip(felt_base[None, None, :] * 0.44, 0.04, 0.42)
+    tray_wood_bed = frame_albedo * (0.64 if cfg["frame_type"] != "monolith" else 0.72)
+    tray_floor = 0.56 * tray_wood_bed + 0.44 * tray_felt_tint
+    tray_albedo = tray_floor * (1.0 - slot_mask[:, :, None]) + (frame_albedo * 0.88) * slot_mask[:, :, None]
 
     base_albedo = frame_albedo.copy()
     if cfg.get("inlay_hex") is not None:
@@ -489,16 +525,17 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
         base_albedo = base_albedo * (1.0 - 0.65 * inlay_mask[:, :, None]) + inlay_col[None, None, :] * (0.65 * inlay_mask[:, :, None])
     base_albedo = base_albedo * (1.0 - well_mask[:, :, None]) + field_albedo * well_mask[:, :, None]
     base_albedo = base_albedo * (1.0 - tray_mask[:, :, None]) + tray_albedo * tray_mask[:, :, None]
-    base_albedo *= (1.0 - 0.78 * seam_mask[:, :, None])
+    base_albedo *= (1.0 - 0.74 * seam_mask[:, :, None])
 
-    # Recessed wall shadows & AO
+    # Recessed wall shadows & AO (softer offset keeps flip_x/flip_y coherent and tray bays readable)
     wall_occ = np.clip(height, 0.0, 1.0)
-    sh_y, sh_x = 12, 10
+    sh_y, sh_x = 9, 8
     shifted = np.pad(wall_occ, ((sh_y, 0), (sh_x, 0)), mode="edge")[:H, :W]
-    wall_cast = gaussian_blur_separable(shifted, 9.0) * (1.0 - wall_occ)
+    wall_cast = gaussian_blur_separable(shifted, 9.5) * (1.0 - wall_occ)
     ao_blur = gaussian_blur_separable(wall_occ, 14.0) * (1.0 - wall_occ)
     tight_ao = gaussian_blur_separable(wall_occ, 3.5) * (1.0 - wall_occ)
-    recess_shadow = np.clip(0.36 * wall_cast + 0.28 * ao_blur + 0.26 * tight_ao, 0.0, 0.72)
+    recess_raw = 0.30 * wall_cast + 0.24 * ao_blur + 0.22 * tight_ao
+    recess_shadow = np.where(tray_mask > 0.5, np.clip(recess_raw * 0.72, 0.0, 0.44), np.clip(recess_raw, 0.0, 0.58))
 
     h_bump = height + 0.014 * frame_bump * (1.0 - well_mask)
     gy, gx = np.gradient(h_bump)
@@ -508,7 +545,7 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
     ny *= inv_l
     nz *= inv_l
 
-    klx, kly, klz = -0.42, -0.50, 0.76
+    klx, kly, klz = -0.38, -0.46, 0.80
     kll = math.sqrt(klx * klx + kly * kly + klz * klz)
     klx, kly, klz = klx / kll, kly / kll, klz / kll
     ndotl = np.clip(nx * klx + ny * kly + nz * klz, 0.0, 1.0)
@@ -519,10 +556,43 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
     ndoth = np.clip(nx * hx + ny * hy + nz * hz, 0.0, 1.0)
 
     spec_frame = (ndoth ** frame_spec_pow) * frame_spec_str * (1.0 - well_mask) * (1.0 - tray_mask * 0.7)
-    softbox = 1.08 - 0.22 * np.hypot((xx - W * 0.47) / (W * 0.55), (yy - H * 0.44) / (H * 0.55))
 
-    lit = base_albedo * (0.44 + 0.64 * ndotl[:, :, None]) * softbox[:, :, None]
-    lit *= (1.0 - recess_shadow[:, :, None])
+    # Two-tier studio softbox: gentle per-well vignette inside playing fields + balanced rail falloff
+    half_w_well = (BAR_X - FIELD_X) * 0.5
+    well_l_cx = FIELD_X + half_w_well
+    well_r_cx = BAR_X + BAR_W + half_w_well
+    well_cy = FIELD_Y + FIELD_H * 0.48
+    well_dx = np.minimum(np.abs(xx - well_l_cx), np.abs(xx - well_r_cx)) / (half_w_well * 1.15)
+    well_dy = (yy - well_cy) / (FIELD_H * 0.58)
+    well_r2 = np.clip(well_dx * well_dx + well_dy * well_dy, 0.0, 1.6)
+    softbox_well = 1.05 - 0.11 * well_r2
+    frame_r2 = np.clip(((xx - W * 0.48) / (W * 0.58)) ** 2 + ((yy - H * 0.46) / (H * 0.58)) ** 2, 0.0, 1.6)
+    softbox_frame = 1.04 - 0.09 * frame_r2
+    softbox = softbox_frame * (1.0 - well_mask) + softbox_well * well_mask
+
+    # Subtle studio color-temperature grading (warm key / cool-rich shadows)
+    temp = cfg.get("grade_temp", "neutral")
+    if temp == "warm":
+        key_tint = np.array([1.022, 1.006, 0.978], dtype=np.float32)
+        sh_tint = np.array([0.84, 0.87, 0.94], dtype=np.float32)
+    elif temp == "cool":
+        key_tint = np.array([0.985, 1.004, 1.024], dtype=np.float32)
+        sh_tint = np.array([0.86, 0.90, 0.98], dtype=np.float32)
+    else:
+        key_tint = np.array([1.008, 1.004, 0.996], dtype=np.float32)
+        sh_tint = np.array([0.88, 0.90, 0.95], dtype=np.float32)
+
+    lit = base_albedo * (0.45 + 0.63 * ndotl[:, :, None]) * softbox[:, :, None] * key_tint[None, None, :]
+    # Chroma-preserving recessed shadows (deepens toward saturated hue instead of muddy grey)
+    shadow_floor = np.clip(np.power(np.maximum(base_albedo, 1e-4), 1.22) * 0.34, 0.0, 1.0) * sh_tint[None, None, :]
+    lit = lit * (1.0 - recess_shadow[:, :, None]) + shadow_floor * recess_shadow[:, :, None]
+
+    # Subtle outer cabinet rim catch-light so dark cabinets separate cleanly against Dark UI themes
+    outer_rim = np.exp(-((sdf_board + 3.2) / 1.9) ** 2) * board_alpha
+    rim_dir = np.clip(0.55 - 0.35 * ((xx - W * 0.5) / (W * 0.5)) - 0.45 * ((yy - H * 0.5) / (H * 0.5)), 0.25, 1.0)
+    rim_col = np.clip(hex_rgb(cfg["frame_base"]) * 1.45 + 0.14, 0.0, 1.0)
+    lit = lit * (1.0 - 0.28 * outer_rim[:, :, None] * rim_dir[:, :, None]) + rim_col[None, None, :] * (0.28 * outer_rim[:, :, None] * rim_dir[:, :, None])
+
     lit = np.clip(lit + spec_frame[:, :, None], 0.0, 1.0)
 
     # Metallic hinges on center bar
@@ -591,20 +661,26 @@ def render_checker_rgba(
         ridge2 = np.abs(np.sin(wx * 4.8 - wy * 3.1 + 2.2 * n2))
         vein1 = np.exp(-ridge1 * 18.0)
         vein2 = np.exp(-ridge2 * 26.0) * 0.65
-        cloud = smoothstep(0.32, 0.72, n1) * 0.22
-        vein_mix = np.clip(vein1 * 0.78 + vein2 * 0.55 + cloud, 0.0, 0.92)
+        cloud = smoothstep(0.32, 0.72, n1) * 0.20
+        vein_mix = np.clip(vein1 * 0.75 + vein2 * 0.52 + cloud, 0.0, 0.90)
         albedo = base_col[None, None, :] * (1.0 - vein_mix[:, :, None]) + vein_col[None, None, :] * vein_mix[:, :, None]
-        spec_pow, spec_str = 36.0, (0.26 if is_light else 0.32)
+        rim_band = smoothstep(0.85, 0.92, r) * (1.0 - smoothstep(0.97, 1.0, r))
+        albedo = albedo * (1.0 - 0.34 * rim_band[:, :, None]) + rim_col[None, None, :] * (0.34 * rim_band[:, :, None])
+        spec_pow, spec_str = 36.0, (0.26 if is_light else 0.34)
     elif style == "turned_wood":
-        ring_step = 0.045 * np.sin(r * 22.0) * smoothstep(0.15, 0.4, r) * (1.0 - smoothstep(0.76, 0.85, r))
-        dish = -0.08 * np.maximum(0.0, 1.0 - (r / 0.78) ** 2)
-        h_field = 0.92 * bevel + dish + ring_step
-        n_wood = fbm(size, size, 3, 14, 3, seed + 17)
-        grain = 0.5 + 0.5 * np.sin((rx * 8.0 + 2.4 * n_wood) * math.pi)
-        concentric = 0.5 + 0.5 * np.sin(r * 26.0)
-        mix = np.clip(0.55 * grain + 0.18 * concentric, 0.0, 1.0)
-        albedo = base_col[None, None, :] * (1.0 - 0.45 * mix[:, :, None]) + vein_col[None, None, :] * (0.45 * mix[:, :, None])
-        spec_pow, spec_str = 28.0, (0.22 if is_light else 0.26)
+        # Crisp lathe-turned concave wood with two subtle concentric grooves (replaces wobbly wide ripples)
+        groove1 = -0.055 * np.exp(-((r - 0.64) / 0.028) ** 2)
+        groove2 = -0.045 * np.exp(-((r - 0.76) / 0.024) ** 2)
+        dish = -0.14 * np.maximum(0.0, 1.0 - (r / 0.76) ** 2)
+        h_field = 0.94 * bevel + dish + groove1 + groove2
+        n_wood = fbm(size, size, 2, 12, 3, seed + 17)
+        grain = 0.5 + 0.5 * np.sin((rx * 7.5 + 1.4 * n_wood) * math.pi)
+        fine_ring = 0.5 + 0.5 * np.sin(r * 18.0)
+        mix = np.clip(0.58 * grain + 0.08 * fine_ring, 0.0, 1.0)
+        albedo = base_col[None, None, :] * (1.0 - 0.38 * mix[:, :, None]) + vein_col[None, None, :] * (0.38 * mix[:, :, None])
+        rim_band = smoothstep(0.84, 0.91, r) * (1.0 - smoothstep(0.97, 1.0, r))
+        albedo = albedo * (1.0 - 0.38 * rim_band[:, :, None]) + rim_col[None, None, :] * (0.38 * rim_band[:, :, None])
+        spec_pow, spec_str = 30.0, (0.24 if is_light else 0.28)
     elif style == "concave_ceramic":
         dish_t = np.clip(r / 0.74, 0.0, 1.0)
         dish = -0.34 * (1.0 - dish_t * dish_t)
@@ -612,8 +688,8 @@ def render_checker_rgba(
         micro = fbm(size, size, 12, 12, 2, seed + 33) - 0.5
         albedo = np.clip(base_col[None, None, :] * (1.0 + 0.05 * micro[:, :, None]), 0.0, 1.0)
         rim_band = smoothstep(0.82, 0.88, r) * (1.0 - smoothstep(0.96, 1.0, r))
-        albedo = albedo * (1.0 - 0.55 * rim_band[:, :, None]) + rim_col[None, None, :] * (0.55 * rim_band[:, :, None])
-        spec_pow, spec_str = 24.0, (0.24 if is_light else 0.30)
+        albedo = albedo * (1.0 - 0.62 * rim_band[:, :, None]) + rim_col[None, None, :] * (0.62 * rim_band[:, :, None])
+        spec_pow, spec_str = 26.0, (0.24 if is_light else 0.34)
     else:  # veined_dish_hybrid
         dish_t = np.clip(r / 0.76, 0.0, 1.0)
         dish = -0.22 * (1.0 - dish_t * dish_t)
@@ -624,11 +700,11 @@ def render_checker_rgba(
         wy = ry * 1.9 + 2.0 * (n2 - 0.5)
         ridge = np.abs(np.sin(wx * 2.8 + wy * 1.8 + 2.2 * n1))
         vein = np.exp(-ridge * 20.0)
-        vein_mix = np.clip(vein * 0.72 + smoothstep(0.35, 0.75, n2) * 0.18, 0.0, 0.88)
+        vein_mix = np.clip(vein * 0.70 + smoothstep(0.35, 0.75, n2) * 0.16, 0.0, 0.86)
         albedo = base_col[None, None, :] * (1.0 - vein_mix[:, :, None]) + vein_col[None, None, :] * vein_mix[:, :, None]
-        rim_band = smoothstep(0.84, 0.90, r) * (1.0 - smoothstep(0.97, 1.0, r))
-        albedo = albedo * (1.0 - 0.30 * rim_band[:, :, None]) + rim_col[None, None, :] * (0.30 * rim_band[:, :, None])
-        spec_pow, spec_str = 38.0, (0.28 if is_light else 0.34)
+        rim_band = smoothstep(0.83, 0.90, r) * (1.0 - smoothstep(0.97, 1.0, r))
+        albedo = albedo * (1.0 - 0.42 * rim_band[:, :, None]) + rim_col[None, None, :] * (0.42 * rim_band[:, :, None])
+        spec_pow, spec_str = 38.0, (0.28 if is_light else 0.36)
 
     gy, gx = np.gradient(h_field)
     scale_n = 7.5 * (192.0 / size)
@@ -696,36 +772,24 @@ def render_cube_rgba(
     is_two_digit = len(label) >= 2
 
     if style == "wood_25d":
-        top_x1 = cx + half * 0.68
-        top_cx = cx - half * 0.16
-        sdf_top = sdf_rounded_box(xx, yy, cx - half, cy - half, top_x1, cy + half, crad * 0.85)
-        is_side = (sdf_top > 0.0) & (sdf_outer <= 1.0)
-        h_field = smoothstep(0.0, -half * 0.18, sdf_outer)
-        crease = np.exp(-((xx - top_x1) / (half * 0.07)) ** 2)
-        h_field = h_field - 0.18 * crease * alpha
-        albedo = np.where(is_side[:, :, None], albedo * 0.62, albedo)
-
-        med_r = half * 0.64
-        mr = np.hypot(xx - top_cx, yy - cy) / med_r
+        # Centered wood-framed medallion cube (matches orthographic top-down camera cleanly)
+        h_field = smoothstep(0.0, -half * 0.22, sdf_outer)
+        med_r = half * 0.72
+        mr = np.hypot(xx - cx, yy - cy) / med_r
         med_m = 1.0 - smoothstep(0.95, 1.02, mr)
-        h_field -= 0.16 * med_m
+        ring_bevel = np.exp(-((mr - 1.0) / 0.045) ** 2)
+        h_field = h_field - 0.18 * med_m + 0.05 * ring_bevel
         if medallion_col is not None:
             albedo = albedo * (1.0 - med_m[:, :, None]) + medallion_col[None, None, :] * med_m[:, :, None]
-
-        side_cx = 0.5 * (top_x1 + cx + half)
-        sr = np.hypot((xx - side_cx) / (half * 0.12), (yy - cy) / (half * 0.54))
-        side_m = (1.0 - smoothstep(0.88, 1.05, sr)) * is_side.astype(np.float32)
-        if medallion_col is not None:
-            albedo = albedo * (1.0 - side_m[:, :, None]) + (medallion_col * 0.68)[None, None, :] * side_m[:, :, None]
-
-        txt_w = int(round(med_r * 1.9))
-        pt_sz = int(round(med_r * (0.96 if is_two_digit else 1.22)))
+        num_r = med_r
+        txt_w = int(round(num_r * 1.9))
+        pt_sz = int(round(num_r * (1.00 if is_two_digit else 1.28)))
         txt_mask_small = render_text_mask(label, txt_w, txt_w, font_path, pt_sz)
         txt_full = np.zeros((size, size), dtype=np.float32)
-        tx0 = int(round(top_cx - txt_w * 0.5))
+        tx0 = int(round(cx - txt_w * 0.5))
         ty0 = int(round(cy - txt_w * 0.5))
         txt_full[ty0:ty0 + txt_w, tx0:tx0 + txt_w] = txt_mask_small
-        h_field -= 0.08 * txt_full
+        h_field -= 0.10 * txt_full
         albedo = albedo * (1.0 - txt_full[:, :, None]) + numeral_col[None, None, :] * txt_full[:, :, None]
     else:
         h_field = smoothstep(0.0, -half * 0.20, sdf_outer)
@@ -740,10 +804,11 @@ def render_cube_rgba(
             sdf_in = sdf_rounded_box(xx, yy, cx - half * 0.80, cy - half * 0.80, cx + half * 0.80, cy + half * 0.80, crad * 0.6)
             in_m = 1.0 - smoothstep(-1.0, 1.0, sdf_in)
             h_field -= 0.10 * in_m
-            num_r = half * 0.76
+            num_r = half * 0.78
 
         txt_w = int(round(num_r * 1.9))
-        pt_sz = int(round(num_r * (0.96 if is_two_digit else 1.24)))
+        size_mul = (1.10 if is_two_digit else 1.40) if style == "turned_walnut" else (0.98 if is_two_digit else 1.26)
+        pt_sz = int(round(num_r * size_mul))
         txt_mask_small = render_text_mask(label, txt_w, txt_w, font_path, pt_sz)
         txt_full = np.zeros((size, size), dtype=np.float32)
         tx0 = int(round(cx - txt_w * 0.5))
@@ -824,7 +889,7 @@ def render_die_rgba(
     elif style == "pearlized_rounded":
         n1 = fbm(size, size, 3, 3, 3, seed)
         swirl = 0.5 + 0.5 * np.sin((lx / half * 3.0 + ly / half * 2.0 + 3.0 * n1) * math.pi)
-        albedo = np.clip(body_col[None, None, :] * (0.86 + 0.24 * swirl[:, :, None]), 0.0, 1.0)
+        albedo = np.clip(body_col[None, None, :] * (0.93 + 0.11 * swirl[:, :, None]), 0.0, 1.0)
         spec_pow, spec_str = 42.0, 0.34
     else:
         n1 = fbm(size, size, 5, 5, 3, seed)
@@ -881,6 +946,8 @@ THEMES: list[dict] = [
     {
         "id": "forest",
         "seed": 23,
+        "grade_temp": "warm",
+        "tip_fade": 0.09,
         "frame_type": "wood",
         "frame_base": 0x523422,
         "frame_grain": 0x331d12,
@@ -890,31 +957,33 @@ THEMES: list[dict] = [
         "inlay_hex": 0xc8a468,
         "surface_style": "wool_baize",
         "felt": 0x255644,
-        "point_light": 0xe2d3b0,
+        "point_light": 0xdfd0ad,
         "point_dark": 0x8a482d,
         "stitched_points": True,
         "checker_style": "turned_wood",
-        "white_base": 0xf4e8ce,
-        "white_vein": 0xc4ab82,
-        "white_rim": 0xdfd0b0,
+        "white_base": 0xf6ecda,
+        "white_vein": 0xc7af87,
+        "white_rim": 0xcbb692,
         "black_base": 0x3f2416,
         "black_vein": 0x1c0e07,
-        "black_rim": 0x593622,
+        "black_rim": 0x6b422a,
         "cube_style": "turned_walnut",
         "cube_body": 0x5c3823,
         "cube_grain": 0x382012,
         "cube_medallion": None,
-        "cube_numeral": 0xe8c982,
+        "cube_numeral": 0xf0d592,
         "cube_font": FONT_BASKERVILLE,
         "dice_style": "matte_bone",
         "die_light": 0xf4ead3,
         "die_light_pip": 0x23382d,
-        "die_dark": 0x215442,
-        "die_dark_pip": 0xf5ecd2,
+        "die_dark": 0x5a2b19,
+        "die_dark_pip": 0xf7edd6,
     },
     {
         "id": "walnut",
         "seed": 31,
+        "grade_temp": "warm",
+        "tip_fade": 0.09,
         "frame_type": "wood",
         "frame_base": 0x462b1c,
         "frame_grain": 0x28160d,
@@ -930,15 +999,15 @@ THEMES: list[dict] = [
         "checker_style": "turned_wood",
         "white_base": 0xfaf0dc,
         "white_vein": 0xd2b890,
-        "white_rim": 0xe8d5b3,
+        "white_rim": 0xcfb68e,
         "black_base": 0x3c2216,
         "black_vein": 0x1b0d07,
-        "black_rim": 0x5c3726,
+        "black_rim": 0x6c432e,
         "cube_style": "turned_walnut",
         "cube_body": 0x4e2f1d,
         "cube_grain": 0x2c170c,
         "cube_medallion": None,
-        "cube_numeral": 0xf2d99d,
+        "cube_numeral": 0xf5dfa8,
         "cube_font": FONT_BASKERVILLE,
         "dice_style": "matte_bone",
         "die_light": 0xfaf0d7,
@@ -949,6 +1018,8 @@ THEMES: list[dict] = [
     {
         "id": "slate",
         "seed": 43,
+        "grade_temp": "cool",
+        "tip_fade": 0.10,
         "frame_type": "wood",
         "frame_base": 0x2c3944,
         "frame_grain": 0x1c262e,
@@ -957,22 +1028,22 @@ THEMES: list[dict] = [
         "hinges": None,
         "inlay_hex": 0xaab8c2,
         "surface_style": "wool_baize",
-        "felt": 0xbecbd1,
-        "point_light": 0xe4ecef,
-        "point_dark": 0x4b6878,
+        "felt": 0x9aaeb9,
+        "point_light": 0xd6e1e7,
+        "point_dark": 0x476474,
         "stitched_points": True,
         "checker_style": "turned_wood",
-        "white_base": 0xf2f6f7,
-        "white_vein": 0xbac7cf,
-        "white_rim": 0xdbe3e8,
-        "black_base": 0x263845,
+        "white_base": 0xf5f8fa,
+        "white_vein": 0xc0ccd4,
+        "white_rim": 0x9eb0bc,
+        "black_base": 0x243644,
         "black_vein": 0x121d26,
-        "black_rim": 0x465f70,
+        "black_rim": 0x567184,
         "cube_style": "turned_walnut",
         "cube_body": 0x324350,
         "cube_grain": 0x1f2b35,
         "cube_medallion": None,
-        "cube_numeral": 0xf0f4f7,
+        "cube_numeral": 0xf2f6f9,
         "cube_font": FONT_BASKERVILLE,
         "dice_style": "matte_bone",
         "die_light": 0xedf6f9,
@@ -984,40 +1055,46 @@ THEMES: list[dict] = [
     {
         "id": "pelagic",
         "seed": 11,
+        "grade_temp": "cool",
+        "tip_fade": 0.11,
         "frame_type": "wood",
-        "frame_base": 0x1a1e2e,
-        "frame_grain": 0x2a2f46,
+        "frame_base": 0x19253b,
+        "frame_grain": 0x243554,
         "slotted_trays": True,
         "briefcase_seam": True,
-        "hinges": 0xd7b56d,
-        "inlay_hex": None,
+        "hinges": 0xc2d0e0,
+        "inlay_hex": 0x5e7da6,
         "surface_style": "alcantara",
-        "felt": 0x3b7fb8,
-        "point_light": 0x9ec7e8,
-        "point_dark": 0x275894,
+        "felt": 0x3475ad,
+        "felt_top": 0x3b7eb8,
+        "felt_bottom": 0x2d699e,
+        "point_light": 0x9bc4e4,
+        "point_dark": 0x26548a,
         "stitched_points": False,
         "checker_style": "veined_marble",
-        "white_base": 0xebeef2,
-        "white_vein": 0x7c8ea6,
-        "white_rim": 0xd4dae2,
-        "black_base": 0x193d9e,
-        "black_vein": 0x9fc2ff,
-        "black_rim": 0x10286b,
+        "white_base": 0xf2f5f9,
+        "white_vein": 0x7c90a8,
+        "white_rim": 0xa8bcd2,
+        "black_base": 0x132f7a,
+        "black_vein": 0xa8cbff,
+        "black_rim": 0x5a82c4,
         "cube_style": "wood_25d",
-        "cube_body": 0x8b623d,
-        "cube_grain": 0x624024,
-        "cube_medallion": 0xf3ead8,
-        "cube_numeral": 0x241911,
+        "cube_body": 0x2a456b,
+        "cube_grain": 0x1b304d,
+        "cube_medallion": 0xf0f5fb,
+        "cube_numeral": 0x162842,
         "cube_font": FONT_GEORGIA_BOLD,
         "dice_style": "pearlized_rounded",
         "die_light": 0xf0f4f8,
-        "die_light_pip": 0x19253a,
-        "die_dark": 0x184391,
+        "die_light_pip": 0x16263d,
+        "die_dark": 0x163980,
         "die_dark_pip": 0xf4f7fc,
     },
     {
         "id": "viridian",
         "seed": 53,
+        "grade_temp": "neutral",
+        "tip_fade": 0.11,
         "frame_type": "wood",
         "frame_base": 0x1b2421,
         "frame_grain": 0x293732,
@@ -1028,15 +1105,15 @@ THEMES: list[dict] = [
         "surface_style": "alcantara",
         "felt": 0x2b6e5d,
         "point_light": 0xbfd4b2,
-        "point_dark": 0x17453a,
+        "point_dark": 0x12332c,
         "stitched_points": False,
         "checker_style": "veined_dish_hybrid",
-        "white_base": 0xf4ebd6,
+        "white_base": 0xf5ecd8,
         "white_vein": 0xb8ab90,
-        "white_rim": 0xd8c394,
-        "black_base": 0x133c32,
-        "black_vein": 0x64b39a,
-        "black_rim": 0x8d7a4c,
+        "white_rim": 0xc8b282,
+        "black_base": 0x154035,
+        "black_vein": 0x6ec2a8,
+        "black_rim": 0xb89d5e,
         "cube_style": "machined_metal",
         "cube_body": 0xc2a25c,
         "cube_grain": 0x9c7f40,
@@ -1046,12 +1123,14 @@ THEMES: list[dict] = [
         "dice_style": "casino_translucent",
         "die_light": 0xf2eedf,
         "die_light_pip": 0x15352c,
-        "die_dark": 0x137858,
-        "die_dark_pip": 0xf6f0dc,
+        "die_dark": 0x182c24,
+        "die_dark_pip": 0xf4e3b8,
     },
     {
         "id": "terra-rossa",
         "seed": 67,
+        "grade_temp": "warm",
+        "tip_fade": 0.10,
         "frame_type": "wood",
         "frame_base": 0x3e251e,
         "frame_grain": 0x261510,
@@ -1060,17 +1139,17 @@ THEMES: list[dict] = [
         "hinges": 0xd9a86c,
         "inlay_hex": None,
         "surface_style": "alcantara",
-        "felt": 0xd6ad7e,
-        "point_light": 0xf4e2c2,
+        "felt": 0xd4aa7b,
+        "point_light": 0xe3cba2,
         "point_dark": 0x9c4832,
         "stitched_points": False,
         "checker_style": "veined_marble",
-        "white_base": 0xf5e5cc,
+        "white_base": 0xfaf2e4,
         "white_vein": 0xb38a72,
-        "white_rim": 0xdec7a6,
-        "black_base": 0x5e261a,
-        "black_vein": 0xe2a885,
-        "black_rim": 0x3d160e,
+        "white_rim": 0xc6a580,
+        "black_base": 0x5c2418,
+        "black_vein": 0xe5ad8a,
+        "black_rim": 0x8f4d3a,
         "cube_style": "wood_25d",
         "cube_body": 0x7c462e,
         "cube_grain": 0x4f2a19,
@@ -1086,6 +1165,8 @@ THEMES: list[dict] = [
     {
         "id": "moonstone",
         "seed": 79,
+        "grade_temp": "cool",
+        "tip_fade": 0.11,
         "frame_type": "wood",
         "frame_base": 0x28323e,
         "frame_grain": 0x1b222b,
@@ -1095,16 +1176,16 @@ THEMES: list[dict] = [
         "inlay_hex": None,
         "surface_style": "alcantara",
         "felt": 0x8ea1b0,
-        "point_light": 0xdfe8ee,
+        "point_light": 0xcfdbe4,
         "point_dark": 0x4d6278,
         "stitched_points": False,
         "checker_style": "veined_dish_hybrid",
-        "white_base": 0xeef4f9,
+        "white_base": 0xf3f7fb,
         "white_vein": 0x8a9eb5,
-        "white_rim": 0xcad6e2,
-        "black_base": 0x233349,
-        "black_vein": 0x8fb0d4,
-        "black_rim": 0x59708c,
+        "white_rim": 0xa4b8cc,
+        "black_base": 0x213147,
+        "black_vein": 0x95b6da,
+        "black_rim": 0x6b84a2,
         "cube_style": "wood_25d",
         "cube_body": 0x4b5c6e,
         "cube_grain": 0x323f4d,
@@ -1121,6 +1202,8 @@ THEMES: list[dict] = [
     {
         "id": "carbon",
         "seed": 37,
+        "grade_temp": "neutral",
+        "tip_fade": 0.13,
         "frame_type": "monolith",
         "frame_base": 0x26292f,
         "frame_grain": 0x1f2227,
@@ -1139,7 +1222,7 @@ THEMES: list[dict] = [
         "white_rim": 0xb8aa9a,
         "black_base": 0x1e2228,
         "black_vein": 0x14171c,
-        "black_rim": 0x6c7580,
+        "black_rim": 0x7e8894,
         "cube_style": "machined_metal",
         "cube_body": 0x434952,
         "cube_grain": 0x30353d,
@@ -1155,25 +1238,27 @@ THEMES: list[dict] = [
     {
         "id": "ion",
         "seed": 97,
+        "grade_temp": "cool",
+        "tip_fade": 0.16,
         "frame_type": "monolith",
-        "frame_base": 0x181d33,
-        "frame_grain": 0x111426,
+        "frame_base": 0x192038,
+        "frame_grain": 0x121629,
         "slotted_trays": False,
         "briefcase_seam": False,
         "hinges": None,
         "inlay_hex": 0x5d8fa8,
         "surface_style": "technical_felt",
-        "felt": 0x23284a,
-        "point_light": 0x63b5c7,
-        "point_dark": 0x7f6db5,
+        "felt": 0x222748,
+        "point_light": 0x5ca7bc,
+        "point_dark": 0x4b3f7d,
         "stitched_points": False,
         "checker_style": "concave_ceramic",
-        "white_base": 0xf2dce8,
+        "white_base": 0xf3dfeb,
         "white_vein": 0xd4b6ca,
         "white_rim": 0xb6a8c4,
-        "black_base": 0x1c3152,
-        "black_vein": 0x111f38,
-        "black_rim": 0x649eb8,
+        "black_base": 0x264472,
+        "black_vein": 0x162b4d,
+        "black_rim": 0x76b4cf,
         "cube_style": "machined_metal",
         "cube_body": 0x31385e,
         "cube_grain": 0x222745,
@@ -1190,21 +1275,25 @@ THEMES: list[dict] = [
     {
         "id": "leonie",
         "seed": 113,
+        "grade_temp": "warm",
+        "tip_fade": 0.10,
         "frame_type": "wood",
-        "frame_base": 0x52243b,
-        "frame_grain": 0x351526,
+        "frame_base": 0x54253d,
+        "frame_grain": 0x371628,
         "slotted_trays": True,
         "briefcase_seam": True,
         "hinges": 0xebb7ac,
         "inlay_hex": 0xe0a2b8,
         "surface_style": "alcantara",
         "felt": 0xf0b8d2,
-        "point_light": 0xffe4ef,
-        "point_dark": 0xaa4d7f,
+        "felt_top": 0xf6c7dd,
+        "felt_bottom": 0xeaa9c7,
+        "point_light": 0xebc3d5,
+        "point_dark": 0xa84b7d,
         "stitched_points": False,
         "field_emblem": {
             "color": 0x763753,
-            "opacity": 0.17,
+            "opacity": 0.16,
             "svg": (
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 534 414">'
                 '<rect width="534" height="414" fill="black"/>'
@@ -1219,12 +1308,12 @@ THEMES: list[dict] = [
             ),
         },
         "checker_style": "veined_dish_hybrid",
-        "white_base": 0xfff0f7,
+        "white_base": 0xfff3f9,
         "white_vein": 0xc988a8,
-        "white_rim": 0xe8b7cf,
-        "black_base": 0x5e294e,
-        "black_vein": 0xe3a8cb,
-        "black_rim": 0x8d5279,
+        "white_rim": 0xd496b5,
+        "black_base": 0x5c274c,
+        "black_vein": 0xe6aed0,
+        "black_rim": 0x9b5f86,
         "cube_style": "machined_metal",
         "cube_body": 0xd69b97,
         "cube_grain": 0xb37672,
