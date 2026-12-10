@@ -1628,6 +1628,9 @@
     "retry": "Erneut versuchen"
   },
   "position-editor": {
+    "positionId": "GNUbg-Positions-ID",
+    "positionIdHint": "Wähle vor dem Laden die Farbe am Zug.",
+    "loadBoard": "Brett laden",
     "title": "Positionseditor",
     "new": "Neue Position",
     "edit": "Position bearbeiten",

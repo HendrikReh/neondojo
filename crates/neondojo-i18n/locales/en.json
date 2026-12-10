@@ -1628,6 +1628,9 @@
     "retry": "Retry"
   },
   "position-editor": {
+    "positionId": "GNUbg Position ID",
+    "positionIdHint": "Choose the player on roll before loading.",
+    "loadBoard": "Load board",
     "title": "Position editor",
     "new": "New position",
     "edit": "Edit position",

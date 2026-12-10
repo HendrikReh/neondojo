@@ -104,6 +104,8 @@ Use **Positions → Saved Positions → New position** to start with an empty bo
 
 Set the player on roll, dice, match length and scores, and cube rules for the position. Enter `0` for the match length for money play. Leave the dice field blank for a position before the roll. **Save and open** adds the result to **Saved Positions** and opens it in **Analysis**.
 
+To load a checker layout from a GNUbg Position ID, first choose the player **On roll**. Paste the 14-character code in **GNUbg Position ID** and select **Load board** or press **Enter**. This replaces the draft board using the selected player’s perspective. **Undo** restores the previous board.
+
 Choose **Edit position** in the saved-position preview or use the pencil button above the board in **Analysis** to start from an existing position. **Save variant and open** gives the edited setup its own saved entry. Notes and analyses stay with their original position.
 
 ### All analyzed decisions

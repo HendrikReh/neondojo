@@ -33,7 +33,10 @@ use neondojo::{
 };
 use neondojo_board::{BoardPosition, BoardView, borne_off_counts};
 use neondojo_i18n::{I18n, Locale};
-use neondojo_rules::backgammon::board::{initial_board, validate};
+use neondojo_rules::backgammon::{
+    board::{initial_board, validate},
+    ids::decode_board,
+};
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -50,16 +53,18 @@ enum Field {
     WhiteScore,
     BlackScore,
     CubeValue,
+    PositionId,
 }
 
 impl Field {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Name,
         Self::Dice,
         Self::Length,
         Self::WhiteScore,
         Self::BlackScore,
         Self::CubeValue,
+        Self::PositionId,
     ];
 
     fn key(self) -> &'static str {
@@ -70,6 +75,7 @@ impl Field {
             Self::WhiteScore => "whiteScore",
             Self::BlackScore => "blackScore",
             Self::CubeValue => "cubeValue",
+            Self::PositionId => "positionId",
         }
     }
 }
@@ -164,7 +170,7 @@ impl Render for CheckerDragPreview {
 
 struct PositionEditor {
     setup: PositionSetup,
-    inputs: [Entity<InputState>; 6],
+    inputs: [Entity<InputState>; Field::ALL.len()],
     tool: Tool,
     drag_source: Option<i32>,
     undo: Vec<[i32; 26]>,
@@ -192,6 +198,7 @@ impl PositionEditor {
             setup.scores[0].to_string(),
             setup.scores[1].to_string(),
             setup.cube_value.to_string(),
+            String::new(),
         ];
         for (input, value) in self.inputs.iter().zip(values) {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
@@ -284,6 +291,24 @@ impl PositionEditor {
                 .push(std::mem::replace(&mut self.setup.board, board));
             self.changed(cx);
         }
+    }
+
+    fn load_position_id(&mut self, cx: &mut Context<Self>) {
+        if !self.ready || self.busy.is_busy_cx(cx) {
+            return;
+        }
+        let value = self.inputs[Field::PositionId as usize].read(cx).value();
+        // The Match ID supplies the selected player's perspective to the decoder.
+        let board = decode_board(value.trim(), &self.setup.match_id())
+            .ok()
+            .and_then(|points| points.try_into().ok());
+        let Some(board) = board else {
+            let locale = current_locale(cx);
+            self.error = Some(I18n::t(locale, "library", "invalidPositionId").into());
+            cx.notify();
+            return;
+        };
+        self.replace_board(board, cx);
     }
 
     fn board_point(&self, position: Point<Pixels>, cx: &App) -> Option<i32> {
@@ -519,6 +544,30 @@ impl Render for PositionEditor {
             )
             .child(self.input(Field::Dice, locale, p, cx));
 
+        let position_id_controls = div()
+            .v_flex()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .h_flex()
+                    .items_end()
+                    .gap(px(8.0))
+                    .child(self.input(Field::PositionId, locale, p, cx))
+                    .child(
+                        ActionButton::new("position-editor-load-position-id")
+                            .label(t("loadBoard"))
+                            .palette(p)
+                            .disabled(busy)
+                            .on_click(cx.listener(|editor, _, _, cx| editor.load_position_id(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(t("positionIdHint")),
+            );
+
         let match_controls = div()
             .h_flex()
             .gap(px(8.0))
@@ -633,6 +682,7 @@ impl Render for PositionEditor {
                             .gap(px(10.0))
                             .child(self.input(Field::Name, locale, p, cx))
                             .child(turn_controls)
+                            .child(position_id_controls)
                             .child(match_controls)
                             .child(cube_controls)
                             .child(rules),
@@ -723,13 +773,18 @@ pub(crate) fn open(
         });
         let subscriptions = inputs
             .iter()
-            .map(|input| {
+            .zip(Field::ALL)
+            .map(|(input, field)| {
                 cx.subscribe(
                     input,
-                    |editor: &mut PositionEditor, _, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::Change) {
-                            editor.changed(cx);
+                    move |editor: &mut PositionEditor, _, event: &InputEvent, cx| match (
+                        field, event,
+                    ) {
+                        (Field::PositionId, InputEvent::PressEnter { .. }) => {
+                            editor.load_position_id(cx);
                         }
+                        (_, InputEvent::Change) => editor.changed(cx),
+                        _ => {}
                     },
                 )
             })
@@ -804,6 +859,138 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    async fn pasting_a_position_id_loads_an_undoable_board_for_the_selected_player(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            BorrowAppContext, Bounds, ClipboardItem, WindowBounds, WindowOptions, base::Root,
+            point, size, test::TestWindowExt,
+        };
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+        use std::{
+            cell::RefCell,
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+
+        struct Host;
+
+        impl Render for Host {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div().size_full()
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let handle = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            cx.background_executor().allow_parking();
+            TokioBridge::handle(cx)
+        });
+        let config = CoreConfig::on_library(directory.path().join("editor.sqlite3"));
+        let runtime = Arc::new(handle.block_on(CoreRuntime::start(config)).unwrap());
+        let facade = runtime.facade();
+        let (window, _) = cx
+            .update(|cx| {
+                cx.update_global::<DesktopAppContext, _>(|context, _| {
+                    context.set_connected(runtime, facade);
+                });
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(px(1440.0), px(900.0)),
+                        ))),
+                        ..WindowOptions::default()
+                    },
+                    cx,
+                    |window, cx| {
+                        let host = cx.new(|_| Host);
+                        cx.new(|cx| Root::new(host, window, cx))
+                    },
+                )
+            })
+            .unwrap();
+
+        // Black on roll, with checkers of both colors on the bar.
+        const PID: &str = "YAAABAgAYAAAAA";
+        const FIELD: &str = "position-editor-positionId";
+        const LOAD: &str = "position-editor-load-position-id";
+        let saved = Rc::new(RefCell::new(None));
+        cx.update_window(window, |_, window, cx| {
+            let on_saved = saved.clone();
+            open(
+                None,
+                move |position, _| *on_saved.borrow_mut() = Some(position.clone()),
+                window,
+                cx,
+            );
+            window.render_frame(cx);
+            window.within("position-editor-turn").click(1usize, cx);
+            window.click("position-editor-dice", cx);
+            window.input("5 2", cx);
+
+            window.click(FIELD, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string(format!("  {PID}  ")));
+            window.press("cmd-v", cx);
+            assert_eq!(window.find(FIELD).value().map(str::trim), Some(PID));
+            window.press("enter", cx);
+        })
+        .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_ne!(window.find("position-editor-undo").disabled(), Some(true));
+            window.click(FIELD, cx);
+            window.press("cmd-a", cx);
+            window.input("4HPwATDgc/ABMA", cx);
+            window.click(LOAD, cx);
+            window.click("position-editor-undo", cx);
+
+            window.click(FIELD, cx);
+            window.press("cmd-a", cx);
+            window.input("/////////////w", cx);
+        })
+        .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            window.click(LOAD, cx);
+            window.render_frame(cx);
+            assert!(window.find("position-editor-error").visible());
+            window.click("position-editor-save", cx);
+        })
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let position = loop {
+            cx.run_until_parked();
+            if let Some(position) = saved.borrow_mut().take() {
+                break position;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the editor did not save the loaded board"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let mut expected = [0; 26];
+        expected[0] = -2;
+        expected[6] = 2;
+        expected[17] = -1;
+        expected[25] = 1;
+        assert_eq!(position.board.as_slice(), expected);
+        assert_eq!(position.position_id, PID);
+        assert_eq!(position.player, 1);
+        assert_eq!(position.dice, [5, 2]);
+    }
 
     #[test]
     fn places_and_removes_checkers_on_points_and_the_correct_bar() {
