@@ -380,18 +380,26 @@ pub struct FooterEngineStatus {
     pub gnubg_health: EngineHealth,
     /// NeonGammon: the bundled Rust port.
     pub neongammon_health: EngineHealth,
+    pub puretd_health: EngineHealth,
+    pub tachiai_health: EngineHealth,
 }
 
 impl Default for FooterEngineStatus {
     fn default() -> Self {
-        Self {
-            gnubg_health: EngineHealth::Ready,
-            neongammon_health: EngineHealth::Ready,
-        }
+        Self::all(EngineHealth::Unavailable)
     }
 }
 
 impl FooterEngineStatus {
+    fn all(health: EngineHealth) -> Self {
+        Self {
+            gnubg_health: health,
+            neongammon_health: health,
+            puretd_health: health,
+            tachiai_health: health,
+        }
+    }
+
     fn engine_label(locale: Locale, engine_name: &str, health: EngineHealth) -> String {
         let key = match health {
             EngineHealth::Ready => "app.engineConnected",
@@ -994,9 +1002,7 @@ impl AppShell {
                         prior.shutdown_token().cancel();
                     }
                 }
-                self.engine_status.gnubg_health = EngineHealth::Unavailable;
-                self.engine_status.neongammon_health = EngineHealth::Unavailable;
-                cx.notify();
+                self.set_engine_status(FooterEngineStatus::all(EngineHealth::Unavailable), cx);
                 return;
             }
         };
@@ -1008,9 +1014,7 @@ impl AppShell {
                 let atlas = Arc::clone(&app_ctx.board_atlas);
                 (prior, themes_dir, atlas)
             });
-        self.engine_status.gnubg_health = EngineHealth::Busy;
-        self.engine_status.neongammon_health = EngineHealth::Busy;
-        cx.notify();
+        self.set_engine_status(FooterEngineStatus::all(EngineHealth::Busy), cx);
 
         if let Some(themes_dir) = themes_dir_for_scan
             && cx.try_global::<TokioBridge>().is_some()
@@ -1081,8 +1085,10 @@ impl AppShell {
                         Ok((runtime, facade, cfg)) => {
                             let restore_rx = facade.state().subscribe_database_restores();
                             if let Err(error) = app_ctx.remember_default_library() {
-                                shell.engine_status.gnubg_health = EngineHealth::Unavailable;
-                                shell.engine_status.neongammon_health = EngineHealth::Unavailable;
+                                shell.set_engine_status(
+                                    FooterEngineStatus::all(EngineHealth::Unavailable),
+                                    cx,
+                                );
                                 app_ctx.set_failed_error(&anyhow::Error::from(error));
                                 cx.set_global(app_ctx);
                                 drop(TokioBridge::handle(cx).spawn(shutdown_core_runtime(runtime)));
@@ -1130,8 +1136,10 @@ impl AppShell {
                         Err(err) => {
                             app_ctx.set_failed_error(&err);
                             cx.set_global(app_ctx);
-                            shell.engine_status.gnubg_health = EngineHealth::Unavailable;
-                            shell.engine_status.neongammon_health = EngineHealth::Unavailable;
+                            shell.set_engine_status(
+                                FooterEngineStatus::all(EngineHealth::Unavailable),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -1193,6 +1201,8 @@ impl AppShell {
                             shell.engine_status.gnubg_health
                         },
                         neongammon_health: health("neongammon"),
+                        puretd_health: health("puretd"),
+                        tachiai_health: health("tachiai"),
                     },
                     cx,
                 );
@@ -3223,16 +3233,13 @@ impl Render for ShellFooterView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = self.state.locale;
         let p = NeonTheme::current_palette(cx);
-        let gnubg_label = FooterEngineStatus::engine_label(
-            locale,
-            "GNUbg",
-            self.state.engine_status.gnubg_health,
-        );
-        let neongammon_label = FooterEngineStatus::engine_label(
-            locale,
-            "NeonGammon",
-            self.state.engine_status.neongammon_health,
-        );
+        let status = &self.state.engine_status;
+        let engines = [
+            ("gnubg", "GNUbg", status.gnubg_health),
+            ("neongammon", "NeonGammon", status.neongammon_health),
+            ("puretd", "PureTD", status.puretd_health),
+            ("tachiai", "TachiAI", status.tachiai_health),
+        ];
         let palette_label = I18n::t(locale, "ui-appearance", p.id.as_str());
         let mode_label = I18n::t(
             locale,
@@ -3245,21 +3252,9 @@ impl Render for ShellFooterView {
             "{} · {active_jobs}",
             I18n::t(locale, "analysis-catalog", "running")
         );
-        let shell_engines_a = self.shell.clone();
-        let shell_engines_b = self.shell.clone();
         let shell_appearance = self.shell.clone();
         let shell_jobs = self.shell.clone();
 
-        let gnubg_focus = window
-            .use_keyed_state("footer-gnubg-trigger-focus", cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let neongammon_focus = window
-            .use_keyed_state("footer-neongammon-trigger-focus", cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
         let jobs_focus = window
             .use_keyed_state("footer-active-jobs-focus", cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -3285,68 +3280,45 @@ impl Render for ShellFooterView {
                         .h_flex()
                         .items_center()
                         .gap(px(10.0))
-                        .child(
-                            gpui_kit::base::Button::new("footer-gnubg-trigger")
-                                .tab_stop(true)
-                                .track_focus(&gnubg_focus)
-                                .accessibility_label(gnubg_label.clone())
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(transparent)
-                                .focus_visible(move |s| s.border_2().border_color(p.accent))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_alt))
-                                .on_click(move |_, window, cx| {
-                                    let _ = shell_engines_a.update(cx, |s, cx| {
-                                        s.open_settings_modal_at(
-                                            SettingsCategory::Engines,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                })
-                                .child(
-                                    EngineStatusDot::new(
-                                        "footer-gnubg-status",
-                                        self.state.engine_status.gnubg_health,
-                                        gnubg_label,
-                                    )
-                                    .palette(p),
-                                ),
-                        )
-                        .child(
-                            gpui_kit::base::Button::new("footer-neongammon-trigger")
-                                .tab_stop(true)
-                                .track_focus(&neongammon_focus)
-                                .accessibility_label(neongammon_label.clone())
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(transparent)
-                                .focus_visible(move |s| s.border_2().border_color(p.accent))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_alt))
-                                .on_click(move |_, window, cx| {
-                                    let _ = shell_engines_b.update(cx, |s, cx| {
-                                        s.open_settings_modal_at(
-                                            SettingsCategory::Engines,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                })
-                                .child(
-                                    EngineStatusDot::new(
-                                        "footer-neongammon-status",
-                                        self.state.engine_status.neongammon_health,
-                                        neongammon_label,
-                                    )
-                                    .palette(p),
-                                ),
-                        )
+                        .children(engines.into_iter().map(|(id, name, health)| {
+                            let label = FooterEngineStatus::engine_label(locale, name, health);
+                            let focus = window
+                                .use_keyed_state(
+                                    SharedString::from(format!("footer-{id}-trigger-focus")),
+                                    cx,
+                                    |_, cx| cx.focus_handle(),
+                                )
+                                .read(cx)
+                                .clone();
+                            let shell = self.shell.clone();
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "footer-{id}-trigger"
+                            )))
+                            .tab_stop(true)
+                            .track_focus(&focus)
+                            .accessibility_label(label.clone())
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_alt))
+                            .on_click(move |_, window, cx| {
+                                let _ = shell.update(cx, |s, cx| {
+                                    s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
+                                });
+                            })
+                            .child(
+                                EngineStatusDot::new(
+                                    SharedString::from(format!("footer-{id}-status")),
+                                    health,
+                                    label,
+                                )
+                                .palette(p),
+                            )
+                        }))
                         .when(active_jobs > 0, |this| {
                             this.child(
                                 gpui_kit::base::Button::new("footer-active-jobs")
@@ -3817,6 +3789,57 @@ mod tests {
     use super::*;
     use neondojo::configuration::{ConfigurationLocale, UpdateConfiguration};
     use neondojo::runtime::CoreConfig;
+
+    #[gpui_kit::test]
+    fn footer_fits_all_engine_indicators_at_minimum_width(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Bounds, WindowBounds, WindowOptions, size, test::TestWindowExt};
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            crate::i18n::set_locale(Locale::De, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(720.)),
+                ))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.active_jobs = 3;
+                shell.sync_footer_chrome(cx);
+            });
+            window.render_frame(cx);
+            let footer = window.find("app-footer").bounds();
+            let appearance = window.find("footer-appearance-trigger").bounds();
+            for id in [
+                "footer-gnubg-trigger",
+                "footer-neongammon-trigger",
+                "footer-puretd-trigger",
+                "footer-tachiai-trigger",
+                "footer-active-jobs",
+            ] {
+                let item = window.find(id);
+                assert!(item.visible(), "{id} should be visible");
+                assert!(
+                    item.bounds().left() >= footer.left(),
+                    "{id} overlaps the left edge"
+                );
+                assert!(
+                    item.bounds().right() <= appearance.left(),
+                    "{id} overlaps Appearance"
+                );
+            }
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn help_opens_the_published_manuals(cx: &mut gpui_kit::TestAppContext) {

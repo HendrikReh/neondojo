@@ -142,7 +142,7 @@ Values must be strictly increasing between `0` and `1`. Changing thresholds imme
 
 ### Engines on this computer
 
-Open **Settings → Engines** to inspect engine status and tune CPU usage:
+The footer shows the availability of GNUbg, NeonGammon, PureTD and TachiAI. Click any engine indicator to open **Settings → Engines**, where you can inspect engine status and tune CPU usage.
 
 - **NeonGammon:** Built into `NeonDojo.app`; needs no setup. Default threads: **4** for analysis/duels, **2** for playing (configurable from 2 up to logical CPUs).
 - **PureTD:** Embedded in process (1–4 ply analysis, 1–3 ply play/duels, all-core rollouts). Uses bundled weights or `NEONDOJO_PURETD_HOME` / `local-data/puretd`.
