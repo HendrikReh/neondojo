@@ -54,8 +54,9 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    assert_eq!(tables.len(), 86);
+    assert_eq!(tables.len(), 87);
     assert!(tables.iter().any(|name| name == "match_pr_overrides"));
+    assert!(tables.iter().any(|name| name == "annotation_tags"));
     assert_eq!(
         collections,
         [
@@ -73,6 +74,68 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
     );
     assert!(dangling.is_empty());
     library.close().await
+}
+
+#[tokio::test]
+async fn upgrading_annotation_tags_from_version_11_preserves_notes() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store, codec::Json};
+    static V11: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(11).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let v11 = Store::open(fixture.path.clone(), &V11).await?;
+    v11.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO matches
+                 (id, filename, format, sha256, white, black, match_length, position_count,
+                  created_at, match_no, original, sgf)
+             VALUES (zeroblob(16), 'match.sgf', 'sgf', 'old', 'White', 'Black',
+                     7, 0, 0, 1, x'', '');
+             INSERT INTO annotations
+                 (id, match_uuid, tags, comment, version, updated_at, search_text)
+             VALUES (zeroblob(16), zeroblob(16),
+                     json_array('Opening', '  ÜBER  ANALYSE  ', 'über analyse'),
+                     'Keep this note', 6, 125, 'old search text');",
+        )?;
+        Ok(())
+    })
+    .await?;
+    v11.close().await?;
+
+    let upgraded = Library::open_existing(fixture.path.clone()).await?;
+    upgraded
+        .store()
+        .read(|db| -> Result<()> {
+            let (tags, comment, version, updated_at, search_text) = db.query_row(
+                "SELECT tags, comment, version, updated_at, search_text FROM annotations",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, Json<Vec<String>>>(0)?.0,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                },
+            )?;
+            assert_eq!(tags, ["opening", "über analyse"]);
+            assert_eq!(comment, "Keep this note");
+            assert_eq!(version, 6);
+            assert_eq!(updated_at, 125);
+            assert_eq!(search_text, "keep this note opening über analyse");
+            let names = db
+                .prepare("SELECT name FROM annotation_tags ORDER BY name")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(names.contains(&"über analyse".into()));
+            assert!(names.contains(&"backgame".into()));
+            assert!(!names.contains(&"Opening".into()));
+            Ok(())
+        })
+        .await?;
+    upgraded.close().await
 }
 
 #[tokio::test]

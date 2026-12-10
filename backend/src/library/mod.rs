@@ -42,6 +42,7 @@ mod tests;
 
 pub use crate::sqlite_store::OpenError;
 use crate::{
+    annotations::SUGGESTED_ANNOTATION_TAGS,
     domain_error::DomainError,
     sqlite_store::{Schema, Store, lock::FileLock},
 };
@@ -62,7 +63,7 @@ pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
     steps: &[
         version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
-        version_9, version_10, version_11,
+        version_9, version_10, version_11, version_12,
     ],
     functions: functions::register,
     // Released schemas are immutable. Add future changes in a new step.
@@ -163,6 +164,35 @@ fn version_10(tx: &Transaction<'_>) -> Result<()> {
 
 fn version_11(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("schema_v11.sql"))?;
+    Ok(())
+}
+
+fn version_12(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute(
+        &format!(
+            "WITH normalized AS MATERIALIZED (
+                 SELECT a.id, (
+                     SELECT json_group_array(name ORDER BY name) FROM (
+                         SELECT DISTINCT nd_annotation_tag(tag.value) AS name
+                         FROM json_each(a.tags) tag WHERE tag.type = 'text'
+                     ) WHERE name <> ''
+                 ) AS tags
+                 FROM annotations a
+                 WHERE json_array_length(a.tags) > 0
+             )
+             UPDATE annotations SET tags = normalized.tags, search_text = {}
+             FROM normalized
+             WHERE annotations.id = normalized.id AND annotations.tags <> normalized.tags",
+            derived::annotation_search_text("annotations.comment", "normalized.tags")
+        ),
+        [],
+    )?;
+    tx.execute_batch(include_str!("schema_v12.sql"))?;
+    let mut seed =
+        tx.prepare("INSERT INTO annotation_tags(name) VALUES (?1) ON CONFLICT(name) DO NOTHING")?;
+    for name in SUGGESTED_ANNOTATION_TAGS {
+        seed.execute([name])?;
+    }
     Ok(())
 }
 

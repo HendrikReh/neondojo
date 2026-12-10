@@ -10,6 +10,40 @@ use uuid::Uuid;
 
 pub(crate) mod sqlite;
 
+/// Built-in tag names seeded when a library first gains a shared catalog.
+pub const SUGGESTED_ANNOTATION_TAGS: &[&str] = &[
+    "anchor",
+    "backgame",
+    "bearoff",
+    "blitz",
+    "blunder",
+    "checker play",
+    "contact",
+    "cube",
+    "double",
+    "endgame",
+    "error",
+    "holding game",
+    "opening",
+    "pass",
+    "prime",
+    "race",
+    "redouble",
+    "rollout",
+    "study",
+    "take",
+    "timing",
+    "too good",
+    "volatility",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnnotationTag {
+    pub name: String,
+    /// Number of saved annotations using this tag across the main library.
+    pub uses: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnnotationKind {
@@ -143,15 +177,19 @@ pub(crate) fn normalize_tag(tag: &str) -> ApiResult<String> {
     if tag.chars().any(char::is_control) {
         return Err(ApiError::invalid("Tags cannot contain control characters"));
     }
-    let tag = tag
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let tag = tag_spelling(tag);
     if tag.chars().count() > 64 {
         return Err(ApiError::invalid("Tags must be at most 64 characters"));
     }
     Ok(tag)
+}
+
+/// Canonical spelling, also used by the main library's annotation tag schema.
+pub(crate) fn tag_spelling(tag: &str) -> String {
+    tag.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 pub(crate) fn validate_update(mut update: AnnotationUpdate) -> ApiResult<AnnotationUpdate> {

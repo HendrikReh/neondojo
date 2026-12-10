@@ -23,8 +23,9 @@ use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use crate::workspaces::study::common::{game_plan_label, mistake_kind_label};
 use gpui_kit::{
-    App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    AnyElement, App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
+    Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState, Textarea, TextareaState},
     div,
@@ -82,6 +83,7 @@ pub struct NotesViewProps<'a> {
     pub saved_feedback: bool,
     pub validation_error: Option<&'a UiText>,
     pub tag_input: &'a Entity<InputState>,
+    pub tag_picker: AnyElement,
     pub comment_input: &'a Entity<TextareaState>,
     pub import_warnings: &'a [ImportWarning],
     pub has_game_target: bool,
@@ -347,6 +349,8 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 ),
         );
 
+    let tag_section = tag_section.child(props.tag_picker);
+
     // Comment editor (<= 20,000 chars) + Save button
     let comment_section = div()
         .v_flex()
@@ -524,6 +528,7 @@ struct MoveNotesDialogState {
     comment_binding: NoteEditorBinding,
     _comment_subscription: Subscription,
     tag_input: Entity<InputState>,
+    tag_names: Vec<String>,
 }
 
 /// Opens the `MoveNotesDialog` modal browsing all game decisions (checker + cube)
@@ -592,8 +597,24 @@ pub fn open_move_notes_dialog(
             comment_binding: NoteEditorBinding::default(),
             _comment_subscription: subscription,
             tag_input,
+            tag_names: Vec::new(),
         }
     });
+
+    if let Some(task) = crate::tokio_bridge::spawn_facade_read(cx, |facade| async move {
+        facade.annotation_tag_names().await
+    }) {
+        let picker_view = state.downgrade();
+        cx.spawn(async move |cx| {
+            if let Ok(Ok(names)) = task.await {
+                let _ = picker_view.update(cx, |view, cx| {
+                    view.tag_names = names;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
 
     load_move_notes_selection(&state, window, cx);
 
@@ -608,9 +629,26 @@ pub fn open_move_notes_dialog(
         window,
         cx,
         cfg,
-        move |_window: &mut Window, cx: &mut App| {
+        move |window: &mut Window, cx: &mut App| {
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
+            let picker = body_state.update(cx, |view, cx| {
+                crate::ui::tags::tag_picker(
+                    "move-notes-tag-picker",
+                    view.tag_names.iter().cloned(),
+                    None,
+                    |view, tag, _, cx| {
+                        if let Some(key) = view.moves.get(view.selected_idx).map(move_note_key) {
+                            view.status_msg =
+                                view.drafts.as_mut(cx).ensure_entry(key).add_tag(&tag).err();
+                            cx.notify();
+                        }
+                    },
+                    window,
+                    cx,
+                )
+                .disabled(view.saving)
+            });
             let s = body_state.read(cx);
             let cur_move = s.moves.get(s.selected_idx);
             let total = s.moves.len();
@@ -779,6 +817,7 @@ pub fn open_move_notes_dialog(
                                     }),
                             ),
                     )
+                    .child(picker)
                     .when(!tags.is_empty(), |el| {
                         el.child(div().h_flex().flex_wrap().gap(px(4.0)).children(
                             tags.into_iter().map(|t| {

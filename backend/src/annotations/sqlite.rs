@@ -9,13 +9,13 @@
 
 use super::{
     ANNOTATION_MATCH_JOIN_SQL, ANNOTATION_MATCH_UUID_EXPR, Annotation, AnnotationHit,
-    AnnotationKind, AnnotationPage, AnnotationUpdate,
+    AnnotationKind, AnnotationPage, AnnotationTag, AnnotationUpdate, normalize_tag,
 };
 use crate::{
     domain_error::DomainError,
     library::derived,
     sqlite_store::{
-        Store,
+        Store, WriteTx,
         codec::{Id, Json, Micros},
         sql::{Sql, uuid},
     },
@@ -344,4 +344,163 @@ pub(super) async fn tags(
                 .collect::<rusqlite::Result<_>>()?)
         })
         .await
+}
+
+/// All registered names, including tags that have no assignments.
+pub(crate) async fn tag_names(library: &Store) -> Result<Vec<String>, DomainError> {
+    library
+        .read(|db| {
+            Ok(db
+                .prepare("SELECT name FROM annotation_tags ORDER BY name")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
+pub(crate) async fn tag_catalog(library: &Store) -> Result<Vec<AnnotationTag>, DomainError> {
+    library
+        .read(|db| {
+            Ok(db
+                .prepare(
+                    "SELECT catalog.name, coalesce(usage.uses, 0)
+                     FROM annotation_tags catalog
+                     LEFT JOIN (
+                         SELECT tag.value AS name, count(DISTINCT a.id) AS uses
+                         FROM annotations a, json_each(a.tags) tag
+                         WHERE tag.type = 'text' GROUP BY tag.value
+                     ) usage ON usage.name = catalog.name
+                     ORDER BY catalog.name",
+                )?
+                .query_map([], |row| {
+                    Ok(AnnotationTag {
+                        name: row.get(0)?,
+                        uses: row.get(1)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
+fn catalog_name(name: &str) -> Result<String, DomainError> {
+    let name = normalize_tag(name)?;
+    if name.is_empty() {
+        return Err(DomainError::invalid("Enter a tag name"));
+    }
+    Ok(name)
+}
+
+fn tag_exists(db: &Connection, name: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM annotation_tags WHERE name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
+}
+
+pub(crate) async fn create_tag(library: &Store, name: String) -> Result<String, DomainError> {
+    let name = catalog_name(&name)?;
+    library
+        .write(move |tx| {
+            let inserted = tx.execute(
+                "INSERT INTO annotation_tags(name) VALUES (?1) ON CONFLICT(name) DO NOTHING",
+                [&name],
+            )?;
+            if inserted == 0 {
+                return Err(DomainError::conflict("A tag with this name already exists"));
+            }
+            Ok(name)
+        })
+        .await
+}
+
+pub(crate) async fn rename_tag(
+    library: &Store,
+    from: String,
+    to: String,
+) -> Result<String, DomainError> {
+    let from = catalog_name(&from)?;
+    let to = catalog_name(&to)?;
+    library
+        .write(move |tx| {
+            if !tag_exists(tx, &from)? {
+                return Err(DomainError::missing());
+            }
+            if from != to {
+                if tag_exists(tx, &to)? {
+                    return Err(DomainError::conflict("A tag with this name already exists"));
+                }
+                tx.execute(
+                    "UPDATE annotation_tags SET name = ?2 WHERE name = ?1",
+                    params![from, to],
+                )?;
+                rewrite_tag(tx, &from, Some(&to))?;
+            }
+            Ok(to)
+        })
+        .await
+}
+
+pub(crate) async fn remove_tag(
+    library: &Store,
+    name: String,
+    expected_uses: i64,
+) -> Result<(), DomainError> {
+    let name = catalog_name(&name)?;
+    if expected_uses < 0 {
+        return Err(DomainError::invalid(
+            "Expected tag use count must be nonnegative",
+        ));
+    }
+    library
+        .write(move |tx| {
+            if !tag_exists(tx, &name)? {
+                return Err(DomainError::missing());
+            }
+            let uses: i64 = tx.query_row(
+                "SELECT count(*) FROM annotations a WHERE EXISTS (
+                     SELECT 1 FROM json_each(a.tags) tag WHERE tag.value = ?1
+                 )",
+                [&name],
+                |row| row.get(0),
+            )?;
+            if uses != expected_uses {
+                return Err(DomainError::conflict(
+                    "Tag use changed; review its assignments again",
+                ));
+            }
+            if uses > 0 {
+                rewrite_tag(tx, &name, None)?;
+            }
+            tx.execute("DELETE FROM annotation_tags WHERE name = ?1", [&name])?;
+            Ok(())
+        })
+        .await
+}
+
+/// Rewrite only annotations that use `from`. A missing replacement removes it.
+fn rewrite_tag(tx: &WriteTx<'_>, from: &str, to: Option<&str>) -> rusqlite::Result<()> {
+    tx.execute(
+        &format!(
+            "WITH rewritten AS MATERIALIZED (
+                 SELECT a.id, (
+                     SELECT json_group_array(
+                         CASE WHEN tag.value = ?1 THEN ?2 ELSE tag.value END
+                         ORDER BY CASE WHEN tag.value = ?1 THEN ?2 ELSE tag.value END
+                     )
+                     FROM json_each(a.tags) tag WHERE tag.value <> ?1 OR ?2 IS NOT NULL
+                 ) AS tags
+                 FROM annotations a WHERE EXISTS (
+                     SELECT 1 FROM json_each(a.tags) tag WHERE tag.value = ?1
+                 )
+             )
+             UPDATE annotations SET tags = rewritten.tags, version = version + 1,
+                 updated_at = ?3, search_text = {}
+             FROM rewritten WHERE annotations.id = rewritten.id",
+            derived::annotation_search_text("annotations.comment", "rewritten.tags")
+        ),
+        params![from, to, Micros(tx.now())],
+    )?;
+    Ok(())
 }

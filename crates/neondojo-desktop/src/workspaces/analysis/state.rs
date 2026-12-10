@@ -928,7 +928,7 @@ impl NoteDraft {
     }
 
     pub fn add_tag(&mut self, raw: &str) -> Result<(), UiText> {
-        let normalized = raw.trim().to_string();
+        let normalized = crate::ui::tags::lowercase_tag(raw);
         if normalized.is_empty() {
             return Err(UiText::localized("annotation", "emptyTag"));
         }
@@ -938,7 +938,7 @@ impl NoteDraft {
         if self
             .tags
             .iter()
-            .any(|t| t.eq_ignore_ascii_case(&normalized))
+            .any(|t| crate::ui::tags::lowercase_tag(t) == normalized)
         {
             return Ok(());
         }

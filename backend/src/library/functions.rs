@@ -193,6 +193,10 @@ fn is_empty_xg_analysis(data: &Value) -> bool {
 /// Register every function the main library schema uses on `db`.
 pub fn register(db: &Connection) -> rusqlite::Result<()> {
     store_functions::register(db)?;
+    db.create_scalar_function("nd_annotation_tag", 1, SCHEMA_FUNCTION, |context| {
+        let tag = context.get::<Option<String>>(0)?;
+        Ok(tag.as_deref().map(crate::annotations::tag_spelling))
+    })?;
     // nd_match_context(match_id, n) -> the n-th entry, counted from 1.
     db.create_scalar_function("nd_match_context", 2, SCHEMA_FUNCTION, |context| {
         let (ValueRef::Text(match_id), ValueRef::Integer(n)) =

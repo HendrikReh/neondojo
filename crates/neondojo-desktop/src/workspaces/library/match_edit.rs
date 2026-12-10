@@ -2,13 +2,14 @@ use super::{LibraryWorkspace, state::can_show_match_pr};
 use crate::{
     events::ChangedMatches,
     i18n::{current_locale, format_domain_error},
-    theme::{NeonPalette, NeonTheme, NeonTypographyExt},
+    theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
         icons::ActionIconName,
         modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
+        tags::{append_tag, tag_lines, tag_picker},
     },
 };
 use chrono::NaiveDate;
@@ -324,18 +325,11 @@ impl MatchDraft {
     }
 }
 
-fn tag_lines(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|tag| !tag.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 struct MatchEditorView {
     workspace: Entity<LibraryWorkspace>,
     facade: BackendFacade,
     draft: Option<MatchDraft>,
+    tag_names: Vec<String>,
     busy: ModalBusyLock,
     error: Option<SharedString>,
 }
@@ -390,11 +384,12 @@ impl MatchEditorView {
         &self,
         key: Field,
         field: &FieldDraft,
-        bulk: bool,
-        p: NeonPalette,
-        locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let bulk = self.draft.as_ref().is_some_and(MatchDraft::is_bulk);
+        let p = NeonTheme::current_palette(cx);
+        let locale = current_locale(cx);
         let label = I18n::t(locale, "library", key.label());
         let busy = self.busy.is_busy_cx(cx);
         let needs_opt_in = bulk && !matches!(key, AddTags | RemoveTags);
@@ -466,6 +461,33 @@ impl MatchEditorView {
             .gap(px(4.0))
             .child(heading)
             .child(editor)
+            .when(matches!(key, Tags | AddTags | RemoveTags), |el| {
+                el.child(
+                    tag_picker(
+                        match key {
+                            Tags => "library-edit-tags-picker",
+                            AddTags => "library-edit-add-tags-picker",
+                            _ => "library-edit-remove-tags-picker",
+                        },
+                        self.tag_names.iter().cloned(),
+                        None,
+                        move |view, tag, window, cx| {
+                            if let Some(FieldDraft {
+                                editor: Editor::Multiline(input),
+                                ..
+                            }) = view.draft.as_ref().and_then(|draft| draft.fields.get(&key))
+                            {
+                                input.update(cx, |field, cx| {
+                                    field.set_value(append_tag(&field.value(), tag), window, cx);
+                                });
+                            }
+                        },
+                        window,
+                        cx,
+                    )
+                    .disabled(disabled),
+                )
+            })
             .into_any_element()
     }
 }
@@ -507,12 +529,11 @@ impl Render for MatchEditorView {
             .max_h((window.viewport_size().height - px(170.0)).max(px(180.0)))
             .overflow_y_scroll();
         if let Some(draft) = &self.draft {
-            let bulk = draft.is_bulk();
             for keys in FIELD_ROWS {
                 let mut row = div().h_flex().items_start().gap(px(12.0)).flex_none();
                 for &key in *keys {
                     if let Some(field) = draft.fields.get(&key) {
-                        row = row.child(self.render_field(key, field, bulk, p, locale, cx));
+                        row = row.child(self.render_field(key, field, window, cx));
                     }
                 }
                 body = body.child(row);
@@ -571,6 +592,7 @@ impl LibraryWorkspace {
             workspace,
             facade: facade.clone(),
             draft: None,
+            tag_names: Vec::new(),
             busy: busy.clone(),
             error: None,
         });
@@ -599,10 +621,12 @@ impl LibraryWorkspace {
             None,
         );
 
-        let task = TokioBridge::read(
-            cx,
-            move || async move { facade.get_match_edit_rows(ids).await },
-        );
+        let task = TokioBridge::read(cx, move || async move {
+            tokio::join!(
+                facade.get_match_edit_rows(ids),
+                facade.annotation_tag_names()
+            )
+        });
         let window_handle = window.window_handle();
         cx.spawn(async move |_, cx| {
             let result = task.await;
@@ -610,8 +634,13 @@ impl LibraryWorkspace {
                 view.update(cx, |view, cx| {
                     view.busy.set_busy_cx(false, cx);
                     match result {
-                        Ok(Ok(rows)) => view.draft = Some(MatchDraft::new(rows, window, cx)),
-                        Ok(Err(err)) => view.error = Some(format_domain_error(locale, &err).into()),
+                        Ok((Ok(rows), tags)) => {
+                            view.draft = Some(MatchDraft::new(rows, window, cx));
+                            view.tag_names = tags.unwrap_or_default();
+                        }
+                        Ok((Err(err), _)) => {
+                            view.error = Some(format_domain_error(locale, &err).into())
+                        }
                         Err(err) => view.error = Some(err.to_string().into()),
                     }
                     cx.notify();

@@ -2061,6 +2061,28 @@ impl SavedPositionsView {
             .items_center()
             .justify_between()
             .gap(px(8.0))
+            .child({
+                let parent = ent.clone();
+                ActionButton::new("positions-manage-tags")
+                    .icon(ActionIconName::Tags)
+                    .label(I18n::t(locale, "annotation", "manageTags"))
+                    .palette(p)
+                    .disabled(self.facade.is_none())
+                    .on_click(move |_, window, cx| {
+                        let Some(facade) = parent.read(cx).facade.clone() else {
+                            return;
+                        };
+                        let parent = parent.clone();
+                        crate::ui::tags::open_tag_manager(
+                            facade,
+                            move |cx| {
+                                parent.update(cx, |view, cx| view.load_page(view.page, cx));
+                            },
+                            window,
+                            cx,
+                        );
+                    })
+            })
             .child(
                 div()
                     .h_flex()
@@ -2739,13 +2761,35 @@ impl SavedPositionsView {
         );
 
         // Tags & notes
-        if !hit.tags.is_empty() || !hit.notes.is_empty() {
+        {
             let mut notes_box = div()
                 .v_flex()
                 .gap(px(4.0))
                 .pt(px(6.0))
                 .border_t_1()
-                .border_color(p.border);
+                .border_color(p.border)
+                .child(
+                    ActionButton::new("saved-preview-edit-tags")
+                        .icon(ActionIconName::Tags)
+                        .label(I18n::t(locale, "annotation", "editPositionTags"))
+                        .palette(p)
+                        .disabled(self.facade.is_none())
+                        .on_click(move |_, window, cx| {
+                            let Some(facade) = ent.read(cx).facade.clone() else {
+                                return;
+                            };
+                            let parent = ent.clone();
+                            crate::ui::tags::open_position_tags(
+                                hit_id,
+                                facade,
+                                move |cx| {
+                                    parent.update(cx, |view, cx| view.load_page(view.page, cx))
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                );
             if !hit.tags.is_empty() {
                 let mut tag_row = div().h_flex().flex_wrap().gap(px(4.0));
                 for tag in &hit.tags {

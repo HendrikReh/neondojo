@@ -14,7 +14,8 @@ use crate::{
     },
     analysis_timing::{self, AnalysisRemainingTime},
     annotations::{
-        self, Annotation, AnnotationKind, AnnotationPage, AnnotationUpdate, SearchQuery, TagQuery,
+        self, Annotation, AnnotationKind, AnnotationPage, AnnotationTag, AnnotationUpdate,
+        SearchQuery, TagQuery,
     },
     api::{
         self, JobRequest, MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest,
@@ -421,6 +422,41 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             annotations::list_annotation_tags(&self.state, query).await
+        })
+    }
+
+    pub fn annotation_tag_names(&self) -> FacadeFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::tag_names(self.state.library()).await
+        })
+    }
+
+    pub fn annotation_tag_catalog(&self) -> FacadeFuture<'_, Vec<AnnotationTag>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::tag_catalog(self.state.library()).await
+        })
+    }
+
+    pub fn create_annotation_tag(&self, name: String) -> FacadeFuture<'_, String> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::create_tag(self.state.library(), name).await
+        })
+    }
+
+    pub fn rename_annotation_tag(&self, from: String, to: String) -> FacadeFuture<'_, String> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::rename_tag(self.state.library(), from, to).await
+        })
+    }
+
+    pub fn remove_annotation_tag(&self, name: String, expected_uses: i64) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::remove_tag(self.state.library(), name, expected_uses).await
         })
     }
 

@@ -167,6 +167,7 @@ pub struct AnalysisWorkspace {
     // Board & input child entities
     board_view: Entity<BoardView>,
     tag_input: Entity<InputState>,
+    note_tag_names: Vec<String>,
     comment_input: Entity<TextareaState>,
     comment_binding: NoteEditorBinding,
     new_deck_input: Entity<InputState>,
@@ -400,6 +401,7 @@ impl AnalysisWorkspace {
             _job_subscription: job_subscription,
             board_view,
             tag_input,
+            note_tag_names: Vec::new(),
             comment_input,
             comment_binding: NoteEditorBinding::default(),
             new_deck_input,
@@ -2483,18 +2485,41 @@ impl AnalysisWorkspace {
         };
 
         let read = TokioBridge::read(cx, move || async move {
-            facade.get_annotations(key.kind, key.target_id).await
+            tokio::join!(
+                facade.get_annotations(key.kind, key.target_id),
+                facade.annotation_tag_names()
+            )
         });
 
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(ann)) = read.await else {
+            let Ok((annotation, names)) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
-                ws.notes_drafts.as_mut(cx).merge_loaded(&ann);
+                if let Ok(ann) = annotation {
+                    ws.notes_drafts.as_mut(cx).merge_loaded(&ann);
+                }
+                if let Ok(names) = names {
+                    ws.note_tag_names = names;
+                    cx.notify();
+                }
             });
         })
         .detach();
+    }
+
+    fn add_note_tag(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.current_note_target_key() else {
+            return false;
+        };
+        self.notes_validation_error = self
+            .notes_drafts
+            .as_mut(cx)
+            .ensure_entry(key)
+            .add_tag(raw)
+            .err();
+        cx.notify();
+        self.notes_validation_error.is_none()
     }
 
     fn save_current_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4517,7 +4542,6 @@ impl Render for AnalysisWorkspace {
 
             AnalysisDetailTab::Notes => {
                 let target_key = self.current_note_target_key();
-                let draft = target_key.and_then(|k| self.notes_drafts.read(cx).get(k));
                 let notes_callbacks = NotesCallbacks {
                     on_select_scope: {
                         let e = ent.clone();
@@ -4536,22 +4560,10 @@ impl Render for AnalysisWorkspace {
                         Rc::new(move |_, w, cx| {
                             e.update(cx, |ws, cx| {
                                 let raw = ws.tag_input.read(cx).value().to_string();
-                                if let Some(key) = ws.current_note_target_key() {
-                                    let result =
-                                        ws.notes_drafts.as_mut(cx).ensure_entry(key).add_tag(&raw);
-                                    match result {
-                                        Ok(()) => {
-                                            ws.notes_validation_error = None;
-                                            ws.tag_input.update(cx, |inp, cx| {
-                                                inp.set_value("", w, cx);
-                                            });
-                                        }
-                                        Err(err) => {
-                                            ws.notes_validation_error = Some(err);
-                                        }
-                                    }
+                                if ws.add_note_tag(&raw, cx) {
+                                    ws.tag_input
+                                        .update(cx, |input, cx| input.set_value("", w, cx));
                                 }
-                                cx.notify();
                             })
                         })
                     },
@@ -4593,8 +4605,22 @@ impl Render for AnalysisWorkspace {
                     },
                 };
 
+                let tag_picker = crate::ui::tags::tag_picker(
+                    "analysis-note-tag-picker",
+                    self.note_tag_names.iter().cloned(),
+                    None,
+                    |view, tag, _, cx| {
+                        view.add_note_tag(&tag, cx);
+                    },
+                    window,
+                    cx,
+                )
+                .disabled(target_key.is_none() || self.notes_saving)
+                .into_any_element();
+                let draft = target_key.and_then(|k| self.notes_drafts.read(cx).get(k));
                 render_notes_inspector(
                     NotesViewProps {
+                        tag_picker,
                         scope: self.notes_scope,
                         target_key,
                         draft,

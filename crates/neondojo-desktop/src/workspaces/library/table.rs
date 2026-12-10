@@ -220,6 +220,31 @@ impl LibraryWorkspace {
                     })
                     .child({
                         let ent = entity.clone();
+                        ActionButton::new("library-manage-tags")
+                            .icon(ActionIconName::Tags)
+                            .label(I18n::t(locale, "annotation", "manageTags"))
+                            .dense_nav()
+                            .palette(p)
+                            .disabled(self.facade.is_none())
+                            .on_click(move |_, window, cx| {
+                                let Some(facade) = ent.read(cx).facade.clone() else {
+                                    return;
+                                };
+                                let parent = ent.clone();
+                                crate::ui::tags::open_tag_manager(
+                                    facade,
+                                    move |cx| {
+                                        parent.update(cx, |view, cx| {
+                                            view.refresh_on_library_mutated(cx)
+                                        });
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            })
+                    })
+                    .child({
+                        let ent = entity.clone();
                         ActionButton::new("library-refresh-btn")
                             .icon(ActionIconName::Refresh)
                             .tooltip(I18n::t(locale, "workspace", "retry"))

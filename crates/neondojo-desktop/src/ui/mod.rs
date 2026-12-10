@@ -20,6 +20,7 @@ pub(crate) mod radio_navigation;
 pub(crate) mod searchable_select;
 pub mod splitter;
 pub mod table;
+pub(crate) mod tags;
 pub mod text_nav;
 
 use crate::theme::TABLE_CHECKBOX_TARGET_SIZE;
