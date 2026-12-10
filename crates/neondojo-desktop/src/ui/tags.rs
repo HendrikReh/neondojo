@@ -13,9 +13,9 @@ use crate::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window,
+    AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -554,10 +554,112 @@ impl Render for TagManager {
     }
 }
 
-struct PositionTagEditor {
+pub(crate) fn new_tag_input(
+    initial: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TextareaState> {
+    cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .rows(4)
+            .placeholder(I18n::t(current_locale(cx), "annotation", "tagEntryLines"))
+            .default_value(initial)
+    })
+}
+
+pub(crate) struct TagEditor<'a> {
+    pub title: &'static str,
+    pub input: &'a Entity<TextareaState>,
+    pub input_id: &'static str,
+    pub cloud_id: &'static str,
+    pub styles: &'a [AnnotationTagStyle],
+    pub disabled: bool,
+}
+
+pub(crate) fn render_tag_editor<V: 'static>(
+    editor: TagEditor<'_>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Div {
+    let locale = current_locale(cx);
+    let p = NeonTheme::current_palette(cx);
+    let label = |key| I18n::t(locale, "annotation", key);
+    let selected = tag_lines(&editor.input.read(cx).value());
+    let pick_input = editor.input.clone();
+    let picker = edit_tag_cloud(
+        editor.cloud_id,
+        editor.styles,
+        &selected,
+        editor.disabled,
+        move |_, tag, window, cx| {
+            pick_input.update(cx, |field, cx| {
+                field.set_value(toggle_tag_line(&field.value(), tag), window, cx);
+            });
+        },
+        window,
+        cx,
+    );
+    let clear_input = editor.input.clone();
+    div()
+        .v_flex()
+        .gap(px(12.))
+        .child(
+            dialog_section_card(
+                editor.title,
+                Some(SharedString::from(selected.len().to_string())),
+                p,
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(label("tagNamesHint")),
+                    )
+                    .when(!selected.is_empty(), |row| {
+                        row.child(
+                            ActionButton::new(SharedString::from(format!(
+                                "{}-clear",
+                                editor.input_id
+                            )))
+                            .icon(ActionIconName::Clear)
+                            .tooltip(label("clearTags"))
+                            .ghost()
+                            .dense_nav()
+                            .palette(p)
+                            .disabled(editor.disabled)
+                            .on_click(move |_, window, cx| {
+                                clear_input.update(cx, |field, cx| {
+                                    field.set_value(String::new(), window, cx);
+                                });
+                            }),
+                        )
+                    }),
+            )
+            .child(
+                div().id(editor.input_id).test_support().child(
+                    Textarea::new(editor.input)
+                        .accessibility_id(editor.input_id)
+                        .aria_label(editor.title)
+                        .disabled(editor.disabled),
+                ),
+            ),
+        )
+        .child(dialog_section_card(label("chooseTag"), None, p).child(picker))
+}
+
+struct RecordTagEditor {
+    kind: AnnotationKind,
     id: uuid::Uuid,
     annotation: Option<Annotation>,
-    field: gpui_kit::Entity<TextareaState>,
+    field: Entity<TextareaState>,
     tag_styles: Vec<AnnotationTagStyle>,
     facade: BackendFacade,
     busy: ModalBusyLock,
@@ -565,30 +667,22 @@ struct PositionTagEditor {
     on_change: Rc<dyn Fn(&mut App)>,
 }
 
-pub(crate) fn open_position_tags(
+pub(crate) fn open_record_tags(
+    kind: AnnotationKind,
     id: uuid::Uuid,
+    title: &'static str,
     facade: BackendFacade,
     on_change: impl Fn(&mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let locale = current_locale(cx);
     let busy = ModalBusyLock::new_entity(true, cx);
-    let field = cx.new(|cx| {
-        TextareaState::new(window, cx).rows(4).placeholder(I18n::t(
-            locale,
-            "annotation",
-            "tagEntryLines",
-        ))
-    });
+    let field = new_tag_input(String::new(), window, cx);
     let data = facade.clone();
     let task = TokioBridge::read(cx, move || async move {
-        tokio::join!(
-            data.get_annotations(AnnotationKind::Position, id),
-            data.annotation_tag_styles(),
-        )
+        tokio::join!(data.get_annotations(kind, id), data.annotation_tag_styles(),)
     });
-    let view = cx.new(|cx: &mut Context<PositionTagEditor>| {
+    let view = cx.new(|cx: &mut Context<RecordTagEditor>| {
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -611,7 +705,8 @@ pub(crate) fn open_position_tags(
             });
         })
         .detach();
-        PositionTagEditor {
+        RecordTagEditor {
+            kind,
             id,
             annotation: None,
             field,
@@ -625,14 +720,14 @@ pub(crate) fn open_position_tags(
     open_modal_dialog(
         window,
         cx,
-        ModalConfig::new(I18n::t(locale, "annotation", "editPositionTags")).busy_lock(busy),
+        ModalConfig::new(title).busy_lock(busy),
         move |_, _| view.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> AnyElement>,
         None,
     );
 }
 
-impl PositionTagEditor {
+impl RecordTagEditor {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(annotation) = &self.annotation else {
             return;
@@ -645,12 +740,11 @@ impl PositionTagEditor {
             comment: annotation.comment.clone(),
             tags: tag_lines(&self.field.read(cx).value()),
         };
+        let kind = self.kind;
         let id = self.id;
         let facade = self.facade.clone();
         let task = TokioBridge::write(cx, move || async move {
-            facade
-                .save_annotations(AnnotationKind::Position, id, update)
-                .await
+            facade.save_annotations(kind, id, update).await
         });
         self.error = None;
         self.busy.set_busy_cx(true, cx);
@@ -676,27 +770,12 @@ impl PositionTagEditor {
     }
 }
 
-impl Render for PositionTagEditor {
+impl Render for RecordTagEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
-        let label = |key| I18n::t(locale, "annotation", key);
         let busy = self.busy.is_busy_cx(cx);
         let ready = !busy && self.annotation.is_some();
-        let selected = tag_lines(&self.field.read(cx).value());
-        let picker = edit_tag_cloud(
-            "saved-position-tag-cloud",
-            &self.tag_styles,
-            &selected,
-            !ready,
-            |view, tag, window, cx| {
-                view.field.update(cx, |field, cx| {
-                    field.set_value(toggle_tag_line(&field.value(), tag), window, cx);
-                });
-            },
-            window,
-            cx,
-        );
         div()
             .v_flex()
             .gap(px(12.))
@@ -707,78 +786,41 @@ impl Render for PositionTagEditor {
                 }
             }))
             .when_some(self.error.clone(), |el, error| {
+                el.child(StatusBanner::new("record-tag-error", BannerKind::Error, error).palette(p))
+            })
+            .when(self.annotation.is_some(), |el| {
+                el.child(render_tag_editor(
+                    TagEditor {
+                        title: I18n::t(locale, "annotation", "tags"),
+                        input: &self.field,
+                        input_id: "record-tag-lines",
+                        cloud_id: "record-tag-cloud",
+                        styles: &self.tag_styles,
+                        disabled: !ready,
+                    },
+                    window,
+                    cx,
+                ))
+            })
+            .when(self.annotation.is_none() && busy, |el| {
                 el.child(
-                    StatusBanner::new("position-tag-error", BannerKind::Error, error).palette(p),
+                    div()
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "library", "loading")),
                 )
             })
             .child(
-                dialog_section_card(
-                    label("tags"),
-                    Some(SharedString::from(selected.len().to_string())),
-                    p,
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(label("tagNamesHint")),
-                        )
-                        .when(!selected.is_empty(), |row| {
-                            row.child(
-                                ActionButton::new("position-tag-clear")
-                                    .icon(ActionIconName::Clear)
-                                    .tooltip(I18n::t(locale, "position-editor", "remove"))
-                                    .ghost()
-                                    .dense_nav()
-                                    .palette(p)
-                                    .disabled(!ready)
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        view.field.update(cx, |field, cx| {
-                                            field.set_value(String::new(), window, cx);
-                                        });
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
-                )
-                .child(
-                    Textarea::new(&self.field)
-                        .accessibility_id("position-tag-lines")
-                        .aria_label(label("tagEntryLines"))
-                        .disabled(!ready),
-                ),
-            )
-            .child(dialog_section_card(label("chooseTag"), None, p).child(
-                if self.annotation.is_none() && busy {
-                    div()
-                        .py(px(10.))
-                        .text_body()
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "library", "loading"))
-                        .into_any_element()
-                } else {
-                    picker.into_any_element()
-                },
-            ))
-            .child(
                 dialog_footer_row(p)
                     .child(
-                        ActionButton::new("position-tag-cancel")
+                        ActionButton::new("record-tag-cancel")
                             .label(I18n::t(locale, "library", "cancel"))
                             .palette(p)
                             .disabled(busy)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        ActionButton::new("position-tag-save")
+                        ActionButton::new("record-tag-save")
                             .icon(ActionIconName::Save)
                             .label(I18n::t(locale, "library", "save"))
                             .shortcut("Cmd+Enter")

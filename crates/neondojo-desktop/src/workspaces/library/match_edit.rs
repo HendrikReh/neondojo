@@ -12,7 +12,7 @@ use crate::{
             ModalBusyLock, ModalConfig, ModalSize, dialog_footer_row, dialog_section_card,
             open_modal_dialog,
         },
-        tags::{edit_tag_cloud, tag_lines, toggle_tag_line},
+        tags::{TagEditor, new_tag_input, render_tag_editor, tag_lines},
     },
 };
 use chrono::NaiveDate;
@@ -72,7 +72,7 @@ const FIELD_SECTIONS: &[(&str, &[&[Field]])] = &[
             &[WhitePr, BlackPr],
         ],
     ),
-    ("tags", &[&[Comment], &[Tags], &[AddTags], &[RemoveTags]]),
+    ("comment", &[&[Comment]]),
 ];
 
 impl Field {
@@ -91,9 +91,9 @@ impl Field {
             WhitePr => "editWhitePr",
             BlackPr => "editBlackPr",
             Comment => "comment",
-            Tags => "editTags",
-            AddTags => "editAddTags",
-            RemoveTags => "editRemoveTags",
+            Tags => "tags",
+            AddTags => "addTags",
+            RemoveTags => "removeTags",
         }
     }
 
@@ -198,6 +198,7 @@ impl MatchDraft {
         for field in FIELD_SECTIONS
             .iter()
             .flat_map(|(_, rows)| rows.iter().flat_map(|row| row.iter().copied()))
+            .chain([Tags, AddTags, RemoveTags])
         {
             let present = match field {
                 Tags => single.is_some(),
@@ -210,9 +211,12 @@ impl MatchDraft {
             let initial = single.map(|row| field.initial(row)).unwrap_or_default();
             let editor = match field {
                 ResultState => Editor::Result(initial.clone()),
-                Comment | Tags | AddTags | RemoveTags => Editor::Multiline(cx.new(|cx| {
+                Tags | AddTags | RemoveTags => {
+                    Editor::Multiline(new_tag_input(initial.clone(), window, cx))
+                }
+                Comment => Editor::Multiline(cx.new(|cx| {
                     TextareaState::new(window, cx)
-                        .rows(if field == Comment { 3 } else { 2 })
+                        .rows(3)
                         .default_value(initial.clone())
                 })),
                 _ => Editor::Text(cx.new(|cx| {
@@ -392,19 +396,13 @@ impl MatchEditorView {
         .detach();
     }
 
-    fn render_field(
-        &self,
-        key: Field,
-        field: &FieldDraft,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_field(&self, key: Field, field: &FieldDraft, cx: &mut Context<Self>) -> AnyElement {
         let bulk = self.draft.as_ref().is_some_and(MatchDraft::is_bulk);
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let label = I18n::t(locale, "library", key.label());
         let busy = self.busy.is_busy_cx(cx);
-        let needs_opt_in = bulk && !matches!(key, AddTags | RemoveTags);
+        let needs_opt_in = bulk;
         let disabled = busy || !field.editable || (needs_opt_in && !field.apply);
         let heading = if needs_opt_in {
             Checkbox::new(SharedString::from(format!("{}-apply", key.input_id())))
@@ -486,34 +484,8 @@ impl MatchEditorView {
             .flex_1()
             .min_w_0()
             .gap(px(4.0))
-            .child(heading)
+            .when(bulk || key != Comment, |field| field.child(heading))
             .child(editor)
-            .when(matches!(key, Tags | AddTags | RemoveTags), |el| {
-                let selected = tag_lines(&field.editor.value(cx));
-                el.child(edit_tag_cloud(
-                    match key {
-                        Tags => "library-edit-tags-picker",
-                        AddTags => "library-edit-add-tags-picker",
-                        _ => "library-edit-remove-tags-picker",
-                    },
-                    &self.tag_styles,
-                    &selected,
-                    disabled,
-                    move |view, tag, window, cx| {
-                        if let Some(FieldDraft {
-                            editor: Editor::Multiline(input),
-                            ..
-                        }) = view.draft.as_ref().and_then(|draft| draft.fields.get(&key))
-                        {
-                            input.update(cx, |field, cx| {
-                                field.set_value(toggle_tag_line(&field.value(), tag), window, cx);
-                            });
-                        }
-                    },
-                    window,
-                    cx,
-                ))
-            })
             .into_any_element()
     }
 }
@@ -571,6 +543,7 @@ impl Render for MatchEditorView {
 
         let mut body = div()
             .id("library-match-editor-fields")
+            .test_support()
             .v_flex()
             .gap(px(10.0))
             .max_h((window.viewport_size().height - px(240.0)).max(px(180.0)))
@@ -590,7 +563,7 @@ impl Render for MatchEditorView {
                     has_any = true;
                     let mut row = div().h_flex().items_start().gap(px(12.0)).flex_none();
                     for (key, field) in present {
-                        row = row.child(self.render_field(key, field, window, cx));
+                        row = row.child(self.render_field(key, field, cx));
                     }
                     card = card.child(row);
                 }
@@ -617,6 +590,36 @@ impl Render for MatchEditorView {
                     body = body.child(card);
                 }
             }
+            let mut tags = div().h_flex().items_start().gap(px(12.0)).flex_none();
+            for (key, cloud_id) in [
+                (Tags, "library-edit-tags-picker"),
+                (AddTags, "library-edit-add-tags-picker"),
+                (RemoveTags, "library-edit-remove-tags-picker"),
+            ] {
+                if let Some(FieldDraft {
+                    editor: Editor::Multiline(input),
+                    ..
+                }) = draft.fields.get(&key)
+                {
+                    tags = tags.child(
+                        render_tag_editor(
+                            TagEditor {
+                                title: t(key.label()),
+                                input,
+                                input_id: key.input_id(),
+                                cloud_id,
+                                styles: &self.tag_styles,
+                                disabled: busy,
+                            },
+                            window,
+                            cx,
+                        )
+                        .min_w_0()
+                        .flex_1(),
+                    );
+                }
+            }
+            body = body.child(tags);
         } else if busy {
             body = body.child(div().text_meta().text_color(p.muted).child(t("loading")));
         }
