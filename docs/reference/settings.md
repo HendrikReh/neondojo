@@ -75,9 +75,11 @@ NeonDojo computes BGBlitz's default match equity table internally (no `.met` fil
 
 NeonDojo looks for these files in order:
 1. `NEONDOJO_PURETD_HOME`
-2. `NeonDojo.app/Contents/Resources/puretd` (bundled in release apps)
-3. `local-data/puretd` in the repository checkout
-4. A sibling `puretd/local-exports` directory during local development
+2. `NeonDojo.app/Contents/Resources/puretd`, which the app bundle carries
+
+A packaged app looks nowhere else. Debug builds and tests also use `local-data/puretd` in the repository checkout, then a sibling `puretd/local-exports` directory.
+
+`tools/package_macos_app.sh` copies the three files and PureTD's `LICENSE` into the bundle. It takes them from `--puretd-assets DIR`, then `NEONDOJO_PURETD_HOME`, then `local-data/puretd` in this checkout or a parent checkout, then a sibling `puretd/local-exports`, whose `LICENSE` is the one of that PureTD checkout. An incomplete set fails the build. Without any directory it prints a note and builds a bundle in which PureTD is unavailable; `tools/verify_local.sh --release` refuses to archive such a bundle.
 
 - **Capabilities:** 1–4 ply analysis (PureTD's native 0–3 ply: at 4-ply, cube decisions run threshold-gated native 3-ply `Analysis3PlyCube` while checker plays cap at 3-ply / native 2-ply, recorded as 3-ply on each candidate), 1–3 ply bot play (`play-2ply` at 3-ply) and engine duels, practice grading (capped at 3-ply), play feedback, benchmarks, and all-core stratified variance-reduced [PureTD rollouts](analysis.md#puretd-rollouts).
 - **Money vs match evaluation:** Cubeful money games use `cubeful_money` for equity and `cubeless_prob5` for the six outcome probabilities. Match play (up to 25-away) and cubeless games use `cubeless_prob5` with the Kazaross-XG2 match equity table and recursive match Janowski conversion.

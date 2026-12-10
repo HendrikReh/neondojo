@@ -200,6 +200,8 @@ archive_release() (
   output="$root/target/local-release/$commit-${scratch##*.}"
   trap 'rm -rf -- "$scratch"' EXIT
   codesign --verify --strict "$standard"
+  # The packager only notes engine files it could not find; a release needs them.
+  "$root/tools/check_release_bundle.sh" "$standard"
   lipo -verify_arch arm64 "$standard/Contents/MacOS/neondojo-desktop"
   test "$("$standard/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
   ditto -c -k --sequesterRsrc --keepParent "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"

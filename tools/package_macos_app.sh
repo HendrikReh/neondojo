@@ -11,9 +11,10 @@ app_name=NeonDojo
 bundle_id=dev.neondojo.desktop
 restart_running=false
 neongammon_assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
+puretd_assets="${NEONDOJO_PURETD_HOME:-}"
 
 usage() {
-    printf 'Usage: %s [--binary PATH] [--output PATH] [--neongammon-assets DIR] [--restart]\n' "$(basename -- "$0")" >&2
+    printf 'Usage: %s [--binary PATH] [--output PATH] [--neongammon-assets DIR] [--puretd-assets DIR] [--restart]\n' "$(basename -- "$0")" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -35,6 +36,11 @@ while [ "$#" -gt 0 ]; do
         --neongammon-assets)
             [ "$#" -ge 2 ] || { usage; exit 1; }
             neongammon_assets="$2"
+            shift 2
+            ;;
+        --puretd-assets)
+            [ "$#" -ge 2 ] || { usage; exit 1; }
+            puretd_assets="$2"
             shift 2
             ;;
         -h|--help)
@@ -114,6 +120,59 @@ if [ -n "$neongammon_assets" ]; then
 else
     printf 'Note: NeonGammon 5.0.0 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
     printf 'Extract NeonGammon 5.0.0 assets as docs/neongammon-native.md describes, or pass --neongammon-assets DIR.\n' >&2
+fi
+
+# PureTD runs on two networks and a bearoff table exported from the PureTD
+# repository; backend/src/engines/puretd.rs names the same three files. A
+# release build reads them only from its bundle, so this copy is what gives
+# the packaged app PureTD. Without --puretd-assets or NEONDOJO_PURETD_HOME,
+# use local-data/puretd in this checkout or a parent checkout, then the
+# local-exports of a PureTD checkout beside one of them. The PureTD license
+# ships with the files: LICENSE in the directory itself, or the one of the
+# PureTD checkout whose local-exports these are.
+puretd_files=(
+    "cubeful_money_512_512_256_256.bin"
+    "cubeless_prob5_512_512_256_256.bin"
+    "bg_bearoff_c.bin"
+)
+puretd_candidates=(
+    "local-data/puretd"
+    "puretd/local-exports"
+)
+if [ -z "$puretd_assets" ]; then
+    for rel in "${puretd_candidates[@]}"; do
+        search_dir="$root"
+        while :; do
+            if [ -d "$search_dir/$rel" ]; then
+                puretd_assets="$search_dir/$rel"
+                break 2
+            fi
+            [ "$search_dir" != "/" ] || break
+            search_dir=$(dirname -- "$search_dir")
+        done
+    done
+fi
+puretd_license=""
+if [ -n "$puretd_assets" ]; then
+    puretd_missing=""
+    for name in "${puretd_files[@]}"; do
+        [ -s "$puretd_assets/$name" ] || puretd_missing="$puretd_missing $name"
+    done
+    if [ -s "$puretd_assets/LICENSE" ]; then
+        puretd_license="$puretd_assets/LICENSE"
+    elif [ "$(basename -- "$puretd_assets")" = "local-exports" ] \
+        && [ -s "$(dirname -- "$puretd_assets")/LICENSE" ]; then
+        puretd_license="$(dirname -- "$puretd_assets")/LICENSE"
+    else
+        puretd_missing="$puretd_missing LICENSE"
+    fi
+    if [ -n "$puretd_missing" ]; then
+        printf 'Error: %s holds an incomplete PureTD set; missing:%s\n' "$puretd_assets" "$puretd_missing" >&2
+        exit 1
+    fi
+else
+    printf 'Note: PureTD assets not found; PureTD will be unavailable in this bundle.\n' >&2
+    printf 'Put the exported networks, bg_bearoff_c.bin and LICENSE in local-data/puretd, or pass --puretd-assets DIR.\n' >&2
 fi
 
 out_parent=$(dirname -- "$app_out")
@@ -260,6 +319,14 @@ if [ -n "$neongammon_assets" ]; then
     mkdir -p "$resources_dir/neongammon/models" "$resources_dir/neongammon/data"
     cp "${neongammon_models[@]}" "$resources_dir/neongammon/models/"
     cp "$neongammon_assets/data/bearoff_1sided.db" "$resources_dir/neongammon/data/"
+fi
+if [ -n "$puretd_assets" ]; then
+    mkdir -p "$resources_dir/puretd"
+    for name in "${puretd_files[@]}"; do
+        cp "$puretd_assets/$name" "$resources_dir/puretd/$name"
+    done
+    cp "$puretd_license" "$resources_dir/puretd/LICENSE"
+    printf 'Bundled PureTD assets from %s\n' "$puretd_assets" >&2
 fi
 
 # Optional .icns generation when sips and iconutil (plus an SVG rasterizer or

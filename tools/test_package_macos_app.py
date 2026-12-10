@@ -11,6 +11,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_SCRIPT = ROOT / "tools" / "package_macos_app.sh"
 BUILD_SCRIPT = ROOT / "tools" / "build_local_desktop.sh"
+BUNDLE_CHECK_SCRIPT = ROOT / "tools" / "check_release_bundle.sh"
+VERIFY_SCRIPT = ROOT / "tools" / "verify_local.sh"
+PURETD_FILES = (
+    "cubeful_money_512_512_256_256.bin",
+    "cubeless_prob5_512_512_256_256.bin",
+    "bg_bearoff_c.bin",
+)
+
+
+def _write_puretd_assets(directory: Path, *, license_text: str | None = "MIT") -> None:
+    directory.mkdir(parents=True)
+    for name in PURETD_FILES:
+        (directory / name).write_bytes(name.encode())
+    if license_text is not None:
+        (directory / "LICENSE").write_text(license_text, encoding="utf-8")
+
+
+def _write_neongammon_assets(directory: Path) -> None:
+    (directory / "models").mkdir(parents=True)
+    (directory / "data").mkdir()
+    (directory / "models" / "sl_s9_purerace.weights.best").write_bytes(b"w")
+    (directory / "data" / "bearoff_1sided.db").write_bytes(b"b")
 
 
 def _write_executable(path: Path, body: str) -> None:
@@ -65,7 +87,7 @@ class PackageMacosAppGuardTest(unittest.TestCase):
         return subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
 
     def test_shell_syntax_is_valid(self) -> None:
-        for script in (PACKAGE_SCRIPT, BUILD_SCRIPT):
+        for script in (PACKAGE_SCRIPT, BUILD_SCRIPT, BUNDLE_CHECK_SCRIPT, VERIFY_SCRIPT):
             with self.subTest(script=script.name):
                 res = subprocess.run(
                     ["bash", "-n", str(script)], text=True, capture_output=True, check=False
@@ -163,6 +185,156 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("bearoff_1sided.db", res.stderr)
             self.assertFalse((app_out / "Contents" / "MacOS").exists())
+
+    def test_bundles_puretd_assets_with_their_license(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td).resolve()
+            app_out = tmp / "NeonDojo.app"
+            binary = tmp / "neondojo-desktop"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            assets = tmp / "puretd-assets"
+            _write_puretd_assets(assets)
+            # Other exports and BGBlitz data beside them stay out of the bundle.
+            (assets / "dmp_512_512_256.bin").write_bytes(b"other")
+            (assets / "experimental").mkdir()
+            (assets / "bebop.dat").write_bytes(b"bgblitz")
+            env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+
+            res = self._run_packager(binary, app_out, env, ["--puretd-assets", str(assets)])
+            self.assertEqual(res.returncode, 0, res.stderr)
+            bundled = app_out / "Contents" / "Resources" / "puretd"
+            self.assertEqual(
+                sorted(p.name for p in bundled.iterdir()), sorted([*PURETD_FILES, "LICENSE"])
+            )
+            for name in PURETD_FILES:
+                self.assertEqual((bundled / name).read_bytes(), name.encode())
+            self.assertEqual((bundled / "LICENSE").read_text(encoding="utf-8"), "MIT")
+
+    def test_puretd_assets_come_from_the_environment_and_a_checkout_license(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td).resolve()
+            app_out = tmp / "NeonDojo.app"
+            binary = tmp / "neondojo-desktop"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            # A PureTD checkout keeps its license beside local-exports.
+            exports = tmp / "puretd" / "local-exports"
+            _write_puretd_assets(exports, license_text=None)
+            (tmp / "puretd" / "LICENSE").write_text("checkout license", encoding="utf-8")
+            env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+            env["NEONDOJO_PURETD_HOME"] = str(exports)
+
+            res = self._run_packager(binary, app_out, env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            bundled = app_out / "Contents" / "Resources" / "puretd"
+            self.assertEqual(
+                (bundled / "LICENSE").read_text(encoding="utf-8"), "checkout license"
+            )
+            self.assertTrue((bundled / "bg_bearoff_c.bin").is_file())
+
+    def test_incomplete_puretd_assets_fail_without_replacing_bundle(self) -> None:
+        cases = {
+            "bg_bearoff_c.bin": lambda d: (d / "bg_bearoff_c.bin").unlink(),
+            "cubeless_prob5_512_512_256_256.bin": lambda d: (
+                d / "cubeless_prob5_512_512_256_256.bin"
+            ).write_bytes(b""),
+            "LICENSE": lambda d: (d / "LICENSE").unlink(),
+        }
+        for missing, remove in cases.items():
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as td:
+                tmp = Path(td).resolve()
+                app_out = tmp / "NeonDojo.app"
+                (app_out / "Contents").mkdir(parents=True)
+                binary = tmp / "neondojo-desktop"
+                binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                # A license one level up counts only for a checkout's local-exports.
+                assets = tmp / "some-directory"
+                _write_puretd_assets(assets)
+                (tmp / "LICENSE").write_text("unrelated", encoding="utf-8")
+                remove(assets)
+                env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+
+                res = self._run_packager(
+                    binary, app_out, env, ["--puretd-assets", str(assets)]
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("incomplete PureTD set", res.stderr)
+                self.assertIn(missing, res.stderr)
+                self.assertFalse((app_out / "Contents" / "MacOS").exists())
+
+    def test_release_check_requires_both_engines_and_no_bgblitz_data(self) -> None:
+        def check(app: Path) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", str(BUNDLE_CHECK_SCRIPT), str(app)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td).resolve()
+            binary = tmp / "neondojo-desktop"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            neongammon = tmp / "_assets"
+            _write_neongammon_assets(neongammon)
+            puretd = tmp / "puretd-assets"
+            _write_puretd_assets(puretd)
+            env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+            app = tmp / "NeonDojo.app"
+            res = self._run_packager(
+                binary,
+                app,
+                env,
+                ["--neongammon-assets", str(neongammon), "--puretd-assets", str(puretd)],
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            resources = app / "Contents" / "Resources"
+
+            res = check(app)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            # The bundles of 2.3.0 to 2.4.1: NeonGammon only.
+            puretd_bundled = resources / "puretd"
+            puretd_aside = tmp / "puretd-aside"
+            puretd_bundled.rename(puretd_aside)
+            res = check(app)
+            self.assertNotEqual(res.returncode, 0)
+            for name in (*PURETD_FILES, "LICENSE"):
+                self.assertIn(f"Contents/Resources/puretd/{name}", res.stderr)
+            self.assertNotIn("neongammon", res.stderr.split("Rebuild the bundle")[0])
+            puretd_aside.rename(puretd_bundled)
+
+            (puretd_bundled / "bg_bearoff_c.bin").write_bytes(b"")
+            res = check(app)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("puretd/bg_bearoff_c.bin", res.stderr)
+            (puretd_bundled / "bg_bearoff_c.bin").write_bytes(b"b")
+
+            (resources / "neongammon" / "data" / "bearoff_1sided.db").unlink()
+            res = check(app)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("neongammon/data/bearoff_1sided.db", res.stderr)
+            (resources / "neongammon" / "data" / "bearoff_1sided.db").write_bytes(b"b")
+
+            for name in ("bebop.dat", "BGBlitz.weights", "tachiai"):
+                with self.subTest(foreign=name):
+                    foreign = resources / name
+                    foreign.write_bytes(b"x")
+                    res = check(app)
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn(name, res.stderr)
+                    foreign.unlink()
+            self.assertEqual(check(app).returncode, 0)
+
+            self.assertNotEqual(check(tmp / "missing.app").returncode, 0)
+
+    def test_release_archive_runs_the_bundle_check(self) -> None:
+        archive = VERIFY_SCRIPT.read_text(encoding="utf-8")
+        archive = archive[archive.index("archive_release() (") :]
+        archive = archive[: archive.index("\n)\n")]
+        self.assertLess(
+            archive.index('"$root/tools/check_release_bundle.sh" "$standard"'),
+            archive.index("ditto -c -k"),
+        )
 
     def test_ps_failure_degrades_gracefully_without_restart_and_errors_with_restart(self) -> None:
         with tempfile.TemporaryDirectory() as td:

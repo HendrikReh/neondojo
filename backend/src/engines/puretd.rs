@@ -44,8 +44,10 @@ pub(crate) const HOME_ENV: &str = "NEONDOJO_PURETD_HOME";
 /// Bundled directory name under `NeonDojo.app/Contents/Resources`.
 const BUNDLED_ASSETS: &str = "puretd";
 /// Checkout-local asset directory inside the NeonDojo repo.
+#[cfg(any(debug_assertions, test))]
 const CHECKOUT_ASSETS: &str = "local-data/puretd";
 /// Sibling PureTD repository export directory (for local development).
+#[cfg(any(debug_assertions, test))]
 const SIBLING_EXPORTS: &str = "puretd/local-exports";
 
 const CUBEFUL_MODEL_FILE: &str = "cubeful_money_512_512_256_256.bin";
@@ -73,8 +75,10 @@ fn has_all_files(dir: &Path) -> bool {
 /// Locate the PureTD weights and bearoff directory:
 /// 1. `NEONDOJO_PURETD_HOME` env override,
 /// 2. `NeonDojo.app/Contents/Resources/puretd`,
-/// 3. `<repo>/local-data/puretd`,
-/// 4. sibling `../puretd/local-exports` (local development).
+/// 3. in debug builds and tests only, the checkout's own assets.
+///
+/// `tools/package_macos_app.sh` copies the files into the bundle, and
+/// `tools/check_release_bundle.sh` refuses a release without them.
 pub(crate) fn puretd_home() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(HOME_ENV).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -87,9 +91,21 @@ pub(crate) fn puretd_home() -> Option<PathBuf> {
             .join(BUNDLED_ASSETS);
         has_all_files(&resources).then_some(resources)
     });
-    if bundled.is_some() {
-        return bundled;
-    }
+    bundled.or_else(checkout_home)
+}
+
+/// A release build looks no further than its bundle. The checkout paths are
+/// those of the Mac that compiled it, and PureTD's training rewrites the
+/// export directory, so an installed app would change its answers with it.
+#[cfg(not(any(debug_assertions, test)))]
+fn checkout_home() -> Option<PathBuf> {
+    None
+}
+
+/// The assets of the checkout this build was compiled in:
+/// `<repo>/local-data/puretd`, then a sibling `../puretd/local-exports`.
+#[cfg(any(debug_assertions, test))]
+fn checkout_home() -> Option<PathBuf> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Some(local) = manifest_dir
         .ancestors()
@@ -138,7 +154,7 @@ impl PureTdSnapshot {
     /// engines, and runs a real opening-position evaluation check.
     pub(crate) async fn probe(threads: u32) -> Result<Self> {
         let home = puretd_home().context(
-            "PureTD weights are missing; set NEONDOJO_PURETD_HOME or place BGNV exports and bg_bearoff_c.bin in local-data/puretd",
+            "PureTD weights are missing; rebuild the app with them or set NEONDOJO_PURETD_HOME",
         )?;
         tokio::task::spawn_blocking(move || {
             let snapshot = Self {
@@ -2054,6 +2070,26 @@ mod tests {
                 assert!(!ctx.crawford);
             }
             Scoring::Money { .. } => panic!("expected match scoring"),
+        }
+    }
+
+    /// The packager and the release check name the files on their own.
+    #[test]
+    fn packaging_scripts_bundle_and_require_every_data_file() {
+        for (script, text) in [
+            (
+                "tools/package_macos_app.sh",
+                include_str!("../../../tools/package_macos_app.sh"),
+            ),
+            (
+                "tools/check_release_bundle.sh",
+                include_str!("../../../tools/check_release_bundle.sh"),
+            ),
+        ] {
+            for file in data_files(Path::new("")) {
+                let name = file.to_str().unwrap();
+                assert!(text.contains(name), "{script} does not name {name}");
+            }
         }
     }
 
