@@ -6,6 +6,20 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-10
+
+### Added
+
+- **Right-click tag deletion in Manage Tags.** Right-clicking any tag chip in **Manage Tags** opens a context menu to delete the tag with confirmation showing its usage count, without changing the current selection. [Manage tags](docs/reference/library.md#manage-tags)
+
+### Changed
+
+- **Unified desktop dialog layouts and UX.** Redesigned **Edit Position** and all remaining desktop dialogs across Library, Players, Analysis, Positions, Study, Live Play, Settings, and Extras with a shared card-based layout system, top-divided right-aligned footers, quick-preset chips (match lengths, rollout trial counts, timed-preview intervals), responsive widths that prevent German label overflow, dirty-state close guards, and wired keyboard shortcuts (`⌘↵` save/submit and practice hotkeys). [Position editor](docs/reference/library.md#position-editor)
+
+### Removed
+
+- **Retired `NeonDojo Standalone.app` and NDJ1 importer.** Removed the legacy standalone decision-reviewer binary, its embedded NDJ1 decision library, and the **Import from Standalone** workflow; all analysis, study, and practice workflows live in the main `NeonDojo.app`. [Database backup](docs/reference/extras.md#database-backup)
+
 ## [2.4.1] - 2026-12-10
 
 ### Changed
@@ -356,7 +370,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.4.1...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/HendrikReh/neondojo/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/HendrikReh/neondojo/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/HendrikReh/neondojo/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/HendrikReh/neondojo/compare/v2.2.0...v2.3.0
