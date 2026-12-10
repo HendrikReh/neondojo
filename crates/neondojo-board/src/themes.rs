@@ -1,8 +1,9 @@
-//! Built-in board surfaces and pieces, direct Rust BGBlitz ZIP theme loader
-//! with full `prepare_themes.py`
+//! Built-in board themes (10 full 3D WebP boards across our Material Families,
+//! 6 checker variants per side, 6 cube faces, and 6×2 dice faces), direct Rust
+//! BGBlitz ZIP theme loader with full `prepare_themes.py`
 //! security parity, Rec.709 luminance light/dark assignment, and GPUI
-//! `RenderImage` texture cache (`RGBA → BGRA` swap, quantized `resvg` surface
-//! cache, `~320×216` gallery thumbnails, and LRU eviction via `cx.drop_image`).
+//! `RenderImage` texture cache (`RGBA → BGRA` swap, `~340×235` gallery
+//! thumbnails, and LRU eviction via `cx.drop_image`).
 
 use crate::geometry::{BgBlitzMetrics, BoardGeometry, NumberOrientation};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -33,19 +34,21 @@ pub const MAX_CHECKER_VARIANTS: usize = 32;
 
 /// Gallery thumbnail target width in physical pixels (`~320×216` for 1.48 ratio).
 pub const GALLERY_THUMB_MAX_WIDTH: u32 = 320;
-/// Rasterized surface texture dimensions for built-in gallery previews
-/// (matches `NATIVE_FIELD` 534×414 ratio at crisp Retina resolution).
-const BUILTIN_GALLERY_SURFACE_W: u32 = 320;
-const BUILTIN_GALLERY_SURFACE_H: u32 = 248;
+/// Downscaled full-board thumbnail dimensions for built-in gallery previews
+/// (matches `NATIVE_WIDTH × NATIVE_HEIGHT` 680×470 ratio at crisp Retina resolution).
+const BUILTIN_GALLERY_BOARD_W: u32 = 340;
+const BUILTIN_GALLERY_BOARD_H: u32 = 235;
 
 /// Cached GPU textures for rendering a full built-in board preview in
 /// `BoardGalleryTile` without disturbing `ThemeAtlasCache` LRU slots.
 #[derive(Clone)]
 pub struct BuiltInGalleryAssets {
-    pub surface: Option<Arc<RenderImage>>,
+    pub board: Option<Arc<RenderImage>>,
     pub white_checker: Option<Arc<RenderImage>>,
     pub black_checker: Option<Arc<RenderImage>>,
     pub cube: Option<Arc<RenderImage>>,
+    pub white_dice_3: Option<Arc<RenderImage>>,
+    pub white_dice_2: Option<Arc<RenderImage>>,
 }
 
 static BUILTIN_GALLERY_CACHE: LazyLock<Mutex<HashMap<BuiltInThemeId, BuiltInGalleryAssets>>> =
@@ -79,30 +82,40 @@ pub fn claim_builtin_gallery_decode(theme: BuiltInThemeId) -> bool {
         .insert(theme)
 }
 
-/// Decodes embedded WebP sprites and rasterizes any SVG surface for a built-in
-/// gallery tile, caching the result and clearing its in-flight reservation.
+/// Decodes embedded WebP sprites and downscales the 3D board texture for a
+/// built-in gallery tile, caching the result and clearing its in-flight reservation.
 pub fn decode_builtin_gallery_assets(theme: BuiltInThemeId) -> BuiltInGalleryAssets {
-    let surface = parsed_builtin_surface_tree(theme).and_then(|tree| {
-        rasterize_surface_tree(&tree, BUILTIN_GALLERY_SURFACE_W, BUILTIN_GALLERY_SURFACE_H).ok()
+    let board = image::load_from_memory(theme.board_webp()).ok().map(|img| {
+        let resized = imageops::resize(
+            &img.to_rgba8(),
+            BUILTIN_GALLERY_BOARD_W,
+            BUILTIN_GALLERY_BOARD_H,
+            imageops::FilterType::Triangle,
+        );
+        render_image_from_rgba(resized)
     });
-    let white_checker = theme.checker_webps(true).and_then(|[b0, _]| {
-        image::load_from_memory(b0)
-            .ok()
-            .map(|img| render_image_from_rgba(img.to_rgba8()))
-    });
-    let black_checker = theme.checker_webps(false).and_then(|[b0, _]| {
-        image::load_from_memory(b0)
-            .ok()
-            .map(|img| render_image_from_rgba(img.to_rgba8()))
-    });
+    let white_checker = image::load_from_memory(theme.checker_webps(true)[0])
+        .ok()
+        .map(|img| render_image_from_rgba(img.to_rgba8()));
+    let black_checker = image::load_from_memory(theme.checker_webps(false)[0])
+        .ok()
+        .map(|img| render_image_from_rgba(img.to_rgba8()));
     let cube = image::load_from_memory(theme.cube_webp())
         .ok()
         .map(|img| render_image_from_rgba(img.to_rgba8()));
+    let white_dice_3 = image::load_from_memory(theme.dice_face_webps(true)[2])
+        .ok()
+        .map(|img| render_image_from_rgba(img.to_rgba8()));
+    let white_dice_2 = image::load_from_memory(theme.dice_face_webps(true)[1])
+        .ok()
+        .map(|img| render_image_from_rgba(img.to_rgba8()));
     let assets = BuiltInGalleryAssets {
-        surface,
+        board,
         white_checker,
         black_checker,
         cube,
+        white_dice_3,
+        white_dice_2,
     };
     {
         let mut cache = BUILTIN_GALLERY_CACHE
@@ -130,56 +143,75 @@ pub const SURFACE_RASTER_BUCKET_PX: u32 = 64;
 /// Default max resident full-resolution BGBlitz themes in GPU atlas memory.
 pub const DEFAULT_MAX_RESIDENT_BGBLITZ: usize = 3;
 
-// Embedded built-in SVG surfaces.
-const SURFACE_MOONSTONE_SVG: &[u8] = include_bytes!("../assets/surfaces/moonstone.svg");
-const SURFACE_VIRIDIAN_SVG: &[u8] = include_bytes!("../assets/surfaces/viridian.svg");
-const SURFACE_TERRA_ROSSA_SVG: &[u8] = include_bytes!("../assets/surfaces/terra-rossa.svg");
-const SURFACE_ION_SVG: &[u8] = include_bytes!("../assets/surfaces/ion.svg");
-const SURFACE_PELAGIC_SVG: &[u8] = include_bytes!("../assets/surfaces/pelagic.svg");
-const SURFACE_CARBON_SVG: &[u8] = include_bytes!("../assets/surfaces/carbon.svg");
-const SURFACE_LEONIE_SVG: &[u8] = include_bytes!("../assets/surfaces/leonie.svg");
+/// Embedded 3D WebP asset bundle for one built-in theme (generated by
+/// `tools/generate_board_assets.py`).
+struct BuiltInThemeAssets {
+    board: &'static [u8],
+    white_checkers: [&'static [u8]; 6],
+    black_checkers: [&'static [u8]; 6],
+    cube_faces: [&'static [u8]; 6],
+    white_dice: [&'static [u8]; 6],
+    black_dice: [&'static [u8]; 6],
+}
 
-// Embedded built-in 192×192 WebP checkers.
-const CHECKER_MOONSTONE_W0: &[u8] = include_bytes!("../assets/checkers/moonstone-white-0.webp");
-const CHECKER_MOONSTONE_W1: &[u8] = include_bytes!("../assets/checkers/moonstone-white-1.webp");
-const CHECKER_MOONSTONE_B0: &[u8] = include_bytes!("../assets/checkers/moonstone-black-0.webp");
-const CHECKER_MOONSTONE_B1: &[u8] = include_bytes!("../assets/checkers/moonstone-black-1.webp");
-const CHECKER_VIRIDIAN_W0: &[u8] = include_bytes!("../assets/checkers/viridian-white-0.webp");
-const CHECKER_VIRIDIAN_W1: &[u8] = include_bytes!("../assets/checkers/viridian-white-1.webp");
-const CHECKER_VIRIDIAN_B0: &[u8] = include_bytes!("../assets/checkers/viridian-black-0.webp");
-const CHECKER_VIRIDIAN_B1: &[u8] = include_bytes!("../assets/checkers/viridian-black-1.webp");
-const CHECKER_TERRA_W0: &[u8] = include_bytes!("../assets/checkers/terra-rossa-white-0.webp");
-const CHECKER_TERRA_W1: &[u8] = include_bytes!("../assets/checkers/terra-rossa-white-1.webp");
-const CHECKER_TERRA_B0: &[u8] = include_bytes!("../assets/checkers/terra-rossa-black-0.webp");
-const CHECKER_TERRA_B1: &[u8] = include_bytes!("../assets/checkers/terra-rossa-black-1.webp");
-const CHECKER_ION_W0: &[u8] = include_bytes!("../assets/checkers/ion-white-0.webp");
-const CHECKER_ION_W1: &[u8] = include_bytes!("../assets/checkers/ion-white-1.webp");
-const CHECKER_ION_B0: &[u8] = include_bytes!("../assets/checkers/ion-black-0.webp");
-const CHECKER_ION_B1: &[u8] = include_bytes!("../assets/checkers/ion-black-1.webp");
-const CHECKER_PELAGIC_W0: &[u8] = include_bytes!("../assets/checkers/pelagic-white-0.webp");
-const CHECKER_PELAGIC_W1: &[u8] = include_bytes!("../assets/checkers/pelagic-white-1.webp");
-const CHECKER_PELAGIC_B0: &[u8] = include_bytes!("../assets/checkers/pelagic-black-0.webp");
-const CHECKER_PELAGIC_B1: &[u8] = include_bytes!("../assets/checkers/pelagic-black-1.webp");
-const CHECKER_CARBON_W0: &[u8] = include_bytes!("../assets/checkers/carbon-white-0.webp");
-const CHECKER_CARBON_W1: &[u8] = include_bytes!("../assets/checkers/carbon-white-1.webp");
-const CHECKER_CARBON_B0: &[u8] = include_bytes!("../assets/checkers/carbon-black-0.webp");
-const CHECKER_CARBON_B1: &[u8] = include_bytes!("../assets/checkers/carbon-black-1.webp");
-const CHECKER_LEONIE_W0: &[u8] = include_bytes!("../assets/checkers/leonie-white-0.webp");
-const CHECKER_LEONIE_W1: &[u8] = include_bytes!("../assets/checkers/leonie-white-1.webp");
-const CHECKER_LEONIE_B0: &[u8] = include_bytes!("../assets/checkers/leonie-black-0.webp");
-const CHECKER_LEONIE_B1: &[u8] = include_bytes!("../assets/checkers/leonie-black-1.webp");
+macro_rules! builtin_theme_assets {
+    ($slug:literal) => {
+        BuiltInThemeAssets {
+            board: include_bytes!(concat!("../assets/boards/", $slug, ".webp")),
+            white_checkers: [
+                include_bytes!(concat!("../assets/checkers/", $slug, "-white-0.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-white-1.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-white-2.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-white-3.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-white-4.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-white-5.webp")),
+            ],
+            black_checkers: [
+                include_bytes!(concat!("../assets/checkers/", $slug, "-black-0.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-black-1.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-black-2.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-black-3.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-black-4.webp")),
+                include_bytes!(concat!("../assets/checkers/", $slug, "-black-5.webp")),
+            ],
+            cube_faces: [
+                include_bytes!(concat!("../assets/cubes/", $slug, "-2.webp")),
+                include_bytes!(concat!("../assets/cubes/", $slug, "-4.webp")),
+                include_bytes!(concat!("../assets/cubes/", $slug, "-8.webp")),
+                include_bytes!(concat!("../assets/cubes/", $slug, "-16.webp")),
+                include_bytes!(concat!("../assets/cubes/", $slug, "-32.webp")),
+                include_bytes!(concat!("../assets/cubes/", $slug, "-64.webp")),
+            ],
+            white_dice: [
+                include_bytes!(concat!("../assets/dice/", $slug, "-white-1.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-white-2.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-white-3.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-white-4.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-white-5.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-white-6.webp")),
+            ],
+            black_dice: [
+                include_bytes!(concat!("../assets/dice/", $slug, "-black-1.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-black-2.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-black-3.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-black-4.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-black-5.webp")),
+                include_bytes!(concat!("../assets/dice/", $slug, "-black-6.webp")),
+            ],
+        }
+    };
+}
 
-// Embedded built-in 192×192 WebP cubes.
-const CUBE_FOREST: &[u8] = include_bytes!("../assets/cubes/forest.webp");
-const CUBE_WALNUT: &[u8] = include_bytes!("../assets/cubes/walnut.webp");
-const CUBE_SLATE: &[u8] = include_bytes!("../assets/cubes/slate.webp");
-const CUBE_MOONSTONE: &[u8] = include_bytes!("../assets/cubes/moonstone.webp");
-const CUBE_VIRIDIAN: &[u8] = include_bytes!("../assets/cubes/viridian.webp");
-const CUBE_TERRA_ROSSA: &[u8] = include_bytes!("../assets/cubes/terra-rossa.webp");
-const CUBE_ION: &[u8] = include_bytes!("../assets/cubes/ion.webp");
-const CUBE_PELAGIC: &[u8] = include_bytes!("../assets/cubes/pelagic.webp");
-const CUBE_CARBON: &[u8] = include_bytes!("../assets/cubes/carbon.webp");
-const CUBE_LEONIE: &[u8] = include_bytes!("../assets/cubes/leonie.webp");
+const ASSETS_FOREST: BuiltInThemeAssets = builtin_theme_assets!("forest");
+const ASSETS_WALNUT: BuiltInThemeAssets = builtin_theme_assets!("walnut");
+const ASSETS_SLATE: BuiltInThemeAssets = builtin_theme_assets!("slate");
+const ASSETS_MOONSTONE: BuiltInThemeAssets = builtin_theme_assets!("moonstone");
+const ASSETS_VIRIDIAN: BuiltInThemeAssets = builtin_theme_assets!("viridian");
+const ASSETS_TERRA_ROSSA: BuiltInThemeAssets = builtin_theme_assets!("terra-rossa");
+const ASSETS_ION: BuiltInThemeAssets = builtin_theme_assets!("ion");
+const ASSETS_PELAGIC: BuiltInThemeAssets = builtin_theme_assets!("pelagic");
+const ASSETS_CARBON: BuiltInThemeAssets = builtin_theme_assets!("carbon");
+const ASSETS_LEONIE: BuiltInThemeAssets = builtin_theme_assets!("leonie");
 
 /// Canonical identifiers for the built-in board themes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -256,196 +288,214 @@ impl BuiltInThemeId {
         }
     }
 
+    const fn assets(self) -> &'static BuiltInThemeAssets {
+        match self {
+            Self::Forest => &ASSETS_FOREST,
+            Self::Walnut => &ASSETS_WALNUT,
+            Self::Slate => &ASSETS_SLATE,
+            Self::Moonstone => &ASSETS_MOONSTONE,
+            Self::Viridian => &ASSETS_VIRIDIAN,
+            Self::TerraRossa => &ASSETS_TERRA_ROSSA,
+            Self::Ion => &ASSETS_ION,
+            Self::Pelagic => &ASSETS_PELAGIC,
+            Self::Carbon => &ASSETS_CARBON,
+            Self::Leonie => &ASSETS_LEONIE,
+        }
+    }
+
+    /// Full 1360×940 3D WebP board cabinet, trays, felt, and inlaid points.
+    pub const fn board_webp(self) -> &'static [u8] {
+        self.assets().board
+    }
+
+    /// Legacy SVG surface hook (all built-in themes now use full 3D WebP boards).
     pub const fn surface_svg(self) -> Option<&'static [u8]> {
-        match self {
-            Self::Forest | Self::Walnut | Self::Slate => None,
-            Self::Moonstone => Some(SURFACE_MOONSTONE_SVG),
-            Self::Viridian => Some(SURFACE_VIRIDIAN_SVG),
-            Self::TerraRossa => Some(SURFACE_TERRA_ROSSA_SVG),
-            Self::Ion => Some(SURFACE_ION_SVG),
-            Self::Pelagic => Some(SURFACE_PELAGIC_SVG),
-            Self::Carbon => Some(SURFACE_CARBON_SVG),
-            Self::Leonie => Some(SURFACE_LEONIE_SVG),
+        None
+    }
+
+    /// 6 unique 192×192 3D WebP checker variants with baked cast shadows.
+    pub const fn checker_webps(self, white: bool) -> [&'static [u8]; 6] {
+        if white {
+            self.assets().white_checkers
+        } else {
+            self.assets().black_checkers
         }
     }
 
-    pub const fn checker_webps(self, white: bool) -> Option<[&'static [u8]; 2]> {
-        match (self, white) {
-            (Self::Forest | Self::Walnut | Self::Slate, _) => None,
-            (Self::Moonstone, true) => Some([CHECKER_MOONSTONE_W0, CHECKER_MOONSTONE_W1]),
-            (Self::Moonstone, false) => Some([CHECKER_MOONSTONE_B0, CHECKER_MOONSTONE_B1]),
-            (Self::Viridian, true) => Some([CHECKER_VIRIDIAN_W0, CHECKER_VIRIDIAN_W1]),
-            (Self::Viridian, false) => Some([CHECKER_VIRIDIAN_B0, CHECKER_VIRIDIAN_B1]),
-            (Self::TerraRossa, true) => Some([CHECKER_TERRA_W0, CHECKER_TERRA_W1]),
-            (Self::TerraRossa, false) => Some([CHECKER_TERRA_B0, CHECKER_TERRA_B1]),
-            (Self::Ion, true) => Some([CHECKER_ION_W0, CHECKER_ION_W1]),
-            (Self::Ion, false) => Some([CHECKER_ION_B0, CHECKER_ION_B1]),
-            (Self::Pelagic, true) => Some([CHECKER_PELAGIC_W0, CHECKER_PELAGIC_W1]),
-            (Self::Pelagic, false) => Some([CHECKER_PELAGIC_B0, CHECKER_PELAGIC_B1]),
-            (Self::Carbon, true) => Some([CHECKER_CARBON_W0, CHECKER_CARBON_W1]),
-            (Self::Carbon, false) => Some([CHECKER_CARBON_B0, CHECKER_CARBON_B1]),
-            (Self::Leonie, true) => Some([CHECKER_LEONIE_W0, CHECKER_LEONIE_W1]),
-            (Self::Leonie, false) => Some([CHECKER_LEONIE_B0, CHECKER_LEONIE_B1]),
+    /// 6 pre-rendered 160×160 3D WebP cube faces ordered `[2, 4, 8, 16, 32, 64]`.
+    pub const fn cube_face_webps(self) -> [&'static [u8]; 6] {
+        self.assets().cube_faces
+    }
+
+    /// Maps a backgammon doubling cube value (`1, 2, 4, 8, 16, 32, 64`) to its
+    /// index in `cube_face_webps()` (`1` displays the centered `64` face).
+    pub const fn cube_face_index(cube_value: i32) -> usize {
+        match cube_value {
+            2 => 0,
+            4 => 1,
+            8 => 2,
+            16 => 3,
+            32 => 4,
+            _ => 5,
         }
     }
 
+    /// Default `64` doubling cube face WebP (used for gallery tiles and fallback).
     pub const fn cube_webp(self) -> &'static [u8] {
-        match self {
-            Self::Forest => CUBE_FOREST,
-            Self::Walnut => CUBE_WALNUT,
-            Self::Slate => CUBE_SLATE,
-            Self::Moonstone => CUBE_MOONSTONE,
-            Self::Viridian => CUBE_VIRIDIAN,
-            Self::TerraRossa => CUBE_TERRA_ROSSA,
-            Self::Ion => CUBE_ION,
-            Self::Pelagic => CUBE_PELAGIC,
-            Self::Carbon => CUBE_CARBON,
-            Self::Leonie => CUBE_LEONIE,
+        self.assets().cube_faces[5]
+    }
+
+    /// 6 pre-rendered 128×128 3D WebP die faces (`1..=6`) for `white` or dark dice.
+    pub const fn dice_face_webps(self, white: bool) -> [&'static [u8]; 6] {
+        if white {
+            self.assets().white_dice
+        } else {
+            self.assets().black_dice
         }
     }
 
-    /// Exact color specification for this built-in board surface and dice set.
+    /// Exact color specification for this built-in board surface, typography, and fallback pieces.
     pub const fn palette(self) -> BuiltInBoardPalette {
         match self {
             Self::Forest => BuiltInBoardPalette {
-                frame: 0x234b3d,
-                felt: 0xe3dec7,
-                bar: 0x234b3d,
-                point_light: 0xc0c9a5,
-                point_dark: 0x607e63,
-                white_checker: 0xf8f4e2,
-                black_checker: 0x284e3e,
-                inlay: None,
-                point_number: 0xd9e0c9,
-                cube_numeral: 0x342b24,
-                die_light: 0xf7f4e7,
-                die_dark: 0x205b48,
+                frame: 0x452b1c,
+                felt: 0x255644,
+                bar: 0x452b1c,
+                point_light: 0xe2d3b0,
+                point_dark: 0x8a482d,
+                white_checker: 0xf4e8ce,
+                black_checker: 0x3f2416,
+                inlay: Some(0xc8a468),
+                point_number: 0xdfd0b4,
+                cube_numeral: 0xe8c982,
+                die_light: 0xf4ead3,
+                die_dark: 0x215442,
             },
             Self::Walnut => BuiltInBoardPalette {
-                frame: 0x573d2f,
-                felt: 0xe3cda5,
-                bar: 0x573d2f,
-                point_light: 0xd4af78,
-                point_dark: 0x955e40,
-                white_checker: 0xfff2da,
-                black_checker: 0x593d30,
-                inlay: None,
-                point_number: 0xd9e0c9,
-                cube_numeral: 0x342b24,
-                die_light: 0xfff2d9,
-                die_dark: 0x603323,
+                frame: 0x3d2417,
+                felt: 0xd5be96,
+                bar: 0x3d2417,
+                point_light: 0xba8956,
+                point_dark: 0x6f3923,
+                white_checker: 0xfaf0dc,
+                black_checker: 0x3c2216,
+                inlay: Some(0xd4b074),
+                point_number: 0xe6d4b5,
+                cube_numeral: 0xf2d99d,
+                die_light: 0xfaf0d7,
+                die_dark: 0x572d1c,
             },
             Self::Slate => BuiltInBoardPalette {
-                frame: 0x354855,
-                felt: 0xd2dde0,
-                bar: 0x354855,
-                point_light: 0xb0c2c7,
-                point_dark: 0x6a8b9a,
-                white_checker: 0xf1f8f8,
-                black_checker: 0x344c5c,
-                inlay: None,
-                point_number: 0xd9e0c9,
-                cube_numeral: 0xf5f4eb,
-                die_light: 0xedf9fc,
-                die_dark: 0x273747,
+                frame: 0x28343e,
+                felt: 0xbecbd1,
+                bar: 0x28343e,
+                point_light: 0xe4ecef,
+                point_dark: 0x4b6878,
+                white_checker: 0xf2f6f7,
+                black_checker: 0x263845,
+                inlay: Some(0xaab8c2),
+                point_number: 0xdce5eb,
+                cube_numeral: 0xf0f4f7,
+                die_light: 0xedf6f9,
+                die_dark: 0x283c4c,
             },
             Self::Moonstone => BuiltInBoardPalette {
-                frame: 0x394858,
-                felt: 0xadbdc7,
-                bar: 0x475666,
-                point_light: 0xdce7eb,
-                point_dark: 0x718499,
-                white_checker: 0xe6eff7,
-                black_checker: 0x28374b,
-                inlay: Some(0xcfdae2),
-                point_number: 0xf1f1e8,
-                cube_numeral: 0xf5f4eb,
-                die_light: 0xfaf8ff,
-                die_dark: 0x354e91,
+                frame: 0x242d38,
+                felt: 0x8ea1b0,
+                bar: 0x242d38,
+                point_light: 0xdfe8ee,
+                point_dark: 0x4d6278,
+                white_checker: 0xeef4f9,
+                black_checker: 0x233349,
+                inlay: Some(0xcfd7e0),
+                point_number: 0xdce5ef,
+                cube_numeral: 0x1d2836,
+                die_light: 0xf4f7fc,
+                die_dark: 0x304a8a,
             },
             Self::Viridian => BuiltInBoardPalette {
-                frame: 0x283e34,
-                felt: 0x39725e,
-                bar: 0x354b3c,
-                point_light: 0xa9ca9e,
-                point_dark: 0x1e4939,
-                white_checker: 0xfff1ce,
-                black_checker: 0x183e32,
-                inlay: Some(0xe0ba78),
-                point_number: 0xf1f1e8,
-                cube_numeral: 0x342b24,
-                die_light: 0xf5f8dc,
-                die_dark: 0x008345,
+                frame: 0x1b2421,
+                felt: 0x2b6e5d,
+                bar: 0x1b2421,
+                point_light: 0xbfd4b2,
+                point_dark: 0x17453a,
+                white_checker: 0xf4ebd6,
+                black_checker: 0x133c32,
+                inlay: Some(0xd8ba75),
+                point_number: 0xd9d2bc,
+                cube_numeral: 0x1c2822,
+                die_light: 0xf2eedf,
+                die_dark: 0x137858,
             },
             Self::TerraRossa => BuiltInBoardPalette {
-                frame: 0x603d33,
-                felt: 0xdfb88a,
-                bar: 0x674538,
-                point_light: 0xf5ddae,
-                point_dark: 0xa5573e,
-                white_checker: 0xf5dbb7,
-                black_checker: 0x643727,
-                inlay: Some(0xf1b785),
-                point_number: 0xf1f1e8,
-                cube_numeral: 0x342b24,
-                die_light: 0xfff1cf,
-                die_dark: 0xba101c,
+                frame: 0x38201a,
+                felt: 0xd6ad7e,
+                bar: 0x38201a,
+                point_light: 0xf4e2c2,
+                point_dark: 0x9c4832,
+                white_checker: 0xf5e5cc,
+                black_checker: 0x5e261a,
+                inlay: Some(0xd9a86c),
+                point_number: 0xe9d8c0,
+                cube_numeral: 0x2b1710,
+                die_light: 0xfbf0d8,
+                die_dark: 0xa82124,
             },
             Self::Ion => BuiltInBoardPalette {
-                frame: 0x1d233c,
-                felt: 0x292d55,
-                bar: 0x252844,
-                point_light: 0x65b9c9,
-                point_dark: 0x927ac2,
-                white_checker: 0xf5c6dc,
-                black_checker: 0x355983,
-                inlay: Some(0x9ccedc),
-                point_number: 0xf1f1e8,
-                cube_numeral: 0xf5f4eb,
-                die_light: 0xf5e6fa,
-                die_dark: 0x504197,
+                frame: 0x181d33,
+                felt: 0x23284a,
+                bar: 0x181d33,
+                point_light: 0x63b5c7,
+                point_dark: 0x7f6db5,
+                white_checker: 0xf2dce8,
+                black_checker: 0x1c3152,
+                inlay: Some(0x5d8fa8),
+                point_number: 0xd7e1f2,
+                cube_numeral: 0xf3f5ff,
+                die_light: 0xf3e8fa,
+                die_dark: 0x4e3f96,
             },
             Self::Pelagic => BuiltInBoardPalette {
-                frame: 0x163948,
-                felt: 0x34677b,
-                bar: 0x204252,
-                point_light: 0x9ccfc8,
-                point_dark: 0x1c435d,
-                white_checker: 0xf3eedf,
-                black_checker: 0x233b5c,
-                inlay: Some(0xa6c8c5),
-                point_number: 0xf1f1e8,
-                cube_numeral: 0xf5f4eb,
-                die_light: 0xe3f6f4,
-                die_dark: 0x075b69,
+                frame: 0x1a1e2e,
+                felt: 0x3b7fb8,
+                bar: 0x1a1e2e,
+                point_light: 0x9ec7e8,
+                point_dark: 0x275894,
+                white_checker: 0xebeef2,
+                black_checker: 0x193d9e,
+                inlay: Some(0xd7b56d),
+                point_number: 0xc8d6e8,
+                cube_numeral: 0x241911,
+                die_light: 0xf0f4f8,
+                die_dark: 0x184391,
             },
             Self::Carbon => BuiltInBoardPalette {
-                frame: 0x26292c,
-                felt: 0x34393c,
-                bar: 0x323538,
-                point_light: 0xb1b6b6,
-                point_dark: 0xc57154,
-                white_checker: 0xf4ccb0,
-                black_checker: 0x212529,
-                inlay: Some(0xd59072),
-                point_number: 0xf1f1e8,
-                cube_numeral: 0xf5f4eb,
-                die_light: 0xf3f0e9,
-                die_dark: 0x222229,
+                frame: 0x26292f,
+                felt: 0x32373d,
+                bar: 0x26292f,
+                point_light: 0xaeb5ba,
+                point_dark: 0xc06d50,
+                white_checker: 0xede2d4,
+                black_checker: 0x1e2228,
+                inlay: Some(0x59606c),
+                point_number: 0xc4cbd2,
+                cube_numeral: 0xf4f6f8,
+                die_light: 0xece8e1,
+                die_dark: 0xb54b32,
             },
             Self::Leonie => BuiltInBoardPalette {
-                frame: 0x753954,
-                felt: 0xf5bfd9,
-                bar: 0x6f3552,
-                point_light: 0xffe1ed,
-                point_dark: 0xaf5284,
-                white_checker: 0xffedf5,
-                black_checker: 0x633054,
-                inlay: Some(0xe9a1c4),
-                point_number: 0xfff2f8,
-                cube_numeral: 0x592b47,
+                frame: 0x52243b,
+                felt: 0xf0b8d2,
+                bar: 0x52243b,
+                point_light: 0xffe4ef,
+                point_dark: 0xaa4d7f,
+                white_checker: 0xfff0f7,
+                black_checker: 0x5e294e,
+                inlay: Some(0xe0a2b8),
+                point_number: 0xffeef6,
+                cube_numeral: 0x4e213e,
                 die_light: 0xffedf5,
-                die_dark: 0x633054,
+                die_dark: 0x632e54,
             },
         }
     }
@@ -1798,16 +1848,23 @@ pub struct BgBlitzFlipRequest {
     pub base_bg: Arc<RenderImage>,
 }
 
+/// Six `(full, dimmed)` GPU die sprites (`1..=6`) for a built-in dice set.
+pub type BuiltInDiceSet = [(Arc<RenderImage>, Arc<RenderImage>); 6];
+
 /// GPU texture & sprite cache managing built-in WebPs, quantized `resvg`
 /// surface textures, BGBlitz gallery thumbnails, and LRU-evicted full BGBlitz
 /// themes (`cx.drop_image`).
 pub struct ThemeAtlasCache {
     themes_dir: Option<PathBuf>,
     max_resident_bgblitz: usize,
-    /// Built-in checker sprites keyed by `(theme, is_white)`.
-    builtin_checkers: HashMap<(BuiltInThemeId, bool), [Arc<RenderImage>; 2]>,
-    /// Built-in cube bodies keyed by `theme`.
-    builtin_cubes: HashMap<BuiltInThemeId, Arc<RenderImage>>,
+    /// Built-in 1360×940 3D board textures keyed by `(theme, flip_x, flip_y)`.
+    builtin_boards: HashMap<(BuiltInThemeId, bool, bool), Arc<RenderImage>>,
+    /// Built-in 6-variant checker sprites keyed by `(theme, is_white)`.
+    builtin_checkers: HashMap<(BuiltInThemeId, bool), [Arc<RenderImage>; 6]>,
+    /// Built-in 6-face doubling cube sprites keyed by `theme` (`[2, 4, 8, 16, 32, 64]`).
+    builtin_cubes: HashMap<BuiltInThemeId, [Arc<RenderImage>; 6]>,
+    /// Built-in 6-face `(full, dimmed)` die sprites keyed by `(theme, is_white)`.
+    builtin_dice: HashMap<(BuiltInThemeId, bool), BuiltInDiceSet>,
     /// Quantized `resvg` surface textures keyed by `(theme, bucket_w, bucket_h)`.
     surface_rasters: HashMap<(BuiltInThemeId, u32, u32), Arc<RenderImage>>,
     surface_lru: VecDeque<(BuiltInThemeId, u32, u32)>,
@@ -1839,8 +1896,10 @@ impl ThemeAtlasCache {
         Self {
             themes_dir,
             max_resident_bgblitz: max_resident_bgblitz.max(1),
+            builtin_boards: HashMap::new(),
             builtin_checkers: HashMap::new(),
             builtin_cubes: HashMap::new(),
+            builtin_dice: HashMap::new(),
             surface_rasters: HashMap::new(),
             surface_lru: VecDeque::new(),
             surface_in_flight: HashSet::new(),
@@ -2096,29 +2155,98 @@ impl ThemeAtlasCache {
         }
     }
 
-    /// Returns the 2 WebP checker sprite variants for a textured built-in theme,
+    /// Returns the 1360×940 3D WebP board texture for any built-in theme,
+    /// decoded lazily once and flipped on demand for `(flip_x, flip_y)`.
+    pub fn builtin_board(
+        &mut self,
+        theme: BuiltInThemeId,
+        flip_x: bool,
+        flip_y: bool,
+    ) -> Option<Arc<RenderImage>> {
+        let key = (theme, flip_x, flip_y);
+        if let Some(existing) = self.builtin_boards.get(&key) {
+            return Some(Arc::clone(existing));
+        }
+        let base_key = (theme, false, false);
+        let base = if let Some(existing) = self.builtin_boards.get(&base_key) {
+            Arc::clone(existing)
+        } else {
+            let decoded = image::load_from_memory(theme.board_webp()).ok()?.to_rgba8();
+            let img = render_image_from_rgba(decoded);
+            self.builtin_boards.insert(base_key, Arc::clone(&img));
+            img
+        };
+        if !flip_x && !flip_y {
+            return Some(base);
+        }
+        let flipped = flip_render_image(&base, flip_x, flip_y)?;
+        self.builtin_boards.insert(key, Arc::clone(&flipped));
+        Some(flipped)
+    }
+
+    /// Returns the 6 3D WebP checker sprite variants for any built-in theme,
     /// decoding lazily once.
-    pub fn builtin_checker_pair(
+    pub fn builtin_checkers(
         &mut self,
         theme: BuiltInThemeId,
         white: bool,
-    ) -> Option<&[Arc<RenderImage>; 2]> {
+    ) -> Option<&[Arc<RenderImage>; 6]> {
         if let Entry::Vacant(slot) = self.builtin_checkers.entry((theme, white)) {
-            let [b0, b1] = theme.checker_webps(white)?;
-            let img0 = image::load_from_memory(b0).ok()?.to_rgba8();
-            let img1 = image::load_from_memory(b1).ok()?.to_rgba8();
-            slot.insert([render_image_from_rgba(img0), render_image_from_rgba(img1)]);
+            let bytes = theme.checker_webps(white);
+            let mut decoded = Vec::with_capacity(6);
+            for b in bytes {
+                let img = image::load_from_memory(b).ok()?.to_rgba8();
+                decoded.push(render_image_from_rgba(img));
+            }
+            let arr: [Arc<RenderImage>; 6] = decoded.try_into().ok()?;
+            slot.insert(arr);
         }
         self.builtin_checkers.get(&(theme, white))
     }
 
-    /// Returns the 192×192 WebP cube body for any built-in theme.
-    pub fn builtin_cube(&mut self, theme: BuiltInThemeId) -> Option<Arc<RenderImage>> {
+    /// Returns the pre-rendered 3D WebP doubling cube face for `cube_value`
+    /// (`1 | 64` → `64`, `2..=32` → exact face).
+    pub fn builtin_cube_face(
+        &mut self,
+        theme: BuiltInThemeId,
+        cube_value: i32,
+    ) -> Option<Arc<RenderImage>> {
         if let Entry::Vacant(slot) = self.builtin_cubes.entry(theme) {
-            let img = image::load_from_memory(theme.cube_webp()).ok()?.to_rgba8();
-            slot.insert(render_image_from_rgba(img));
+            let bytes = theme.cube_face_webps();
+            let mut decoded = Vec::with_capacity(6);
+            for b in bytes {
+                let img = image::load_from_memory(b).ok()?.to_rgba8();
+                decoded.push(render_image_from_rgba(img));
+            }
+            let arr: [Arc<RenderImage>; 6] = decoded.try_into().ok()?;
+            slot.insert(arr);
         }
-        self.builtin_cubes.get(&theme).cloned()
+        let idx = BuiltInThemeId::cube_face_index(cube_value);
+        self.builtin_cubes
+            .get(&theme)
+            .map(|faces| Arc::clone(&faces[idx]))
+    }
+
+    /// Returns the default `64` WebP doubling cube face for any built-in theme.
+    pub fn builtin_cube(&mut self, theme: BuiltInThemeId) -> Option<Arc<RenderImage>> {
+        self.builtin_cube_face(theme, 64)
+    }
+
+    /// Returns the 6 `(full, dimmed)` 3D WebP die faces (`1..=6`) for any
+    /// built-in theme, decoding lazily once.
+    pub fn builtin_dice(&mut self, theme: BuiltInThemeId, white: bool) -> Option<&BuiltInDiceSet> {
+        if let Entry::Vacant(slot) = self.builtin_dice.entry((theme, white)) {
+            let bytes = theme.dice_face_webps(white);
+            let mut decoded = Vec::with_capacity(6);
+            for b in bytes {
+                let img = image::load_from_memory(b).ok()?.to_rgba8();
+                let dimmed = render_image_with_alpha(&img, 0.28);
+                decoded.push((render_image_from_rgba(img), dimmed));
+            }
+            let arr: BuiltInDiceSet = decoded.try_into().ok()?;
+            slot.insert(arr);
+        }
+        self.builtin_dice.get(&(theme, white))
     }
 
     /// Returns a quantized `resvg`-rasterized surface `RenderImage` for a
@@ -2264,47 +2392,46 @@ mod tests {
     fn all_builtin_themes_produce_cached_gallery_assets() {
         for theme in BuiltInThemeId::ALL {
             let assets = builtin_gallery_assets(theme);
+            assert!(
+                assets.board.is_some(),
+                "gallery board missing for {theme:?}"
+            );
+            assert!(
+                assets.white_checker.is_some(),
+                "gallery white checker missing for {theme:?}"
+            );
+            assert!(
+                assets.black_checker.is_some(),
+                "gallery black checker missing for {theme:?}"
+            );
             assert!(assets.cube.is_some(), "gallery cube missing for {theme:?}");
-            if theme.surface_svg().is_some() {
-                assert!(
-                    assets.surface.is_some(),
-                    "gallery surface missing for {theme:?}"
-                );
-                assert!(
-                    assets.white_checker.is_some(),
-                    "gallery white checker missing for {theme:?}"
-                );
-                assert!(
-                    assets.black_checker.is_some(),
-                    "gallery black checker missing for {theme:?}"
-                );
-            } else {
-                assert!(assets.surface.is_none());
-                assert!(assets.white_checker.is_none());
-                assert!(assets.black_checker.is_none());
-            }
+            assert!(
+                assets.white_dice_3.is_some() && assets.white_dice_2.is_some(),
+                "gallery dice missing for {theme:?}"
+            );
         }
     }
 
     #[test]
-    fn all_builtin_themes_decode_surfaces_checkers_and_cubes() {
+    fn all_builtin_themes_decode_boards_checkers_cubes_and_dice() {
         let mut cache = ThemeAtlasCache::default();
         for theme in BuiltInThemeId::ALL {
             assert_eq!(BuiltInThemeId::parse(theme.as_str()), Some(theme));
-            assert!(
-                cache.builtin_cube(theme).is_some(),
-                "cube missing for {theme:?}"
-            );
-            if theme.surface_svg().is_some() {
-                let surf = cache
-                    .builtin_surface(theme, 534, 414)
-                    .expect("surface svg rasterizes");
-                assert!(surf.as_bytes(0).is_some());
-                assert!(cache.builtin_checker_pair(theme, true).is_some());
-                assert!(cache.builtin_checker_pair(theme, false).is_some());
-            } else {
-                assert!(cache.builtin_checker_pair(theme, true).is_none());
+            let board = cache
+                .builtin_board(theme, false, false)
+                .expect("3D board webp decodes");
+            assert!(board.as_bytes(0).is_some());
+            assert!(cache.builtin_board(theme, true, false).is_some());
+            assert!(cache.builtin_checkers(theme, true).is_some());
+            assert!(cache.builtin_checkers(theme, false).is_some());
+            for val in [1, 2, 4, 8, 16, 32, 64] {
+                assert!(
+                    cache.builtin_cube_face(theme, val).is_some(),
+                    "cube face {val} missing for {theme:?}"
+                );
             }
+            assert!(cache.builtin_dice(theme, true).is_some());
+            assert!(cache.builtin_dice(theme, false).is_some());
         }
     }
 

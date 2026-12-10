@@ -32,6 +32,14 @@ pub const NATIVE_FIELD: LogicalRect = LogicalRect {
     height: 414.0,
 };
 
+/// Symmetrical left-rail cube tray rectangle on built-in boards.
+pub const NATIVE_LEFT_TRAY: LogicalRect = LogicalRect {
+    x: (NATIVE_FIELD.x - NATIVE_POINT_PITCH) / 2.0,
+    y: NATIVE_FIELD.y,
+    width: NATIVE_POINT_PITCH,
+    height: NATIVE_FIELD.height,
+};
+
 /// Bear-off tray rectangle on the right rail of built-in boards.
 pub const NATIVE_OFF_TRAY: LogicalRect = LogicalRect {
     x: NATIVE_FIELD.x + NATIVE_FIELD.width + (NATIVE_FIELD.x - NATIVE_POINT_PITCH) / 2.0,
@@ -39,6 +47,14 @@ pub const NATIVE_OFF_TRAY: LogicalRect = LogicalRect {
     width: NATIVE_POINT_PITCH,
     height: NATIVE_FIELD.height,
 };
+
+/// Fraction of built-in 3D checker sprite width occupied by the physical disc
+/// (the remaining margin carries the baked directional cast shadow).
+pub const BUILTIN_CHECKER_BODY_FRAC: f32 = 0.84;
+/// Fraction of built-in 3D doubling-cube sprite width occupied by the cube body.
+pub const BUILTIN_CUBE_BODY_FRAC: f32 = 0.74;
+/// Fraction of built-in 3D die sprite width occupied by the die body.
+pub const BUILTIN_DIE_BODY_FRAC: f32 = 0.74;
 
 /// Logical 2D point in theme coordinates (origin top-left).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1154,12 +1170,15 @@ pub fn cube_rect(
 ) -> LogicalRect {
     match geom {
         BoardGeometry::BuiltIn => {
-            let y = match owner {
-                None => 220.0,
-                Some(0) => 362.0,
-                Some(_) => 78.0,
+            let size = 34.0;
+            let x = NATIVE_LEFT_TRAY.x + (NATIVE_LEFT_TRAY.width - size) / 2.0;
+            let bay_h = NATIVE_FIELD.height / 7.0;
+            let center_y = match owner {
+                None => NATIVE_FIELD.y + 3.5 * bay_h,
+                Some(0) => NATIVE_FIELD.y + 5.5 * bay_h,
+                Some(_) => NATIVE_FIELD.y + 1.5 * bay_h,
             };
-            LogicalRect::new(325.0, y, 30.0, 30.0)
+            LogicalRect::new(x, center_y - size / 2.0, size, size)
         }
         BoardGeometry::BgBlitz(m) => {
             let (cube_w, cube_h) = bgblitz_cube_size.unwrap_or((64.0, 64.0));
@@ -1753,6 +1772,16 @@ mod tests {
         let gap_y = dice[0].rect.center().y;
         assert!(hitboxes.hit_test_dice(transform.map_point(LogicalPoint::new(gap_x, gap_y))));
         assert!(hitboxes.hit_test_cube(transform.map_point(cube.center())));
+
+        // Built-in cube rests inside the symmetrical left tray across all ownership states.
+        let white_cube = cube_rect(&geom, Some(0), None);
+        let black_cube = cube_rect(&geom, Some(1), None);
+        for c in [cube, white_cube, black_cube] {
+            assert!(c.x >= NATIVE_LEFT_TRAY.x && c.right() <= NATIVE_LEFT_TRAY.right());
+            assert!(c.y >= NATIVE_LEFT_TRAY.y && c.bottom() <= NATIVE_LEFT_TRAY.bottom());
+        }
+        assert!((cube.center().y - (NATIVE_FIELD.y + NATIVE_FIELD.height / 2.0)).abs() < 0.1);
+        assert!(black_cube.y < cube.y && cube.y < white_cube.y);
 
         let p6_center = checker_center(&board, 6, 0, &geom);
         let p6_screen = transform.map_point(p6_center);

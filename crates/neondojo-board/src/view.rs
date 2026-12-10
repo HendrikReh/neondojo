@@ -8,9 +8,10 @@ mod accessibility;
 use crate::animation::{ActiveVisual, BoardAnimationState, DieHalf, DieUsage, PlayFrame};
 use crate::audio::PlayAudioEngine;
 use crate::geometry::{
-    ARROW_HEAD_LENGTH, ARROW_HEAD_WING, ArrowGeometry, BoardGeometry, BoardHitboxes,
-    BoardTransform, BoardViewMode, CheckerMotion, DiePlacement, LogicalPoint, LogicalRect,
-    MovePreview, MovePreviewStep, NATIVE_FIELD, NATIVE_HEIGHT, NATIVE_OFF_TRAY, NATIVE_POINT_PITCH,
+    ARROW_HEAD_LENGTH, ARROW_HEAD_WING, ArrowGeometry, BUILTIN_CHECKER_BODY_FRAC,
+    BUILTIN_CUBE_BODY_FRAC, BUILTIN_DIE_BODY_FRAC, BoardGeometry, BoardHitboxes, BoardTransform,
+    BoardViewMode, CheckerMotion, DiePlacement, LogicalPoint, LogicalRect, MovePreview,
+    MovePreviewStep, NATIVE_FIELD, NATIVE_HEIGHT, NATIVE_OFF_TRAY, NATIVE_POINT_PITCH,
     NATIVE_WIDTH, NumberOrientation, POINT_COLUMNS, PlayOrientation, board_flips, borne_off_counts,
     checker_center, checker_face_rect, cube_rect, decode_match_context, dice_placements,
     move_arrow_geometry, move_preview_steps_from_pairs, number_image_rect, pip_counts,
@@ -774,9 +775,12 @@ struct FrameThemeTextures {
     bgblitz_cube_dims: Option<(f32, f32)>,
     bgblitz_white_dice: Option<[DiceSpritePair; 6]>,
     bgblitz_black_dice: Option<[DiceSpritePair; 6]>,
-    builtin_white_checkers: Option<[Arc<RenderImage>; 2]>,
-    builtin_black_checkers: Option<[Arc<RenderImage>; 2]>,
+    builtin_board: Option<Arc<RenderImage>>,
+    builtin_white_checkers: Option<[Arc<RenderImage>; 6]>,
+    builtin_black_checkers: Option<[Arc<RenderImage>; 6]>,
     builtin_cube: Option<Arc<RenderImage>>,
+    builtin_white_dice: Option<[DiceSpritePair; 6]>,
+    builtin_black_dice: Option<[DiceSpritePair; 6]>,
     builtin_surface: Option<Arc<RenderImage>>,
 }
 
@@ -1070,6 +1074,8 @@ impl Render for BoardView {
                 bgblitz_flip_load = flip_req;
                 BoardGeometry::BgBlitz(metrics)
             } else {
+                textures.builtin_board =
+                    atlas.builtin_board(board_theme_builtin, flip_x < 0.0, flip_y < 0.0);
                 BoardGeometry::BuiltIn
             };
 
@@ -1090,11 +1096,11 @@ impl Render for BoardView {
                 );
             } else if let Some(builtin) = BuiltInThemeId::parse(&checker_theme_id) {
                 textures.builtin_white_checkers = atlas
-                    .builtin_checker_pair(builtin, true)
-                    .map(|pair| [Arc::clone(&pair[0]), Arc::clone(&pair[1])]);
+                    .builtin_checkers(builtin, true)
+                    .map(|set| std::array::from_fn(|i| Arc::clone(&set[i])));
                 textures.builtin_black_checkers = atlas
-                    .builtin_checker_pair(builtin, false)
-                    .map(|pair| [Arc::clone(&pair[0]), Arc::clone(&pair[1])]);
+                    .builtin_checkers(builtin, false)
+                    .map(|set| std::array::from_fn(|i| Arc::clone(&set[i])));
             }
 
             if let Some(bg_cube) = atlas.get_bgblitz_cached_mut(&cube_theme_id) {
@@ -1106,7 +1112,7 @@ impl Render for BoardView {
             } else {
                 let cube_builtin =
                     BuiltInThemeId::parse(&cube_theme_id).unwrap_or(BuiltInThemeId::Forest);
-                textures.builtin_cube = atlas.builtin_cube(cube_builtin);
+                textures.builtin_cube = atlas.builtin_cube_face(cube_builtin, cube_value);
             }
 
             if let Some(bg_dice) = atlas.get_bgblitz_cached_mut(&dice_theme_id) {
@@ -1122,6 +1128,15 @@ impl Render for BoardView {
                         Arc::clone(&bg_dice.black_dice[i].1),
                     )
                 }));
+            } else {
+                let die_builtin =
+                    BuiltInThemeId::parse(&dice_theme_id).unwrap_or(BuiltInThemeId::Forest);
+                textures.builtin_white_dice = atlas.builtin_dice(die_builtin, true).map(|faces| {
+                    std::array::from_fn(|i| (Arc::clone(&faces[i].0), Arc::clone(&faces[i].1)))
+                });
+                textures.builtin_black_dice = atlas.builtin_dice(die_builtin, false).map(|faces| {
+                    std::array::from_fn(|i| (Arc::clone(&faces[i].0), Arc::clone(&faces[i].1)))
+                });
             }
 
             let mut surface_load = None;
@@ -1587,113 +1602,128 @@ fn paint_board(
         }
         BoardGeometry::BuiltIn => {
             let pal = s.board_theme_builtin.palette();
-            let frame_bounds = transform.map_rect(LogicalRect::new(1.0, 1.0, 678.0, 468.0));
-            let frame_bg = if pal.inlay.is_some() {
-                linear_gradient(
-                    180.0,
-                    linear_color_stop(pal.rail_highlight(), 0.0),
-                    linear_color_stop(pal.rail_shadow(), 1.0),
-                )
-            } else {
-                rgb(pal.frame).into()
-            };
-            window.paint_quad(quad(
-                frame_bounds,
-                Corners::all(transform.scale_len(14.0)),
-                frame_bg,
-                px(0.0),
-                Hsla::transparent_black(),
-                BorderStyle::Solid,
-            ));
-
-            if let Some(inlay_hex) = pal.inlay {
-                let inlay_bounds = transform.map_rect(LogicalRect::new(5.0, 5.0, 670.0, 460.0));
-                let mut inlay_color: Hsla = rgb(inlay_hex).into();
-                inlay_color.a = 0.58;
-                window.paint_quad(quad(
-                    inlay_bounds,
-                    Corners::all(transform.scale_len(10.0)),
-                    Hsla::transparent_black(),
-                    px(1.0),
-                    inlay_color,
-                    BorderStyle::Solid,
-                ));
-            }
-
-            let field_bounds = transform.map_rect(NATIVE_FIELD);
-            window.paint_quad(quad(
-                field_bounds,
-                Corners::all(transform.scale_len(3.0)),
-                rgb(pal.felt),
-                px(0.0),
-                Hsla::transparent_black(),
-                BorderStyle::Solid,
-            ));
-
-            if let Some(surf) = &s.textures.builtin_surface {
+            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
+            if let Some(board_img) = &s.textures.builtin_board {
+                let board_bounds = transform.board_bounds();
                 let _ = window.paint_image(
-                    field_bounds,
-                    field_bounds,
-                    Corners::all(transform.scale_len(3.0)),
-                    Arc::clone(surf),
+                    board_bounds,
+                    board_bounds,
+                    Corners::all(transform.scale_len(9.0)),
+                    Arc::clone(board_img),
                     0,
                     false,
                 );
-            }
-
-            // Central bar and right bear-off tray.
-            let bar_rect = LogicalRect::new(
-                NATIVE_WIDTH / 2.0 - NATIVE_POINT_PITCH / 2.0,
-                NATIVE_FIELD.y,
-                NATIVE_POINT_PITCH,
-                NATIVE_FIELD.height,
-            );
-            let bar_border = if pal.inlay.is_some() {
-                pal.rail_shadow()
             } else {
-                Hsla::transparent_black()
-            };
-            let bar_border_w = if pal.inlay.is_some() {
-                transform.scale_len(1.5)
-            } else {
-                px(0.0)
-            };
-            for r in [bar_rect, NATIVE_OFF_TRAY] {
+                let frame_bounds = transform.map_rect(LogicalRect::new(1.0, 1.0, 678.0, 468.0));
+                let frame_bg = if pal.inlay.is_some() {
+                    linear_gradient(
+                        180.0,
+                        linear_color_stop(pal.rail_highlight(), 0.0),
+                        linear_color_stop(pal.rail_shadow(), 1.0),
+                    )
+                } else {
+                    rgb(pal.frame).into()
+                };
                 window.paint_quad(quad(
-                    transform.map_rect(r),
-                    Corners::all(transform.scale_len(3.0)),
-                    rgb(pal.bar),
-                    bar_border_w,
-                    bar_border,
+                    frame_bounds,
+                    Corners::all(transform.scale_len(14.0)),
+                    frame_bg,
+                    px(0.0),
+                    Hsla::transparent_black(),
                     BorderStyle::Solid,
                 ));
+
+                if let Some(inlay_hex) = pal.inlay {
+                    let inlay_bounds = transform.map_rect(LogicalRect::new(5.0, 5.0, 670.0, 460.0));
+                    let mut inlay_color: Hsla = rgb(inlay_hex).into();
+                    inlay_color.a = 0.58;
+                    window.paint_quad(quad(
+                        inlay_bounds,
+                        Corners::all(transform.scale_len(10.0)),
+                        Hsla::transparent_black(),
+                        px(1.0),
+                        inlay_color,
+                        BorderStyle::Solid,
+                    ));
+                }
+
+                let field_bounds = transform.map_rect(NATIVE_FIELD);
+                window.paint_quad(quad(
+                    field_bounds,
+                    Corners::all(transform.scale_len(3.0)),
+                    rgb(pal.felt),
+                    px(0.0),
+                    Hsla::transparent_black(),
+                    BorderStyle::Solid,
+                ));
+
+                if let Some(surf) = &s.textures.builtin_surface {
+                    let _ = window.paint_image(
+                        field_bounds,
+                        field_bounds,
+                        Corners::all(transform.scale_len(3.0)),
+                        Arc::clone(surf),
+                        0,
+                        false,
+                    );
+                }
+
+                // Central bar and right bear-off tray.
+                let bar_rect = LogicalRect::new(
+                    NATIVE_WIDTH / 2.0 - NATIVE_POINT_PITCH / 2.0,
+                    NATIVE_FIELD.y,
+                    NATIVE_POINT_PITCH,
+                    NATIVE_FIELD.height,
+                );
+                let bar_border = if pal.inlay.is_some() {
+                    pal.rail_shadow()
+                } else {
+                    Hsla::transparent_black()
+                };
+                let bar_border_w = if pal.inlay.is_some() {
+                    transform.scale_len(1.5)
+                } else {
+                    px(0.0)
+                };
+                for r in [bar_rect, NATIVE_OFF_TRAY] {
+                    window.paint_quad(quad(
+                        transform.map_rect(r),
+                        Corners::all(transform.scale_len(3.0)),
+                        rgb(pal.bar),
+                        bar_border_w,
+                        bar_border,
+                        BorderStyle::Solid,
+                    ));
+                }
+
+                // 24 alternating triangles (fallback when board WebP is unavailable).
+                let cached_triangles = cache.point_triangles(transform);
+                for i in 0..12usize {
+                    let top_color: Hsla = rgb(if i % 2 == 1 {
+                        pal.point_light
+                    } else {
+                        pal.point_dark
+                    })
+                    .into();
+                    let bot_color: Hsla = rgb(if i % 2 == 1 {
+                        pal.point_dark
+                    } else {
+                        pal.point_light
+                    })
+                    .into();
+                    if let Some(path) = &cached_triangles.top[i] {
+                        window.paint_path(path.clone(), top_color);
+                    }
+                    if let Some(path) = &cached_triangles.bottom[i] {
+                        window.paint_path(path.clone(), bot_color);
+                    }
+                }
             }
 
-            // 24 alternating triangles and point numbers (cached across frames).
-            let number_color: Hsla = rgb(pal.point_number).into();
-            let font_size = transform.scale_len(12.0);
-            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
-            let cached_triangles = cache.point_triangles(transform);
-            for i in 0..12usize {
-                let top_color: Hsla = rgb(if i % 2 == 1 {
-                    pal.point_light
-                } else {
-                    pal.point_dark
-                })
-                .into();
-                let bot_color: Hsla = rgb(if i % 2 == 1 {
-                    pal.point_dark
-                } else {
-                    pal.point_light
-                })
-                .into();
-                if let Some(path) = &cached_triangles.top[i] {
-                    window.paint_path(path.clone(), top_color);
-                }
-                if let Some(path) = &cached_triangles.bottom[i] {
-                    window.paint_path(path.clone(), bot_color);
-                }
-            }
+            // Live GPUI point numbers stay crisp and upright under every orientation.
+            let mut number_color: Hsla = rgb(pal.point_number).into();
+            number_color.a = 0.78;
+            let font_size = transform.scale_len(11.5);
             for i in 0..12usize {
                 let top_pt = 13 + i as i32;
                 let bot_pt = 12 - i as i32;
@@ -1704,9 +1734,9 @@ fn paint_board(
                     cx,
                     &mut cache,
                     &relative_point(top_pt, s.number_player).to_string(),
-                    transform.map_point(LogicalPoint::new(center, 17.0)),
+                    transform.map_point(LogicalPoint::new(center, 15.0)),
                     font_size,
-                    FontWeight::NORMAL,
+                    FontWeight::MEDIUM,
                     number_color,
                 );
                 paint_centered_text_cached(
@@ -1714,9 +1744,9 @@ fn paint_board(
                     cx,
                     &mut cache,
                     &relative_point(bot_pt, s.number_player).to_string(),
-                    transform.map_point(LogicalPoint::new(center, 453.0)),
+                    transform.map_point(LogicalPoint::new(center, 455.0)),
                     font_size,
-                    FontWeight::NORMAL,
+                    FontWeight::MEDIUM,
                     number_color,
                 );
             }
@@ -1746,7 +1776,7 @@ fn paint_board(
         let variant_base = if s.geom.is_bgblitz() {
             stack.column
         } else {
-            pt.unsigned_abs() as usize
+            pt.unsigned_abs() as usize * 3
         };
         for (i, slot) in stack.checker_rects().into_iter().enumerate() {
             paint_checker_piece(
@@ -1825,33 +1855,34 @@ fn paint_board(
             let cube_builtin =
                 BuiltInThemeId::parse(&s.cube_theme_id).unwrap_or(BuiltInThemeId::Forest);
             if let Some(body) = &s.textures.builtin_cube {
+                let sprite_bounds = scale_bounds_about_center(bounds, 1.0 / BUILTIN_CUBE_BODY_FRAC);
                 let _ = window.paint_image(
-                    bounds,
-                    bounds,
+                    sprite_bounds,
+                    sprite_bounds,
                     Corners::default(),
                     Arc::clone(body),
                     0,
                     false,
                 );
             }
-            let numeral = if s.cube_value == 1 {
-                "64".to_string()
-            } else {
-                s.cube_value.to_string()
-            };
-            let font_px = f32::from(bounds.size.height)
-                * (62.0_f32.min(144.0 / numeral.len().max(1) as f32) / 100.0);
-            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
-            paint_centered_text_cached(
-                window,
-                cx,
-                &mut cache,
-                &numeral,
-                bounds.center(),
-                px(font_px),
-                FontWeight::SEMIBOLD,
-                rgb(cube_builtin.palette().cube_numeral).into(),
-            );
+            // Faces 1..=64 have their 3D engraved numerals baked into the WebP;
+            // only overlay live text for rare higher money cubes (> 64).
+            if s.cube_value > 64 {
+                let numeral = s.cube_value.to_string();
+                let font_px = f32::from(bounds.size.height)
+                    * (62.0_f32.min(144.0 / numeral.len().max(1) as f32) / 100.0);
+                let mut cache = s.paint_cache.lock().expect("board paint cache lock");
+                paint_centered_text_cached(
+                    window,
+                    cx,
+                    &mut cache,
+                    &numeral,
+                    bounds.center(),
+                    px(font_px),
+                    FontWeight::SEMIBOLD,
+                    rgb(cube_builtin.palette().cube_numeral).into(),
+                );
+            }
         }
     }
 
@@ -1910,21 +1941,47 @@ fn paint_board(
             )
         });
 
-        if let Some((full_img, dim_img)) = bgblitz_die {
+        let builtin_die = if die.value.is_some() {
+            if die.owner == 0 {
+                s.textures.builtin_white_dice.as_ref()
+            } else {
+                s.textures.builtin_black_dice.as_ref()
+            }
+            .map(|faces| {
+                (
+                    Arc::clone(&faces[face_idx].0),
+                    Arc::clone(&faces[face_idx].1),
+                )
+            })
+        } else {
+            None
+        };
+
+        if let Some((full_img, dim_img, sprite_bounds)) =
+            bgblitz_die.map(|(f, d)| (f, d, bounds)).or_else(|| {
+                builtin_die.map(|(f, d)| {
+                    (
+                        f,
+                        d,
+                        scale_bounds_about_center(bounds, 1.0 / BUILTIN_DIE_BODY_FRAC),
+                    )
+                })
+            })
+        {
             // Each half is drawn on its own so a double can show used, open
             // and blocked moves together. Blocked halves are greyed out.
             let [left, right] = usage.halves();
-            let half_w = bounds.size.width / 2.0;
+            let half_w = sprite_bounds.size.width / 2.0;
             let left_clip = Bounds {
-                origin: bounds.origin,
-                size: size(half_w, bounds.size.height),
+                origin: sprite_bounds.origin,
+                size: size(half_w, sprite_bounds.size.height),
             };
             let right_clip = Bounds {
-                origin: point(bounds.origin.x + half_w, bounds.origin.y),
-                size: size(bounds.size.width - half_w, bounds.size.height),
+                origin: point(sprite_bounds.origin.x + half_w, sprite_bounds.origin.y),
+                size: size(sprite_bounds.size.width - half_w, sprite_bounds.size.height),
             };
             let halves = if left == right {
-                vec![(bounds, left)]
+                vec![(sprite_bounds, left)]
             } else {
                 vec![(left_clip, left), (right_clip, right)]
             };
@@ -1935,7 +1992,14 @@ fn paint_board(
                     DieHalf::Used => (Arc::clone(&dim_img), false),
                     DieHalf::Blocked => (Arc::clone(&full_img), true),
                 };
-                let _ = window.paint_image(clip, bounds, Corners::default(), image, 0, grayscale);
+                let _ = window.paint_image(
+                    clip,
+                    sprite_bounds,
+                    Corners::default(),
+                    image,
+                    0,
+                    grayscale,
+                );
             }
         } else {
             let die_builtin =
@@ -2400,14 +2464,15 @@ fn paint_checker_piece(
     } else {
         textures.builtin_black_checkers.as_ref()
     };
-    if let Some(pair) = builtin_pair {
+    if let Some(variants) = builtin_pair {
         let face = checker_face_rect(slot, 192.0, 192.0);
-        let b = transform.map_rect(face);
+        let b =
+            scale_bounds_about_center(transform.map_rect(face), 1.0 / BUILTIN_CHECKER_BODY_FRAC);
         let _ = window.paint_image(
             b,
             b,
             Corners::default(),
-            Arc::clone(&pair[variant % 2]),
+            Arc::clone(&variants[variant % variants.len()]),
             0,
             false,
         );
@@ -2794,6 +2859,7 @@ fn paint_builtin_gallery_preview(
     checker_assets: Option<&BuiltInGalleryAssets>,
     checker_bgblitz: Option<&BgBlitzThemeEntry>,
     cube_assets: Option<&BuiltInGalleryAssets>,
+    dice_assets: Option<&BuiltInGalleryAssets>,
     window: &mut Window,
 ) {
     let w = f32::from(bounds.size.width);
@@ -2812,128 +2878,81 @@ fn paint_builtin_gallery_preview(
         size: size(px(r.width * sx), px(r.height * sy)),
     };
 
-    // Frame + optional inlaid rail gradient.
-    let frame_bg = if pal.inlay.is_some() {
-        linear_gradient(
-            180.0,
-            linear_color_stop(pal.rail_highlight(), 0.0),
-            linear_color_stop(pal.rail_shadow(), 1.0),
-        )
-    } else {
-        rgb(pal.frame).into()
-    };
-    window.paint_quad(quad(
-        bounds,
-        Corners::all(px(4.0)),
-        frame_bg,
-        px(0.0),
-        Hsla::transparent_black(),
-        BorderStyle::Solid,
-    ));
-
-    if let Some(inlay_hex) = pal.inlay {
-        let inset = px(1.5);
-        let inlay_bounds = Bounds {
-            origin: point(bounds.origin.x + inset, bounds.origin.y + inset),
-            size: size(
-                (bounds.size.width - inset * 2.0).max(px(0.0)),
-                (bounds.size.height - inset * 2.0).max(px(0.0)),
-            ),
-        };
-        let mut inlay_color: Hsla = rgb(inlay_hex).into();
-        inlay_color.a = 0.58;
-        window.paint_quad(quad(
-            inlay_bounds,
-            Corners::all(px(3.0)),
-            Hsla::transparent_black(),
-            px(0.75),
-            inlay_color,
-            BorderStyle::Solid,
-        ));
-    }
-
-    // Playing field + SVG surface texture (for the 6 textured built-in themes).
-    let field_bounds = map_rect(NATIVE_FIELD);
-    window.paint_quad(quad(
-        field_bounds,
-        Corners::all(px(1.5)),
-        rgb(pal.felt),
-        px(0.0),
-        Hsla::transparent_black(),
-        BorderStyle::Solid,
-    ));
-    if let Some(surf) = surface_assets.and_then(|a| a.surface.as_ref()) {
+    if let Some(board_img) = surface_assets.and_then(|a| a.board.as_ref()) {
         let _ = window.paint_image(
-            field_bounds,
-            field_bounds,
-            Corners::all(px(1.5)),
-            Arc::clone(surf),
+            bounds,
+            bounds,
+            Corners::all(px(4.0)),
+            Arc::clone(board_img),
             0,
             false,
         );
-    }
-
-    // Central bar and right bear-off tray.
-    let bar_rect = LogicalRect::new(
-        NATIVE_WIDTH / 2.0 - NATIVE_POINT_PITCH / 2.0,
-        NATIVE_FIELD.y,
-        NATIVE_POINT_PITCH,
-        NATIVE_FIELD.height,
-    );
-    let bar_border = if pal.inlay.is_some() {
-        pal.rail_shadow()
     } else {
-        Hsla::transparent_black()
-    };
-    let bar_border_w = if pal.inlay.is_some() {
-        px(0.75)
-    } else {
-        px(0.0)
-    };
-    for r in [bar_rect, NATIVE_OFF_TRAY] {
+        // Lightweight palette fallback while async gallery decode completes on frame 0.
         window.paint_quad(quad(
-            map_rect(r),
-            Corners::all(px(1.0)),
-            rgb(pal.bar),
-            bar_border_w,
-            bar_border,
+            bounds,
+            Corners::all(px(4.0)),
+            rgb(pal.frame),
+            px(0.0),
+            Hsla::transparent_black(),
             BorderStyle::Solid,
         ));
-    }
-
-    // 24 alternating triangles.
-    for i in 0..12usize {
-        let center = BoardGeometry::native_point_x(i);
-        let left = center - NATIVE_POINT_PITCH / 2.0;
-        let right = center + NATIVE_POINT_PITCH / 2.0;
-
-        let top_color: Hsla = rgb(if i % 2 == 1 {
-            pal.point_light
-        } else {
-            pal.point_dark
-        })
-        .into();
-        let bot_color: Hsla = rgb(if i % 2 == 1 {
-            pal.point_dark
-        } else {
-            pal.point_light
-        })
-        .into();
-
-        paint_triangle(
-            window,
-            map_pt(left, NATIVE_FIELD.y),
-            map_pt(right, NATIVE_FIELD.y),
-            map_pt(center, 214.0),
-            top_color,
+        let field_bounds = map_rect(NATIVE_FIELD);
+        window.paint_quad(quad(
+            field_bounds,
+            Corners::all(px(1.5)),
+            rgb(pal.felt),
+            px(0.0),
+            Hsla::transparent_black(),
+            BorderStyle::Solid,
+        ));
+        let bar_rect = LogicalRect::new(
+            NATIVE_WIDTH / 2.0 - NATIVE_POINT_PITCH / 2.0,
+            NATIVE_FIELD.y,
+            NATIVE_POINT_PITCH,
+            NATIVE_FIELD.height,
         );
-        paint_triangle(
-            window,
-            map_pt(left, NATIVE_FIELD.bottom()),
-            map_pt(right, NATIVE_FIELD.bottom()),
-            map_pt(center, 256.0),
-            bot_color,
-        );
+        for r in [bar_rect, NATIVE_OFF_TRAY] {
+            window.paint_quad(quad(
+                map_rect(r),
+                Corners::all(px(1.0)),
+                rgb(pal.bar),
+                px(0.0),
+                Hsla::transparent_black(),
+                BorderStyle::Solid,
+            ));
+        }
+        for i in 0..12usize {
+            let center = BoardGeometry::native_point_x(i);
+            let left = center - NATIVE_POINT_PITCH / 2.0;
+            let right = center + NATIVE_POINT_PITCH / 2.0;
+            let top_color: Hsla = rgb(if i % 2 == 1 {
+                pal.point_light
+            } else {
+                pal.point_dark
+            })
+            .into();
+            let bot_color: Hsla = rgb(if i % 2 == 1 {
+                pal.point_dark
+            } else {
+                pal.point_light
+            })
+            .into();
+            paint_triangle(
+                window,
+                map_pt(left, NATIVE_FIELD.y),
+                map_pt(right, NATIVE_FIELD.y),
+                map_pt(center, 214.0),
+                top_color,
+            );
+            paint_triangle(
+                window,
+                map_pt(left, NATIVE_FIELD.bottom()),
+                map_pt(right, NATIVE_FIELD.bottom()),
+                map_pt(center, 256.0),
+                bot_color,
+            );
+        }
     }
 
     // Full preview position checkers on points, bars, and bear-off trays.
@@ -2958,6 +2977,7 @@ fn paint_builtin_gallery_preview(
         }
         let stack = point_stack_geometry(pt, count, &BoardGeometry::BuiltIn);
         let white = count > 0;
+        let is_bgblitz = checker_bgblitz.is_some();
         let sprite = if let Some(bg) = checker_bgblitz {
             Some(if white {
                 &bg.thumbnail_white_checker
@@ -2976,8 +2996,19 @@ fn paint_builtin_gallery_preview(
         for slot in stack.checker_rects() {
             let b = map_rect(slot);
             if let Some(img_sprite) = sprite {
-                let _ =
-                    window.paint_image(b, b, Corners::default(), Arc::clone(img_sprite), 0, false);
+                let draw_b = if is_bgblitz {
+                    b
+                } else {
+                    scale_bounds_about_center(b, 1.0 / BUILTIN_CHECKER_BODY_FRAC)
+                };
+                let _ = window.paint_image(
+                    draw_b,
+                    draw_b,
+                    Corners::default(),
+                    Arc::clone(img_sprite),
+                    0,
+                    false,
+                );
             } else {
                 let fill_col: Hsla = rgb(if white {
                     checker_pal.white_checker
@@ -3005,15 +3036,8 @@ fn paint_builtin_gallery_preview(
     // Centered left-rail doubling cube at exact built-in board coordinates.
     if let Some(cube_img) = cube_assets.and_then(|a| a.cube.as_ref()) {
         let cube_logical = cube_rect(&BoardGeometry::BuiltIn, None, None);
-        let cb = map_rect(cube_logical);
-        let _ = window.paint_image(
-            cb,
-            cb,
-            Corners::all(px(1.5)),
-            Arc::clone(cube_img),
-            0,
-            false,
-        );
+        let cb = scale_bounds_about_center(map_rect(cube_logical), 1.0 / BUILTIN_CUBE_BODY_FRAC);
+        let _ = window.paint_image(cb, cb, Corners::default(), Arc::clone(cube_img), 0, false);
     }
 
     // Preview dice `[3, 2]` in exact built-in board coordinates.
@@ -3025,16 +3049,33 @@ fn paint_builtin_gallery_preview(
     );
     for die in dice {
         let db = map_rect(die.rect);
-        paint_themed_die(
-            window,
-            db,
-            dice_theme,
-            true,
-            die.value,
-            DieUsage::Unused,
-            1.0,
-            false,
-        );
+        let die_sprite = dice_assets.and_then(|a| match die.value {
+            Some(3) => a.white_dice_3.as_ref(),
+            Some(2) => a.white_dice_2.as_ref(),
+            _ => None,
+        });
+        if let Some(img_sprite) = die_sprite {
+            let draw_b = scale_bounds_about_center(db, 1.0 / BUILTIN_DIE_BODY_FRAC);
+            let _ = window.paint_image(
+                draw_b,
+                draw_b,
+                Corners::default(),
+                Arc::clone(img_sprite),
+                0,
+                false,
+            );
+        } else {
+            paint_themed_die(
+                window,
+                db,
+                dice_theme,
+                true,
+                die.value,
+                DieUsage::Unused,
+                1.0,
+                false,
+            );
+        }
     }
 }
 
@@ -3176,9 +3217,21 @@ impl BoardGalleryTile {
                             } else {
                                 ensure_builtin_gallery_assets(cube_theme, cx)
                             };
-                            (surface_assets, checker_assets, cube_assets)
+                            let dice_assets = if dice_theme == theme {
+                                surface_assets.clone()
+                            } else if dice_theme == checker_theme {
+                                checker_assets.clone()
+                            } else if dice_theme == cube_theme {
+                                cube_assets.clone()
+                            } else {
+                                ensure_builtin_gallery_assets(dice_theme, cx)
+                            };
+                            (surface_assets, checker_assets, cube_assets, dice_assets)
                         },
-                        move |bounds, (surface_assets, checker_assets, cube_assets), window, _| {
+                        move |bounds,
+                              (surface_assets, checker_assets, cube_assets, dice_assets),
+                              window,
+                              _| {
                             paint_builtin_gallery_preview(
                                 theme,
                                 checker_theme,
@@ -3188,6 +3241,7 @@ impl BoardGalleryTile {
                                 checker_assets.as_ref(),
                                 checker_bgblitz.as_ref(),
                                 cube_assets.as_ref(),
+                                dice_assets.as_ref(),
                                 window,
                             );
                         },
@@ -3763,7 +3817,8 @@ mod tests {
             })
             .expect("open perf board window");
 
-        // Frame 1 populates caches (24 static point triangles + 24 point numbers + 1 cube numeral).
+        // Frame 1 populates caches (24 live point numbers; 3D board WebP replaces
+        // vector point triangles and baked cube faces replace live cube text).
         let after_frame_1 = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
@@ -3772,12 +3827,12 @@ mod tests {
             .expect("render frame 1");
 
         assert_eq!(
-            after_frame_1.triangle_builds, 24,
-            "frame 1 should tessellate all 24 point triangles once"
+            after_frame_1.triangle_builds, 0,
+            "frame 1 should use the 3D board WebP instead of tessellating vector triangles"
         );
         assert!(
-            after_frame_1.shape_line_calls >= 25,
-            "frame 1 should shape point numbers and cube numeral once"
+            after_frame_1.shape_line_calls >= 24,
+            "frame 1 should shape the 24 live point numbers once"
         );
 
         // Frames 2..=120 must perform 0 additional CoreText shapes and 0 triangle tessellations.
