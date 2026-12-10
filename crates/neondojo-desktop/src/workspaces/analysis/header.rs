@@ -94,7 +94,13 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     // 1. Top match summary row
     let title_text = props
         .match_summary
-        .map(|m| format!("{} – {}", m.white, m.black))
+        .map(|m| {
+            if m.manual_position {
+                m.filename.clone()
+            } else {
+                format!("{} – {}", m.white, m.black)
+            }
+        })
         .unwrap_or_else(|| I18n::t(locale, "workspace", "analysis").to_owned());
 
     let mut meta_parts: Vec<String> = Vec::new();
@@ -172,20 +178,27 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                         .text_color(p.text)
                         .child(title_text),
                 )
-                .when(!source_available, |el| {
-                    el.child(
-                        div()
-                            .id("analysis-retained-badge")
-                            .test_support()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(p.warning_bg)
-                            .text_micro()
-                            .text_color(p.warning_text)
-                            .child(I18n::t(locale, "analysis-match-header", "retainedPosition")),
-                    )
-                })
+                .when(
+                    !source_available && !props.match_summary.is_some_and(|m| m.manual_position),
+                    |el| {
+                        el.child(
+                            div()
+                                .id("analysis-retained-badge")
+                                .test_support()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(p.warning_bg)
+                                .text_micro()
+                                .text_color(p.warning_text)
+                                .child(I18n::t(
+                                    locale,
+                                    "analysis-match-header",
+                                    "retainedPosition",
+                                )),
+                        )
+                    },
+                )
                 .when(import_warnings_count > 0, |el| {
                     el.child(
                         div()

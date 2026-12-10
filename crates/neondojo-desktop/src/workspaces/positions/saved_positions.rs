@@ -1517,6 +1517,26 @@ impl SavedPositionsView {
         }
     }
 
+    fn open_position_editor(
+        &mut self,
+        source: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity();
+        crate::workspaces::position_editor::open(
+            source,
+            move |position, cx| {
+                view.update(cx, |view, cx| {
+                    view.load_page(1, cx);
+                    view.emit_open_position(position.match_uuid, position.game_no, position.id, cx);
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
     fn render_filter_controls(
         &self,
         p: NeonPalette,
@@ -2553,6 +2573,7 @@ impl SavedPositionsView {
         let ent_deck = ent.clone();
         let ent_rm = ent.clone();
         let ent_det = ent.clone();
+        let ent_edit = ent.clone();
 
         let mut pane = div()
             .id("saved-positions-preview-pane")
@@ -2589,7 +2610,11 @@ impl SavedPositionsView {
                             )
                             .child(div().text_meta().text_color(p.muted).child(format!(
                                 "{} · {} · {}",
-                                hit.database_name,
+                                if hit.match_info.manual_position {
+                                    I18n::t(locale, "position-editor", "title")
+                                } else {
+                                    &hit.database_name
+                                },
                                 I18n::format(
                                     locale,
                                     "position-browser",
@@ -2604,21 +2629,24 @@ impl SavedPositionsView {
                                 ),
                             ))),
                     )
-                    .when(!hit.source_available, |this| {
-                        this.child(
-                            div()
-                                .id("saved-retained-badge")
-                                .test_support()
-                                .px(px(7.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .bg(p.warning_bg)
-                                .text_meta()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.warning_text)
-                                .child(pb("retained")),
-                        )
-                    }),
+                    .when(
+                        !hit.source_available && !hit.match_info.manual_position,
+                        |this| {
+                            this.child(
+                                div()
+                                    .id("saved-retained-badge")
+                                    .test_support()
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(p.warning_bg)
+                                    .text_meta()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.warning_text)
+                                    .child(pb("retained")),
+                            )
+                        },
+                    ),
             )
             // Board preview
             .child(
@@ -2642,6 +2670,17 @@ impl SavedPositionsView {
                             .on_click(move |_, _, cx| {
                                 ent_open.update(cx, |v, cx| {
                                     v.emit_open_position(hit_match_id, hit_game_no, hit_id, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        ActionButton::new("saved-preview-edit-position")
+                            .icon(ActionIconName::Edit)
+                            .label(I18n::t(locale, "position-editor", "edit"))
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent_edit.update(cx, |v, cx| {
+                                    v.open_position_editor(Some(hit_id), window, cx)
                                 });
                             }),
                     )
@@ -2879,6 +2918,17 @@ impl Render for SavedPositionsView {
             .gap(px(12.0))
             .w_full()
             .flex_1()
+            .child(
+                div().h_flex().justify_end().child(
+                    ActionButton::new("saved-new-position")
+                        .icon(ActionIconName::Add)
+                        .label(I18n::t(locale, "position-editor", "new"))
+                        .palette(p)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.open_position_editor(None, window, cx)
+                        })),
+                ),
+            )
             .child(self.render_filter_controls(p, locale, window, cx))
             .child(
                 div()
@@ -2939,6 +2989,182 @@ mod tests {
     use super::*;
     use crate::workspaces::scope_picker::test_database;
     use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    async fn position_editor_saves_a_clicked_board_and_edits_it_as_a_variant(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::tokio_bridge::TokioBridge;
+        use gpui_kit::{
+            BorrowAppContext, Bounds, MouseButton, WindowBounds, base::Root, point, size,
+            test::ClickOptions,
+        };
+        use neondojo::runtime::{CoreConfig, CoreRuntime};
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let handle = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            TokioBridge::init(cx).unwrap();
+            cx.background_executor().allow_parking();
+            TokioBridge::handle(cx)
+        });
+        let config = CoreConfig::on_library(directory.path().join("editor.sqlite3"));
+        let runtime = Arc::new(handle.block_on(CoreRuntime::start(config)).unwrap());
+        let facade = runtime.facade();
+        let view = std::cell::OnceCell::new();
+        let window = cx.update(|cx| {
+            cx.update_global::<DesktopAppContext, _>(|context, _| {
+                context.set_connected(runtime, facade.clone());
+            });
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(1440.0), px(900.0)),
+                    ))),
+                    ..WindowOptions::default()
+                },
+                cx,
+                |window, cx| {
+                    let saved = cx.new(|cx| SavedPositionsView::new(None, window, cx));
+                    view.set(saved.clone()).ok().unwrap();
+                    cx.new(|cx| Root::new(saved, window, cx))
+                },
+            )
+            .unwrap()
+            .0
+        });
+        let view = view.into_inner().unwrap();
+        let board_id = "position-editor-board-target";
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("saved-new-position", cx);
+            window.render_frame(cx);
+            let bounds = window.find(board_id).bounds();
+            let at = |height| point(bounds.size.width * 0.35, bounds.size.height * height);
+            window.click_at(board_id, at(0.70), cx);
+            window.within("position-editor-tool").click(1usize, cx);
+            window.click_at(board_id, at(0.30), cx);
+            window.click("position-editor-dice", cx);
+            window.input("3 1", cx);
+            window.click("position-editor-save", cx);
+        })
+        .unwrap();
+
+        let list = || {
+            handle
+                .block_on(facade.search_saved_positions(Default::default(), None, None, None))
+                .unwrap()
+                .items
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let original = loop {
+            cx.run_until_parked();
+            if let Some(hit) = list().pop() {
+                break hit;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the editor did not save the clicked board"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(original.position.dice, [3, 1]);
+        assert_eq!(
+            original
+                .position
+                .board
+                .iter()
+                .filter(|&&c| c > 0)
+                .copied()
+                .sum::<i32>(),
+            1
+        );
+        assert_eq!(
+            original
+                .position
+                .board
+                .iter()
+                .filter(|&&c| c < 0)
+                .copied()
+                .sum::<i32>(),
+            -1
+        );
+
+        let original_position = original.position.clone();
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_items_for_test(vec![original], cx);
+                view.select_preview_row(original_position.id, window, cx);
+            });
+            window.render_frame(cx);
+            window.click("saved-preview-edit-position", cx);
+        })
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            cx.run_until_parked();
+            let ready = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find(board_id).is_some()
+                })
+                .unwrap();
+            if ready {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the editor did not load the saved position"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(window.find("position-editor-dice").value(), Some("3 1"));
+            let bounds = window.find(board_id).bounds();
+            window.click_with_options(
+                board_id,
+                ClickOptions::new()
+                    .with_button(MouseButton::Right)
+                    .with_offset(point(bounds.size.width * 0.35, bounds.size.height * 0.70)),
+                cx,
+            );
+            window.click_at(
+                board_id,
+                point(bounds.size.width * 0.20, bounds.size.height * 0.70),
+                cx,
+            );
+            window.click("position-editor-save", cx);
+        })
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let saved = loop {
+            cx.run_until_parked();
+            let items = list();
+            if items.len() == 2 {
+                break items;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the editor did not save the variant"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_ne!(saved[0].position.position_id, saved[1].position.position_id);
+        assert!(
+            saved
+                .iter()
+                .any(|hit| hit.position.id == original_position.id
+                    && hit.position.board == original_position.board)
+        );
+    }
 
     #[gpui_kit::test]
     async fn database_filter_edits_the_draft_until_search(cx: &mut TestAppContext) {

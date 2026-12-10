@@ -4064,6 +4064,31 @@ impl Render for AnalysisWorkspace {
                 let e = ent.clone();
                 Rc::new(move |saved, _, cx| e.update(cx, |ws, cx| ws.set_bookmark(saved, cx)))
             },
+            on_edit_position: {
+                let position_id = current_pos.map(|position| position.id);
+                let workspace = ent.clone();
+                Rc::new(move |_, window, cx| {
+                    let Some(id) = position_id else {
+                        return;
+                    };
+                    let workspace = workspace.clone();
+                    crate::workspaces::position_editor::open(
+                        Some(id),
+                        move |position, cx| {
+                            workspace.update(cx, |_, cx| {
+                                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                    match_id: position.match_uuid,
+                                    game_no: Some(position.game_no),
+                                    position_id: Some(position.id),
+                                    decision_no: None,
+                                });
+                            });
+                        },
+                        window,
+                        cx,
+                    );
+                })
+            },
             on_search_position: {
                 let e = ent.clone();
                 Rc::new(move |pid_str, _, cx| {

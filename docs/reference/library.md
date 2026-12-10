@@ -98,6 +98,14 @@ Bookmark checker decisions with **Save position** in Analysis. Bookmarked positi
 - **Filters & Saved searches:** Filter by text, player on roll, database, exact GNUbg Position ID, roll (one die matches either die; pair matches either order), away score, Crawford, cube value, game plan, local analysis, tags/comments, and equity loss. **Show played moves** starts off so answers stay hidden while studying. Store filter + sort definitions under **Saved searches** (with **Undo** after delete).
 - **Preview & bulk transfer:** Resizable right-hand preview displays board, loss, decks, tags, notes, and expandable source details. Choose **Edit position tags** to choose existing tags or type new tags for the selected position. Select up to 200 positions across pages to **Add to deck** (decks hold up to 1,000 cards; equivalent decisions share FSRS review history across decks) or **Remove from collection** (with **Undo**).
 
+### Position editor
+
+Use **Positions → Saved Positions → New position** to start with an empty board. Choose White or Black and click a point or the corresponding half of the bar to place a checker. Right-click or choose **Remove** to take a checker off. Checkers off the board count as borne off. Use **Starting position** to load the standard setup or **Undo** to reverse board edits.
+
+Set the player on roll, dice, match length and scores, and cube rules for the position. Enter `0` for the match length for money play. Leave the dice field blank for a position before the roll. **Save and open** adds the result to **Saved Positions** and opens it in **Analysis**.
+
+Choose **Edit position** in the saved-position preview or use the pencil button above the board in **Analysis** to start from an existing position. **Save variant and open** gives the edited setup its own saved entry. Notes and analyses stay with their original position.
+
 ### All analyzed decisions
 
 Search every checker and cube decision of one player across displayed analyses without bookmarking them first:

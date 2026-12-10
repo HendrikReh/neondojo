@@ -376,7 +376,7 @@ const PAGE_COLUMNS: &str = "p.id, p.match_uuid, p.ordinal, p.game_no, p.ply, p.p
     m.match_length, m.position_count, m.created_at, coalesce(m.source_match_no, m.match_no),
     coalesce(m.source_database_id, m.database_id), coalesce(m.source_database_name, d.name),
     coalesce(nullif(m.display_name, ''), m.filename), m.tournament, m.round, x.job_id,
-    x.imported_id, x.engine, x.plies, x.depth, x.equity_loss, x.card_ready";
+    x.imported_id, x.engine, x.plies, x.depth, x.equity_loss, x.card_ready, m.source_match_id IS m.id";
 
 fn page_row(row: &Row<'_>) -> rusqlite::Result<PageRow> {
     let id = |at| row.get::<_, Id>(at).map(Uuid::from);
@@ -404,6 +404,7 @@ fn page_row(row: &Row<'_>) -> rusqlite::Result<PageRow> {
         match_info: MatchSummary {
             id: id(17)?,
             source_available,
+            manual_position: row.get::<_, Flag>(39)?.0,
             filename: row.get(19)?,
             format: row.get(20)?,
             white: row.get(21)?,

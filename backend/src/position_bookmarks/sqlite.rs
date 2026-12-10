@@ -8,7 +8,7 @@ use super::PositionBookmark;
 use crate::{
     domain_error::DomainError,
     sqlite_store::{
-        Store,
+        Store, WriteTx,
         codec::{Id, Ids, Micros},
     },
 };
@@ -51,19 +51,23 @@ pub(super) async fn read(library: &Store, id: Uuid) -> Result<PositionBookmark, 
         .await
 }
 
-/// Save the position, then classify its game plan and project its imported
-/// checker analysis for the saved-position filters, in the same write.
+/// Save a known position and update the saved-position search projections.
+pub(crate) fn save_on(tx: &WriteTx<'_>, id: Uuid) -> Result<(), DomainError> {
+    tx.execute(
+        "INSERT INTO saved_positions (position_uuid, saved_at) VALUES (?1, ?2)
+         ON CONFLICT (position_uuid) DO NOTHING",
+        params![Id(id), Micros(tx.now())],
+    )?;
+    crate::position_game_plans::sqlite::refresh(tx, Some(id))?;
+    crate::imported_analysis::projections::sqlite::refresh(tx, Some(id))?;
+    Ok(())
+}
+
 pub(super) async fn create(library: &Store, id: Uuid) -> Result<PositionBookmark, DomainError> {
     library
         .write(move |tx| {
             require_position(tx, id)?;
-            tx.execute(
-                "INSERT INTO saved_positions (position_uuid, saved_at) VALUES (?1, ?2)
-                 ON CONFLICT (position_uuid) DO NOTHING",
-                params![Id(id), Micros(tx.now())],
-            )?;
-            crate::position_game_plans::sqlite::refresh(tx, Some(id))?;
-            crate::imported_analysis::projections::sqlite::refresh(tx, Some(id))?;
+            save_on(tx, id)?;
             Ok(bookmark(tx, id)?)
         })
         .await

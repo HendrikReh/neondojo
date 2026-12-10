@@ -774,7 +774,7 @@ pub(super) async fn unanalyzed_matches(
             Ok(db
                 .prepare(&format!(
                     "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
-                         m.match_length, m.position_count, m.created_at
+                         m.match_length, m.position_count, m.created_at, 0
                      {}
                        AND NOT EXISTS (SELECT 1 FROM decision_index d WHERE d.match_id = m.id)
                      ORDER BY m.created_at DESC, m.id DESC LIMIT ?4",

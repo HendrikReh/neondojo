@@ -45,6 +45,7 @@ pub mod move_assessments;
 pub mod position_browser;
 
 pub mod position_bookmarks;
+pub mod position_editor;
 
 mod position_retention;
 
