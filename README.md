@@ -3,7 +3,7 @@
 # NeonDojo
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
-[![NeonDojo 2.4.0 release notes](https://img.shields.io/badge/release-2.4.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.4.0)
+[![NeonDojo 2.4.1 release notes](https://img.shields.io/badge/release-2.4.1-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.4.1)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
 [![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)

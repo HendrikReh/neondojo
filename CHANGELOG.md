@@ -6,6 +6,12 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-10
+
+### Changed
+
+- **Refined 3D board theme grading, materials, and contrast.** Added subtle base-to-tip point fading, per-well studio softbox lighting with chroma-preserving recessed shadows, lifted felt-lined trays, outer cabinet bevel catch-lights for Dark Mode separation, mitered woodcraft rail grain with symmetrical point stitching, crisper lathe-turned wood checkers, centered medallion cubes, and silkier pearlized dice across all ten built-in board themes. Improved checker, point, and dark-dice contrast on `Forest`, `Slate`, `Pelagic`, `Viridian`, `Terra Rossa`, `Moonstone`, `Carbon`, `Ion`, and `Leonie`, harmonized `Pelagic` with the `Ocean` interface theme, aligned `>5` stack badges to the active checker theme with a translucent backing disc, and added a recessed shadow to rail point numbers. [Board artwork](docs/reference/settings.md#board-artwork)
+
 ## [2.4.0] - 2026-12-10
 
 ### Added
@@ -350,7 +356,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/HendrikReh/neondojo/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/HendrikReh/neondojo/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/HendrikReh/neondojo/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/HendrikReh/neondojo/compare/v2.1.0...v2.2.0
