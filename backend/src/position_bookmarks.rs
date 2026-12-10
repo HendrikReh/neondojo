@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-mod sqlite;
+pub(crate) mod sqlite;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PositionBookmark {

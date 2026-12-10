@@ -4,11 +4,13 @@
 use super::{BackendFacade, FacadeFuture};
 use crate::{
     learning::{self, AddDecisions, AddDecisionsResult, AddPositions, AddPositionsResult},
+    model::Position,
     position_bookmarks::{self, PositionBookmark},
     position_browser::{
         self, CreatePositionFilter, PositionAnalysisReadiness, PositionBrowserPage,
         PositionFilterDefinition, SavedPositionFilter, UpdatePositionFilter,
     },
+    position_editor::{self, PositionSetup},
     recurring_mistakes::{self, DecisionSearchPage, DecisionSearchQuery},
     similar_positions::{
         self, CheckerPracticeAnswer, CheckerPracticeMove, CheckerPracticeScore,
@@ -19,6 +21,25 @@ use crate::{
 use uuid::Uuid;
 
 impl BackendFacade {
+    pub fn position_setup(&self, id: Uuid) -> FacadeFuture<'_, PositionSetup> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            crate::play::require_position_review_available_in(&self.state, id).await?;
+            position_editor::load(self.state.library(), id).await
+        })
+    }
+
+    pub fn save_manual_position(
+        &self,
+        name: String,
+        setup: PositionSetup,
+    ) -> FacadeFuture<'_, Position> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_editor::save(self.state.library(), name, setup).await
+        })
+    }
+
     // ── Saved Positions & Bookmarks ──────────────────────────────────────────
 
     pub fn search_saved_positions(

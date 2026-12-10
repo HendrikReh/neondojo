@@ -16,6 +16,7 @@ Manage all your matches in **Match database**, bookmark or query individual deci
 
 Your personal collection of bookmarked decisions added via **Save position** in Analysis. Bookmarked positions retain their full match context, notes, and position analyses even if you later delete the source match.
 
+- **New position** opens the [position editor](../reference/library.md#position-editor) with an empty board. Use **Edit position** in the preview to save a variant of a position you already have.
 - **Search & Saved searches:** Filter by text, player on roll, and database, or load a named search from **Saved searches** (use **⋯** to save, delete, or reload searches).
 - **More filters:** Grouped into **Match**, **Position**, **Analysis**, and **Tags and comments** (position ID, dice — one die matches either die, a pair matches in either order — score, Crawford, cube, game plan, local analysis, and equity loss). Applied filters appear as removable chips.
 - **Show played moves:** Off by default so recorded answers stay hidden while studying.

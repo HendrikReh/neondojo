@@ -1,0 +1,711 @@
+use crate::{
+    app_context::{DesktopAppContext, themed_board},
+    i18n::{current_locale, format_domain_error, format_task_interruption},
+    theme::{NeonPalette, NeonTheme, NeonTypographyExt},
+    tokio_bridge::TokioBridge,
+    ui::{
+        action_button::ActionButton,
+        banners::{BannerKind, StatusBanner},
+        icons::ActionIconName,
+        modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
+    },
+};
+use gpui_kit::{
+    AnyElement, App, AppContext, ClickEvent, Context, CursorStyle, Entity, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString, Styled,
+    Subscription, TestSupportExt, Window,
+    base::StyledExt,
+    component::WindowExt,
+    component::{
+        Disableable,
+        checkbox::Checkbox,
+        input::{Input, InputEvent, InputState},
+        radio::RadioGroup,
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
+};
+use neondojo::{
+    facade::BackendFacade,
+    model::Position,
+    position_editor::{PositionSetup, PositionSetupError},
+};
+use neondojo_board::{BoardPosition, BoardView};
+use neondojo_i18n::{I18n, Locale};
+use neondojo_rules::backgammon::board::{initial_board, validate};
+use std::rc::Rc;
+use uuid::Uuid;
+
+type SavedCallback = Rc<dyn Fn(&Position, &mut App)>;
+
+#[derive(Clone, Copy)]
+enum Field {
+    Name,
+    Dice,
+    Length,
+    WhiteScore,
+    BlackScore,
+    CubeValue,
+}
+
+impl Field {
+    const ALL: [Self; 6] = [
+        Self::Name,
+        Self::Dice,
+        Self::Length,
+        Self::WhiteScore,
+        Self::BlackScore,
+        Self::CubeValue,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Dice => "dice",
+            Self::Length => "length",
+            Self::WhiteScore => "whiteScore",
+            Self::BlackScore => "blackScore",
+            Self::CubeValue => "cubeValue",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    White,
+    Black,
+    Remove,
+}
+
+impl Tool {
+    const ALL: [Self; 3] = [Self::White, Self::Black, Self::Remove];
+
+    fn apply(self, board: &[i32; 26], point: i32) -> Option<[i32; 26]> {
+        let index = usize::try_from(point).ok()?;
+        let count = *board.get(index)?;
+        let change = match self {
+            Self::White if point != 0 && count >= 0 => 1,
+            Self::Black if point != 25 && count <= 0 => -1,
+            Self::Remove => -count.signum(),
+            _ => return None,
+        };
+        let mut next = *board;
+        next[index] += change;
+        validate(&next).ok()?;
+        (change != 0).then_some(next)
+    }
+}
+
+struct PositionEditor {
+    setup: PositionSetup,
+    inputs: [Entity<InputState>; 6],
+    tool: Tool,
+    undo: Vec<[i32; 26]>,
+    board: Entity<BoardView>,
+    editing: bool,
+    ready: bool,
+    busy: ModalBusyLock,
+    error: Option<SharedString>,
+    facade: BackendFacade,
+    on_saved: SavedCallback,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl PositionEditor {
+    fn initialize_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setup = &self.setup;
+        let values = [
+            String::new(),
+            if setup.dice == [0, 0] {
+                String::new()
+            } else {
+                format!("{} {}", setup.dice[0], setup.dice[1])
+            },
+            setup.length.to_string(),
+            setup.scores[0].to_string(),
+            setup.scores[1].to_string(),
+            setup.cube_value.to_string(),
+        ];
+        for (input, value) in self.inputs.iter().zip(values) {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.sync_board(cx);
+    }
+
+    fn setup_from_inputs(&self, cx: &App) -> Result<PositionSetup, PositionSetupError> {
+        let number = |field: Field, error| {
+            self.inputs[field as usize]
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| error)
+        };
+        let roll = self.inputs[Field::Dice as usize].read(cx).value();
+        let dice = parse_dice(&roll).ok_or(PositionSetupError::Dice)?;
+        let length = number(Field::Length, PositionSetupError::Score)?;
+        let scores = [
+            number(Field::WhiteScore, PositionSetupError::Score)?,
+            number(Field::BlackScore, PositionSetupError::Score)?,
+        ];
+        let cube_value = number(Field::CubeValue, PositionSetupError::Cube)?;
+        let cube_owner = if cube_value == 1 {
+            3
+        } else {
+            self.setup.cube_owner
+        };
+        Ok(PositionSetup {
+            dice,
+            length,
+            scores,
+            cube_value,
+            cube_owner,
+            ..self.setup.clone()
+        })
+    }
+
+    fn sync_board(&mut self, cx: &mut Context<Self>) {
+        let setup = self
+            .setup_from_inputs(cx)
+            .unwrap_or_else(|_| self.setup.clone());
+        // Keep the board usable while a field temporarily contains an invalid number.
+        let preview = PositionSetup {
+            length: setup.length.clamp(0, 32767),
+            scores: setup.scores.map(|score| score.clamp(0, 32767)),
+            cube_value: if neondojo_rules::backgammon::board::is_valid_cube_value(setup.cube_value)
+            {
+                setup.cube_value
+            } else {
+                1
+            },
+            ..setup
+        };
+        let locale = current_locale(cx);
+        self.board.update(cx, |board, cx| {
+            board.set_players(
+                I18n::t(locale, "position-editor", "white"),
+                I18n::t(locale, "position-editor", "black"),
+                cx,
+            );
+            board.set_position(
+                BoardPosition {
+                    board: preview.board,
+                    player: preview.player as u8,
+                    dice: preview
+                        .dice
+                        .into_iter()
+                        .filter(|&d| d != 0)
+                        .map(|d| d as u8)
+                        .collect(),
+                    gnubg_match_id: preview.match_id(),
+                    notation: String::new(),
+                },
+                cx,
+            );
+        });
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.sync_board(cx);
+        cx.notify();
+    }
+
+    fn replace_board(&mut self, board: [i32; 26], cx: &mut Context<Self>) {
+        if self.ready && !self.busy.is_busy_cx(cx) && board != self.setup.board {
+            self.undo
+                .push(std::mem::replace(&mut self.setup.board, board));
+            self.changed(cx);
+        }
+    }
+
+    fn edit_board(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let tool = if event.button == MouseButton::Right || event.modifiers.control {
+            Tool::Remove
+        } else {
+            self.tool
+        };
+        let Some(point) = self
+            .board
+            .read(cx)
+            .last_hitboxes()
+            .hit_test_point(event.position)
+        else {
+            return;
+        };
+        if let Some(board) = tool.apply(&self.setup.board, point) {
+            self.replace_board(board, cx);
+        }
+    }
+
+    fn submit(&mut self, _event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || self.busy.is_busy_cx(cx) {
+            return;
+        }
+        let locale = current_locale(cx);
+        let label = |key| I18n::t(locale, "position-editor", key);
+        let setup = self.setup_from_inputs(cx).and_then(|setup| {
+            setup.validate()?;
+            Ok(setup)
+        });
+        let value = self.inputs[Field::Name as usize].read(cx).value();
+        let name = value.trim();
+        let name = if name.is_empty() {
+            label(if self.editing { "variant" } else { "untitled" })
+        } else {
+            name
+        };
+        let setup = match setup {
+            Ok(setup) if name.chars().count() <= 240 => setup,
+            result => {
+                let key = match result.err() {
+                    Some(PositionSetupError::Board) => "invalidBoard",
+                    Some(PositionSetupError::Player) => "invalidPlayer",
+                    Some(PositionSetupError::Dice) => "invalidDice",
+                    Some(PositionSetupError::Score) => "invalidScore",
+                    Some(PositionSetupError::Crawford) => "invalidCrawford",
+                    Some(PositionSetupError::Cube) => "invalidCube",
+                    None => "invalidName",
+                };
+                self.error = Some(label(key).into());
+                cx.notify();
+                return;
+            }
+        };
+        let facade = self.facade.clone();
+        let name = name.to_owned();
+        self.busy.set_busy_cx(true, cx);
+        self.error = None;
+        cx.notify();
+        let task = TokioBridge::write(cx, move || async move {
+            facade.save_manual_position(name, setup).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |editor, window, cx| {
+                editor.busy.set_busy_cx(false, cx);
+                match result {
+                    Ok(Ok(position)) => {
+                        window.close_dialog(cx);
+                        (editor.on_saved)(&position, cx);
+                    }
+                    Ok(Err(err)) => editor.error = Some(format_domain_error(locale, &err).into()),
+                    Err(err) => editor.error = Some(format_task_interruption(locale, &err).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn input(&self, field: Field, locale: Locale, p: NeonPalette, cx: &App) -> impl IntoElement {
+        let label = I18n::t(locale, "position-editor", field.key());
+        labeled(label, p).flex_1().min_w_0().child(
+            Input::new(&self.inputs[field as usize])
+                .id(SharedString::from(format!(
+                    "position-editor-{}",
+                    field.key()
+                )))
+                .aria_label(label)
+                .disabled(self.busy.is_busy_cx(cx)),
+        )
+    }
+}
+
+impl Render for PositionEditor {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = current_locale(cx);
+        let t = |key| I18n::t(locale, "position-editor", key);
+        let p = NeonTheme::current_palette(cx);
+        let busy = self.busy.is_busy_cx(cx);
+        let mut content = div()
+            .id("position-editor")
+            .test_support()
+            .v_flex()
+            .gap(px(12.0));
+
+        if let Some(error) = &self.error {
+            content = content.child(
+                StatusBanner::new("position-editor-error", BannerKind::Error, error.clone())
+                    .palette(p),
+            );
+        }
+        if !self.ready {
+            return content.when(busy, |el| el.child(t("loading")));
+        }
+
+        let colors = [t("white"), t("black")];
+        let tool_index = Tool::ALL.iter().position(|&tool| tool == self.tool);
+        let cube_owners = [3, 0, 1];
+        let cube_owner = self
+            .setup_from_inputs(cx)
+            .map_or(self.setup.cube_owner, |setup| setup.cube_owner);
+        let cube_value = self.inputs[Field::CubeValue as usize].read(cx).value();
+        let board_controls = div()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                RadioGroup::horizontal("position-editor-tool")
+                    .children([colors[0], colors[1], t("remove")])
+                    .selected_index(tool_index)
+                    .disabled(busy)
+                    .on_change(cx.listener(|editor, &index: &usize, _, cx| {
+                        editor.tool = Tool::ALL[index];
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .gap(px(6.0))
+                    .child(
+                        ActionButton::new("position-editor-undo")
+                            .icon(ActionIconName::Undo)
+                            .label(t("undo"))
+                            .palette(p)
+                            .disabled(busy || self.undo.is_empty())
+                            .on_click(cx.listener(|editor, _, _, cx| {
+                                if let Some(board) = editor.undo.pop() {
+                                    editor.setup.board = board;
+                                    editor.changed(cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        ActionButton::new("position-editor-clear")
+                            .label(t("clear"))
+                            .palette(p)
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(|editor, _, _, cx| editor.replace_board([0; 26], cx)),
+                            ),
+                    )
+                    .child(
+                        ActionButton::new("position-editor-opening")
+                            .label(t("opening"))
+                            .palette(p)
+                            .disabled(busy)
+                            .on_click(cx.listener(|editor, _, _, cx| {
+                                editor.replace_board(initial_board(), cx)
+                            })),
+                    ),
+            );
+
+        let turn_controls = div()
+            .h_flex()
+            .items_end()
+            .gap(px(12.0))
+            .child(
+                labeled(t("turn"), p).flex_1().child(
+                    RadioGroup::horizontal("position-editor-turn")
+                        .children(colors)
+                        .selected_index(Some(self.setup.player as usize))
+                        .disabled(busy)
+                        .on_change(cx.listener(|editor, &index: &usize, _, cx| {
+                            editor.setup.player = index as i32;
+                            editor.changed(cx);
+                        })),
+                ),
+            )
+            .child(self.input(Field::Dice, locale, p, cx));
+
+        let match_controls = div()
+            .h_flex()
+            .gap(px(8.0))
+            .child(self.input(Field::Length, locale, p, cx))
+            .child(self.input(Field::WhiteScore, locale, p, cx))
+            .child(self.input(Field::BlackScore, locale, p, cx));
+
+        let cube_controls = div()
+            .h_flex()
+            .items_end()
+            .gap(px(12.0))
+            .child(self.input(Field::CubeValue, locale, p, cx))
+            .child(
+                labeled(t("cubeOwner"), p).flex_1().child(
+                    RadioGroup::horizontal("position-editor-owner")
+                        .children([t("center"), colors[0], colors[1]])
+                        .selected_index(cube_owners.iter().position(|&owner| owner == cube_owner))
+                        .disabled(busy || cube_value.trim() == "1")
+                        .on_change(cx.listener(move |editor, &index: &usize, _, cx| {
+                            editor.setup.cube_owner = cube_owners[index];
+                            editor.changed(cx);
+                        })),
+                ),
+            );
+
+        let rules = div()
+            .h_flex()
+            .flex_wrap()
+            .gap(px(12.0))
+            .child(
+                Checkbox::new("position-editor-cube-enabled")
+                    .label(t("cubeEnabled"))
+                    .checked(self.setup.cube_enabled)
+                    .disabled(busy)
+                    .on_change(cx.listener(|editor, &value: &bool, _, cx| {
+                        editor.setup.cube_enabled = value;
+                        editor.changed(cx);
+                    })),
+            )
+            .child(
+                Checkbox::new("position-editor-crawford")
+                    .label(t("crawford"))
+                    .checked(self.setup.crawford)
+                    .disabled(busy)
+                    .on_change(cx.listener(|editor, &value: &bool, _, cx| {
+                        editor.setup.crawford = value;
+                        editor.changed(cx);
+                    })),
+            )
+            .child(
+                Checkbox::new("position-editor-jacoby")
+                    .label(t("jacoby"))
+                    .checked(self.setup.jacoby)
+                    .disabled(busy)
+                    .on_change(cx.listener(|editor, &value: &bool, _, cx| {
+                        editor.setup.jacoby = value;
+                        editor.changed(cx);
+                    })),
+            );
+
+        content
+            .child(
+                div()
+                    .h_flex()
+                    .items_start()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(8.0))
+                            .child(board_controls)
+                            .child(
+                                div()
+                                    .id("position-editor-board-target")
+                                    .test_support()
+                                    .w_full()
+                                    .h(px(350.0))
+                                    .rounded(px(8.0))
+                                    .overflow_hidden()
+                                    .cursor(CursorStyle::PointingHand)
+                                    .on_mouse_down(MouseButton::Left, cx.listener(Self::edit_board))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(Self::edit_board),
+                                    )
+                                    .child(self.board.clone()),
+                            )
+                            .child(div().text_meta().text_color(p.muted).child(t("boardHint"))),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .w(px(332.0))
+                            .flex_shrink_0()
+                            .gap(px(10.0))
+                            .child(self.input(Field::Name, locale, p, cx))
+                            .child(turn_controls)
+                            .child(match_controls)
+                            .child(cube_controls)
+                            .child(rules),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        ActionButton::new("position-editor-cancel")
+                            .label(t("cancel"))
+                            .palette(p)
+                            .disabled(busy)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        ActionButton::new("position-editor-save")
+                            .icon(ActionIconName::Save)
+                            .label(t(if busy {
+                                "saving"
+                            } else if self.editing {
+                                "saveVariant"
+                            } else {
+                                "save"
+                            }))
+                            .primary()
+                            .palette(p)
+                            .disabled(busy)
+                            .on_click(cx.listener(Self::submit)),
+                    ),
+            )
+    }
+}
+
+fn labeled(label: &'static str, p: NeonPalette) -> gpui_kit::Div {
+    div()
+        .v_flex()
+        .gap(px(4.0))
+        .child(div().text_meta().text_color(p.muted).child(label))
+}
+
+fn parse_dice(roll: &str) -> Option<[i32; 2]> {
+    let roll = roll.trim();
+    if roll.is_empty() {
+        return Some([0, 0]);
+    }
+    let digits: Vec<_> = roll
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .collect::<String>()
+        .chars()
+        .collect();
+    let [first, second] = digits.as_slice() else {
+        return None;
+    };
+    let dice = [first.to_digit(10)? as i32, second.to_digit(10)? as i32];
+    dice.iter().all(|d| (1..=6).contains(d)).then_some(dice)
+}
+
+pub(crate) fn open(
+    source: Option<Uuid>,
+    on_saved: impl Fn(&Position, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(facade) = cx
+        .try_global::<DesktopAppContext>()
+        .and_then(DesktopAppContext::facade)
+    else {
+        return;
+    };
+    let Some(_) = cx.try_global::<TokioBridge>() else {
+        return;
+    };
+    let locale = current_locale(cx);
+    let busy = ModalBusyLock::new_entity(source.is_some(), cx);
+    let editor = cx.new(|cx| {
+        let inputs = Field::ALL.map(|field| {
+            cx.new(|cx| {
+                let state = InputState::new(window, cx);
+                if matches!(field, Field::Dice) {
+                    state.placeholder(I18n::t(locale, "position-editor", "diceHint"))
+                } else {
+                    state
+                }
+            })
+        });
+        let subscriptions = inputs
+            .iter()
+            .map(|input| {
+                cx.subscribe(
+                    input,
+                    |editor: &mut PositionEditor, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            editor.changed(cx);
+                        }
+                    },
+                )
+            })
+            .collect();
+
+        let mut editor = PositionEditor {
+            setup: PositionSetup::default(),
+            inputs,
+            tool: Tool::White,
+            undo: Vec::new(),
+            board: cx.new(|cx| themed_board("position-editor-board", cx)),
+            editing: source.is_some(),
+            ready: source.is_none(),
+            busy: busy.clone(),
+            error: None,
+            facade: facade.clone(),
+            on_saved: Rc::new(on_saved),
+            _subscriptions: subscriptions,
+        };
+        editor.initialize_inputs(window, cx);
+        editor
+    });
+
+    let title = if source.is_some() { "edit" } else { "new" };
+    let mut config = ModalConfig::new(I18n::t(locale, "position-editor", title))
+        .size(ModalSize::ExtraWide)
+        .overlay_closable(false)
+        .busy_lock(busy);
+    if source.is_some() {
+        config = config.subtitle(I18n::t(locale, "position-editor", "variantHint"));
+    }
+    let body = editor.clone();
+    open_modal_dialog(
+        window,
+        cx,
+        config,
+        move |_, _| body.clone().into_any_element(),
+        None::<fn(&mut Window, &mut App) -> AnyElement>,
+        None,
+    );
+
+    if let Some(id) = source {
+        let task = TokioBridge::read(cx, move || async move { facade.position_setup(id).await });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let result = task.await;
+            let _ = window_handle.update(cx, |_, window, cx| {
+                editor.update(cx, |editor, cx| {
+                    editor.busy.set_busy_cx(false, cx);
+                    match result {
+                        Ok(Ok(setup)) => {
+                            editor.setup = setup;
+                            editor.initialize_inputs(window, cx);
+                            editor.ready = true;
+                        }
+                        Ok(Err(err)) => {
+                            editor.error = Some(format_domain_error(locale, &err).into())
+                        }
+                        Err(err) => {
+                            editor.error = Some(format_task_interruption(locale, &err).into())
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_and_removes_checkers_on_points_and_the_correct_bar() {
+        let empty = [0; 26];
+        assert!(Tool::White.apply(&empty, 0).is_none());
+        assert!(Tool::Black.apply(&empty, 25).is_none());
+        assert!(Tool::White.apply(&empty, -1).is_none());
+        let board = Tool::White.apply(&empty, 25).unwrap();
+        let board = Tool::Black.apply(&board, 0).unwrap();
+        let board = Tool::White.apply(&board, 6).unwrap();
+        assert_eq!([board[0], board[6], board[25]], [-1, 1, 1]);
+        assert!(Tool::Black.apply(&board, 6).is_none());
+        assert_eq!(Tool::Remove.apply(&board, 6).unwrap()[6], 0);
+        assert!(Tool::White.apply(&initial_board(), 7).is_none());
+    }
+
+    #[test]
+    fn accepts_blank_or_two_valid_dice() {
+        assert_eq!(parse_dice(""), Some([0, 0]));
+        for roll in ["52", "5-2", "5 2"] {
+            assert_eq!(parse_dice(roll), Some([5, 2]));
+        }
+        for roll in ["5", "50", "5 7", "123", "3,4"] {
+            assert_eq!(parse_dice(roll), None);
+        }
+    }
+}

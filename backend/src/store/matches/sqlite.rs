@@ -27,12 +27,13 @@ use uuid::Uuid;
 
 pub(crate) const MATCH_SUMMARY: &str =
     "SELECT id, NOT collection_only, filename, format, white, black,
-    match_length, position_count, created_at FROM matches";
+    match_length, position_count, created_at, source_match_id IS id FROM matches";
 
 pub(crate) fn summary(row: &Row<'_>) -> rusqlite::Result<MatchSummary> {
     Ok(MatchSummary {
         id: row.get::<_, Id>(0)?.0,
         source_available: row.get::<_, Flag>(1)?.0,
+        manual_position: row.get::<_, Flag>(9)?.0,
         filename: row.get(2)?,
         format: row.get(3)?,
         white: row.get(4)?,
@@ -63,7 +64,7 @@ pub(crate) fn full_match_by_source(
     // key instead of scanning the match library for each imported file.
     db.query_row(
         "SELECT m.id, NOT m.collection_only, m.filename, m.format, m.white, m.black,
-                 m.match_length, m.position_count, m.created_at
+                 m.match_length, m.position_count, m.created_at, 0
              FROM databases d
              CROSS JOIN matches m ON m.database_id = d.id AND m.sha256 = ?1
              WHERE NOT d.collection_only AND NOT m.collection_only AND d.id <> ?3

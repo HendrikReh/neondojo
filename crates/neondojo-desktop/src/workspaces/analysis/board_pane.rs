@@ -79,6 +79,7 @@ pub struct BoardPaneCallbacks {
     pub on_view_mode: ActionCb<BoardViewMode>,
     pub on_reset_preview: ClickCb,
     pub on_toggle_bookmark: ActionCb<bool>,
+    pub on_edit_position: ClickCb,
     pub on_search_position: ActionCb<String>,
     pub on_copy_position_id: ActionCb<String>,
     pub on_return_to_checker: ClickCb,
@@ -529,6 +530,20 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                             I18n::t(locale, "position-bookmark", "save")
                         })
                         .on_click(move |&checked, w, cx| b_cb(checked, w, cx)),
+                )
+                .when(
+                    props.position.is_some() && props.cube_decision.is_none(),
+                    |el| {
+                        let edit = props.callbacks.on_edit_position.clone();
+                        el.child(
+                            ActionButton::new("board-edit-position-btn")
+                                .icon(ActionIconName::Edit)
+                                .dense_nav()
+                                .tooltip(I18n::t(locale, "position-editor", "edit"))
+                                .palette(p)
+                                .on_click(move |ev, window, cx| edit(ev, window, cx)),
+                        )
+                    },
                 )
                 .child(
                     ActionButton::new("board-search-pos-btn")

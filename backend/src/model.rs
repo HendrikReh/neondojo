@@ -42,8 +42,10 @@ pub enum JobResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchSummary {
     pub id: Uuid,
-    /// False for retained saved-position context after the source match was deleted.
+    /// Whether there is a source match file available.
     pub source_available: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_position: bool,
     pub filename: String,
     pub format: String,
     pub white: String,

@@ -8,6 +8,7 @@ mod mat_corpus;
 mod match_reads;
 mod neongammon;
 mod ogxm_import;
+mod position_editor;
 mod saved_filters;
 mod similar_practice;
 

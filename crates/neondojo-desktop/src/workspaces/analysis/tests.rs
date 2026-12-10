@@ -1624,6 +1624,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
             ws.current_game_no = Some(2);
             ws.match_summary = Some(MatchSummary {
                 id: match_id,
+                manual_position: false,
                 source_available: true,
                 filename: "analysis.xg".into(),
                 format: "xg".into(),
@@ -1937,6 +1938,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             ws.match_id = Some(match_id);
             ws.match_summary = Some(MatchSummary {
                 id: match_id,
+                manual_position: false,
                 source_available: true,
                 filename: "sample.xg".into(),
                 format: "xg".into(),
@@ -2665,6 +2667,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
             ws.match_id = Some(match_id);
             ws.match_summary = Some(MatchSummary {
                 id: match_id,
+                manual_position: false,
                 source_available: true,
                 filename: "match.xg".into(),
                 format: "xg".into(),
@@ -4307,6 +4310,7 @@ async fn library_changes_close_a_deleted_match_and_refresh_an_edited_one(cx: &mu
     let match_id = Uuid::new_v4();
     let summary = move |white: &str| MatchSummary {
         id: match_id,
+        manual_position: false,
         source_available: true,
         filename: "analysis.xg".into(),
         format: "xg".into(),
@@ -4423,6 +4427,7 @@ async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut Tes
     let position_id = Uuid::new_v4();
     let summary = MatchSummary {
         id: match_id,
+        manual_position: false,
         source_available: true,
         filename: "analysis.xg".into(),
         format: "xg".into(),

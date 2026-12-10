@@ -476,6 +476,7 @@ mod tests {
             match_info: MatchSummary {
                 id: match_id,
                 source_available,
+                manual_position: false,
                 filename: "club.xg".into(),
                 format: "xg".into(),
                 white: "Alice".into(),
