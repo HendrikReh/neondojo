@@ -1,6 +1,7 @@
 use super::open_library;
 use neondojo::{
     api::PositionQuery,
+    databases::{DatabaseWrite, LibraryActionErrorCode},
     domain_error::ErrorKind,
     model::{ImportWarning, ImportWarningKind},
     sqlite_store::codec::{Id, Json},
@@ -239,6 +240,120 @@ async fn running_competition_hides_match_reads_and_cross_match_position_search()
             .items
             .is_empty()
     );
+    library.close().await.unwrap();
+}
+
+/// A copy has a new id and no play session, so neither the review gate nor
+/// `player_match_sides.rated` would recognise it as part of a running match.
+#[tokio::test]
+async fn running_competition_match_cannot_be_copied_into_a_rated_match() {
+    let (_dir, library, facade) = open_library().await;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game-results-match.sgf");
+    let id = facade
+        .import_match_path(&path, None)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let target = facade
+        .create_database(DatabaseWrite {
+            name: "Copies".into(),
+            description: String::new(),
+            version: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let session = Uuid::new_v4();
+    library.store().write(move |tx| -> anyhow::Result<()> {
+        tx.execute(
+            "UPDATE matches SET play_mode = 'competition', play_human_side = 0 WHERE id = ?1",
+            [Id(id)],
+        )?;
+        tx.execute("INSERT INTO play_sessions(id,gnubg_path,native_id,created_at,updated_at,library_match_id,state,sgf)
+             VALUES(?1,'unused','unused',0,0,?2,?3,'')",
+             rusqlite::params![Id(session), Id(id), Json(json!({"play_mode":"competition","phase":"awaiting_roll","match_length":7}))])?;
+        Ok(())
+    }).await.unwrap();
+    // Matches and their rated sides, as the performance rating reads them.
+    let counts = || async {
+        library
+            .store()
+            .read(|db| -> anyhow::Result<(i64, i64)> {
+                Ok((
+                    db.query_row("SELECT count(*) FROM matches", [], |row| row.get(0))?,
+                    db.query_row(
+                        "SELECT count(*) FROM player_match_sides WHERE rated",
+                        [],
+                        |row| row.get(0),
+                    )?,
+                ))
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(counts().await, (1, 0));
+
+    let refused = facade
+        .copy_matches(vec![id], None, target)
+        .await
+        .unwrap()
+        .results;
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].status, "invalid");
+    assert_eq!(
+        refused[0].error_code,
+        Some(LibraryActionErrorCode::RunningCompetitionMatch)
+    );
+    assert_eq!(refused[0].created_id, None);
+    assert_eq!(counts().await, (1, 0));
+
+    // A move keeps the id, so the session still gates the match where it lands.
+    let moved = facade
+        .move_matches(vec![id], None, target)
+        .await
+        .unwrap()
+        .results;
+    assert_eq!(moved[0].status, "moved");
+    assert_eq!(
+        facade.match_games(id).await.unwrap_err().kind,
+        ErrorKind::UnprocessableEntity
+    );
+    assert_eq!(counts().await, (1, 0));
+
+    // Once the match is over, it and its copy both count.
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "UPDATE play_sessions SET state = ?2 WHERE id = ?1",
+                rusqlite::params![
+                    Id(session),
+                    Json(json!({"play_mode":"competition","phase":"match_over","match_length":7}))
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let source_sides = counts().await.1;
+    assert!(source_sides > 0);
+    let default_database = facade
+        .list_databases()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|database| database.is_default)
+        .unwrap()
+        .id;
+    let copied = facade
+        .copy_matches(vec![id], None, default_database)
+        .await
+        .unwrap()
+        .results;
+    assert_eq!(copied[0].status, "copied");
+    assert!(copied[0].created_id.is_some());
+    assert_eq!(counts().await, (2, 2 * source_sides));
     library.close().await.unwrap();
 }
 

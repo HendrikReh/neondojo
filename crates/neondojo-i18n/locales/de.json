@@ -1075,6 +1075,7 @@
     "openLibraryToBrowse": "Öffne eine Bibliotheksdatei, um deine Matches zu durchsuchen.",
     "tooManyMatchTags": "Höchstens 30 Tags pro Match",
     "resumePausedMatch": "Setze das pausierte Match fort, bevor du es kopierst, verschiebst oder löschst.",
+    "completeCompetitionBeforeCopy": "Beende das Wettkampf-Match, bevor du es kopierst.",
     "analyzeSelection": "Ausgewählte Matches analysieren",
     "matchesToAnalyze": "Matches zur Analyse ({count})",
     "analysisUnavailable": "Matches ohne Analysemöglichkeit ({count})",

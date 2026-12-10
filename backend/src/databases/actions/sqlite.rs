@@ -60,6 +60,16 @@ pub(crate) fn action_one(tx: &WriteTx<'_>, a: &LibraryAction, id: Uuid) -> ApiRe
             ..action_item(id, "invalid", None, None)
         });
     }
+    // A copy gets a new id and no play session, so nothing would hold it back
+    // from analysis or the performance rating while the original is still
+    // being played. A move keeps the id and with it the session's gate.
+    if a.action == "copy" && crate::play::review_blocked(tx, id)? {
+        return Ok(ActionItem {
+            error_code: Some(LibraryActionErrorCode::RunningCompetitionMatch),
+            error: Some("Complete the competition match before copying it".into()),
+            ..action_item(id, "invalid", None, None)
+        });
+    }
     Ok(match a.action.as_str() {
         "copy" | "move" => {
             let target = a.required_destination()?;

@@ -346,6 +346,9 @@ impl LibraryAction {
 pub enum LibraryActionErrorCode {
     TooManyTags,
     PausedMatch,
+    /// A copy of a Competition match still being played would escape the
+    /// review gate and count toward the performance rating.
+    RunningCompetitionMatch,
     /// A database error stopped the batch at this match. Matches before it
     /// keep their results; the rest are `skipped` and unchanged.
     ActionFailed,

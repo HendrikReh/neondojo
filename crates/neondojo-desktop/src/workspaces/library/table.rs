@@ -530,6 +530,7 @@ impl LibraryWorkspace {
         let resume_session = single.as_ref().and_then(resumable_session_id);
         let (analyzable, unavailable_count) = self.selection.partition_analyzable();
         let can_mutate = self.selection.can_mutate_membership() && self.facade.is_some();
+        let can_copy = self.selection.can_copy() && self.facade.is_some();
         let can_export = self.selection.can_export() && self.facade.is_some();
         let can_tags = self.facade.is_some();
 
@@ -662,7 +663,7 @@ impl LibraryWorkspace {
                         ActionButton::new("library-batch-copy-btn")
                             .icon(ActionIconName::Copy)
                             .label(I18n::t(locale, "library", "copy"))
-                            .disabled(!can_mutate)
+                            .disabled(!can_copy)
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 ent.update(cx, |this, cx| {

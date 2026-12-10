@@ -20,6 +20,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 - **Retired `NeonDojo Standalone.app` and NDJ1 importer.** Removed the legacy standalone decision-reviewer binary, its embedded NDJ1 decision library, and the **Import from Standalone** workflow; all analysis, study, and practice workflows live in the main `NeonDojo.app`. [Database backup](docs/reference/extras.md#database-backup)
 
+### Fixed
+
+- **No copy of a running Competition match.** **Copy** in **Match database** is unavailable for a Competition match that is still being played, and the library refuses such a copy. A copy made mid-match could be analyzed before the match ended and counted toward the performance rating next to the original. [Match database](docs/reference/library.md#match-databases) · [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+
 ## [2.4.1] - 2026-12-10
 
 ### Changed

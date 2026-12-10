@@ -1075,6 +1075,7 @@
     "openLibraryToBrowse": "Open a library file to browse your matches.",
     "tooManyMatchTags": "At most 30 tags per match",
     "resumePausedMatch": "Resume the paused match before copying, moving or deleting it",
+    "completeCompetitionBeforeCopy": "Complete the competition match before copying it",
     "analyzeSelection": "Analyze selected matches",
     "matchesToAnalyze": "Matches to analyze ({count})",
     "analysisUnavailable": "Matches unavailable for analysis ({count})",

@@ -53,7 +53,7 @@ Select matches with the checkboxes to open the action toolbar. Select one match 
 - Most actions support up to 100 matches. Exports support up to 50 matches and 64 MiB of combined source data.
 - **Analyze selected matches …:** Submits one background job per eligible match at a chosen engine and depth; **Bulk analysis** tracks completion and failures across restarts. Keeping the dialog open for a single match jumps straight to **Statistics** on completion.
 - **Copy, Move & Delete behavior:**
-  - **Copy** creates independent IDs and retains PR overrides, tags, comments, and completed analyses. Active jobs and review history stay with the original match.
+  - **Copy** creates independent IDs and retains PR overrides, tags, comments, and completed analyses. Active jobs and review history stay with the original match. A Competition match that is still being played cannot be copied; finish it first.
   - **Move** preserves IDs and skips duplicate hashes already present in the target collection without losing either copy.
   - **Delete** requires confirmation, skips matches with active jobs, preserves bookmarked positions/flashcards, and closes the match cleanly in **Analysis** if open (moves and metadata edits update an open Analysis view in place).
   - **Per-match outcomes:** Copy, Move, Tags, and Delete commit per match; if an error interrupts a batch, completed items remain saved while failed and untouched items stay selected for retry.

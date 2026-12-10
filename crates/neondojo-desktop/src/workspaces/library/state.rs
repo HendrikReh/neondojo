@@ -1230,6 +1230,9 @@ impl BatchActionSummary {
                     BatchError::Known(LibraryActionErrorCode::PausedMatch) => {
                         I18n::t(locale, "library", "resumePausedMatch")
                     }
+                    BatchError::Known(LibraryActionErrorCode::RunningCompetitionMatch) => {
+                        I18n::t(locale, "library", "completeCompetitionBeforeCopy")
+                    }
                     BatchError::Known(LibraryActionErrorCode::ActionFailed) => {
                         I18n::t(locale, "library", "actionFailed")
                     }
@@ -1338,6 +1341,13 @@ impl LibrarySelectionState {
     /// True when copy/move/delete are permitted for the current selection.
     pub fn can_mutate_membership(&self) -> bool {
         !self.items.is_empty() && !self.has_paused()
+    }
+
+    /// True when the selection may be copied. A Competition match still being
+    /// played stays out: its copy would have no session to keep it from
+    /// analysis and the performance rating.
+    pub fn can_copy(&self) -> bool {
+        self.can_mutate_membership() && !self.items.iter().any(is_unfinished_competition)
     }
 
     /// Returns `(analyzable_matches, unavailable_count)` for the current selection.

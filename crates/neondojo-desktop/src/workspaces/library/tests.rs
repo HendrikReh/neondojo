@@ -438,6 +438,49 @@ fn stopped_batch_keeps_failed_and_skipped_matches_selected_with_localized_reason
 }
 
 #[test]
+fn a_running_competition_match_blocks_copy_until_it_is_over() {
+    let db_id = Uuid::from_u128(1);
+    let mut running = sample_match(Uuid::new_v4(), 1, db_id);
+    running.play_mode = Some(PlayMode::Competition);
+    running.play_session_id = Some(Uuid::new_v4());
+    running.play_phase = Some("awaiting_roll".to_string());
+    let finished = sample_match(Uuid::new_v4(), 2, db_id);
+
+    let mut sel = LibrarySelectionState::default();
+    sel.set_many(&[clone_database_match(&running), finished], true);
+    // Move and delete keep the match's id, and with it the session's gate.
+    assert!(sel.can_mutate_membership());
+    assert!(!sel.can_copy());
+
+    running.play_phase = Some("match_over".to_string());
+    sel.sync_visible_page(&[clone_database_match(&running)]);
+    assert!(sel.can_copy());
+
+    // A Tutor match is open to analysis while it runs, so its copy is too.
+    running.play_mode = Some(PlayMode::Tutor);
+    running.play_phase = Some("awaiting_roll".to_string());
+    sel.sync_visible_page(&[running]);
+    assert!(sel.can_copy());
+
+    let refused = ActionResponse {
+        results: vec![ActionItem {
+            match_id: sel.items()[0].id,
+            status: "invalid".to_string(),
+            created_id: None,
+            existing_id: None,
+            error: Some("Complete the competition match before copying it".to_string()),
+            error_code: Some(LibraryActionErrorCode::RunningCompetitionMatch),
+        }],
+    };
+    let summary = sel.retain_failed(&refused);
+    assert!(
+        summary
+            .format_message(Locale::De)
+            .contains("Beende das Wettkampf-Match, bevor du es kopierst.")
+    );
+}
+
+#[test]
 fn paused_selection_blocks_membership_mutations_and_duplicate_select_copies_skips_oldest() {
     let db_id = Uuid::from_u128(1);
     let mut paused = sample_match(Uuid::new_v4(), 1, PAUSED_MATCHES_DATABASE_ID);
