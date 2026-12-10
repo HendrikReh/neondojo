@@ -193,8 +193,8 @@ impl SettingsDialogView {
         let field = |label, input, id: &'static str| {
             div()
                 .v_flex()
-                .gap(px(3.0))
-                .child(div().text_meta().child(t(label)))
+                .gap(px(4.0))
+                .child(div().text_label().text_color(p.muted).child(t(label)))
                 .child(
                     Input::new(input)
                         .id(id)
@@ -204,13 +204,18 @@ impl SettingsDialogView {
         };
         div()
             .v_flex()
-            .gap(px(8.0))
+            .gap(px(10.0))
             .p(px(12.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
             .bg(p.surface_alt)
-            .child(div().text_panel().child(t("providerHeading")))
+            .child(
+                div()
+                    .text_panel()
+                    .text_color(p.text)
+                    .child(t("providerHeading")),
+            )
             .child(field(
                 "providerUrl",
                 &self.provider.endpoint,
@@ -224,8 +229,13 @@ impl SettingsDialogView {
             .child(
                 div()
                     .v_flex()
-                    .gap(px(3.0))
-                    .child(div().text_meta().child(t("providerEffort")))
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .text_color(p.muted)
+                            .child(t("providerEffort")),
+                    )
                     .child(
                         RadioGroup::horizontal("assessment-provider-effort-group")
                             .flex_none()
@@ -241,7 +251,12 @@ impl SettingsDialogView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_meta().child(t("providerEffortHint"))),
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(t("providerEffortHint")),
+                    ),
             )
             .child(field(
                 if saved.as_ref().is_some_and(|p| p.configured()) {
@@ -255,10 +270,14 @@ impl SettingsDialogView {
             .child(
                 div()
                     .h_flex()
+                    .flex_wrap()
+                    .items_center()
                     .gap(px(8.0))
                     .child(
                         ActionButton::new("save-assessment-provider")
+                            .icon(crate::ui::icons::ActionIconName::Save)
                             .label(t("providerSave"))
+                            .primary()
                             .palette(p)
                             .disabled(disabled || self.facade.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -267,7 +286,9 @@ impl SettingsDialogView {
                     )
                     .child(
                         ActionButton::new("remove-assessment-provider")
+                            .icon(crate::ui::icons::ActionIconName::Delete)
                             .label(t("providerRemove"))
+                            .danger()
                             .palette(p)
                             .disabled(disabled || saved.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -275,7 +296,7 @@ impl SettingsDialogView {
                             })),
                     ),
             )
-            .child(div().text_meta().child(t(status)))
+            .child(div().text_meta().text_color(p.muted).child(t(status)))
     }
 
     fn change_provider(&mut self, remove: bool, window: &mut Window, cx: &mut Context<Self>) {

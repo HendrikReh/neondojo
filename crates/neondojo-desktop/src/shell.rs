@@ -2266,14 +2266,17 @@ impl AppShell {
         let snapshot_for_body = snapshot.clone();
         let snapshot_for_copy = snapshot;
         let shell_for_versions = cx.entity();
+        let copied_state = cx.new(|_| false);
+        let copied_for_footer = copied_state.clone();
         let config = ModalConfig::new(AppNoticeText::localized("app", "menu.diagnostics"))
-            .size(ModalSize::Standard);
+            .size(ModalSize::Wide);
 
         open_modal_dialog(
             window,
             cx,
             config,
             move |_, cx| {
+                use gpui_kit::StatefulInteractiveElement;
                 let p = NeonTheme::current_palette(cx);
                 let locale = current_locale(cx);
                 let report = snapshot_for_body.format_report(locale);
@@ -2293,6 +2296,8 @@ impl AppShell {
                             .test_support()
                             .v_flex()
                             .gap(px(4.0))
+                            .max_h(px(360.0))
+                            .overflow_y_scroll()
                             .p(px(12.0))
                             .rounded(px(8.0))
                             .border_1()
@@ -2310,18 +2315,34 @@ impl AppShell {
                 let locale = current_locale(cx);
                 let copy_snap = snapshot_for_copy.clone();
                 let shell_versions = shell_for_versions.clone();
+                let copied = *copied_for_footer.read(cx);
+                let copied_on_click = copied_for_footer.clone();
                 div()
                     .h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
                     .child(
                         ActionButton::new("diagnostics-copy-btn")
-                            .icon(ActionIconName::Copy)
-                            .label(I18n::t(locale, "version-info", "copy"))
+                            .icon(if copied {
+                                ActionIconName::Confirm
+                            } else {
+                                ActionIconName::Copy
+                            })
+                            .label(I18n::t(
+                                locale,
+                                "version-info",
+                                if copied { "copied" } else { "copy" },
+                            ))
+                            .active(copied)
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 let text = copy_snap.format_report(current_locale(cx));
                                 cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                copied_on_click.update(cx, |flag, cx| {
+                                    *flag = true;
+                                    cx.notify();
+                                });
                             }),
                     )
                     .child(

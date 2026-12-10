@@ -14,8 +14,8 @@ use crate::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement, ParentElement, Render, Styled, Window, base::StyledExt,
-    div, px,
+    App, Entity, IntoElement, ParentElement, Render, Styled, Window, base::StyledExt,
+    component::WindowExt, div, px,
 };
 use neondojo::{domain_error::DomainError, facade::BackendFacade, model::Position};
 use neondojo_i18n::{I18n, Locale};
@@ -69,15 +69,25 @@ fn show_dialog_with_busy<T: Render>(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let busy_for_footer = busy.clone();
     open_modal_dialog(
         window,
         cx,
         ModalConfig::new(title)
-            .size(ModalSize::Wide)
+            .size(ModalSize::ExtraWide)
             .subtitle(subtitle)
             .busy_lock(busy),
         move |_, _| view.clone().into_any_element(),
-        None::<fn(&mut Window, &mut App) -> AnyElement>,
+        Some(move |_: &mut Window, cx: &mut App| {
+            let p = crate::theme::NeonTheme::current_palette(cx);
+            let locale = crate::i18n::current_locale(cx);
+            crate::ui::action_button::ActionButton::new("rollout-dialog-close")
+                .label(I18n::t(locale, "library", "close"))
+                .disabled(busy_for_footer.is_busy_cx(cx))
+                .palette(p)
+                .on_click(|_, window, cx| window.close_dialog(cx))
+                .into_any_element()
+        }),
         None,
     );
 }

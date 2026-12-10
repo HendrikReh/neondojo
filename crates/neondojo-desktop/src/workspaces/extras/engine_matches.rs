@@ -18,7 +18,7 @@ use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::engine_choices::strength_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
-    ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
+    ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_preset_chip, open_modal_dialog,
 };
 use crate::ui::table::{
     self,
@@ -546,13 +546,20 @@ impl EngineSeriesSetupDialog {
             )
             .disabled(self.busy.is_busy_cx(cx))
             .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
+                let next_id = dlg.engines[index].id.clone();
+                let allowed = duel_depths_for_engine(&next_id, &dlg.engines);
                 let side = if is_a {
                     &mut dlg.draft.a
                 } else {
                     &mut dlg.draft.b
                 };
-                side.engine_id.clone_from(&dlg.engines[index].id);
-                side.plies = 2;
+                side.engine_id = next_id;
+                side.plies = allowed
+                    .iter()
+                    .copied()
+                    .find(|&d| d == 2)
+                    .or_else(|| allowed.first().copied())
+                    .unwrap_or(2);
                 cx.notify();
             }));
 
@@ -582,6 +589,7 @@ impl EngineSeriesSetupDialog {
             .v_flex()
             .gap(px(8.0))
             .flex_1()
+            .min_w_0()
             .p(px(12.0))
             .rounded(px(8.0))
             .border_1()
@@ -645,87 +653,213 @@ impl Render for EngineSeriesSetupDialog {
                 cx.notify();
             }));
 
+        let busy = self.busy.is_busy_cx(cx);
+        let validation_hint = if self.error.is_none() {
+            self.draft
+                .to_create_request()
+                .err()
+                .map(|err| err.message(locale))
+        } else {
+            None
+        };
+        let length_val = self.draft.match_length.trim().parse::<u32>().ok();
+        let block_val = self.draft.block_games.trim().parse::<u32>().ok();
+        let count_val = self.draft.count.trim().parse::<u32>().ok();
+
+        let mut primary_presets = div().h_flex().flex_wrap().items_center().gap(px(5.0));
+        if is_money {
+            for n in [10u32, 20, 50, 100] {
+                primary_presets = primary_presets.child(dialog_preset_chip(
+                    SharedString::from(format!("duel-block-preset-{n}")),
+                    SharedString::from(n.to_string()),
+                    block_val == Some(n),
+                    busy,
+                    p,
+                    cx.listener(move |dlg, _, window, cx| {
+                        let s = n.to_string();
+                        dlg.draft.block_games = s.clone();
+                        dlg.block_games_input
+                            .update(cx, |input, cx| input.set_value(s, window, cx));
+                        dlg.error = None;
+                        cx.notify();
+                    }),
+                ));
+            }
+        } else {
+            for n in [1u32, 3, 5, 7, 11, 15] {
+                primary_presets = primary_presets.child(dialog_preset_chip(
+                    SharedString::from(format!("duel-length-preset-{n}")),
+                    SharedString::from(n.to_string()),
+                    length_val == Some(n),
+                    busy,
+                    p,
+                    cx.listener(move |dlg, _, window, cx| {
+                        let s = n.to_string();
+                        dlg.draft.match_length = s.clone();
+                        dlg.length_input
+                            .update(cx, |input, cx| input.set_value(s, window, cx));
+                        dlg.error = None;
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+
+        let mut count_presets = div().h_flex().flex_wrap().items_center().gap(px(5.0));
+        for n in [1u32, 5, 10, 25, 50] {
+            count_presets = count_presets.child(dialog_preset_chip(
+                SharedString::from(format!("duel-count-preset-{n}")),
+                SharedString::from(n.to_string()),
+                count_val == Some(n),
+                busy,
+                p,
+                cx.listener(move |dlg, _, window, cx| {
+                    let s = n.to_string();
+                    dlg.draft.count = s.clone();
+                    dlg.count_input
+                        .update(cx, |input, cx| input.set_value(s, window, cx));
+                    dlg.error = None;
+                    cx.notify();
+                }),
+            ));
+        }
+
         let adv_ent = ent.clone();
 
         div()
             .v_flex()
             .gap(px(12.0))
+            .on_key_down(
+                cx.listener(|dlg, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.platform
+                        && event.keystroke.key == "enter"
+                        && dlg.can_submit(cx)
+                    {
+                        cx.stop_propagation();
+                        dlg.submit(window, cx);
+                    }
+                }),
+            )
             .child(
                 div()
                     .h_flex()
+                    .items_stretch()
                     .gap(px(10.0))
                     .child(self.render_competitor(true, p, locale, cx))
                     .child(self.render_competitor(false, p, locale, cx)),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(div().text_label().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "engine-match",
-                        "format",
-                    )))
-                    .child(format_bar),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(div().text_label().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "engine-match",
-                        "dice",
-                    )))
-                    .child(dice_bar),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(12.0))
+                dialog_card(p)
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .flex_1()
-                            .child(div().text_label().text_color(p.muted).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                if is_money { "blockGames" } else { "length" },
-                            )))
-                            .child(Input::new(if is_money {
-                                &self.block_games_input
-                            } else {
-                                &self.length_input
-                            })),
+                            .h_flex()
+                            .flex_wrap()
+                            .items_start()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(4.0))
+                                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                        locale,
+                                        "engine-match",
+                                        "format",
+                                    )))
+                                    .child(
+                                        div()
+                                            .min_h(px(32.0))
+                                            .h_flex()
+                                            .items_center()
+                                            .child(format_bar),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(4.0))
+                                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                        locale,
+                                        "engine-match",
+                                        "dice",
+                                    )))
+                                    .child(
+                                        div()
+                                            .min_h(px(32.0))
+                                            .h_flex()
+                                            .items_center()
+                                            .child(dice_bar),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .flex_1()
-                            .child(div().text_label().text_color(p.muted).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                series_unit_key(is_money, is_paired),
-                            )))
-                            .child(Input::new(&self.count_input)),
-                    ),
+                            .h_flex()
+                            .items_start()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(6.0))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                        locale,
+                                        "engine-match",
+                                        if is_money { "blockGames" } else { "length" },
+                                    )))
+                                    .child(
+                                        div().mono_font().child(
+                                            Input::new(if is_money {
+                                                &self.block_games_input
+                                            } else {
+                                                &self.length_input
+                                            })
+                                            .disabled(busy),
+                                        ),
+                                    )
+                                    .child(primary_presets),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(6.0))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                        locale,
+                                        "engine-match",
+                                        series_unit_key(is_money, is_paired),
+                                    )))
+                                    .child(
+                                        div()
+                                            .mono_font()
+                                            .child(Input::new(&self.count_input).disabled(busy)),
+                                    )
+                                    .child(count_presets),
+                            ),
+                    )
+                    .when(is_money, |this| {
+                        let mut hint =
+                            I18n::t(locale, "engine-match", "formatMoneyHint").to_string();
+                        if let Some(total) = self.draft.total_money_games() {
+                            hint.push_str(&format!(
+                                " {}: {}",
+                                I18n::t(locale, "engine-match", "totalGames"),
+                                format_int(locale, total)
+                            ));
+                        }
+                        this.child(
+                            div()
+                                .text_meta()
+                                .tabular_nums()
+                                .text_color(p.muted)
+                                .child(hint),
+                        )
+                    }),
             )
-            .when(is_money, |this| {
-                let mut hint = I18n::t(locale, "engine-match", "formatMoneyHint").to_string();
-                if let Some(total) = self.draft.total_money_games() {
-                    hint.push_str(&format!(
-                        " {}: {}",
-                        I18n::t(locale, "engine-match", "totalGames"),
-                        format_int(locale, total)
-                    ));
-                }
-                this.child(div().text_meta().text_color(p.muted).child(hint))
-            })
             .child(
-                div()
-                    .v_flex()
+                dialog_card(p)
                     .gap(px(6.0))
                     .child(
                         crate::ui::disclosure_toggle(
@@ -750,10 +884,20 @@ impl Render for EngineSeriesSetupDialog {
                                     "engine-match",
                                     "optionalSeed",
                                 )))
-                                .child(Input::new(&self.seed_input)),
+                                .child(
+                                    div()
+                                        .mono_font()
+                                        .child(Input::new(&self.seed_input).disabled(busy)),
+                                ),
                         )
                     }),
             )
+            .when_some(validation_hint, |this, hint| {
+                this.child(
+                    StatusBanner::new("duel-setup-validation", BannerKind::Warning, hint)
+                        .palette(p),
+                )
+            })
             .when(
                 !self.engines.is_empty() && !self.engine_available("gnubg"),
                 |this| {
@@ -1069,7 +1213,7 @@ impl EngineMatchWorkspace {
             window,
             cx,
             ModalConfig::new(I18n::t(locale, "engine-match", "newSeries"))
-                .size(ModalSize::Wide)
+                .size(ModalSize::ExtraWide)
                 .busy_lock(busy),
             move |_: &mut Window, _: &mut App| body_view.clone().into_any_element(),
             Some(move |_: &mut Window, cx: &mut App| {
@@ -1147,11 +1291,12 @@ impl EngineMatchWorkspace {
         let locale = current_locale(cx);
         let workspace = cx.entity();
         let busy = ModalBusyLock::new_entity(false, cx);
-        open_library_dialog(
+        open_modal_dialog(
             window,
             cx,
-            I18n::t(locale, "engine-match", "deleteSeries"),
-            busy,
+            ModalConfig::new(I18n::t(locale, "engine-match", "deleteSeries"))
+                .size(ModalSize::Compact)
+                .busy_lock(busy),
             move |_: &mut Window, cx: &mut App| {
                 div()
                     .text_body()
@@ -1176,7 +1321,7 @@ impl EngineMatchWorkspace {
                         ActionButton::new("duel-confirm-delete")
                             .icon(ActionIconName::Delete)
                             .label(I18n::t(locale, "engine-match", "deleteSeries"))
-                            .danger()
+                            .danger_solid()
                             .palette(palette)
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
@@ -1185,6 +1330,7 @@ impl EngineMatchWorkspace {
                     )
                     .into_any_element()
             }),
+            None,
         );
     }
 

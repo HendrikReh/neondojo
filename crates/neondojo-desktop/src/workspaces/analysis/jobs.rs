@@ -956,8 +956,24 @@ impl MatchAnalysisJobEntity {
             PositionJobKind::Analysis => "analysis.recalculate",
             PositionJobKind::Dice => "analysis.recalculateDice",
         };
-        let cfg =
-            ModalConfig::new(crate::i18n::UiText::localized("app", title)).size(ModalSize::Compact);
+        let confirm_sel = selection.clone();
+        let confirm_ent = entity.clone();
+        let cfg = ModalConfig::new(crate::i18n::UiText::localized("app", title))
+            .size(ModalSize::Standard)
+            .on_confirm(std::rc::Rc::new(move |_, window, cx| {
+                let chosen = *confirm_sel.read(cx);
+                let mut started = false;
+                confirm_ent.update(cx, |jobs, cx| {
+                    if let Some(plies) = chosen.calculation_depth(jobs) {
+                        jobs.start_position_job(position_id, kind, chosen.engine, Some(plies), cx);
+                        started = true;
+                    }
+                });
+                if started {
+                    window.close_dialog(cx);
+                }
+                false
+            }));
 
         let body_sel = selection.clone();
         let body_entity = entity.clone();
@@ -968,10 +984,12 @@ impl MatchAnalysisJobEntity {
             cfg,
             move |_window: &mut Window, cx: &mut App| {
                 let p = NeonTheme::current_palette(cx);
+                let locale = current_locale(cx);
                 let cur = *body_sel.read(cx);
                 let jobs = body_entity.read(cx);
                 let depths = jobs.allowed_plies(cur.engine);
                 let selected_depth = supported_depth_or_highest(cur.preferred_plies, &depths);
+                let engine_available = jobs.engine_available(cur.engine);
                 let engine_selection = body_sel.clone();
                 let depth_selection = body_sel.clone();
 
@@ -981,60 +999,64 @@ impl MatchAnalysisJobEntity {
                     .v_flex()
                     .gap(px(12.0))
                     .child(
-                        div()
-                            .v_flex()
-                            .gap(px(6.0))
+                        crate::ui::modal::dialog_card(p)
+                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_label()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.muted)
-                                    .child(I18n::t(current_locale(cx), "profile", "engine")),
-                            )
-                            .child(engine_radios(
-                                "recalc-engine-group",
-                                EnginePurpose::Analysis,
-                                &jobs.engines,
-                                cur.engine,
-                                current_locale(cx),
-                                move |&engine, _, cx| {
-                                    engine_selection.update(cx, |draft, cx| {
-                                        draft.engine = engine;
-                                        draft.preferred_plies =
-                                            selected_depth.unwrap_or(cur.preferred_plies);
-                                        cx.notify();
-                                    });
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.muted)
-                                    .child(I18n::t(current_locale(cx), "profile", "plies")),
-                            )
-                            .when_some(selected_depth, |row, depth| {
-                                row.child(
-                                    depth_radios(
-                                        "recalc-depth-group",
-                                        current_locale(cx),
-                                        depths,
-                                        depth,
-                                        move |&plies, _, cx| {
-                                            depth_selection.update(cx, |draft, cx| {
-                                                draft.preferred_plies = plies;
+                                    .v_flex()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_label()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.muted)
+                                            .child(I18n::t(locale, "profile", "engine")),
+                                    )
+                                    .child(engine_radios(
+                                        "recalc-engine-group",
+                                        EnginePurpose::Analysis,
+                                        &jobs.engines,
+                                        cur.engine,
+                                        locale,
+                                        move |&engine, _, cx| {
+                                            engine_selection.update(cx, |draft, cx| {
+                                                draft.engine = engine;
+                                                draft.preferred_plies =
+                                                    selected_depth.unwrap_or(cur.preferred_plies);
                                                 cx.notify();
                                             });
                                         },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_label()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.muted)
+                                            .child(I18n::t(locale, "profile", "plies")),
                                     )
-                                    .disabled(!jobs.engine_available(cur.engine)),
-                                )
-                            }),
+                                    .when_some(selected_depth, |row, depth| {
+                                        row.child(
+                                            depth_radios(
+                                                "recalc-depth-group",
+                                                locale,
+                                                depths,
+                                                depth,
+                                                move |&plies, _, cx| {
+                                                    depth_selection.update(cx, |draft, cx| {
+                                                        draft.preferred_plies = plies;
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            )
+                                            .disabled(!engine_available),
+                                        )
+                                    }),
+                            ),
                     )
                     .into_any_element()
             },

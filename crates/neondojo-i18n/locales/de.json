@@ -1593,7 +1593,17 @@
     "invalidScore": "Die Matchlänge muss zwischen 0 und 32767 liegen. Der Punktestand muss unter der Matchlänge liegen. Verwende 0:0 für Moneygame.",
     "invalidCrawford": "Für Crawford muss genau einer Farbe noch ein Punkt zum Matchgewinn fehlen.",
     "invalidCube": "Der Dopplerwert muss eine Zweierpotenz zwischen 1 und 32768 sein. Bei 1 ist der Doppler zentriert. Crawford und Partien ohne Doppler verwenden 1.",
-    "invalidName": "Der Name darf höchstens 240 Zeichen lang sein."
+    "invalidName": "Der Name darf höchstens 240 Zeichen lang sein.",
+    "sectionPosition": "Stellung & Wurf",
+    "sectionMatch": "Match & Spielstand",
+    "sectionCube": "Doppler & Regeln",
+    "namePlaceholder": "Optionaler Name",
+    "clearDice": "Würfel leeren (vor dem Wurf)",
+    "moneyShort": "Moneygame",
+    "pips": "Pips",
+    "copyPositionId": "GNUbg-Positions-ID kopieren",
+    "copiedPositionId": "Kopiert",
+    "dmp": "DMP"
   },
   "position-browser": {
     "rowsPerPage": "Zeilen pro Seite",

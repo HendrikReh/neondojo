@@ -492,94 +492,89 @@ impl Render for OpeningBookDialogView {
         div()
             .id("opening-book-dialog-body")
             .v_flex()
-            .gap(px(14.0))
+            .gap(px(12.0))
             .when_some(self.error_message.clone(), |this, msg| {
                 this.child(StatusBanner::new("book-error", BannerKind::Error, msg).palette(p))
             })
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_label()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(I18n::t(locale, "analysis-source", "provider")),
-                    )
-                    .child(provider_row),
+                crate::ui::modal::dialog_section_card(
+                    I18n::t(locale, "analysis-source", "provider"),
+                    None,
+                    p,
+                )
+                .child(provider_row),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(div().text_label().text_color(p.text).child(I18n::t(
-                        locale,
-                        "analysis-source",
-                        "path",
-                    )))
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(Input::new(&self.path_input).id("book-bgdb-path-input")),
-                            )
-                            .child(
-                                ActionButton::new("book-check-bgdb")
-                                    .icon(ActionIconName::Refresh)
-                                    .label(I18n::t(locale, "analysis-source", "check"))
-                                    .disabled(is_busy)
-                                    .palette(p)
-                                    .on_click({
-                                        let ent = entity.clone();
-                                        move |_, window, cx| {
-                                            ent.update(cx, |v, cx| v.check_bgdb(window, cx));
-                                        }
-                                    }),
+                crate::ui::modal::dialog_section_card(
+                    I18n::t(locale, "analysis-source", "path"),
+                    None,
+                    p,
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w_0().mono_font().child(
+                                Input::new(&self.path_input)
+                                    .id("book-bgdb-path-input")
+                                    .disabled(is_busy),
                             ),
-                    )
-                    .when_some(bgdb_summary, |this, s| {
-                        this.child(div().text_meta().text_color(p.muted).child(s))
-                    }),
+                        )
+                        .child(
+                            ActionButton::new("book-check-bgdb")
+                                .icon(ActionIconName::Refresh)
+                                .label(I18n::t(locale, "analysis-source", "check"))
+                                .disabled(is_busy)
+                                .palette(p)
+                                .on_click({
+                                    let ent = entity.clone();
+                                    move |_, window, cx| {
+                                        ent.update(cx, |v, cx| v.check_bgdb(window, cx));
+                                    }
+                                }),
+                        ),
+                )
+                .when_some(bgdb_summary, |this, s| {
+                    this.child(div().text_meta().text_color(p.muted).child(s))
+                }),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(div().text_label().text_color(p.text).child(I18n::t(
-                        locale,
-                        "analysis-source",
-                        "xgPath",
-                    )))
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&self.xg_path_input).id("book-xg-path-input"),
-                                ),
-                            )
-                            .child(
-                                ActionButton::new("book-check-xg")
-                                    .icon(ActionIconName::Refresh)
-                                    .label(I18n::t(locale, "analysis-source", "checkXg"))
-                                    .disabled(is_busy)
-                                    .palette(p)
-                                    .on_click({
-                                        let ent = entity.clone();
-                                        move |_, window, cx| {
-                                            ent.update(cx, |v, cx| v.check_xg(window, cx));
-                                        }
-                                    }),
+                crate::ui::modal::dialog_section_card(
+                    I18n::t(locale, "analysis-source", "xgPath"),
+                    None,
+                    p,
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w_0().mono_font().child(
+                                Input::new(&self.xg_path_input)
+                                    .id("book-xg-path-input")
+                                    .disabled(is_busy),
                             ),
-                    )
-                    .when_some(xg_summary, |this, s| {
-                        this.child(div().text_meta().text_color(p.muted).child(s))
-                    }),
+                        )
+                        .child(
+                            ActionButton::new("book-check-xg")
+                                .icon(ActionIconName::Refresh)
+                                .label(I18n::t(locale, "analysis-source", "checkXg"))
+                                .disabled(is_busy)
+                                .palette(p)
+                                .on_click({
+                                    let ent = entity.clone();
+                                    move |_, window, cx| {
+                                        ent.update(cx, |v, cx| v.check_xg(window, cx));
+                                    }
+                                }),
+                        ),
+                )
+                .when_some(xg_summary, |this, s| {
+                    this.child(div().text_meta().text_color(p.muted).child(s))
+                }),
             )
             .child(div().text_meta().text_color(p.muted).child(I18n::t(
                 locale,
@@ -619,8 +614,13 @@ pub fn open_opening_book_dialog(
         )
     });
 
+    let confirm_ent = view.clone();
     let config = ModalConfig::new(I18n::t(locale, "analysis-source", "books"))
-        .size(ModalSize::Standard)
+        .size(ModalSize::Custom(620.0))
+        .on_confirm(std::rc::Rc::new(move |_, window, cx| {
+            confirm_ent.update(cx, |v, cx| v.save(window, cx));
+            false
+        }))
         .busy_lock(busy.clone());
 
     let view_for_body = view.clone();

@@ -29,7 +29,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use gpui_kit::{
     App, AppContext, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
@@ -1900,10 +1900,41 @@ pub fn open_pip_practice_modal(
     });
 
     let state_body = state.clone();
+    let state_confirm = state.clone();
+    let confirm_cb = on_submit.clone();
     let state_footer = state;
     let config = ModalConfig::new(I18n::t(locale, "card-practice", "pips"))
         .size(ModalSize::Wide)
-        .busy_lock(ModalBusyLock::new_entity(false, cx));
+        .on_confirm(Rc::new(move |_, window, cx| {
+            let loc = current_locale(cx);
+            let (card_id, w_txt, b_txt, busy) = {
+                let s = state_confirm.read(cx);
+                (
+                    s.card.id,
+                    s.white_input.read(cx).value().to_string(),
+                    s.black_input.read(cx).value().to_string(),
+                    s.busy,
+                )
+            };
+            if busy {
+                return false;
+            }
+            let (Ok(w), Ok(b)) = (w_txt.trim().parse::<i32>(), b_txt.trim().parse::<i32>()) else {
+                state_confirm.update(cx, |s, cx| {
+                    s.error = Some(I18n::t(loc, "card-practice", "pipsInvalid").into());
+                    cx.notify();
+                });
+                return false;
+            };
+            confirm_cb(
+                card_id,
+                [w.clamp(0, 375), b.clamp(0, 375)],
+                state_confirm.clone(),
+                window,
+                cx,
+            );
+            false
+        }));
 
     open_modal_dialog(
         window,
@@ -1918,35 +1949,76 @@ pub fn open_pip_practice_modal(
                 .test_support()
                 .v_flex()
                 .gap(px(12.0))
-                .child(div().h(px(340.0)).w_full().child(st.board_view.clone()))
                 .child(
                     div()
-                        .h_flex()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .v_flex()
-                                .gap(px(4.0))
-                                .flex_1()
-                                .child(div().text_label().text_color(p.text).child(format!(
-                                    "{} ({})",
-                                    I18n::t(locale, "game-plan", "white"),
-                                    st.card.players[0]
-                                )))
-                                .child(Input::new(&st.white_input).id("pips-white-input")),
-                        )
-                        .child(
-                            div()
-                                .v_flex()
-                                .gap(px(4.0))
-                                .flex_1()
-                                .child(div().text_label().text_color(p.text).child(format!(
-                                    "{} ({})",
-                                    I18n::t(locale, "game-plan", "black"),
-                                    st.card.players[1]
-                                )))
-                                .child(Input::new(&st.black_input).id("pips-black-input")),
-                        ),
+                        .h(px(370.0))
+                        .w_full()
+                        .rounded(px(8.0))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface)
+                        .child(st.board_view.clone()),
+                )
+                .child(
+                    crate::ui::modal::dialog_card(p).child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(4.0))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_label()
+                                            .text_color(p.muted)
+                                            .child(format!(
+                                                "{} ({})",
+                                                I18n::t(locale, "game-plan", "white"),
+                                                st.card.players[0]
+                                            )),
+                                    )
+                                    .child(
+                                        div().mono_font().child(
+                                            Input::new(&st.white_input)
+                                                .id("pips-white-input")
+                                                .disabled(st.busy),
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap(px(4.0))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_label()
+                                            .text_color(p.muted)
+                                            .child(format!(
+                                                "{} ({})",
+                                                I18n::t(locale, "game-plan", "black"),
+                                                st.card.players[1]
+                                            )),
+                                    )
+                                    .child(
+                                        div().mono_font().child(
+                                            Input::new(&st.black_input)
+                                                .id("pips-black-input")
+                                                .disabled(st.busy),
+                                        ),
+                                    ),
+                            ),
+                    ),
                 );
             if let Some(err) = &st.error {
                 body = body.child(
@@ -1954,61 +2026,73 @@ pub fn open_pip_practice_modal(
                 );
             }
             if let Some(res) = &st.result {
+                let diff = res.counts[0] - res.counts[1];
                 body = body.child(
-                    div()
-                        .h_flex()
-                        .gap(px(12.0))
-                        .p(px(10.0))
-                        .rounded(px(8.0))
-                        .bg(p.surface_alt)
-                        .child(
-                            div()
-                                .text_body()
-                                .tabular_nums()
-                                .text_color(if res.correct[0] {
-                                    p.success_text
-                                } else {
-                                    p.danger_text
-                                })
-                                .child(format!(
-                                    "{}: {} ({})",
-                                    I18n::t(locale, "game-plan", "white"),
-                                    res.counts[0],
-                                    I18n::t(
-                                        locale,
-                                        "card-practice",
-                                        if res.correct[0] {
-                                            "correct"
-                                        } else {
-                                            "incorrect"
-                                        }
-                                    )
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_body()
-                                .tabular_nums()
-                                .text_color(if res.correct[1] {
-                                    p.success_text
-                                } else {
-                                    p.danger_text
-                                })
-                                .child(format!(
-                                    "{}: {} ({})",
-                                    I18n::t(locale, "game-plan", "black"),
-                                    res.counts[1],
-                                    I18n::t(
-                                        locale,
-                                        "card-practice",
-                                        if res.correct[1] {
-                                            "correct"
-                                        } else {
-                                            "incorrect"
-                                        }
-                                    )
-                                )),
-                        ),
+                    crate::ui::modal::dialog_card(p).child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .text_body()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .tabular_nums()
+                                    .text_color(if res.correct[0] {
+                                        p.success_text
+                                    } else {
+                                        p.danger_text
+                                    })
+                                    .child(format!(
+                                        "{}: {} ({})",
+                                        I18n::t(locale, "game-plan", "white"),
+                                        res.counts[0],
+                                        I18n::t(
+                                            locale,
+                                            "card-practice",
+                                            if res.correct[0] {
+                                                "correct"
+                                            } else {
+                                                "incorrect"
+                                            }
+                                        )
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_body()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .tabular_nums()
+                                    .text_color(if res.correct[1] {
+                                        p.success_text
+                                    } else {
+                                        p.danger_text
+                                    })
+                                    .child(format!(
+                                        "{}: {} ({})",
+                                        I18n::t(locale, "game-plan", "black"),
+                                        res.counts[1],
+                                        I18n::t(
+                                            locale,
+                                            "card-practice",
+                                            if res.correct[1] {
+                                                "correct"
+                                            } else {
+                                                "incorrect"
+                                            }
+                                        )
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .tabular_nums()
+                                    .text_color(p.muted)
+                                    .child(format!("Δ {:+}", diff)),
+                            ),
+                    ),
                 );
             }
             body.into_any_element()
@@ -2155,26 +2239,49 @@ pub fn open_score_variants_modal(
             {
                 let total = practice.questions.len();
                 let is_response = q.card.kind == "cube_response";
+                let answered = st.evaluation.is_some();
                 body = body
                     .child(
                         div()
                             .h_flex()
+                            .items_center()
                             .justify_between()
+                            .gap(px(10.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
                                     .child(q.card.prompt.clone()),
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .px(px(8.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(p.surface_alt)
+                                    .border_1()
+                                    .border_color(p.border)
                                     .text_meta()
                                     .tabular_nums()
                                     .text_color(p.muted)
                                     .child(format!("{} / {total}", st.index + 1)),
                             ),
                     )
-                    .child(div().h(px(340.0)).w_full().child(st.board_view.clone()));
+                    .child(
+                        div()
+                            .h(px(370.0))
+                            .w_full()
+                            .rounded(px(8.0))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.surface)
+                            .child(st.board_view.clone()),
+                    );
 
                 let ans_cb1 = on_answer.clone();
                 let ans_cb2 = on_answer.clone();
@@ -2183,11 +2290,12 @@ pub fn open_score_variants_modal(
                 body = body.child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .gap(px(8.0))
                         .child(if is_response {
                             ActionButton::new("score-var-take")
                                 .label(localize_decision(locale, "take"))
-                                .disabled(st.busy)
+                                .disabled(st.busy || answered)
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     ans_cb1(
@@ -2202,7 +2310,7 @@ pub fn open_score_variants_modal(
                         } else {
                             ActionButton::new("score-var-nodouble")
                                 .label(localize_decision(locale, "no double"))
-                                .disabled(st.busy)
+                                .disabled(st.busy || answered)
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     ans_cb1(
@@ -2218,7 +2326,7 @@ pub fn open_score_variants_modal(
                         .child(if is_response {
                             ActionButton::new("score-var-drop")
                                 .label(localize_decision(locale, "drop"))
-                                .disabled(st.busy)
+                                .disabled(st.busy || answered)
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     ans_cb2(
@@ -2233,7 +2341,7 @@ pub fn open_score_variants_modal(
                         } else {
                             ActionButton::new("score-var-double")
                                 .label(localize_decision(locale, "double"))
-                                .disabled(st.busy)
+                                .disabled(st.busy || answered)
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     ans_cb2(
@@ -2264,14 +2372,20 @@ pub fn open_score_variants_modal(
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
             let st_next = state_footer.clone();
-            let has_next = state_footer
-                .read(cx)
+            let st_read = state_footer.read(cx);
+            let has_next = st_read
                 .practice
                 .as_ref()
-                .is_some_and(|pr| state_footer.read(cx).index + 1 < pr.questions.len());
+                .is_some_and(|pr| st_read.index + 1 < pr.questions.len());
             div()
                 .h_flex()
                 .gap(px(8.0))
+                .child(
+                    ActionButton::new("score-var-close")
+                        .label(I18n::t(locale, "recurring-mistakes", "close"))
+                        .palette(p)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
                 .when(has_next, |this| {
                     this.child(
                         ActionButton::new("score-var-next")
@@ -2289,12 +2403,6 @@ pub fn open_score_variants_modal(
                             }),
                     )
                 })
-                .child(
-                    ActionButton::new("score-var-close")
-                        .label(I18n::t(locale, "recurring-mistakes", "close"))
-                        .palette(p)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
                 .into_any_element()
         }),
         None,
@@ -2412,58 +2520,163 @@ pub fn open_timed_preview_modal(
                 })
                 .map(|b| localize_decision(locale, b));
 
+            let empty = st.cards.is_empty();
+            let q_sec = st.question_seconds;
+            let a_sec = st.answer_seconds;
+            let mut q_chips = div().h_flex().items_center().gap(px(4.0));
+            for sec in [3u64, 5, 8, 12] {
+                let st_q = state_body.clone();
+                q_chips = q_chips.child(crate::ui::modal::dialog_preset_chip(
+                    SharedString::from(format!("timed-q-{sec}")),
+                    SharedString::from(format!("{sec}s")),
+                    q_sec == sec,
+                    false,
+                    p,
+                    move |_, _, cx| {
+                        st_q.update(cx, |s, cx| {
+                            s.question_seconds = sec;
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
+            let mut a_chips = div().h_flex().items_center().gap(px(4.0));
+            for sec in [2u64, 4, 6] {
+                let st_a = state_body.clone();
+                a_chips = a_chips.child(crate::ui::modal::dialog_preset_chip(
+                    SharedString::from(format!("timed-a-{sec}")),
+                    SharedString::from(format!("{sec}s")),
+                    a_sec == sec,
+                    false,
+                    p,
+                    move |_, _, cx| {
+                        st_a.update(cx, |s, cx| {
+                            s.answer_seconds = sec;
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
+
             div()
                 .id("special-practice-timed-preview-modal")
                 .test_support()
                 .v_flex()
                 .gap(px(12.0))
                 .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
+                    crate::ui::modal::dialog_card(p).py(px(8.0)).child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(div().text_meta().text_color(p.muted).child(format!(
+                                        "{}:",
+                                        I18n::t(locale, "card-practice", "questionSeconds")
+                                    )))
+                                    .child(q_chips)
+                                    .child(div().text_meta().text_color(p.muted).child(format!(
+                                        "{}:",
+                                        I18n::t(locale, "card-practice", "answerSeconds")
+                                    )))
+                                    .child(a_chips),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_meta()
+                                    .tabular_nums()
+                                    .text_color(p.muted)
+                                    .child(if empty {
+                                        "0 / 0".to_owned()
+                                    } else {
+                                        format!(
+                                            "{} / {} · {}",
+                                            st.index + 1,
+                                            st.cards.len(),
+                                            I18n::format(
+                                                locale,
+                                                "card-practice",
+                                                "previewSeen",
+                                                &[("count", Param::from(st.viewed_count as i64))],
+                                            )
+                                        )
+                                    }),
+                            ),
+                    ),
+                )
+                .child(if empty {
+                    crate::ui::modal::dialog_card(p)
                         .child(
                             div()
-                                .text_meta()
-                                .tabular_nums()
+                                .py(px(24.0))
+                                .text_body()
                                 .text_color(p.muted)
-                                .child(format!(
-                                    "{}: {}s · {}: {}s",
-                                    I18n::t(locale, "card-practice", "questionSeconds"),
-                                    st.question_seconds,
-                                    I18n::t(locale, "card-practice", "answerSeconds"),
-                                    st.answer_seconds
-                                )),
+                                .child(I18n::t(locale, "deck-library", "empty")),
                         )
-                        .child(div().text_meta().tabular_nums().text_color(p.muted).child(
-                            I18n::format(
-                                locale,
-                                "card-practice",
-                                "previewSeen",
-                                &[("count", Param::from(st.viewed_count as i64))],
-                            ),
-                        )),
-                )
-                .child(if is_anki {
-                    st.anki_face_view.clone().into_any_element()
+                        .into_any_element()
+                } else if is_anki {
+                    div()
+                        .min_h(px(360.0))
+                        .rounded(px(8.0))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.border)
+                        .child(st.anki_face_view.clone())
+                        .into_any_element()
                 } else {
                     div()
-                        .h(px(340.0))
+                        .h(px(370.0))
                         .w_full()
+                        .rounded(px(8.0))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface)
                         .child(st.board_view.clone())
                         .into_any_element()
                 })
-                .when(st.showing_answer, |this| {
+                .when(!empty, |this| {
                     this.child(
                         div()
-                            .p(px(10.0))
+                            .min_h(px(50.0))
+                            .h_flex()
+                            .items_center()
+                            .px(px(12.0))
+                            .py(px(8.0))
                             .rounded(px(8.0))
-                            .bg(p.selected)
-                            .text_subject()
-                            .text_color(p.text)
-                            .child(best_text.unwrap_or_else(|| {
-                                I18n::t(locale, "learning", "solution").to_string()
-                            })),
+                            .border_1()
+                            .border_color(if st.showing_answer {
+                                p.accent
+                            } else {
+                                p.border
+                            })
+                            .bg(if st.showing_answer {
+                                p.selected
+                            } else {
+                                p.surface_alt
+                            })
+                            .child(if st.showing_answer {
+                                div()
+                                    .text_subject()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(best_text.unwrap_or_else(|| {
+                                        I18n::t(locale, "learning", "solution").to_string()
+                                    }))
+                            } else {
+                                div()
+                                    .text_meta()
+                                    .text_color(p.muted)
+                                    .child(I18n::t(locale, "learning", "solution"))
+                            }),
                     )
                 })
                 .into_any_element()
@@ -2471,7 +2684,9 @@ pub fn open_timed_preview_modal(
         Some(move |_: &mut Window, cx: &mut App| {
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
-            let running = state_footer.read(cx).running;
+            let st_read = state_footer.read(cx);
+            let running = st_read.running;
+            let empty = st_read.cards.is_empty();
             let st_toggle = state_footer.clone();
             let st_step = state_footer.clone();
             let cb_toggle = on_toggle_run.clone();
@@ -2479,6 +2694,20 @@ pub fn open_timed_preview_modal(
             div()
                 .h_flex()
                 .gap(px(8.0))
+                .child(
+                    ActionButton::new("timed-preview-close")
+                        .label(I18n::t(locale, "recurring-mistakes", "close"))
+                        .palette(p)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    ActionButton::new("timed-preview-next")
+                        .icon(ActionIconName::Next)
+                        .label(I18n::t(locale, "card-practice", "next"))
+                        .disabled(empty)
+                        .palette(p)
+                        .on_click(move |_, window, cx| cb_step(st_step.clone(), window, cx)),
+                )
                 .child(
                     ActionButton::new("timed-preview-play-pause")
                         .icon(if running {
@@ -2492,21 +2721,9 @@ pub fn open_timed_preview_modal(
                             if running { "pause" } else { "play" },
                         ))
                         .primary()
+                        .disabled(empty)
                         .palette(p)
                         .on_click(move |_, window, cx| cb_toggle(st_toggle.clone(), window, cx)),
-                )
-                .child(
-                    ActionButton::new("timed-preview-next")
-                        .icon(ActionIconName::Next)
-                        .label(I18n::t(locale, "card-practice", "next"))
-                        .palette(p)
-                        .on_click(move |_, window, cx| cb_step(st_step.clone(), window, cx)),
-                )
-                .child(
-                    ActionButton::new("timed-preview-close")
-                        .label(I18n::t(locale, "recurring-mistakes", "close"))
-                        .palette(p)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .into_any_element()
         }),

@@ -1262,16 +1262,16 @@ impl StudyWorkspace {
             "deleteTopicDetails",
             &[("name", Param::from(name))],
         );
-        crate::ui::modal::open_library_dialog(
+        open_modal_dialog(
             window,
             cx,
-            I18n::t(locale, "card-practice", "deleteTopic"),
-            busy,
+            ModalConfig::new(I18n::t(locale, "card-practice", "deleteTopic"))
+                .size(ModalSize::Compact)
+                .busy_lock(busy),
             move |_: &mut Window, cx: &mut App| {
-                div()
-                    .text_body()
-                    .text_color(NeonTheme::current_palette(cx).text)
-                    .child(details.clone())
+                let p = NeonTheme::current_palette(cx);
+                crate::ui::modal::dialog_card(p)
+                    .child(div().text_body().text_color(p.text).child(details.clone()))
                     .into_any_element()
             },
             Some(move |_: &mut Window, cx: &mut App| {
@@ -1292,7 +1292,7 @@ impl StudyWorkspace {
                         ActionButton::new("confirm-delete-topic")
                             .icon(ActionIconName::Delete)
                             .label(I18n::t(locale, "card-practice", "deleteTopic"))
-                            .danger()
+                            .danger_solid()
                             .palette(palette)
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
@@ -1301,6 +1301,7 @@ impl StudyWorkspace {
                     )
                     .into_any_element()
             }),
+            None,
         );
     }
 
@@ -2635,9 +2636,15 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let title = match action {
             BatchCardAction::AddToDeck => I18n::t(locale, "deck-library", "addCards"),
-            BatchCardAction::MoveToDeck => I18n::t(locale, "deck-library", "actions"),
+            BatchCardAction::MoveToDeck => I18n::t(locale, "library", "move"),
             BatchCardAction::RemoveFromDeck => I18n::t(locale, "deck-library", "removeCards"),
             BatchCardAction::DeletePermanently => I18n::t(locale, "deck-library", "deleteCards"),
+        };
+        let modal_size = match action {
+            BatchCardAction::RemoveFromDeck | BatchCardAction::DeletePermanently => {
+                ModalSize::Compact
+            }
+            BatchCardAction::AddToDeck | BatchCardAction::MoveToDeck => ModalSize::Standard,
         };
         let source_deck = self.flashcards.read(cx).selected_deck_record().cloned();
         let target_picker = matches!(
@@ -2668,7 +2675,9 @@ impl StudyWorkspace {
         open_modal_dialog(
             window,
             cx,
-            ModalConfig::new(title).size(ModalSize::Standard),
+            ModalConfig::new(title)
+                .subtitle(I18n::t(locale, "deck-library", "actions"))
+                .size(modal_size),
             move |_, cx| {
                 let p = NeonTheme::current_palette(cx);
                 let locale = current_locale(cx);
@@ -2705,12 +2714,27 @@ impl StudyWorkspace {
                     ),
                 };
 
+                let help_block = if action == BatchCardAction::DeletePermanently {
+                    div()
+                        .p(px(10.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(p.danger_border)
+                        .bg(p.danger_bg)
+                        .text_body()
+                        .text_color(p.danger_text)
+                        .child(help)
+                } else {
+                    crate::ui::modal::dialog_card(p)
+                        .child(div().text_body().text_color(p.text).child(help))
+                };
+
                 div()
                     .id("batch-card-action-modal")
                     .test_support()
                     .v_flex()
-                    .gap(px(10.0))
-                    .child(div().text_body().text_color(p.text).child(help))
+                    .gap(px(12.0))
+                    .child(help_block)
                     .children(picker_body.clone())
                     .into_any_element()
             },

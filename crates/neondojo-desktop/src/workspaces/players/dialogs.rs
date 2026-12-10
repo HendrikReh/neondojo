@@ -10,7 +10,9 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::modal::{
+    ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_section_card, open_modal_dialog,
+};
 use crate::workspaces::players::summary::merge_search_seed;
 use crate::workspaces::players::{PlayersWorkspace, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
@@ -353,6 +355,7 @@ impl Render for PlayerEditDialogView {
             );
         }
 
+        let busy = self.busy.is_busy_cx(cx);
         let add_ent = entity.clone();
         let reload_ent = entity.clone();
         let keep_ent = entity.clone();
@@ -361,73 +364,77 @@ impl Render for PlayerEditDialogView {
             .v_flex()
             .gap(px(12.0))
             .child(
-                div()
-                    .h_flex()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .flex_1()
-                            .child(div().text_label().text_color(p.muted).child(I18n::t(
-                                locale,
-                                "player-directory",
-                                "first",
-                            )))
-                            .child(Input::new(&self.first_input)),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .flex_1()
-                            .child(div().text_label().text_color(p.muted).child(I18n::t(
-                                locale,
-                                "player-directory",
-                                "last",
-                            )))
-                            .child(Input::new(&self.last_input)),
-                    ),
+                dialog_section_card(I18n::t(locale, "player-directory", "profile"), None, p).child(
+                    div()
+                        .h_flex()
+                        .items_start()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap(px(4.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                    locale,
+                                    "player-directory",
+                                    "first",
+                                )))
+                                .child(Input::new(&self.first_input).disabled(busy)),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap(px(4.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                    locale,
+                                    "player-directory",
+                                    "last",
+                                )))
+                                .child(Input::new(&self.last_input).disabled(busy)),
+                        ),
+                ),
             )
             // Aliases section
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
-                    .child(
-                        div()
-                            .text_label()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(I18n::t(locale, "player-directory", "aliases")),
-                    )
-                    .child(alias_chips)
-                    .child(div().text_meta().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "player-directory",
-                        "source",
-                    )))
-                    .child(platform_bar)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(div().flex_1().child(Input::new(&self.alias_name_input)))
-                            .child(
-                                ActionButton::new("player-edit-add-alias")
-                                    .icon(ActionIconName::Add)
-                                    .label(I18n::t(locale, "player-directory", "add"))
-                                    .disabled(!alias_can_add)
-                                    .palette(p)
-                                    .on_click(move |_, window, cx| {
-                                        add_ent.update(cx, |dlg, cx| dlg.add_alias(window, cx));
-                                    }),
-                            ),
-                    ),
+                dialog_section_card(
+                    I18n::t(locale, "player-directory", "aliases"),
+                    Some(SharedString::from(self.details.aliases.len().to_string())),
+                    p,
+                )
+                .when(!self.details.aliases.is_empty(), |card| {
+                    card.child(alias_chips)
+                })
+                .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                    locale,
+                    "player-directory",
+                    "source",
+                )))
+                .child(platform_bar)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.alias_name_input).disabled(busy)),
+                        )
+                        .child(
+                            ActionButton::new("player-edit-add-alias")
+                                .icon(ActionIconName::Add)
+                                .label(I18n::t(locale, "player-directory", "add"))
+                                .disabled(!alias_can_add)
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    add_ent.update(cx, |dlg, cx| dlg.add_alias(window, cx));
+                                }),
+                        ),
+                ),
             )
             .when(self.saved_notice, |this| {
                 this.child(
@@ -518,16 +525,18 @@ pub fn open_edit_player_dialog(
     );
     let dlg = cx.new(|cx| PlayerEditDialogView::new(details, busy.clone(), parent, window, cx));
     let body_dlg = dlg.clone();
+    let close_req_dlg = dlg.clone();
     let footer_dlg = dlg;
 
     open_modal_dialog(
         window,
         cx,
         ModalConfig::new(title)
-            .size(ModalSize::Standard)
+            .size(ModalSize::Wide)
             .overlay_closable(false)
-            .keyboard_closable(false)
-            .show_close_button(false)
+            .on_request_close(std::rc::Rc::new(move |_, window, cx| {
+                close_req_dlg.update(cx, |d, cx| d.request_close(window, cx));
+            }))
             .busy_lock(busy),
         move |_: &mut Window, _: &mut App| body_dlg.clone().into_any_element(),
         Some(move |_: &mut Window, cx: &mut App| {
@@ -831,6 +840,9 @@ impl Render for PlayerMergeDialogView {
                     })
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_label()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text)
@@ -838,11 +850,12 @@ impl Render for PlayerMergeDialogView {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_meta()
                             .tabular_nums()
                             .text_color(p.muted)
                             .child(format!(
-                                "{} · {}",
+                                "{} {}",
                                 format_int(locale, hit.profile.match_count),
                                 I18n::t(locale, "player-directory", "matches")
                             )),
@@ -851,6 +864,8 @@ impl Render for PlayerMergeDialogView {
             }
         }
 
+        let busy = self.busy.is_busy_cx(cx);
+        let has_query = !self.search_input.read(cx).value().trim().is_empty();
         div()
             .v_flex()
             .gap(px(12.0))
@@ -862,12 +877,14 @@ impl Render for PlayerMergeDialogView {
             .child(
                 div()
                     .h_flex()
-                    .gap(px(10.0))
+                    .items_stretch()
+                    .gap(px(8.0))
                     .child(
                         div()
                             .v_flex()
                             .gap(px(4.0))
                             .flex_1()
+                            .min_w_0()
                             .p(px(10.0))
                             .rounded(px(6.0))
                             .border_1()
@@ -880,6 +897,8 @@ impl Render for PlayerMergeDialogView {
                             )))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_label()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
@@ -895,9 +914,19 @@ impl Render for PlayerMergeDialogView {
                     )
                     .child(
                         div()
+                            .h_flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .text_panel()
+                            .text_color(p.muted)
+                            .child("←"),
+                    )
+                    .child(
+                        div()
                             .v_flex()
                             .gap(px(4.0))
                             .flex_1()
+                            .min_w_0()
                             .p(px(10.0))
                             .rounded(px(6.0))
                             .border_1()
@@ -910,6 +939,8 @@ impl Render for PlayerMergeDialogView {
                             )))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_label()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
@@ -936,7 +967,31 @@ impl Render for PlayerMergeDialogView {
                             }),
                     ),
             )
-            .child(Input::new(&self.search_input))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.search_input).disabled(busy)),
+                    )
+                    .when(has_query, |row| {
+                        row.child(
+                            ActionButton::new("player-merge-clear-search")
+                                .icon(ActionIconName::Clear)
+                                .tooltip(I18n::t(locale, "position-editor", "remove"))
+                                .palette(p)
+                                .disabled(busy)
+                                .on_click(cx.listener(|dlg, _, window, cx| {
+                                    dlg.search_input
+                                        .update(cx, |input, cx| input.set_value("", window, cx));
+                                })),
+                        )
+                    }),
+            )
             .child(list)
             .when_some(self.conflict.clone(), |this, msg| {
                 this.child(
@@ -1211,6 +1266,7 @@ impl Render for VirtualProfileNameDialogView {
         let reload_ent = entity.clone();
         let keep_ent = entity.clone();
 
+        let busy = self.busy.is_busy_cx(cx);
         div()
             .v_flex()
             .gap(px(10.0))
@@ -1223,7 +1279,7 @@ impl Render for VirtualProfileNameDialogView {
                         "virtual-player",
                         "name",
                     )))
-                    .child(Input::new(&self.name_input)),
+                    .child(Input::new(&self.name_input).disabled(busy)),
             )
             .when_some(self.conflict.clone(), |this, msg| {
                 this.child(
@@ -1333,6 +1389,8 @@ fn open_virtual_name_dialog(
     let dlg =
         cx.new(|cx| VirtualProfileNameDialogView::new(mode, busy.clone(), parent, window, cx));
     let body_dlg = dlg.clone();
+    let close_req_dlg = dlg.clone();
+    let confirm_dlg = dlg.clone();
     let footer_dlg = dlg;
 
     open_modal_dialog(
@@ -1341,8 +1399,17 @@ fn open_virtual_name_dialog(
         ModalConfig::new(title)
             .size(ModalSize::Compact)
             .overlay_closable(false)
-            .keyboard_closable(false)
-            .show_close_button(false)
+            .on_request_close(std::rc::Rc::new(move |_, window, cx| {
+                close_req_dlg.update(cx, |d, cx| d.request_close(window, cx));
+            }))
+            .on_confirm(std::rc::Rc::new(move |_, window, cx| {
+                confirm_dlg.update(cx, |d, cx| {
+                    if d.can_submit(cx) {
+                        d.submit(window, cx);
+                    }
+                });
+                false
+            }))
             .busy_lock(busy),
         move |_: &mut Window, _: &mut App| body_dlg.clone().into_any_element(),
         Some(move |_: &mut Window, cx: &mut App| {
@@ -1662,10 +1729,14 @@ impl Render for VirtualProfileMemberDialogView {
                         .bg(p.surface)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .v_flex()
                                 .gap(px(2.0))
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_label()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text)
@@ -1679,11 +1750,13 @@ impl Render for VirtualProfileMemberDialogView {
                                     ),
                                 )),
                         )
-                        .child(right_slot),
+                        .child(div().flex_shrink_0().child(right_slot)),
                 );
             }
         }
 
+        let busy = self.busy.is_busy_cx(cx);
+        let has_query = !self.search_input.read(cx).value().trim().is_empty();
         div()
             .v_flex()
             .gap(px(10.0))
@@ -1692,7 +1765,31 @@ impl Render for VirtualProfileMemberDialogView {
                 "virtual-player",
                 "addMemberHint",
             )))
-            .child(Input::new(&self.search_input))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.search_input).disabled(busy)),
+                    )
+                    .when(has_query, |row| {
+                        row.child(
+                            ActionButton::new("vp-member-clear-search")
+                                .icon(ActionIconName::Clear)
+                                .tooltip(I18n::t(locale, "position-editor", "remove"))
+                                .palette(p)
+                                .disabled(busy)
+                                .on_click(cx.listener(|dlg, _, window, cx| {
+                                    dlg.search_input
+                                        .update(cx, |input, cx| input.set_value("", window, cx));
+                                })),
+                        )
+                    }),
+            )
             .child(list)
             .when_some(self.conflict.clone(), |this, msg| {
                 this.child(
@@ -1876,17 +1973,21 @@ impl Render for VirtualProfileDeleteDialogView {
             .v_flex()
             .gap(px(10.0))
             .child(
-                div()
-                    .text_body()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text)
-                    .child(self.name.clone()),
+                dialog_card(p)
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(self.name.clone()),
+                    )
+                    .child(div().text_body().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "virtual-player",
+                        "deleteHint",
+                    ))),
             )
-            .child(div().text_body().text_color(p.muted).child(I18n::t(
-                locale,
-                "virtual-player",
-                "deleteHint",
-            )))
             .when_some(self.conflict.clone(), |this, msg| {
                 this.child(
                     StatusBanner::new("vp-delete-conflict", BannerKind::Warning, msg)

@@ -255,9 +255,19 @@ fn open_board_theme_name_dialog(
                             .items_center()
                             .justify_between()
                             .gap(px(8.0))
-                            .child(div().text_meta().text_color(palette.muted).child(*label))
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .text_meta()
+                                    .text_color(palette.muted)
+                                    .child(*label),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_right()
                                     .text_meta()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.text)
@@ -267,12 +277,24 @@ fn open_board_theme_name_dialog(
                 }
                 box_el
             });
+            let locale = current_locale(cx);
             div()
                 .id("board-theme-name-dialog-body")
                 .v_flex()
                 .gap(px(10.0))
                 .when_some(summary_box, |this, summary| this.child(summary))
-                .child(Input::new(&input_for_body).id("board-theme-name-input"))
+                .child(
+                    div()
+                        .v_flex()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_label()
+                                .text_color(palette.muted)
+                                .child(I18n::t(locale, "library", "name")),
+                        )
+                        .child(Input::new(&input_for_body).id("board-theme-name-input")),
+                )
                 .when_some(err, |this, message| {
                     this.child(
                         div()
@@ -720,11 +742,19 @@ pub fn render_board_section(
             .flex_1()
             .min_w_0()
             .gap(px(4.))
-            .child(div().text_meta().text_color(palette.muted).child(label))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_meta()
+                    .text_color(palette.muted)
+                    .child(label),
+            )
             .child(div().w_full().h_8().child(select))
     };
     let picker_row = div()
         .h_flex()
+        .items_end()
         .w_full()
         .gap(px(8.))
         .child(picker(
@@ -806,6 +836,7 @@ pub fn render_board_section(
     let opacity_pct = appearance.move_preview_arrow_opacity;
     let arrow_controls_row = div()
         .h_flex()
+        .flex_wrap()
         .w_full()
         .items_end()
         .gap(px(16.))

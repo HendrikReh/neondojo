@@ -2016,70 +2016,76 @@ pub fn open_deck_management_dialog(
                 let on_del = on_delete.clone();
                 let st_del = st_body.clone();
                 let st_conf = st_body.clone();
+                let st_disarm = st_body.clone();
+                let current_rename = st.rename_input.read(cx).value().trim().to_string();
+                let can_rename =
+                    !st.busy && !current_rename.is_empty() && current_rename != deck.name;
                 body = body
                     .child(
-                        div()
-                            .v_flex()
-                            .gap(px(6.0))
-                            .pt(px(8.0))
-                            .border_t_1()
-                            .border_color(p.border)
-                            .child(div().text_label().text_color(p.text).child(I18n::t(
-                                locale,
-                                "deck-management",
-                                "rename",
-                            )))
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .gap(px(8.0))
-                                    .child(div().flex_1().child(
-                                        Input::new(&st.rename_input).id("deck-rename-input"),
-                                    ))
-                                    .child(
-                                        ActionButton::new("deck-rename-save")
-                                            .label(I18n::t(locale, "deck-management", "save"))
-                                            .primary()
-                                            .disabled(st.busy)
-                                            .palette(p)
-                                            .on_click(move |_, window, cx| {
-                                                let name = st_ren
-                                                    .read(cx)
-                                                    .rename_input
-                                                    .read(cx)
-                                                    .value()
-                                                    .trim()
-                                                    .to_string();
-                                                if !name.is_empty() {
-                                                    on_ren(
-                                                        st_ren.clone(),
-                                                        did,
-                                                        name,
-                                                        ver,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
-                                            }),
+                        crate::ui::modal::dialog_section_card(
+                            I18n::t(locale, "deck-management", "rename"),
+                            None,
+                            p,
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new(&st.rename_input)
+                                            .id("deck-rename-input")
+                                            .disabled(st.busy),
                                     ),
-                            ),
+                                )
+                                .child(
+                                    ActionButton::new("deck-rename-save")
+                                        .icon(ActionIconName::Save)
+                                        .label(I18n::t(locale, "deck-management", "save"))
+                                        .primary()
+                                        .disabled(!can_rename)
+                                        .palette(p)
+                                        .on_click(move |_, window, cx| {
+                                            let name = st_ren
+                                                .read(cx)
+                                                .rename_input
+                                                .read(cx)
+                                                .value()
+                                                .trim()
+                                                .to_string();
+                                            if !name.is_empty() {
+                                                on_ren(st_ren.clone(), did, name, ver, window, cx);
+                                            }
+                                        }),
+                                ),
+                        ),
                     )
                     .child(
                         div()
                             .v_flex()
-                            .gap(px(6.0))
-                            .pt(px(8.0))
-                            .border_t_1()
-                            .border_color(p.border)
+                            .gap(px(8.0))
+                            .p(px(12.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(if st.confirm_delete {
+                                p.danger_border
+                            } else {
+                                p.border
+                            })
+                            .bg(if st.confirm_delete {
+                                p.danger_bg
+                            } else {
+                                p.surface_alt
+                            })
                             .child(div().text_meta().text_color(p.muted).child(I18n::t(
                                 locale,
                                 "deck-management",
                                 "keep",
                             )))
-                            .child(if st.confirm_delete {
-                                ActionButton::new("deck-delete-confirm")
-                                    .icon(ActionIconName::Delete)
-                                    .label(I18n::format(
+                            .when(st.confirm_delete, |card| {
+                                card.child(div().text_body().text_color(p.danger_text).child(
+                                    I18n::format(
                                         locale,
                                         "deck-management",
                                         "confirm",
@@ -2087,26 +2093,58 @@ pub fn open_deck_management_dialog(
                                             ("name", Param::from(deck.name.as_str())),
                                             ("count", Param::from(deck.card_count)),
                                         ],
-                                    ))
-                                    .danger_solid()
-                                    .disabled(st.busy)
-                                    .palette(p)
-                                    .on_click(move |_, window, cx| {
-                                        on_del(st_del.clone(), did, ver, window, cx)
-                                    })
+                                    ),
+                                ))
+                            })
+                            .child(if st.confirm_delete {
+                                div()
+                                    .h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(8.0))
+                                    .child(
+                                        ActionButton::new("deck-delete-disarm")
+                                            .label(I18n::t(locale, "deck-management", "cancel"))
+                                            .disabled(st.busy)
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                st_disarm.update(cx, |s, cx| {
+                                                    s.confirm_delete = false;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        ActionButton::new("deck-delete-confirm")
+                                            .icon(ActionIconName::Delete)
+                                            .label(I18n::t(locale, "deck-management", "delete"))
+                                            .danger_solid()
+                                            .disabled(st.busy)
+                                            .palette(p)
+                                            .on_click(move |_, window, cx| {
+                                                on_del(st_del.clone(), did, ver, window, cx)
+                                            }),
+                                    )
+                                    .into_any_element()
                             } else {
-                                ActionButton::new("deck-delete-arm")
-                                    .icon(ActionIconName::Delete)
-                                    .label(I18n::t(locale, "deck-management", "delete"))
-                                    .danger()
-                                    .disabled(st.busy)
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        st_conf.update(cx, |s, cx| {
-                                            s.confirm_delete = true;
-                                            cx.notify();
-                                        });
-                                    })
+                                div()
+                                    .h_flex()
+                                    .child(
+                                        ActionButton::new("deck-delete-arm")
+                                            .icon(ActionIconName::Delete)
+                                            .label(I18n::t(locale, "deck-management", "delete"))
+                                            .danger()
+                                            .disabled(st.busy)
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                st_conf.update(cx, |s, cx| {
+                                                    s.confirm_delete = true;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    )
+                                    .into_any_element()
                             }),
                     );
             }
@@ -2117,7 +2155,7 @@ pub fn open_deck_management_dialog(
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
             ActionButton::new("deck-manage-close")
-                .label(I18n::t(locale, "deck-management", "cancel"))
+                .label(I18n::t(locale, "recurring-mistakes", "close"))
                 .palette(p)
                 .on_click(|_, window, cx| window.close_dialog(cx))
                 .into_any_element()
@@ -2193,10 +2231,17 @@ pub fn open_duplicate_cards_dialog(
                     .into_any_element();
             }
 
-            for (idx, dup) in data.items.iter().take(20).enumerate() {
+            let mut list = div()
+                .id("duplicate-cards-list")
+                .v_flex()
+                .gap(px(8.0))
+                .max_h(px(440.0))
+                .overflow_y_scroll();
+
+            for (idx, dup) in data.items.iter().enumerate() {
                 let mut row = div()
                     .v_flex()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .p(px(10.0))
                     .rounded(px(8.0))
                     .border_1()
@@ -2205,25 +2250,40 @@ pub fn open_duplicate_cards_dialog(
                     .child(
                         div()
                             .h_flex()
+                            .items_center()
                             .justify_between()
+                            .gap(px(10.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_body()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text)
                                     .child(dup.card.prompt.clone()),
                             )
-                            .child(div().text_meta().text_color(p.muted).child(
-                                if dup.copies > 1 {
-                                    I18n::format(
-                                        locale,
-                                        "deck-library",
-                                        "exact",
-                                        &[("count", Param::from(dup.copies))],
-                                    )
-                                } else {
-                                    I18n::t(locale, "deck-library", "shared").to_string()
-                                },
-                            )),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(p.surface)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_meta()
+                                    .text_color(p.muted)
+                                    .child(if dup.copies > 1 {
+                                        I18n::format(
+                                            locale,
+                                            "deck-library",
+                                            "exact",
+                                            &[("count", Param::from(dup.copies))],
+                                        )
+                                    } else {
+                                        I18n::t(locale, "deck-library", "shared").to_string()
+                                    }),
+                            ),
                     );
 
                 if let Some(key) = &dup.duplicate_key
@@ -2231,6 +2291,27 @@ pub fn open_duplicate_cards_dialog(
                     && peers.len() >= 2
                 {
                     let keep_id = st.keep_choice.get(key).copied().unwrap_or(peers[0].id);
+                    let mut peer_chips = div().h_flex().flex_wrap().items_center().gap(px(6.0));
+                    for (pidx, peer) in peers.iter().enumerate() {
+                        let pid = peer.id;
+                        let key_clone = key.clone();
+                        let st_pick = st_body.clone();
+                        let short_id: String = pid.to_string().chars().take(8).collect();
+                        let chip_label = format!("#{} · {short_id}", pidx + 1);
+                        peer_chips = peer_chips.child(crate::ui::modal::dialog_preset_chip(
+                            SharedString::from(format!("dup-keep-{idx}-{pidx}")),
+                            chip_label,
+                            pid == keep_id,
+                            st.busy,
+                            p,
+                            move |_, _, cx| {
+                                st_pick.update(cx, |s, cx| {
+                                    s.keep_choice.insert(key_clone.clone(), pid);
+                                    cx.notify();
+                                });
+                            },
+                        ));
+                    }
                     if let Some(keep_peer) = peers.iter().find(|x| x.id == keep_id)
                         && let Some(del_peer) = peers.iter().find(|x| x.id != keep_id)
                     {
@@ -2243,20 +2324,34 @@ pub fn open_duplicate_cards_dialog(
                             del_peer.version,
                         );
                         row = row.child(
-                            ActionButton::new(SharedString::from(format!("dup-merge-{idx}")))
-                                .icon(ActionIconName::Merge)
-                                .label(I18n::t(locale, "deck-library", "delete"))
-                                .danger()
-                                .disabled(st.busy)
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    on_m(st_m.clone(), kid, kver, did, dver, window, cx)
-                                }),
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(peer_chips)
+                                .child(
+                                    ActionButton::new(SharedString::from(format!(
+                                        "dup-merge-{idx}"
+                                    )))
+                                    .icon(ActionIconName::Merge)
+                                    .label(I18n::t(locale, "deck-library", "delete"))
+                                    .danger()
+                                    .disabled(st.busy)
+                                    .palette(p)
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            on_m(st_m.clone(), kid, kver, did, dver, window, cx)
+                                        },
+                                    ),
+                                ),
                         );
                     }
                 }
-                body = body.child(row);
+                list = list.child(row);
             }
+            body = body.child(list);
 
             let last_page = data.total.unwrap_or(data.items.len() as i64).max(1) as usize;
             let total_pages = last_page.div_ceil(50).max(1);
@@ -2464,6 +2559,7 @@ pub fn open_anki_sync_overview_modal(
                                 .child(
                                     ActionButton::new("anki-sync-refresh")
                                         .icon(ActionIconName::Refresh)
+                                        .tooltip(I18n::t(locale, "deck-management", "refresh"))
                                         .variant(ActionButtonVariant::Ghost)
                                         .dense_nav()
                                         .palette(p)
@@ -2512,6 +2608,12 @@ pub fn open_anki_sync_overview_modal(
                     },
                 )));
             } else {
+                let mut decks_list = div()
+                    .id("anki-sync-decks-scroll")
+                    .v_flex()
+                    .gap(px(8.0))
+                    .max_h(px(460.0))
+                    .overflow_y_scroll();
                 for deck in visible_decks {
                     let did = deck.deck_id;
                     let expanded = st.expanded_history_deck == Some(did);
@@ -2535,10 +2637,14 @@ pub fn open_anki_sync_overview_modal(
                                 .gap(px(10.0))
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .v_flex()
                                         .gap(px(2.0))
                                         .child(
                                             div()
+                                                .min_w_0()
+                                                .truncate()
                                                 .text_body()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(p.text)
@@ -2569,6 +2675,8 @@ pub fn open_anki_sync_overview_modal(
                                 .child(
                                     div()
                                         .h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
                                         .gap(px(6.0))
                                         .child(
                                             ActionButton::new(SharedString::from(format!(
@@ -2664,22 +2772,22 @@ pub fn open_anki_sync_overview_modal(
                                     I18n::t(locale, "card-practice", "ankiHistoryTime"),
                                 ),
                                 (
-                                    Fixed(100.),
+                                    Fixed(134.),
                                     I18n::t(locale, "card-practice", "ankiOverviewStatus"),
                                 ),
                                 (
-                                    Fixed(64.),
+                                    Fixed(74.),
                                     I18n::t(locale, "card-practice", "ankiOverviewReceived"),
                                 ),
                                 (
-                                    Fixed(64.),
+                                    Fixed(74.),
                                     I18n::t(locale, "card-practice", "ankiOverviewSent"),
                                 ),
                                 (
                                     Fill(0.),
                                     I18n::t(locale, "card-practice", "ankiHistoryDetails"),
                                 ),
-                                (Fixed(106.), I18n::t(locale, "library", "actions")),
+                                (Fixed(140.), I18n::t(locale, "library", "actions")),
                             ]);
                             let cell = table::cells(&columns);
                             let mut history = table::sized(
@@ -2776,8 +2884,9 @@ pub fn open_anki_sync_overview_modal(
                         }
                         card = card.child(hist_box);
                     }
-                    body = body.child(card);
+                    decks_list = decks_list.child(card);
                 }
+                body = body.child(decks_list);
             }
 
             body.into_any_element()

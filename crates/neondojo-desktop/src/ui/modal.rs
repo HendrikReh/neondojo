@@ -12,8 +12,9 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, ElementId, Entity, InteractiveElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window,
+    AnyElement, App, AppContext, ClickEvent, CursorStyle, ElementId, Entity, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -373,6 +374,118 @@ pub fn open_library_dialog<B, F>(
 {
     let config = ModalConfig::new(title).busy_lock(busy);
     open_modal_dialog(window, cx, config, body, footer, None);
+}
+
+/// Shared titled section card for grouped dialog forms (`surface_alt` + `1px` border).
+pub fn dialog_section_card(
+    title: impl Into<SharedString>,
+    badge: Option<SharedString>,
+    p: NeonPalette,
+) -> gpui_kit::Div {
+    div()
+        .v_flex()
+        .gap(px(10.0))
+        .p(px(12.0))
+        .rounded(px(8.0))
+        .bg(p.surface_alt)
+        .border_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(title.into()),
+                )
+                .when_some(badge, |header, text| {
+                    header.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(text),
+                    )
+                }),
+        )
+}
+
+/// Shared subtle bordered card container without a section title header.
+pub fn dialog_card(p: NeonPalette) -> gpui_kit::Div {
+    div()
+        .v_flex()
+        .gap(px(8.0))
+        .p(px(12.0))
+        .rounded(px(8.0))
+        .bg(p.surface_alt)
+        .border_1()
+        .border_color(p.border)
+}
+
+/// Shared compact preset chip button (24px tall) for quick numeric/option selection.
+pub fn dialog_preset_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    disabled: bool,
+    p: NeonPalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let (bg, border, fg) = if disabled {
+        (p.surface_alt, p.border, p.muted)
+    } else if active {
+        (p.selected, p.accent, p.accent)
+    } else {
+        (p.surface, p.control_border, p.text)
+    };
+    div()
+        .id(id)
+        .test_support()
+        .h(px(24.0))
+        .px(px(8.0))
+        .h_flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_meta()
+        .tabular_nums()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .when(disabled, |el| el.opacity(0.6).cursor(CursorStyle::Arrow))
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(p.selected).border_color(p.accent))
+                .on_click(on_click)
+        })
+        .child(label.into())
+}
+
+/// Shared right-aligned dialog footer strip matching [`open_modal_dialog`]'s footer chrome.
+pub fn dialog_footer_row(p: NeonPalette) -> gpui_kit::Div {
+    div()
+        .h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(px(8.0))
+        .pt(px(12.0))
+        .border_t_1()
+        .border_color(p.border)
 }
 
 #[cfg(test)]

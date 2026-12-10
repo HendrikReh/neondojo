@@ -15,7 +15,8 @@ use crate::ui::engine_choices::{
 };
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{
-    ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
+    ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_footer_row, dialog_section_card,
+    open_modal_dialog,
 };
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
@@ -163,54 +164,60 @@ impl Render for DatabaseFormView {
                 )
             })
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
+                dialog_card(p)
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .text_label()
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "library", "name")),
+                            .v_flex()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .text_color(p.muted)
+                                    .child(I18n::t(locale, "library", "name")),
+                            )
+                            .child(if is_system {
+                                let display = self
+                                    .editing
+                                    .as_ref()
+                                    .map(|d| database_display_name(d, locale))
+                                    .unwrap_or_default();
+                                div()
+                                    .px(px(10.0))
+                                    .py(px(7.0))
+                                    .rounded(px(6.0))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .bg(p.surface)
+                                    .text_body()
+                                    .text_color(p.muted)
+                                    .child(display)
+                            } else {
+                                div().child(
+                                    Input::new(&self.name_input)
+                                        .id("library-db-name-input")
+                                        .disabled(busy),
+                                )
+                            }),
                     )
-                    .child(if is_system {
-                        let display = self
-                            .editing
-                            .as_ref()
-                            .map(|d| database_display_name(d, locale))
-                            .unwrap_or_default();
+                    .child(
                         div()
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface_alt)
-                            .text_body()
-                            .text_color(p.muted)
-                            .child(display)
-                    } else {
-                        div().child(Input::new(&self.name_input).id("library-db-name-input"))
-                    }),
+                            .v_flex()
+                            .gap(px(4.0))
+                            .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "library",
+                                "description",
+                            )))
+                            .child(
+                                Input::new(&self.desc_input)
+                                    .id("library-db-desc-input")
+                                    .disabled(busy),
+                            ),
+                    ),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .child(div().text_label().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "library",
-                        "description",
-                    )))
-                    .child(Input::new(&self.desc_input).id("library-db-desc-input")),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
+                dialog_footer_row(p)
                     .child(
                         ActionButton::new("library-db-form-cancel")
                             .label(I18n::t(locale, "library", "cancel"))
@@ -333,19 +340,20 @@ impl Render for ConfirmDatabaseView {
                         .palette(p),
                 )
             })
-            .child(div().text_body().text_color(p.text).child(format!(
-                "{}: {}",
-                database_display_name(&self.database, locale),
-                warning_text
-            )))
             .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
+                dialog_card(p)
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(database_display_name(&self.database, locale)),
+                    )
+                    .child(div().text_body().text_color(p.muted).child(warning_text)),
+            )
+            .child(
+                dialog_footer_row(p)
                     .child(
                         ActionButton::new("library-confirm-db-cancel")
                             .label(I18n::t(locale, "library", "cancel"))
@@ -529,9 +537,7 @@ impl Render for BatchActionModalView {
                     .disabled(busy)
                     .into_any_element()
                 };
-                div()
-                    .v_flex()
-                    .gap(px(8.0))
+                dialog_card(p)
                     .child(div().text_label().text_color(p.muted).child(label))
                     .child(picker)
                     .when(self.kind == BatchDialogKind::Copy, |el| {
@@ -544,8 +550,7 @@ impl Render for BatchActionModalView {
                     })
                     .into_any_element()
             }
-            BatchDialogKind::Tags => div()
-                .v_flex()
+            BatchDialogKind::Tags => dialog_card(p)
                 .gap(px(10.0))
                 .child(
                     div()
@@ -557,7 +562,11 @@ impl Render for BatchActionModalView {
                                 .text_color(p.muted)
                                 .child(I18n::t(locale, "library", "addTags")),
                         )
-                        .child(Input::new(&self.add_tags_input).id("library-batch-add-tags")),
+                        .child(
+                            Input::new(&self.add_tags_input)
+                                .id("library-batch-add-tags")
+                                .disabled(busy),
+                        ),
                 )
                 .child(
                     div()
@@ -568,7 +577,11 @@ impl Render for BatchActionModalView {
                             "library",
                             "removeTags",
                         )))
-                        .child(Input::new(&self.remove_tags_input).id("library-batch-remove-tags")),
+                        .child(
+                            Input::new(&self.remove_tags_input)
+                                .id("library-batch-remove-tags")
+                                .disabled(busy),
+                        ),
                 )
                 .into_any_element(),
             BatchDialogKind::Delete => {
@@ -660,26 +673,29 @@ impl Render for BatchActionModalView {
                 };
                 div()
                     .v_flex()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(div().text_body().text_color(p.text).child(I18n::format(
                         locale,
                         "library",
                         "deleteWarning",
                         &[("count", Param::from(count as i64))],
                     )))
-                    .child(list_el)
+                    .child(dialog_card(p).p(px(8.0)).child(list_el))
                     .into_any_element()
             }
         };
 
-        let confirm_label = match self.kind {
-            BatchDialogKind::Copy => I18n::t(locale, "library", "copy"),
-            BatchDialogKind::Move => I18n::t(locale, "library", "move"),
-            BatchDialogKind::Tags => I18n::t(locale, "library", "save"),
-            BatchDialogKind::Delete => I18n::t(locale, "library", "delete"),
+        let (confirm_label, confirm_icon) = match self.kind {
+            BatchDialogKind::Copy => (I18n::t(locale, "library", "copy"), ActionIconName::Copy),
+            BatchDialogKind::Move => (I18n::t(locale, "library", "move"), ActionIconName::Move),
+            BatchDialogKind::Tags => (I18n::t(locale, "library", "save"), ActionIconName::Save),
+            BatchDialogKind::Delete => {
+                (I18n::t(locale, "library", "delete"), ActionIconName::Delete)
+            }
         };
 
         let confirm_btn = ActionButton::new("library-batch-modal-confirm")
+            .icon(confirm_icon)
             .label(confirm_label)
             .variant(if self.kind == BatchDialogKind::Delete {
                 ActionButtonVariant::DangerSolid
@@ -705,13 +721,7 @@ impl Render for BatchActionModalView {
             })
             .child(body)
             .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
+                dialog_footer_row(p)
                     .child(
                         ActionButton::new("library-batch-modal-cancel")
                             .label(I18n::t(locale, "library", "cancel"))
@@ -918,7 +928,7 @@ impl Render for BulkAnalysisModalView {
                 cx.notify();
             }),
         )
-        .disabled(busy);
+        .disabled(busy || self.loading_engines);
         let depth_group = depth_radios(
             "library-bulk-depth-group",
             locale,
@@ -929,7 +939,7 @@ impl Render for BulkAnalysisModalView {
                 cx.notify();
             }),
         )
-        .disabled(busy);
+        .disabled(busy || self.loading_engines);
 
         let matches_heading = I18n::format(
             locale,
@@ -982,39 +992,34 @@ impl Render for BulkAnalysisModalView {
                 el.child(StatusBanner::new("library-bulk-error", BannerKind::Error, err).palette(p))
             })
             .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
+                dialog_card(p)
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .text_label()
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "profile", "engine")),
+                            .v_flex()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .text_color(p.muted)
+                                    .child(I18n::t(locale, "profile", "engine")),
+                            )
+                            .child(engine_group),
                     )
-                    .child(engine_group),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .child(div().text_label().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "app",
-                        "matchAnalysis.depth",
-                    )))
-                    .child(depth_group),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
                     .child(
                         div()
-                            .text_label()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(matches_heading),
-                    )
+                            .v_flex()
+                            .gap(px(4.0))
+                            .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "app",
+                                "matchAnalysis.depth",
+                            )))
+                            .child(depth_group),
+                    ),
+            )
+            .child(
+                dialog_section_card(matches_heading, None, p)
                     .child(match_preview)
                     .when(self.unavailable_count > 0, |el| {
                         el.child(div().text_meta().text_color(p.muted).child(I18n::format(
@@ -1089,13 +1094,7 @@ impl Render for BulkAnalysisModalView {
                 el.child(fail_box)
             })
             .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
+                dialog_footer_row(p)
                     .child(
                         ActionButton::new("library-bulk-cancel")
                             .label(I18n::t(locale, "library", "close"))
@@ -1194,13 +1193,20 @@ impl LibraryWorkspace {
             }
         });
 
-        open_library_dialog(
+        let view_for_confirm = view.clone();
+        let config = ModalConfig::new(title)
+            .busy_lock(busy)
+            .on_confirm(std::rc::Rc::new(move |_, window, cx| {
+                view_for_confirm.update(cx, |v, cx| v.submit(window, cx));
+                false
+            }));
+        open_modal_dialog(
             window,
             cx,
-            title,
-            busy,
+            config,
             move |_, _| view.clone().into_any_element(),
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+            None,
         );
     }
 
@@ -1230,13 +1236,15 @@ impl LibraryWorkspace {
             error: None,
         });
 
-        open_library_dialog(
+        open_modal_dialog(
             window,
             cx,
-            title,
-            busy,
+            ModalConfig::new(title)
+                .size(ModalSize::Compact)
+                .busy_lock(busy),
             move |_, _| view.clone().into_any_element(),
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+            None,
         );
     }
 
@@ -1295,13 +1303,27 @@ impl LibraryWorkspace {
             }
         });
 
-        open_library_dialog(
+        let subtitle = I18n::format(
+            locale,
+            "library",
+            "selectedMatches",
+            &[("count", Param::from(self.selection.len() as i64))],
+        );
+        let mut config = ModalConfig::new(title).subtitle(subtitle).busy_lock(busy);
+        if kind != BatchDialogKind::Delete {
+            let view_for_confirm = view.clone();
+            config = config.on_confirm(std::rc::Rc::new(move |_, window, cx| {
+                view_for_confirm.update(cx, |v, cx| v.execute(window, cx));
+                false
+            }));
+        }
+        open_modal_dialog(
             window,
             cx,
-            title,
-            busy,
+            config,
             move |_, _| view.clone().into_any_element(),
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+            None,
         );
     }
 
@@ -1331,7 +1353,7 @@ impl LibraryWorkspace {
         });
 
         let config = ModalConfig::new(I18n::t(locale, "library", "analyzeSelection"))
-            .size(ModalSize::Standard)
+            .size(ModalSize::Wide)
             .busy_lock(busy);
         open_modal_dialog(
             window,

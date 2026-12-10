@@ -166,8 +166,9 @@ pub fn render_playing_section(
                 .child(
                     div()
                         .h_flex()
-                        .items_center()
-                        .gap(px(14.0))
+                        .flex_wrap()
+                        .items_end()
+                        .gap(px(16.0))
                         .child(
                             div()
                                 .v_flex()
@@ -180,13 +181,16 @@ pub fn render_playing_section(
                                 .child(tutor_threshold_input.clone()),
                         )
                         .child(
-                            Switch::new("settings-play-auto-analysis")
-                                .label(I18n::t(locale, "play-mode", "automatic"))
-                                .checked(play.training_auto_analysis)
-                                .disabled(disabled)
-                                .on_change(move |&checked, window, cx| {
-                                    (cb.on_auto_analysis)(checked, window, cx)
-                                }),
+                            div().min_h(px(32.0)).h_flex().items_center().child(
+                                Switch::new("settings-play-auto-analysis")
+                                    .flex_none()
+                                    .label(I18n::t(locale, "play-mode", "automatic"))
+                                    .checked(play.training_auto_analysis)
+                                    .disabled(disabled)
+                                    .on_change(move |&checked, window, cx| {
+                                        (cb.on_auto_analysis)(checked, window, cx)
+                                    }),
+                            ),
                         ),
                 ),
         )
@@ -205,8 +209,9 @@ pub fn render_playing_section(
                 .child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(14.0))
                         .child(
                             checker_color_radios(
                                 "settings-play-color-group",
@@ -218,6 +223,7 @@ pub fn render_playing_section(
                         )
                         .child(
                             Switch::new("settings-play-sounds")
+                                .flex_none()
                                 .label(I18n::t(locale, "profile", "play_sounds"))
                                 .checked(draft.draft_config.general.play_sounds)
                                 .disabled(disabled)
@@ -230,6 +236,7 @@ pub fn render_playing_section(
                 .child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .child(div().text_label().text_color(palette.muted).child(I18n::t(

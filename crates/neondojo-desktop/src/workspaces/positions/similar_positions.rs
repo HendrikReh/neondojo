@@ -1715,30 +1715,30 @@ impl Render for SimilarPracticeSessionView {
 
             return done
                 .child(
-                    div()
-                        .h_flex()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .when(missed_count > 0, |this| {
-                            let ent_retry = ent.clone();
-                            this.child(
-                                ActionButton::new("sim-prac-retry-missed")
-                                    .icon(ActionIconName::Reset)
-                                    .label(pb("practiceRetryMissed"))
-                                    .primary()
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        ent_retry.update(cx, |v, cx| v.start_retry_missed(cx));
-                                    }),
-                            )
-                        })
+                    crate::ui::modal::dialog_footer_row(p)
                         .child(
                             ActionButton::new("sim-prac-close-done")
                                 .icon(ActionIconName::Close)
                                 .label(rm("close"))
                                 .palette(p)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
+                        )
+                        .when(missed_count > 0, |this| {
+                            let ent_retry = ent.clone();
+                            this.child(
+                                ActionButton::new("sim-prac-retry-missed")
+                                    .icon(ActionIconName::Reset)
+                                    .label(format!(
+                                        "{} ({missed_count})",
+                                        pb("practiceRetryMissed")
+                                    ))
+                                    .primary()
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent_retry.update(cx, |v, cx| v.start_retry_missed(cx));
+                                    }),
+                            )
+                        }),
                 )
                 .into_any_element();
         };
@@ -1760,14 +1760,49 @@ impl Render for SimilarPracticeSessionView {
 
         let mut root = div()
             .v_flex()
-            .gap(px(10.0))
+            .gap(px(12.0))
+            .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+                let stroke = &event.keystroke;
+                if stroke.modifiers.platform || stroke.modifiers.control || stroke.modifiers.alt {
+                    return;
+                }
+                let busy = this.submitting_score || this.submitting_reveal;
+                if stroke.key.eq_ignore_ascii_case("z") && this.feedback.is_none() && !busy {
+                    if let Some(d) = &mut this.draft
+                        && d.undo_step()
+                    {
+                        cx.stop_propagation();
+                        this.sync_board(cx);
+                    }
+                } else if stroke.key == "enter" {
+                    if this.feedback.is_some() {
+                        cx.stop_propagation();
+                        this.advance(cx);
+                    } else if !busy
+                        && this
+                            .draft
+                            .as_ref()
+                            .is_some_and(CheckerPracticeDraft::can_submit)
+                    {
+                        cx.stop_propagation();
+                        this.check_move(cx);
+                    }
+                } else if stroke.key.eq_ignore_ascii_case("r") && this.feedback.is_none() && !busy {
+                    cx.stop_propagation();
+                    this.reveal_answer(cx);
+                }
+            }))
             .child(
                 div()
                     .h_flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(12.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_panel()
                             .tabular_nums()
                             .text_color(p.text)
@@ -1784,12 +1819,23 @@ impl Render for SimilarPracticeSessionView {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_meta()
                             .text_color(p.muted)
                             .child(pb("practicePrompt")),
                     ),
             )
-            .child(div().w_full().h(px(360.0)).child(self.board.clone()));
+            .child(
+                div()
+                    .w_full()
+                    .h(px(410.0))
+                    .rounded(px(8.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .child(self.board.clone()),
+            );
 
         if loading {
             root = root.child(
@@ -1807,8 +1853,8 @@ impl Render for SimilarPracticeSessionView {
         if let Some(fb) = &self.feedback {
             let mut fb_box = div()
                 .v_flex()
-                .gap(px(6.0))
-                .p(px(10.0))
+                .gap(px(8.0))
+                .p(px(12.0))
                 .rounded(px(8.0))
                 .border_1()
                 .border_color(p.border)
@@ -1817,41 +1863,78 @@ impl Render for SimilarPracticeSessionView {
             match fb {
                 SimilarPracticeFeedback::Scored(score) => {
                     let session = ent.clone();
-                    fb_box =
-                        fb_box
-                            .child(move_preview_radios(
-                                "sim-prac-arrow-target",
-                                self.preview_choice,
-                                [
-                                    (ArrowComparisonTarget::YourMove, pb("practiceYourMove")),
-                                    (ArrowComparisonTarget::BestPlay, pb("practiceBestPlay")),
-                                ],
-                                move |target, _, cx| {
-                                    session.update(cx, |v, cx| {
-                                        v.preview_choice = target;
-                                        v.sync_board(cx);
-                                    });
-                                },
-                            ))
-                            .child(div().text_body().tabular_nums().text_color(p.text).child(
-                                format!(
-                            "{}: {} · {}: {} ({}) · {}: {} ({})",
-                            rm("loss"),
-                            format_decimal(locale, score.equity_loss, 3, 6),
-                            pb("practiceYourMove"),
-                            localize_decision(locale, &score.played),
-                            score
-                                .played_equity
-                                .map(|e| format_equity(locale, e))
-                                .unwrap_or_else(|| "—".into()),
-                            rm("best"),
-                            localize_decision(locale, &score.best),
-                            score
-                                .best_equity
-                                .map(|e| format_equity(locale, e))
-                                .unwrap_or_else(|| "—".into())
-                        ),
-                            ));
+                    let loss_color = if score.equity_loss <= 0.0005 {
+                        p.success_text
+                    } else if score.equity_loss < 0.05 {
+                        p.warning_text
+                    } else {
+                        p.danger_text
+                    };
+                    let metric = |lbl: &'static str, val: String, val_color: gpui_kit::Hsla| {
+                        div()
+                            .v_flex()
+                            .gap(px(2.0))
+                            .child(div().text_meta().text_color(p.muted).child(lbl))
+                            .child(
+                                div()
+                                    .text_body()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .tabular_nums()
+                                    .text_color(val_color)
+                                    .child(val),
+                            )
+                    };
+                    fb_box = fb_box
+                        .child(move_preview_radios(
+                            "sim-prac-arrow-target",
+                            self.preview_choice,
+                            [
+                                (ArrowComparisonTarget::YourMove, pb("practiceYourMove")),
+                                (ArrowComparisonTarget::BestPlay, pb("practiceBestPlay")),
+                            ],
+                            move |target, _, cx| {
+                                session.update(cx, |v, cx| {
+                                    v.preview_choice = target;
+                                    v.sync_board(cx);
+                                });
+                            },
+                        ))
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .items_start()
+                                .gap(px(20.0))
+                                .child(metric(
+                                    rm("loss"),
+                                    format_decimal(locale, score.equity_loss, 3, 6),
+                                    loss_color,
+                                ))
+                                .child(metric(
+                                    pb("practiceYourMove"),
+                                    format!(
+                                        "{} ({})",
+                                        localize_decision(locale, &score.played),
+                                        score
+                                            .played_equity
+                                            .map(|e| format_equity(locale, e))
+                                            .unwrap_or_else(|| "—".into()),
+                                    ),
+                                    p.text,
+                                ))
+                                .child(metric(
+                                    rm("best"),
+                                    format!(
+                                        "{} ({})",
+                                        localize_decision(locale, &score.best),
+                                        score
+                                            .best_equity
+                                            .map(|e| format_equity(locale, e))
+                                            .unwrap_or_else(|| "—".into()),
+                                    ),
+                                    p.text,
+                                )),
+                        );
                 }
                 SimilarPracticeFeedback::Revealed(ans) => {
                     fb_box = fb_box.child(div().text_body().text_color(p.text).child(format!(
@@ -1871,8 +1954,8 @@ impl Render for SimilarPracticeSessionView {
         }
 
         // Action strip
-        let mut actions = div().h_flex().flex_wrap().justify_between().gap(px(8.0));
-        let mut left_actions = div().h_flex().gap(px(8.0));
+        let mut actions = crate::ui::modal::dialog_footer_row(p).justify_between();
+        let mut left_actions = div().h_flex().flex_wrap().items_center().gap(px(8.0));
         if self.feedback.is_none() {
             let ent_u = ent.clone();
             let ent_c = ent.clone();
@@ -1927,7 +2010,15 @@ impl Render for SimilarPracticeSessionView {
         };
         let right_actions = div()
             .h_flex()
+            .items_center()
             .gap(px(8.0))
+            .child(
+                ActionButton::new("sim-prac-close")
+                    .icon(ActionIconName::Close)
+                    .label(rm("close"))
+                    .palette(p)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            )
             .child(
                 ActionButton::new("sim-prac-advance")
                     .icon(ActionIconName::Next)
@@ -1939,13 +2030,6 @@ impl Render for SimilarPracticeSessionView {
                     })
                     .palette(p)
                     .on_click(move |_, _, cx| ent_adv.update(cx, |v, cx| v.advance(cx))),
-            )
-            .child(
-                ActionButton::new("sim-prac-close")
-                    .icon(ActionIconName::Close)
-                    .label(rm("close"))
-                    .palette(p)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
             );
 
         actions = actions.child(left_actions).child(right_actions);

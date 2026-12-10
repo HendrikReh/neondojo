@@ -1593,7 +1593,17 @@
     "invalidScore": "Use a match length from 0 to 32767 and scores below that length. Use 0–0 for money play.",
     "invalidCrawford": "Crawford requires a match where exactly one player is one point from winning.",
     "invalidCube": "Use a power of two from 1 to 32768. A cube at 1 is centered. Use 1 for Crawford or cubeless play.",
-    "invalidName": "Use a name with at most 240 characters."
+    "invalidName": "Use a name with at most 240 characters.",
+    "sectionPosition": "Position & roll",
+    "sectionMatch": "Match & score",
+    "sectionCube": "Cube & rules",
+    "namePlaceholder": "Optional name",
+    "clearDice": "Clear dice (pre-roll)",
+    "moneyShort": "Money",
+    "pips": "pips",
+    "copyPositionId": "Copy GNUbg Position ID",
+    "copiedPositionId": "Copied",
+    "dmp": "DMP"
   },
   "position-browser": {
     "rowsPerPage": "Rows per page",
