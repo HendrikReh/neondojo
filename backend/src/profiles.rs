@@ -12,6 +12,15 @@ pub struct CreateConfigurationProfile {
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CreateDefaultConfigurationProfile {
+    pub name: String,
+    pub expected_state_revision: i64,
+    pub expected_source_revision: i64,
+    pub source_action: ProfileSourceAction,
+    pub current_configuration: ProfileConfiguration,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenameConfigurationProfile {
     pub name: String,
     pub expected_state_revision: i64,
@@ -69,6 +78,13 @@ pub(crate) async fn create(
     input: CreateConfigurationProfile,
 ) -> Result<ConfigurationState> {
     sqlite::create_profile(app, app.library(), input).await
+}
+
+pub(crate) async fn create_from_defaults(
+    app: &AppState,
+    input: CreateDefaultConfigurationProfile,
+) -> Result<ConfigurationState> {
+    sqlite::create_default_profile(app.library(), input).await
 }
 
 pub(crate) async fn rename(

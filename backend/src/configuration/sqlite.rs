@@ -17,8 +17,8 @@ use crate::{
     opening_book::BookConfig,
     profiles::{
         ActivateConfigurationProfile, ConfigurationValidation, CreateConfigurationProfile,
-        DeleteConfigurationProfile, ProfileSourceAction, RenameConfigurationProfile,
-        SaveConfigurationProfile, ValidateConfigurationProfile,
+        CreateDefaultConfigurationProfile, DeleteConfigurationProfile, ProfileSourceAction,
+        RenameConfigurationProfile, SaveConfigurationProfile, ValidateConfigurationProfile,
     },
     settings::AppSettings,
     sqlite_store::{
@@ -521,6 +521,42 @@ pub(crate) async fn create_profile(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
                 (Id(id), name, key, Json(value(&config)), Micros(tx.now())),
             )?;
+            write_state(tx, &config, id)?;
+            let mut result = state(tx)?;
+            result.profile = Some(result.active_profile.clone());
+            Ok(result)
+        })
+        .await
+}
+
+pub(crate) async fn create_default_profile(
+    library: &Store,
+    input: CreateDefaultConfigurationProfile,
+) -> Result<ConfigurationState> {
+    let current = normalize(input.current_configuration)?;
+    let (name, key) = name(&input.name)?;
+    let config = normalize(default_profile_configuration())?;
+    let (expected_state, expected_source) = (
+        input.expected_state_revision,
+        input.expected_source_revision,
+    );
+    library
+        .write(move |tx| {
+            let seen = state(tx)?;
+            revision(expected_state, seen.revision)?;
+            revision(expected_source, seen.active_profile.revision)?;
+            let save_source = matches!(input.source_action, ProfileSourceAction::SaveCurrent)
+                && value(&seen.active_profile.configuration) != value(&current);
+            let id = Uuid::new_v4();
+            tx.execute(
+                "INSERT INTO configuration_profiles
+                     (id, name, name_key, configuration, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                (Id(id), name, key, Json(value(&config)), Micros(tx.now())),
+            )?;
+            if save_source {
+                save_profile_configuration(tx, seen.active_profile.id, &current)?;
+            }
             write_state(tx, &config, id)?;
             let mut result = state(tx)?;
             result.profile = Some(result.active_profile.clone());

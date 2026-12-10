@@ -42,6 +42,10 @@ use crate::settings::{
     AppliedSettingsEvent, GnubgInstallationVerified, SavedPlayDefaults, SettingsDialogView,
     open_settings_dialog,
 };
+use crate::startup_profile::{
+    FacadeStartupProfileService, StartupProfilePickerView, StartupProfileService,
+    open_startup_profile_dialog,
+};
 use crate::theme::{
     NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode,
 };
@@ -121,11 +125,14 @@ pub(crate) fn open_about_modal_dialog(
 pub const USER_GUIDE_URL: &str = "https://hendrikreh.github.io/neondojo/user-guide/";
 pub const NEONGAMMON_MANUAL_URL: &str = "https://hendrikreh.github.io/neongammon/";
 
+#[cfg(test)]
 type BootSnapshot = (
     Arc<CoreRuntime>,
     neondojo::facade::BackendFacade,
     neondojo::configuration::ConfigurationState,
 );
+
+type BootRuntime = (Arc<CoreRuntime>, neondojo::facade::BackendFacade);
 
 /// The startup failure the shell's banner shows.
 struct DbFailure {
@@ -164,17 +171,26 @@ fn db_failure(ctx: &DesktopAppContext, locale: Locale) -> Option<DbFailure> {
     })
 }
 
+#[cfg(test)]
 async fn boot_core_and_snapshot(
     prior_runtime: Option<Arc<CoreRuntime>>,
     core_config: neondojo::runtime::CoreConfig,
 ) -> anyhow::Result<BootSnapshot> {
+    let (runtime, facade) = boot_core_runtime(prior_runtime, core_config).await?;
+    let config_state = facade.get_configuration().await?;
+    Ok((runtime, facade, config_state))
+}
+
+async fn boot_core_runtime(
+    prior_runtime: Option<Arc<CoreRuntime>>,
+    core_config: neondojo::runtime::CoreConfig,
+) -> anyhow::Result<BootRuntime> {
     if let Some(prior) = prior_runtime {
         shutdown_core_runtime(prior).await;
     }
     let runtime = CoreRuntime::start(core_config).await?;
     let facade = runtime.facade();
-    let config_state = facade.get_configuration().await?;
-    Ok((Arc::new(runtime), facade, config_state))
+    Ok((Arc::new(runtime), facade))
 }
 
 /// Canonical top-level workspaces in header tab order.
@@ -566,6 +582,9 @@ pub struct AppShell {
     active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
+    startup_profile_busy: ModalBusyLock,
+    awaiting_startup_profile: bool,
+    active_startup_profile_picker: Option<Entity<StartupProfilePickerView>>,
     active_settings_view: Option<Entity<SettingsDialogView>>,
     active_command_palette: Option<Entity<CommandPaletteView>>,
     pending_settings_category: Option<SettingsCategory>,
@@ -660,6 +679,9 @@ impl AppShell {
             active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
+            startup_profile_busy: ModalBusyLock::new_entity(false, cx),
+            awaiting_startup_profile: false,
+            active_startup_profile_picker: None,
             active_settings_view: None,
             active_command_palette: None,
             pending_settings_category: None,
@@ -705,7 +727,9 @@ impl AppShell {
             }
             return false;
         }
-        if self.settings_modal_busy.is_busy_cx(cx) || self.library_change_prompt.upgrade().is_some()
+        if self.settings_modal_busy.is_busy_cx(cx)
+            || self.startup_profile_busy.is_busy_cx(cx)
+            || self.library_change_prompt.upgrade().is_some()
         {
             if intent == ExitIntent::Quit {
                 exit_guard::cancel_quit();
@@ -972,6 +996,139 @@ impl AppShell {
     }
 
     /// Asynchronously starts [`CoreRuntime`] via [`TokioBridge`] using the
+    /// Whether the shell is still waiting for the user to confirm or create a
+    /// configuration profile before opening the workspace.
+    pub fn is_awaiting_startup_profile(&self) -> bool {
+        self.awaiting_startup_profile
+    }
+
+    /// Returns the active startup profile picker entity, when open.
+    pub fn active_startup_profile_picker(&self) -> Option<&Entity<StartupProfilePickerView>> {
+        self.active_startup_profile_picker.as_ref()
+    }
+
+    /// Returns the current active profile summary shown in the header.
+    pub fn profile_summary(&self) -> &ProfileHeaderSummary {
+        &self.profile
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_exit_confirmed(&self) -> bool {
+        self.exit_confirmed
+    }
+
+    /// Opens the mandatory startup profile picker using the currently connected
+    /// backend facade (e.g. when reopening the main window before a profile was
+    /// confirmed for this launch).
+    pub fn require_startup_profile_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+        else {
+            return;
+        };
+        self.open_startup_profile_picker(
+            Arc::new(FacadeStartupProfileService::new(facade)),
+            window,
+            cx,
+        );
+    }
+
+    /// Opens the mandatory startup **Choose a profile** dialog and gates
+    /// workspace interactivity until a profile is activated and applied.
+    pub fn open_startup_profile_picker(
+        &mut self,
+        service: Arc<dyn StartupProfileService>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.awaiting_startup_profile = true;
+        self.open_popover = None;
+        self.sync_header_chrome(cx);
+        let shell_complete = cx.entity();
+        let shell_quit = cx.entity();
+        let view = open_startup_profile_dialog(
+            window,
+            cx,
+            service,
+            self.startup_profile_busy.clone(),
+            Rc::new(move |cfg, window, cx| {
+                shell_complete.update(cx, |shell, cx| {
+                    shell.complete_startup_profile_selection(cfg, window, cx);
+                });
+            }),
+            Rc::new(move |window, cx| {
+                shell_quit.update(cx, |shell, cx| {
+                    shell.quit_from_startup_picker(window, cx);
+                });
+            }),
+        );
+        self.active_startup_profile_picker = Some(view);
+        cx.notify();
+    }
+
+    fn complete_startup_profile_selection(
+        &mut self,
+        cfg: neondojo::configuration::ConfigurationState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.awaiting_startup_profile = false;
+        self.active_startup_profile_picker = None;
+        if cx.has_global::<DesktopAppContext>() {
+            cx.update_global::<DesktopAppContext, _>(|app_ctx, _| {
+                app_ctx.startup_profile_confirmed = true;
+            });
+        }
+        self.apply_loaded_configuration(cfg, window, cx);
+        crate::deck_documents::open_pending(self, window, cx);
+        if let Some(analysis) = self.workspaces.analysis.as_ref()
+            && analysis.read(cx).match_id.is_none()
+            && let Some(sel) = cx
+                .try_global::<LocalUiState>()
+                .and_then(|state| state.workspace_selection)
+        {
+            self.has_open_match = true;
+            analysis.update(cx, |ws, cx| {
+                ws.open_match(
+                    sel.match_id,
+                    Some(sel.game_no),
+                    sel.position_id,
+                    sel.decision_no,
+                    window,
+                    cx,
+                )
+            });
+        }
+        if let Some(lib) = self.workspaces.library.clone() {
+            lib.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
+        }
+        if self.view == AppView::Workspace(WorkspaceId::Positions) {
+            self.workspaces
+                .set_visible(WorkspaceId::Positions, true, cx);
+        }
+        if let Some(category) = self.pending_settings_category.take() {
+            self.open_settings_modal_at(category, window, cx);
+        }
+        self.sync_menus(cx);
+        if !window.has_active_dialog(cx) {
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn quit_from_startup_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.startup_profile_busy.is_busy_cx(cx) {
+            return;
+        }
+        self.finish_exit(ExitIntent::Quit, window, cx);
+    }
+
+    /// Starts the in-process backend (`CoreRuntime::start`) using the resolved
     /// Finder-safe bootstrap config in [`DesktopAppContext`].
     ///
     /// Records startup failures in
@@ -981,15 +1138,20 @@ impl AppShell {
             return;
         }
         if cx.global::<DesktopAppContext>().bootstrap.library.is_none() {
+            self.awaiting_startup_profile = false;
             self.open_library_file_dialog(window, cx);
             return;
         }
+        self.awaiting_startup_profile = true;
+        self.open_popover = None;
+        self.sync_header_chrome(cx);
         self.boot_generation = self.boot_generation.wrapping_add(1);
         let generation = self.boot_generation;
 
         let core_config = match cx.global::<DesktopAppContext>().bootstrap.to_core_config() {
             Ok(cfg) => cfg,
             Err(err) => {
+                self.awaiting_startup_profile = false;
                 let prior = cx.update_global::<DesktopAppContext, _>(|app_ctx, _| {
                     let prior = app_ctx.take_runtime_for_shutdown();
                     app_ctx.set_failed_error(&err);
@@ -1059,7 +1221,7 @@ impl AppShell {
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };
-            boot_core_and_snapshot(prior_runtime, core_config).await
+            boot_core_runtime(prior_runtime, core_config).await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1069,7 +1231,7 @@ impl AppShell {
                 .and_then(|result| result);
             let _ = this.update_in(cx, |shell, window, cx| {
                 if shell.boot_generation != generation {
-                    if let Ok((stale_runtime, _, _)) = result {
+                    if let Ok((stale_runtime, _)) = result {
                         if cx.try_global::<TokioBridge>().is_some() {
                             drop(
                                 TokioBridge::handle(cx).spawn(shutdown_core_runtime(stale_runtime)),
@@ -1082,9 +1244,10 @@ impl AppShell {
                 }
                 if let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() {
                     match result {
-                        Ok((runtime, facade, cfg)) => {
+                        Ok((runtime, facade)) => {
                             let restore_rx = facade.state().subscribe_database_restores();
                             if let Err(error) = app_ctx.remember_default_library() {
+                                shell.awaiting_startup_profile = false;
                                 shell.set_engine_status(
                                     FooterEngineStatus::all(EngineHealth::Unavailable),
                                     cx,
@@ -1096,44 +1259,17 @@ impl AppShell {
                                 return;
                             }
                             shell.check_engine_health(Arc::clone(&runtime), cx);
-                            app_ctx.set_connected(runtime, facade);
+                            app_ctx.set_connected(runtime, facade.clone());
                             cx.set_global(app_ctx);
                             shell.watch_database_restores(restore_rx, true, window, cx);
-                            shell.apply_loaded_configuration(cfg, window, cx);
-                            crate::deck_documents::open_pending(shell, window, cx);
-                            if let Some(analysis) = shell.workspaces.analysis.as_ref()
-                                && analysis.read(cx).match_id.is_none()
-                                && let Some(sel) = cx
-                                    .try_global::<LocalUiState>()
-                                    .and_then(|state| state.workspace_selection)
-                            {
-                                shell.has_open_match = true;
-                                analysis.update(cx, |ws, cx| {
-                                    ws.open_match(
-                                        sel.match_id,
-                                        Some(sel.game_no),
-                                        sel.position_id,
-                                        sel.decision_no,
-                                        window,
-                                        cx,
-                                    )
-                                });
-                            }
-                            if let Some(lib) = shell.workspaces.library.clone() {
-                                lib.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
-                            }
-                            // A user can enter Positions while the runtime is still connecting.
-                            if shell.view == AppView::Workspace(WorkspaceId::Positions) {
-                                shell
-                                    .workspaces
-                                    .set_visible(WorkspaceId::Positions, true, cx);
-                            }
-                            if let Some(category) = shell.pending_settings_category.take() {
-                                shell.open_settings_modal_at(category, window, cx);
-                            }
-                            shell.sync_menus(cx);
+                            shell.open_startup_profile_picker(
+                                Arc::new(FacadeStartupProfileService::new(facade)),
+                                window,
+                                cx,
+                            );
                         }
                         Err(err) => {
+                            shell.awaiting_startup_profile = false;
                             app_ctx.set_failed_error(&err);
                             cx.set_global(app_ctx);
                             shell.set_engine_status(
@@ -1485,6 +1621,9 @@ impl AppShell {
     }
 
     fn set_open_popover(&mut self, popover: Option<HeaderPopover>, cx: &mut Context<Self>) {
+        if self.awaiting_startup_profile && popover.is_some() {
+            return;
+        }
         if self.open_popover != popover {
             self.open_popover = popover;
             self.sync_header_chrome(cx);
@@ -1599,6 +1738,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         match event {
             WorkspaceEvent::ImportMatchFiles(batch) => {
                 self.handle_dropped_matches(batch, window, cx)
@@ -1736,6 +1878,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: !directories,
             directories,
@@ -1772,6 +1917,9 @@ impl AppShell {
     }
 
     fn go_home_and_restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         let prev_workspace_had_focus = self
             .active_workspace_focus_handle(cx)
             .is_some_and(|handle| handle.contains_focused(window, cx));
@@ -1828,6 +1976,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         let prev_workspace_had_focus = self
             .active_workspace_focus_handle(cx)
             .is_some_and(|handle| handle.contains_focused(window, cx));
@@ -1949,7 +2100,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.set_open_popover(None, cx);
-        if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
+        if self.awaiting_startup_profile
+            || self.settings_modal_busy.is_busy_cx(cx)
+            || window.has_active_dialog(cx)
+        {
             return;
         }
         if let Some(app) = cx.try_global::<DesktopAppContext>() {
@@ -2046,6 +2200,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         if batch.accepted.is_empty() {
             let skipped = (batch.skipped_unsupported + batch.ignored_hidden) as i64;
             let locale = current_locale(cx);
@@ -2174,6 +2331,9 @@ impl AppShell {
     }
 
     fn open_about_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         open_about_modal_dialog(&self.version, true, window, cx);
     }
 
@@ -2261,6 +2421,9 @@ impl AppShell {
     /// Opens the dedicated privacy-safe Diagnostics modal sheet (`Help -> Diagnostics`),
     /// distinct from `About NeonDojo`.
     pub fn open_diagnostics_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.awaiting_startup_profile {
+            return;
+        }
         self.set_open_popover(None, cx);
         let snapshot = self.build_diagnostics_snapshot(cx);
         let snapshot_for_body = snapshot.clone();
@@ -2382,7 +2545,10 @@ impl AppShell {
     /// Opens the `⌘K` Command Palette modal dialog.
     pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_open_popover(None, cx);
-        if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
+        if self.awaiting_startup_profile
+            || self.settings_modal_busy.is_busy_cx(cx)
+            || window.has_active_dialog(cx)
+        {
             return;
         }
         let active_workspace = match self.view {
@@ -3484,12 +3650,22 @@ impl Render for AppShell {
             Some(list)
         };
 
-        let content = match self.view {
-            AppView::Home => self.render_home(p, cx).into_any_element(),
-            AppView::Workspace(id) => self
-                .workspaces
-                .render_workspace(id)
-                .unwrap_or_else(|| div().into_any_element()),
+        let content = if self.awaiting_startup_profile {
+            div()
+                .id("startup-profile-gate")
+                .test_support()
+                .flex_1()
+                .size_full()
+                .bg(p.canvas_bg())
+                .into_any_element()
+        } else {
+            match self.view {
+                AppView::Home => self.render_home(p, cx).into_any_element(),
+                AppView::Workspace(id) => self
+                    .workspaces
+                    .render_workspace(id)
+                    .unwrap_or_else(|| div().into_any_element()),
+            }
         };
 
         div()
@@ -3619,6 +3795,9 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &SetPaletteGraphite, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let mode = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.mode)
@@ -3626,6 +3805,9 @@ impl Render for AppShell {
                 this.apply_appearance(NeonPaletteId::Graphite, mode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetPaletteClub, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let mode = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.mode)
@@ -3633,6 +3815,9 @@ impl Render for AppShell {
                 this.apply_appearance(NeonPaletteId::Club, mode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetPalettePaper, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let mode = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.mode)
@@ -3640,6 +3825,9 @@ impl Render for AppShell {
                 this.apply_appearance(NeonPaletteId::Paper, mode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetPaletteOcean, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let mode = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.mode)
@@ -3647,6 +3835,9 @@ impl Render for AppShell {
                 this.apply_appearance(NeonPaletteId::Ocean, mode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetPaletteLeonie, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let mode = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.mode)
@@ -3654,6 +3845,9 @@ impl Render for AppShell {
                 this.apply_appearance(NeonPaletteId::Leonie, mode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetModeLight, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let palette = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.palette_id)
@@ -3661,6 +3855,9 @@ impl Render for AppShell {
                 this.apply_appearance(palette, ThemeMode::Light, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetModeDark, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let palette = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.palette_id)
@@ -3668,6 +3865,9 @@ impl Render for AppShell {
                 this.apply_appearance(palette, ThemeMode::Dark, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SetModeSystem, window, cx| {
+                if this.awaiting_startup_profile {
+                    return;
+                }
                 let palette = cx
                     .try_global::<NeonTheme>()
                     .map(|t| t.palette_id)

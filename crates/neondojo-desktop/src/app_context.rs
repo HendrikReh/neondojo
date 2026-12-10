@@ -638,6 +638,9 @@ pub struct DesktopAppContext {
     pub board_config: BoardThemeConfig,
     pub reset_generation: u64,
     pub restore_sync: Arc<RestoreSyncState>,
+    /// Whether the user has completed the mandatory startup profile picker for
+    /// the current connected library session.
+    pub startup_profile_confirmed: bool,
 }
 
 impl Global for DesktopAppContext {}
@@ -652,6 +655,7 @@ impl DesktopAppContext {
             board_config: BoardThemeConfig::default(),
             reset_generation: 0,
             restore_sync: Arc::new(RestoreSyncState::default()),
+            startup_profile_confirmed: false,
         }
     }
 
@@ -668,6 +672,7 @@ impl DesktopAppContext {
     }
 
     pub fn set_connecting(&mut self) {
+        self.startup_profile_confirmed = false;
         self.connection = BackendConnectionState::Connecting;
     }
 
@@ -675,6 +680,7 @@ impl DesktopAppContext {
     /// previously connected [`CoreRuntime`] so the caller can shut it down
     /// cleanly before starting a replacement runtime.
     pub fn take_runtime_for_connecting(&mut self) -> Option<Arc<CoreRuntime>> {
+        self.startup_profile_confirmed = false;
         match std::mem::replace(&mut self.connection, BackendConnectionState::Connecting) {
             BackendConnectionState::Connected { runtime, .. } => Some(runtime),
             _ => None,
@@ -684,6 +690,7 @@ impl DesktopAppContext {
     /// Transitions to [`BackendConnectionState::Idle`] and returns any
     /// connected [`CoreRuntime`] for graceful shutdown on application quit.
     pub fn take_runtime_for_shutdown(&mut self) -> Option<Arc<CoreRuntime>> {
+        self.startup_profile_confirmed = false;
         match std::mem::replace(&mut self.connection, BackendConnectionState::Idle) {
             BackendConnectionState::Connected { runtime, .. } => Some(runtime),
             _ => None,
@@ -698,6 +705,7 @@ impl DesktopAppContext {
     }
 
     pub fn set_failed(&mut self, message: impl Into<String>) {
+        self.startup_profile_confirmed = false;
         self.connection = BackendConnectionState::Failed {
             library_path: self.bootstrap.library_display_path(),
             message: message.into(),
@@ -707,6 +715,7 @@ impl DesktopAppContext {
 
     /// Record a failed start, keeping why a library file could not be opened.
     pub fn set_failed_error(&mut self, error: &anyhow::Error) {
+        self.startup_profile_confirmed = false;
         self.connection = BackendConnectionState::Failed {
             library_path: self.bootstrap.library_display_path(),
             message: crate::diagnostics::redact_uri_passwords(&format!("{error:#}")),

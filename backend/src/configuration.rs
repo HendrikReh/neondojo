@@ -467,6 +467,14 @@ pub(crate) async fn availability(app: &AppState) -> Result<ConfigurationAvailabi
     sqlite::availability(app, app.library()).await
 }
 
+/// Canonical default configuration used to seed `'Standard'` and create new
+/// profiles from NeonDojo's built-in defaults.
+pub fn default_profile_configuration() -> ProfileConfiguration {
+    let raw: Value = serde_json::from_str(crate::library::DEFAULT_STANDARD_CONFIGURATION)
+        .expect("valid embedded default configuration");
+    store::configuration(raw).expect("valid embedded default profile configuration")
+}
+
 pub fn differences(
     saved: &ProfileConfiguration,
     current: &ProfileConfiguration,

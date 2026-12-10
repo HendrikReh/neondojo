@@ -96,6 +96,8 @@ NeonDojo stores, displays, and compares every search depth using **XG / NeonGamm
 
 ## Configuration profiles
 
+On every launch, NeonDojo opens **Choose a profile** before the workspace becomes usable. The picker lists all saved profiles with the last-used profile preselected (showing **Standard** alongside **Create profile…** on a fresh install) and requires confirming with **Continue** even when only one profile exists; **Quit NeonDojo** is available directly from the picker. Users can also create a new named profile from NeonDojo's built-in defaults within the startup flow. Continuing with a modified profile preserves its modified settings, while switching away from a modified profile — including to a newly created profile — prompts **Save and switch** or **Discard and switch**.
+
 The header shows the active configuration profile and flags it **modified** whenever live settings diverge from its saved snapshot.
 
 - **Switching & reverting:** Switching away from a modified profile prompts **Save and switch**, **Manage profiles**, or **Discard and switch**. **Show changes** lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and **Reset all changes**.

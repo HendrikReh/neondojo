@@ -246,7 +246,7 @@ pub struct ProfileSectionCallbacks {
 }
 
 /// Resolve how to leave a modified profile before submitting the activation.
-pub(super) fn confirm_profile_switch(
+pub(crate) fn confirm_profile_switch(
     name: &str,
     window: &mut Window,
     cx: &mut App,
