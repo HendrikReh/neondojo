@@ -15,6 +15,7 @@ pub mod local_state;
 pub mod review;
 pub mod settings;
 pub mod shell;
+pub mod startup_profile;
 pub mod theme;
 pub mod tokio_bridge;
 pub mod ui;
@@ -199,9 +200,13 @@ fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
     };
 
     let appearance = state.appearance;
-    let should_boot = cx
-        .try_global::<DesktopAppContext>()
-        .is_none_or(|ctx| !ctx.connection.is_connected() && !ctx.connection.is_connecting());
+    let (should_boot, needs_startup_profile) =
+        cx.try_global::<DesktopAppContext>()
+            .map_or((true, false), |ctx| {
+                let should_boot = !ctx.connection.is_connected() && !ctx.connection.is_connecting();
+                let needs_profile = ctx.connection.is_connected() && !ctx.startup_profile_confirmed;
+                (should_boot, needs_profile)
+            });
 
     let (window, shell) = gpui_kit::open_window(options, cx, move |window, cx| {
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
@@ -252,6 +257,20 @@ fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
                 shell.update(cx, |shell, cx| shell.boot_backend_async(window, cx));
             })
             .expect("initialize NeonDojo desktop window");
+    } else if needs_startup_profile {
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.require_startup_profile_selection(window, cx)
+                });
+            })
+            .expect("initialize startup profile picker");
+    } else {
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.load_initial_configuration(window, cx));
+            })
+            .expect("refresh configuration for reopened window");
     }
 }
 

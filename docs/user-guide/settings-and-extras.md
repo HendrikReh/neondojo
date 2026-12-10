@@ -74,6 +74,8 @@ Details: [Version information](../reference/extras.md#version-information)
 
 ### Configuration profiles
 
+On every launch, **Choose a profile** opens first with your last-used profile preselected so you can confirm with **Continue**, switch profiles, create a new named profile from NeonDojo's defaults (**Create profile…**), or choose **Quit NeonDojo** before entering the workspace.
+
 The **Profile** button in the header shows your active profile and flags it *modified* whenever settings diverge from saved values. Open it to:
 
 - Switch profiles (with **Save and switch** or **Discard and switch** if modified)

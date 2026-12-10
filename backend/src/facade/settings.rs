@@ -9,8 +9,8 @@ use crate::{
     opening_book::{self, BookConfigWrite, BookSettings, BookStatus, xg_book::XgBookStatus},
     profiles::{
         self, ActivateConfigurationProfile, ConfigurationValidation, CreateConfigurationProfile,
-        DeleteConfigurationProfile, RenameConfigurationProfile, SaveConfigurationProfile,
-        ValidateConfigurationProfile,
+        CreateDefaultConfigurationProfile, DeleteConfigurationProfile, RenameConfigurationProfile,
+        SaveConfigurationProfile, ValidateConfigurationProfile,
     },
     settings::{self, AppSettings, EngineCheckResponse, EngineInfo},
 };
@@ -101,6 +101,16 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(profiles::create(&self.state, input).await?)
+        })
+    }
+
+    pub fn create_default_profile(
+        &self,
+        input: CreateDefaultConfigurationProfile,
+    ) -> FacadeFuture<'_, ConfigurationState> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(profiles::create_from_defaults(&self.state, input).await?)
         })
     }
 

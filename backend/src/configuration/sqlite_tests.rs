@@ -7,9 +7,9 @@ use crate::{
     library::test_support::{self, MISSING_GNUBG, Transcript},
     opening_book::BookConfigWrite,
     profiles::{
-        ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
-        ProfileSourceAction, RenameConfigurationProfile, SaveConfigurationProfile,
-        ValidateConfigurationProfile,
+        ActivateConfigurationProfile, CreateConfigurationProfile,
+        CreateDefaultConfigurationProfile, DeleteConfigurationProfile, ProfileSourceAction,
+        RenameConfigurationProfile, SaveConfigurationProfile, ValidateConfigurationProfile,
     },
     settings::{self, AppSettings},
 };
@@ -841,4 +841,192 @@ async fn native_scenario(facade: &BackendFacade, t: &mut Transcript) {
 async fn native_profile_checks_on_a_library() {
     let path = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());
     test_support::on_library(&path, |state| state, native_scenario).await;
+}
+
+async fn default_profile_creation_scenario(facade: &BackendFacade, t: &mut Transcript) {
+    let seeded = t
+        .step("seeded configuration", facade.get_configuration().await)
+        .unwrap();
+    let standard_id = seeded.active_profile.id;
+    assert_eq!(seeded.active_profile.name, "Standard");
+    assert!(!seeded.dirty);
+
+    // Existing name validation rules apply to startup default-profile creation.
+    let long = "x".repeat(81);
+    for (step, bad_name) in [
+        ("empty", "   "),
+        ("control", "Bad\nName"),
+        ("too long", long.as_str()),
+    ] {
+        let err = t
+            .step(
+                step,
+                facade
+                    .create_default_profile(CreateDefaultConfigurationProfile {
+                        name: bad_name.into(),
+                        expected_state_revision: seeded.revision,
+                        expected_source_revision: seeded.active_profile.revision,
+                        source_action: ProfileSourceAction::Keep,
+                        current_configuration: seeded.current_configuration.clone(),
+                    })
+                    .await,
+            )
+            .unwrap_err();
+        assert_eq!(code(&err), Some("invalid_configuration"), "{step}");
+    }
+
+    // Duplicate check against seeded Standard (case-insensitive).
+    let dup = t
+        .step(
+            "duplicate standard",
+            facade
+                .create_default_profile(CreateDefaultConfigurationProfile {
+                    name: "STANDARD".into(),
+                    expected_state_revision: seeded.revision,
+                    expected_source_revision: seeded.active_profile.revision,
+                    source_action: ProfileSourceAction::Keep,
+                    current_configuration: seeded.current_configuration.clone(),
+                })
+                .await,
+        )
+        .unwrap_err();
+    assert_eq!(code(&dup), Some("duplicate_name"));
+
+    // Modify Standard, then create a new default profile with SaveCurrent ("Save and switch").
+    let mut modified = seeded.current_configuration.clone();
+    modified.general.player_name = "Alice".into();
+    modified.appearance.mode = ConfigurationMode::Dark;
+    let dirty = t
+        .step(
+            "modify standard",
+            facade
+                .save_configuration(update(seeded.revision, &modified))
+                .await,
+        )
+        .unwrap();
+    assert!(dirty.dirty);
+
+    // Failed duplicate attempt must NOT save modified settings onto Standard.
+    let dup_while_dirty = t
+        .step(
+            "duplicate while dirty rolls back source save",
+            facade
+                .create_default_profile(CreateDefaultConfigurationProfile {
+                    name: "standard".into(),
+                    expected_state_revision: dirty.revision,
+                    expected_source_revision: dirty.active_profile.revision,
+                    source_action: ProfileSourceAction::SaveCurrent,
+                    current_configuration: dirty.current_configuration.clone(),
+                })
+                .await,
+        )
+        .unwrap_err();
+    assert_eq!(code(&dup_while_dirty), Some("duplicate_name"));
+    let still_dirty = facade.get_configuration().await.unwrap();
+    assert!(still_dirty.dirty);
+    assert_eq!(
+        still_dirty.active_profile.configuration.general.player_name,
+        ""
+    );
+
+    // Stale revision fails cleanly without creating a profile.
+    let stale = t
+        .step(
+            "stale state revision",
+            facade
+                .create_default_profile(CreateDefaultConfigurationProfile {
+                    name: "Tournament".into(),
+                    expected_state_revision: seeded.revision,
+                    expected_source_revision: dirty.active_profile.revision,
+                    source_action: ProfileSourceAction::SaveCurrent,
+                    current_configuration: dirty.current_configuration.clone(),
+                })
+                .await,
+        )
+        .unwrap_err();
+    assert_eq!(code(&stale), Some("revision_conflict"));
+    assert_eq!(facade.list_profiles().await.unwrap().len(), 1);
+
+    // Save and switch to a newly created default profile.
+    let created = t
+        .step(
+            "create default with save_current",
+            facade
+                .create_default_profile(CreateDefaultConfigurationProfile {
+                    name: " Tournament ".into(),
+                    expected_state_revision: dirty.revision,
+                    expected_source_revision: dirty.active_profile.revision,
+                    source_action: ProfileSourceAction::SaveCurrent,
+                    current_configuration: dirty.current_configuration.clone(),
+                })
+                .await,
+        )
+        .unwrap();
+    assert_eq!(created.active_profile.name, "Tournament");
+    assert!(!created.dirty);
+    // The new profile starts from app defaults, not Standard's modified settings.
+    assert_eq!(created.current_configuration.general.player_name, "");
+    assert_eq!(
+        created.current_configuration.appearance.mode,
+        ConfigurationMode::System
+    );
+    // Standard received the saved modifications.
+    let saved_standard = facade.get_profile(standard_id).await.unwrap();
+    assert_eq!(saved_standard.configuration.general.player_name, "Alice");
+    assert_eq!(
+        saved_standard.configuration.appearance.mode,
+        ConfigurationMode::Dark
+    );
+
+    // Modify Tournament, then create another default profile with Keep ("Discard and switch").
+    let mut mod2 = created.current_configuration.clone();
+    mod2.general.player_name = "Temp".into();
+    let dirty2 = t
+        .step(
+            "modify tournament",
+            facade
+                .save_configuration(update(created.revision, &mod2))
+                .await,
+        )
+        .unwrap();
+    assert!(dirty2.dirty);
+    let created2 = t
+        .step(
+            "create default with keep",
+            facade
+                .create_default_profile(CreateDefaultConfigurationProfile {
+                    name: "Study".into(),
+                    expected_state_revision: dirty2.revision,
+                    expected_source_revision: dirty2.active_profile.revision,
+                    source_action: ProfileSourceAction::Keep,
+                    current_configuration: dirty2.current_configuration.clone(),
+                })
+                .await,
+        )
+        .unwrap();
+    assert_eq!(created2.active_profile.name, "Study");
+    assert!(!created2.dirty);
+    assert_eq!(created2.current_configuration.general.player_name, "");
+    // Tournament kept its original saved snapshot.
+    let kept_tournament = facade.get_profile(created.active_profile.id).await.unwrap();
+    assert_eq!(kept_tournament.configuration.general.player_name, "");
+
+    let names: Vec<String> = facade
+        .list_profiles()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, ["Standard", "Study", "Tournament"]);
+}
+
+#[tokio::test]
+async fn create_default_profile_on_a_fresh_library() {
+    test_support::on_library(
+        MISSING_GNUBG,
+        |state| state,
+        default_profile_creation_scenario,
+    )
+    .await;
 }

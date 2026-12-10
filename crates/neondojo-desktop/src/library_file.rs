@@ -101,7 +101,10 @@ fn current_library(cx: &App) -> Option<PathBuf> {
 impl AppShell {
     /// Open the Library File sheet.
     pub fn open_library_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.request_close_dirty_settings(window, cx) || window.has_active_dialog(cx) {
+        if self.is_awaiting_startup_profile()
+            || self.request_close_dirty_settings(window, cx)
+            || window.has_active_dialog(cx)
+        {
             return;
         }
         let busy = ModalBusyLock::new_entity(false, cx);

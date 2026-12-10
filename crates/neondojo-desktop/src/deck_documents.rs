@@ -28,9 +28,10 @@ pub(crate) fn paths(urls: Vec<String>) -> Vec<PathBuf> {
 }
 
 pub(crate) fn open_pending(shell: &mut AppShell, window: &mut Window, cx: &mut Context<AppShell>) {
-    if !cx
-        .try_global::<DeckDocuments>()
-        .is_some_and(|d| !d.paths.is_empty())
+    if shell.is_awaiting_startup_profile()
+        || !cx
+            .try_global::<DeckDocuments>()
+            .is_some_and(|d| !d.paths.is_empty())
         || !cx
             .try_global::<DesktopAppContext>()
             .is_some_and(|app| app.connection.is_connected())
