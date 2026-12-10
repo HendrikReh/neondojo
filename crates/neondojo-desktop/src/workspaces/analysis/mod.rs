@@ -167,7 +167,7 @@ pub struct AnalysisWorkspace {
     // Board & input child entities
     board_view: Entity<BoardView>,
     tag_input: Entity<InputState>,
-    note_tag_names: Vec<String>,
+    note_tag_styles: Vec<neondojo::annotations::AnnotationTagStyle>,
     comment_input: Entity<TextareaState>,
     comment_binding: NoteEditorBinding,
     new_deck_input: Entity<InputState>,
@@ -401,7 +401,7 @@ impl AnalysisWorkspace {
             _job_subscription: job_subscription,
             board_view,
             tag_input,
-            note_tag_names: Vec::new(),
+            note_tag_styles: Vec::new(),
             comment_input,
             comment_binding: NoteEditorBinding::default(),
             new_deck_input,
@@ -519,7 +519,14 @@ impl AnalysisWorkspace {
     /// Toggles visibility when switching workspaces. Preserves all state and
     /// NEVER cancels or drops `job_controller` background subscriptions!
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let became_visible = visible && !self.visible;
         self.visible = visible;
+        if became_visible
+            && self.active_tab == AnalysisDetailTab::Notes
+            && let Some(key) = self.current_note_target_key()
+        {
+            self.refresh_note(key, cx);
+        }
         cx.notify();
     }
 
@@ -2487,7 +2494,7 @@ impl AnalysisWorkspace {
         let read = TokioBridge::read(cx, move || async move {
             tokio::join!(
                 facade.get_annotations(key.kind, key.target_id),
-                facade.annotation_tag_names()
+                facade.annotation_tag_styles()
             )
         });
 
@@ -2500,7 +2507,7 @@ impl AnalysisWorkspace {
                     ws.notes_drafts.as_mut(cx).merge_loaded(&ann);
                 }
                 if let Ok(names) = names {
-                    ws.note_tag_names = names;
+                    ws.note_tag_styles = names;
                     cx.notify();
                 }
             });
@@ -4630,22 +4637,34 @@ impl Render for AnalysisWorkspace {
                     },
                 };
 
-                let tag_picker = crate::ui::tags::tag_picker(
-                    "analysis-note-tag-picker",
-                    self.note_tag_names.iter().cloned(),
-                    None,
+                let selected = target_key
+                    .and_then(|key| self.notes_drafts.read(cx).get(key))
+                    .map(|draft| draft.tags.clone())
+                    .unwrap_or_default();
+                let tag_cloud = crate::ui::tags::edit_tag_cloud(
+                    "analysis-note-tag-cloud",
+                    &self.note_tag_styles,
+                    &selected,
+                    target_key.is_none() || self.notes_saving,
                     |view, tag, _, cx| {
-                        view.add_note_tag(&tag, cx);
+                        if let Some(key) = view.current_note_target_key() {
+                            view.notes_validation_error = view
+                                .notes_drafts
+                                .as_mut(cx)
+                                .ensure_entry(key)
+                                .toggle_tag(tag)
+                                .err();
+                        }
                     },
                     window,
                     cx,
                 )
-                .disabled(target_key.is_none() || self.notes_saving)
                 .into_any_element();
                 let draft = target_key.and_then(|k| self.notes_drafts.read(cx).get(k));
                 render_notes_inspector(
                     NotesViewProps {
-                        tag_picker,
+                        tag_cloud,
+                        tag_styles: &self.note_tag_styles,
                         scope: self.notes_scope,
                         target_key,
                         draft,

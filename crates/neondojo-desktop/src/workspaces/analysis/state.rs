@@ -950,6 +950,15 @@ impl NoteDraft {
         Ok(())
     }
 
+    pub(super) fn toggle_tag(&mut self, tag: &str) -> Result<(), UiText> {
+        if self.tags.iter().any(|name| name == tag) {
+            self.remove_tag(tag);
+            Ok(())
+        } else {
+            self.add_tag(tag)
+        }
+    }
+
     pub fn remove_tag(&mut self, tag: &str) {
         let before = self.tags.len();
         self.tags.retain(|t| t != tag);

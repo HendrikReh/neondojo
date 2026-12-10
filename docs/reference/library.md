@@ -41,7 +41,7 @@ Use **Rows per page** below the match table, Player Directory, player match list
 ### Table and metadata
 
 - **Columns & layout.** The grid shows match IDs, players, PR, play mode, scores, match length, dates, positions, analysis status, and tags. Enable **Event**, **Location**, or **Comment** in **Columns**. Adjust column widths with `+` and `−` or use **Reset column widths**. Hover over clipped cells to read the full text. Live job updates refresh visible rows automatically. IDs survive moves and renames, and copies get new IDs.
-- **Edit match details** lets you change the match name, players, played date, event, round, location, result, scores, PR, comment, and tags. Enter dates as YYYY-MM-DD. Choose a saved tag from **Choose a tag** or type new tags on separate lines. **Save** checks the current versions of the match and its notes. Reopen the editor if either changed while you were editing. Finish live matches before editing their players or result. XG and BGF imports use the source event, played date, round, and location when supplied, and the score after the last completed game.
+- **Edit match details** lets you change the match name, players, played date, event, round, location, result, scores, PR, comment, and tags. Enter dates as YYYY-MM-DD. Click tags in the searchable tag cloud to select or deselect them. Type new tags on separate lines. **Save** checks the current versions of the match and its notes. Reopen the editor if either changed while you were editing. Finish live matches before editing their players or result. XG and BGF imports use the source event, played date, round, and location when supplied, and the score after the last completed game.
 - **PR and Partial status.** Match database calculates **PR** from a complete native GNUbg whole-match analysis (`500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)`). Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show **Partial** and have no calculated PR. For example, TachiAI and PureTD leave doubles with a dead cube unevaluated.
 - **White PR override** and **Black PR override** set the displayed PR on eligible matches. Hover over the value to identify an override. Clear it to display calculated PR again. Player statistics continue to use rated analysis.
 
@@ -49,7 +49,7 @@ Use **Rows per page** below the match table, Player Directory, player match list
 
 Select matches with the checkboxes to open the action toolbar. Select one match for **Open match**, **Resume match**, or **Edit match details**. With several matches selected, choose **Edit selected matches** to edit them together.
 
-- **Edit selected matches** applies the checked fields to every selected match. A blank checked field clears its value. Choose tags for **Add tags** or **Remove tags**, or type one tag per line. **Save** applies the whole edit in one transaction.
+- **Edit selected matches** applies the checked fields to every selected match. A blank checked field clears its value. Use the separate tag clouds for **Add tags** and **Remove tags**, or type one tag per line. **Save** applies the whole edit in one transaction.
 - Most actions support up to 100 matches. Exports support up to 50 matches and 64 MiB of combined source data.
 - **Analyze selected matches …:** Submits one background job per eligible match at a chosen engine and depth; **Bulk analysis** tracks completion and failures across restarts. Keeping the dialog open for a single match jumps straight to **Statistics** on completion.
 - **Copy, Move & Delete behavior:**
@@ -63,7 +63,7 @@ Select matches with the checkboxes to open the action toolbar. Select one match 
 
 Open **Manage Tags** above the Match database or Saved Positions table. Both use the same tag catalog. It starts with backgammon terms such as `holding game`, `bearoff`, `cube`, `rollout`, and `study`. Create tags here or enter them when editing a match or position. NeonDojo saves tag names in lowercase.
 
-Choose a tag to see how many notes use it. **Rename tag** updates existing assignments. **Delete tag** removes the tag from the catalog and its assigned records after confirmation.
+Search the tag cloud by name, sort by usage, or show unused tags. The number beside each tag counts the notes that use it. Click a tag to rename it or assign one of the eight colors. The color follows the tag across matches and positions and survives renames. **Rename tag** updates existing assignments. **Delete tag** removes the tag from the catalog and its assigned records after confirmation.
 
 ---
 
@@ -96,7 +96,7 @@ Each uploaded/imported file has a **16 MiB** size limit and is deduplicated with
 Bookmark checker decisions with **Save position** in Analysis. Bookmarked positions retain player, dice, score, cube, notes, and position analyses even if their source match or database is deleted (full match/game analysis and original-file export still require the source match).
 
 - **Filters & Saved searches:** Filter by text, player on roll, database, exact GNUbg Position ID, roll (one die matches either die; pair matches either order), away score, Crawford, cube value, game plan, local analysis, tags/comments, and equity loss. **Show played moves** starts off so answers stay hidden while studying. Store filter + sort definitions under **Saved searches** (with **Undo** after delete).
-- **Preview & bulk transfer:** Resizable right-hand preview displays board, loss, decks, tags, notes, and expandable source details. Choose **Edit position tags** to choose existing tags or type new tags for the selected position. Select up to 200 positions across pages to **Add to deck** (decks hold up to 1,000 cards; equivalent decisions share FSRS review history across decks) or **Remove from collection** (with **Undo**).
+- **Preview & bulk transfer:** Resizable right-hand preview displays board, loss, decks, tags, notes, and expandable source details. Choose **Edit position tags** to toggle tags in the searchable tag cloud or enter new tags for the selected position. Select up to 200 positions across pages to **Add to deck** (decks hold up to 1,000 cards; equivalent decisions share FSRS review history across decks) or **Remove from collection** (with **Undo**).
 
 ### Position editor
 

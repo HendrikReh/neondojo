@@ -265,3 +265,59 @@ async fn annotation_tag_catalog_recognizes_bulk_match_tags_after_unassigning_the
     );
     library.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn annotation_tag_color_is_shared_and_survives_rename() {
+    use neondojo::annotations::AnnotationTagColor;
+
+    let (_directory, library, facade) = open_library().await;
+    let id = import_match(&facade).await;
+    let original = facade
+        .save_annotations(AnnotationKind::Match, id, update(&["opening"], "study", 0))
+        .await
+        .unwrap();
+
+    facade
+        .set_annotation_tag_color(" OPENING ".into(), Some(AnnotationTagColor::Blue))
+        .await
+        .unwrap();
+    let unchanged = facade
+        .get_annotations(AnnotationKind::Match, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (unchanged.tags, unchanged.version),
+        (original.tags, original.version)
+    );
+
+    facade
+        .rename_annotation_tag("opening".into(), "opening review".into())
+        .await
+        .unwrap();
+    let tag = facade
+        .annotation_tag_catalog()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|tag| tag.name == "opening review")
+        .unwrap();
+    assert_eq!((tag.uses, tag.color), (1, Some(AnnotationTagColor::Blue)));
+    let styles = facade.annotation_tag_styles().await.unwrap();
+    assert!(
+        styles
+            .iter()
+            .any(|style| style.name == tag.name && style.color == tag.color)
+    );
+
+    facade
+        .set_annotation_tag_color(tag.name.clone(), None)
+        .await
+        .unwrap();
+    let styles = facade.annotation_tag_styles().await.unwrap();
+    assert!(
+        styles
+            .iter()
+            .any(|style| style.name == tag.name && style.color.is_none())
+    );
+    library.close().await.unwrap();
+}

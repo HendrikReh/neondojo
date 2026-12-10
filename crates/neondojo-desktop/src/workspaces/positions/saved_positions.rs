@@ -47,6 +47,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::annotations::AnnotationTagStyle;
 use neondojo::databases::Database;
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
@@ -518,6 +519,7 @@ pub struct SavedPositionsView {
     page_size: usize,
     total: i64,
     pub(super) items: Vec<PositionBrowserHit>,
+    tag_styles: Vec<AnnotationTagStyle>,
     loading: bool,
     load_error: Option<SharedString>,
     preview_id: Option<Uuid>,
@@ -726,6 +728,7 @@ impl SavedPositionsView {
             page_size: saved_page_size("saved-positions", cx),
             total: 0,
             items: Vec::new(),
+            tag_styles: Vec::new(),
             loading: false,
             load_error: None,
             preview_id: None,
@@ -1144,9 +1147,10 @@ impl SavedPositionsView {
         let limit = self.page_size as i64;
 
         let Some(task) = spawn_facade_read(cx, move || async move {
-            facade
-                .search_saved_positions(filters, None, Some(req_page), Some(limit))
-                .await
+            tokio::join!(
+                facade.search_saved_positions(filters, None, Some(req_page), Some(limit)),
+                facade.annotation_tag_styles(),
+            )
         }) else {
             self.loading = false;
             return;
@@ -1157,7 +1161,12 @@ impl SavedPositionsView {
             let _ = weak.update(cx, |view, cx| {
                 view.loading = false;
                 let result = match res {
-                    Ok(res) => res.map_err(|err| format_domain_error(current_locale(cx), &err)),
+                    Ok((result, styles)) => {
+                        if let Ok(styles) = styles {
+                            view.tag_styles = styles;
+                        }
+                        result.map_err(|err| format_domain_error(current_locale(cx), &err))
+                    }
                     Err(_) => {
                         Err(I18n::t(current_locale(cx), "app", "error.invalidResponse").to_string())
                     }
@@ -2832,16 +2841,11 @@ impl SavedPositionsView {
             if !hit.tags.is_empty() {
                 let mut tag_row = div().h_flex().flex_wrap().gap(px(4.0));
                 for tag in &hit.tags {
-                    tag_row = tag_row.child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(p.surface_alt)
-                            .text_meta()
-                            .text_color(p.text)
-                            .child(tag.clone()),
-                    );
+                    tag_row = tag_row.child(crate::ui::tags::tag_badge(
+                        tag,
+                        crate::ui::tags::tag_color(&self.tag_styles, tag),
+                        p,
+                    ));
                 }
                 notes_box = notes_box.child(tag_row);
             }

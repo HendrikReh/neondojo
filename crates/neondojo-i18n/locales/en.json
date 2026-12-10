@@ -323,6 +323,13 @@
     "moves": "{moves, plural, one {# checker move} other {# checker moves}} · {plies} Ply"
   },
   "annotation": {
+    "tagColor": "Tag color",
+    "tagColorNone": "No color",
+    "tagColorPink": "Pink",
+    "sortTagsByUsage": "Sort by usage",
+    "unusedTags": "Unused only",
+    "noMatchingTags": "No matching tags.",
+    "moreTags": "Show more tags",
     "chooseTag": "Choose a tag",
     "searchTags": "Search tags",
     "manageTags": "Manage Tags",

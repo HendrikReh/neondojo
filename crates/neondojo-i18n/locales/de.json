@@ -323,6 +323,13 @@
     "moves": "{moves, plural, one {# Checkerzug} other {# Checkerzüge}} · {plies}-Ply"
   },
   "annotation": {
+    "tagColor": "Tag-Farbe",
+    "tagColorNone": "Ohne Farbe",
+    "tagColorPink": "Rosa",
+    "sortTagsByUsage": "Nach Nutzung sortieren",
+    "unusedTags": "Nur unbenutzte Tags",
+    "noMatchingTags": "Keine passenden Tags.",
+    "moreTags": "Weitere Tags anzeigen",
     "chooseTag": "Tag auswählen",
     "searchTags": "Tags suchen",
     "manageTags": "Tags verwalten",

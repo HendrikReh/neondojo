@@ -526,6 +526,9 @@ impl LibraryWorkspace {
                     gpui_kit::base::Button::new(SharedString::from(format!(
                         "library-note-tag-{idx}-{t_idx}"
                     )))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.))
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
@@ -542,6 +545,10 @@ impl LibraryWorkspace {
                             this.search_notes_by_exact_tag(tag_val, window, cx);
                         });
                     })
+                    .children(
+                        crate::ui::tags::tag_color(&self.tag_styles, tag)
+                            .map(crate::ui::tags::tag_dot),
+                    )
                     .child(tag.clone()),
                 );
             }

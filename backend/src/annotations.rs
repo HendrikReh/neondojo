@@ -37,11 +37,61 @@ pub const SUGGESTED_ANNOTATION_TAGS: &[&str] = &[
     "volatility",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnnotationTagColor {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Cyan,
+    Blue,
+    Purple,
+    Pink,
+}
+
+impl AnnotationTagColor {
+    pub const ALL: [Self; 8] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Cyan,
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Cyan => "cyan",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+            Self::Pink => "pink",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|color| color.as_str() == value)
+    }
+}
+
+/// The display properties of a catalog entry, without aggregating its usage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnnotationTagStyle {
+    pub name: String,
+    pub color: Option<AnnotationTagColor>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationTag {
     pub name: String,
     /// Number of saved annotations using this tag across the main library.
     pub uses: i64,
+    pub color: Option<AnnotationTagColor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
