@@ -14,8 +14,8 @@ use crate::{
     },
     analysis_timing::{self, AnalysisRemainingTime},
     annotations::{
-        self, Annotation, AnnotationKind, AnnotationPage, AnnotationTag, AnnotationUpdate,
-        SearchQuery, TagQuery,
+        self, Annotation, AnnotationKind, AnnotationPage, AnnotationTag, AnnotationTagColor,
+        AnnotationTagStyle, AnnotationUpdate, SearchQuery, TagQuery,
     },
     api::{
         self, JobRequest, MatchAnalysisEngine, MatchAnalysisQuery, MatchAnalysisRequest,
@@ -429,6 +429,24 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             annotations::sqlite::tag_names(self.state.library()).await
+        })
+    }
+
+    pub fn annotation_tag_styles(&self) -> FacadeFuture<'_, Vec<AnnotationTagStyle>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::tag_styles(self.state.library()).await
+        })
+    }
+
+    pub fn set_annotation_tag_color(
+        &self,
+        name: String,
+        color: Option<AnnotationTagColor>,
+    ) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::sqlite::set_tag_color(self.state.library(), name, color).await
         })
     }
 

@@ -9,7 +9,7 @@ use crate::{
         banners::{BannerKind, StatusBanner},
         icons::ActionIconName,
         modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
-        tags::{append_tag, tag_lines, tag_picker},
+        tags::{edit_tag_cloud, tag_lines, toggle_tag_line},
     },
 };
 use chrono::NaiveDate;
@@ -27,6 +27,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::annotations::AnnotationTagStyle;
 use neondojo::databases::{
     DatabaseMatch, METADATA_RESULT_STATES, MatchEdit, MatchEditTarget, MatchTagEdit,
 };
@@ -329,7 +330,7 @@ struct MatchEditorView {
     workspace: Entity<LibraryWorkspace>,
     facade: BackendFacade,
     draft: Option<MatchDraft>,
-    tag_names: Vec<String>,
+    tag_styles: Vec<AnnotationTagStyle>,
     busy: ModalBusyLock,
     error: Option<SharedString>,
 }
@@ -462,31 +463,30 @@ impl MatchEditorView {
             .child(heading)
             .child(editor)
             .when(matches!(key, Tags | AddTags | RemoveTags), |el| {
-                el.child(
-                    tag_picker(
-                        match key {
-                            Tags => "library-edit-tags-picker",
-                            AddTags => "library-edit-add-tags-picker",
-                            _ => "library-edit-remove-tags-picker",
-                        },
-                        self.tag_names.iter().cloned(),
-                        None,
-                        move |view, tag, window, cx| {
-                            if let Some(FieldDraft {
-                                editor: Editor::Multiline(input),
-                                ..
-                            }) = view.draft.as_ref().and_then(|draft| draft.fields.get(&key))
-                            {
-                                input.update(cx, |field, cx| {
-                                    field.set_value(append_tag(&field.value(), tag), window, cx);
-                                });
-                            }
-                        },
-                        window,
-                        cx,
-                    )
-                    .disabled(disabled),
-                )
+                let selected = tag_lines(&field.editor.value(cx));
+                el.child(edit_tag_cloud(
+                    match key {
+                        Tags => "library-edit-tags-picker",
+                        AddTags => "library-edit-add-tags-picker",
+                        _ => "library-edit-remove-tags-picker",
+                    },
+                    &self.tag_styles,
+                    &selected,
+                    disabled,
+                    move |view, tag, window, cx| {
+                        if let Some(FieldDraft {
+                            editor: Editor::Multiline(input),
+                            ..
+                        }) = view.draft.as_ref().and_then(|draft| draft.fields.get(&key))
+                        {
+                            input.update(cx, |field, cx| {
+                                field.set_value(toggle_tag_line(&field.value(), tag), window, cx);
+                            });
+                        }
+                    },
+                    window,
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -592,7 +592,7 @@ impl LibraryWorkspace {
             workspace,
             facade: facade.clone(),
             draft: None,
-            tag_names: Vec::new(),
+            tag_styles: Vec::new(),
             busy: busy.clone(),
             error: None,
         });
@@ -624,7 +624,7 @@ impl LibraryWorkspace {
         let task = TokioBridge::read(cx, move || async move {
             tokio::join!(
                 facade.get_match_edit_rows(ids),
-                facade.annotation_tag_names()
+                facade.annotation_tag_styles()
             )
         });
         let window_handle = window.window_handle();
@@ -635,8 +635,18 @@ impl LibraryWorkspace {
                     view.busy.set_busy_cx(false, cx);
                     match result {
                         Ok((Ok(rows), tags)) => {
-                            view.draft = Some(MatchDraft::new(rows, window, cx));
-                            view.tag_names = tags.unwrap_or_default();
+                            let draft = MatchDraft::new(rows, window, cx);
+                            for key in [Tags, AddTags, RemoveTags] {
+                                if let Some(FieldDraft {
+                                    editor: Editor::Multiline(input),
+                                    ..
+                                }) = draft.fields.get(&key)
+                                {
+                                    cx.observe(input, |_, _, cx| cx.notify()).detach();
+                                }
+                            }
+                            view.draft = Some(draft);
+                            view.tag_styles = tags.unwrap_or_default();
                         }
                         Ok((Err(err), _)) => {
                             view.error = Some(format_domain_error(locale, &err).into())

@@ -9,7 +9,8 @@
 
 use super::{
     ANNOTATION_MATCH_JOIN_SQL, ANNOTATION_MATCH_UUID_EXPR, Annotation, AnnotationHit,
-    AnnotationKind, AnnotationPage, AnnotationTag, AnnotationUpdate, normalize_tag,
+    AnnotationKind, AnnotationPage, AnnotationTag, AnnotationTagColor, AnnotationTagStyle,
+    AnnotationUpdate, normalize_tag,
 };
 use crate::{
     domain_error::DomainError,
@@ -358,12 +359,62 @@ pub(crate) async fn tag_names(library: &Store) -> Result<Vec<String>, DomainErro
         .await
 }
 
+fn tag_color(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<AnnotationTagColor>> {
+    row.get::<_, Option<String>>(column)?
+        .map(|value| {
+            AnnotationTagColor::parse(&value).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    column,
+                    rusqlite::types::Type::Text,
+                    format!("Unknown annotation tag color: {value}").into(),
+                )
+            })
+        })
+        .transpose()
+}
+
+pub(crate) async fn tag_styles(library: &Store) -> Result<Vec<AnnotationTagStyle>, DomainError> {
+    library
+        .read(|db| {
+            Ok(db
+                .prepare("SELECT name, color FROM annotation_tags ORDER BY name")?
+                .query_map([], |row| {
+                    Ok(AnnotationTagStyle {
+                        name: row.get(0)?,
+                        color: tag_color(row, 1)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
+pub(crate) async fn set_tag_color(
+    library: &Store,
+    name: String,
+    color: Option<AnnotationTagColor>,
+) -> Result<(), DomainError> {
+    let name = catalog_name(&name)?;
+    library
+        .write(move |tx| {
+            if tx.execute(
+                "UPDATE annotation_tags SET color = ?2 WHERE name = ?1",
+                params![name, color.map(AnnotationTagColor::as_str)],
+            )? == 0
+            {
+                return Err(DomainError::missing());
+            }
+            Ok(())
+        })
+        .await
+}
+
 pub(crate) async fn tag_catalog(library: &Store) -> Result<Vec<AnnotationTag>, DomainError> {
     library
         .read(|db| {
             Ok(db
                 .prepare(
-                    "SELECT catalog.name, coalesce(usage.uses, 0)
+                    "SELECT catalog.name, coalesce(usage.uses, 0), catalog.color
                      FROM annotation_tags catalog
                      LEFT JOIN (
                          SELECT tag.value AS name, count(DISTINCT a.id) AS uses
@@ -376,6 +427,7 @@ pub(crate) async fn tag_catalog(library: &Store) -> Result<Vec<AnnotationTag>, D
                     Ok(AnnotationTag {
                         name: row.get(0)?,
                         uses: row.get(1)?,
+                        color: tag_color(row, 2)?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?)

@@ -45,7 +45,7 @@ use gpui_kit::{
     },
     div, px,
 };
-use neondojo::annotations::{AnnotationHit, AnnotationKind};
+use neondojo::annotations::{AnnotationHit, AnnotationKind, AnnotationTagStyle};
 use neondojo::databases::{ActionResponse, Database, DatabaseMatch};
 use neondojo::duplicate_matches::DuplicateMatchQuery;
 use neondojo::facade::BackendFacade;
@@ -97,6 +97,7 @@ pub struct LibraryWorkspace {
     pub(super) selected_database_id: Option<Uuid>,
     pub(super) import_database_id: Option<Uuid>,
     pub(super) matches: Rc<[DatabaseMatch]>,
+    pub(super) tag_styles: Rc<[AnnotationTagStyle]>,
     pub(super) total_matches: Option<i64>,
     pub(super) page: usize,
     pub(super) page_size: usize,
@@ -351,6 +352,7 @@ impl LibraryWorkspace {
             selected_database_id,
             import_database_id: None,
             matches: Rc::default(),
+            tag_styles: Rc::default(),
             total_matches: None,
             page: 1,
             page_size: saved_page_size("library-matches", cx),
@@ -938,13 +940,13 @@ impl LibraryWorkspace {
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         let read_task = TokioBridge::read(cx, move || async move {
-            let res = facade.search_matches(query).await;
-            let _ = tx.send(res);
+            let result = tokio::join!(facade.search_matches(query), facade.annotation_tag_styles());
+            let _ = tx.send(result);
         });
         self._matches_task = Some(read_task);
 
         cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else {
+            let Ok((result, styles)) = rx.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
@@ -952,6 +954,9 @@ impl LibraryWorkspace {
                     return;
                 }
                 ws.loading_matches = false;
+                if let Ok(styles) = styles {
+                    ws.tag_styles = styles.into();
+                }
                 match result {
                     Ok(page) => {
                         ws.selection.sync_visible_page(&page.items);

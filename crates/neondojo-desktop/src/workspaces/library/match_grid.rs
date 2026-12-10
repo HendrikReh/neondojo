@@ -9,6 +9,7 @@ use super::state::{
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::table_checkbox;
+use crate::ui::tags::{tag_badge, tag_color};
 use gpui_kit::component::Sizable;
 use gpui_kit::{
     App, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
@@ -25,7 +26,10 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::databases::{Database, DatabaseMatch};
+use neondojo::{
+    annotations::AnnotationTagStyle,
+    databases::{Database, DatabaseMatch},
+};
 use neondojo_i18n::{I18n, Locale, Param};
 use std::{collections::HashSet, rc::Rc};
 use uuid::Uuid;
@@ -224,6 +228,7 @@ struct ColumnSpec {
 #[derive(Default)]
 struct MatchRows {
     matches: Rc<[DatabaseMatch]>,
+    tag_styles: Rc<[AnnotationTagStyle]>,
     databases: Rc<Vec<Database>>,
     selected: HashSet<Uuid>,
     at_cap: bool,
@@ -235,6 +240,7 @@ struct MatchRows {
 impl MatchRows {
     fn is_current(&self, ws: &LibraryWorkspace) -> bool {
         Rc::ptr_eq(&self.matches, &ws.matches)
+            && Rc::ptr_eq(&self.tag_styles, &ws.tag_styles)
             && Rc::ptr_eq(&self.databases, &ws.databases)
             && self.loading_matches == ws.loading_matches
             && self.white_visible == ws.columns.is_visible(LibraryDataColumn::White)
@@ -250,6 +256,7 @@ impl MatchRows {
     fn from_workspace(ws: &LibraryWorkspace) -> Self {
         Self {
             matches: ws.matches.clone(),
+            tag_styles: ws.tag_styles.clone(),
             databases: ws.databases.clone(),
             selected: ws.selection.items().iter().map(|m| m.id).collect(),
             at_cap: ws.selection.is_at_cap(),
@@ -659,18 +666,12 @@ impl TableDelegate for MatchGrid {
         }
         if kind == MatchColumn::Data(LibraryDataColumn::Tags) {
             return base()
-                .children(item.tags.iter().take(4).map(|tag| {
-                    div()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .bg(p.surface_alt)
-                        .border_1()
-                        .border_color(p.border)
-                        .text_micro()
-                        .text_color(p.text)
-                        .child(tag.clone())
-                }))
+                .children(
+                    item.tags
+                        .iter()
+                        .take(4)
+                        .map(|tag| tag_badge(tag, tag_color(&ws.tag_styles, tag), p)),
+                )
                 .when(item.tags.len() > 4, |el| {
                     el.child(
                         div()

@@ -20,6 +20,7 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::tags::{edit_tag_cloud, tag_badge, tag_color, tag_dot};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use crate::workspaces::study::common::{game_plan_label, mistake_kind_label};
 use gpui_kit::{
@@ -33,7 +34,7 @@ use gpui_kit::{
     px,
 };
 use neondojo::{
-    annotations::AnnotationKind,
+    annotations::{AnnotationKind, AnnotationTagStyle},
     imported_analysis::ImportedAnalysisRecord,
     learning::{CardSuggestion, CardSuggestions, Deck, SuggestionReference},
     model::{ImportWarning, Position},
@@ -83,7 +84,8 @@ pub struct NotesViewProps<'a> {
     pub saved_feedback: bool,
     pub validation_error: Option<&'a UiText>,
     pub tag_input: &'a Entity<InputState>,
-    pub tag_picker: AnyElement,
+    pub tag_cloud: AnyElement,
+    pub tag_styles: &'a [AnnotationTagStyle],
     pub comment_input: &'a Entity<TextareaState>,
     pub import_warnings: &'a [ImportWarning],
     pub has_game_target: bool,
@@ -315,6 +317,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .border_color(p.border)
                         .text_micro()
                         .text_color(p.text)
+                        .children(tag_color(props.tag_styles, tag).map(tag_dot))
                         .child(tag.clone())
                         .child(
                             gpui_kit::base::Button::new(SharedString::from(format!(
@@ -349,7 +352,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 ),
         );
 
-    let tag_section = tag_section.child(props.tag_picker);
+    let tag_section = tag_section.child(props.tag_cloud);
 
     // Comment editor (<= 20,000 chars) + Save button
     let comment_section = div()
@@ -528,7 +531,7 @@ struct MoveNotesDialogState {
     comment_binding: NoteEditorBinding,
     _comment_subscription: Subscription,
     tag_input: Entity<InputState>,
-    tag_names: Vec<String>,
+    tag_styles: Vec<AnnotationTagStyle>,
 }
 
 /// Opens the `MoveNotesDialog` modal browsing all game decisions (checker + cube)
@@ -597,18 +600,18 @@ pub fn open_move_notes_dialog(
             comment_binding: NoteEditorBinding::default(),
             _comment_subscription: subscription,
             tag_input,
-            tag_names: Vec::new(),
+            tag_styles: Vec::new(),
         }
     });
 
     if let Some(task) = crate::tokio_bridge::spawn_facade_read(cx, |facade| async move {
-        facade.annotation_tag_names().await
+        facade.annotation_tag_styles().await
     }) {
         let picker_view = state.downgrade();
         cx.spawn(async move |cx| {
             if let Ok(Ok(names)) = task.await {
                 let _ = picker_view.update(cx, |view, cx| {
-                    view.tag_names = names;
+                    view.tag_styles = names;
                     cx.notify();
                 });
             }
@@ -633,21 +636,31 @@ pub fn open_move_notes_dialog(
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
             let picker = body_state.update(cx, |view, cx| {
-                crate::ui::tags::tag_picker(
-                    "move-notes-tag-picker",
-                    view.tag_names.iter().cloned(),
-                    None,
+                let selected = view
+                    .moves
+                    .get(view.selected_idx)
+                    .map(move_note_key)
+                    .and_then(|key| view.drafts.read(cx).get(key))
+                    .map(|draft| draft.tags.clone())
+                    .unwrap_or_default();
+                edit_tag_cloud(
+                    "move-notes-tag-cloud",
+                    &view.tag_styles,
+                    &selected,
+                    view.saving,
                     |view, tag, _, cx| {
                         if let Some(key) = view.moves.get(view.selected_idx).map(move_note_key) {
-                            view.status_msg =
-                                view.drafts.as_mut(cx).ensure_entry(key).add_tag(&tag).err();
-                            cx.notify();
+                            view.status_msg = view
+                                .drafts
+                                .as_mut(cx)
+                                .ensure_entry(key)
+                                .toggle_tag(tag)
+                                .err();
                         }
                     },
                     window,
                     cx,
                 )
-                .disabled(view.saving)
             });
             let s = body_state.read(cx);
             let cur_move = s.moves.get(s.selected_idx);
@@ -819,18 +832,12 @@ pub fn open_move_notes_dialog(
                     )
                     .child(picker)
                     .when(!tags.is_empty(), |el| {
-                        el.child(div().h_flex().flex_wrap().gap(px(4.0)).children(
-                            tags.into_iter().map(|t| {
-                                div()
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(99.0))
-                                    .bg(p.selected)
-                                    .text_micro()
-                                    .text_color(p.text)
-                                    .child(t)
-                            }),
-                        ))
+                        el.child(
+                            div().h_flex().flex_wrap().gap(px(4.0)).children(
+                                tags.iter()
+                                    .map(|tag| tag_badge(tag, tag_color(&s.tag_styles, tag), p)),
+                            ),
+                        )
                     })
                     .child(div().id("move-notes-comment").test_support().child(
                         Textarea::new(&s.comment_input).aria_label(I18n::t(

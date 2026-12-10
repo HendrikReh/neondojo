@@ -139,6 +139,46 @@ async fn upgrading_annotation_tags_from_version_11_preserves_notes() -> Result<(
 }
 
 #[tokio::test]
+async fn upgrading_v12_tags_keeps_the_catalog_and_adds_optional_colors() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+    static V12: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(12).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let v12 = Store::open(fixture.path.clone(), &V12).await?;
+    v12.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "DELETE FROM annotation_tags WHERE name = 'opening';
+             INSERT INTO annotation_tags(name) VALUES ('my training');",
+        )?;
+        Ok(())
+    })
+    .await?;
+    v12.close().await?;
+
+    let library = Library::open_existing(fixture.path.clone()).await?;
+    library
+        .store()
+        .read(|db| -> Result<()> {
+            let has_color: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('annotation_tags') WHERE name = 'color')",
+                [],
+                |row| row.get(0),
+            )?;
+            assert!(has_color, "tag catalog needs an optional color");
+            let entries = db
+                .prepare("SELECT name, color FROM annotation_tags WHERE name IN ('opening', 'my training')")?
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(entries, [("my training".into(), None)]);
+            Ok(())
+        })
+        .await?;
+    library.close().await
+}
+
+#[tokio::test]
 async fn upgrading_backfills_anki_home_and_preserves_a_moved_membership() -> Result<()> {
     use crate::sqlite_store::{Schema, Store};
     static V4: Schema = Schema {

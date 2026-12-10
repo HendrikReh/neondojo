@@ -5,8 +5,7 @@ use crate::{
     ui::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
-        modal::{ModalBusyLock, ModalConfig, open_modal_dialog},
-        searchable_select::searchable_select,
+        modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
     },
 };
 use gpui_kit::{
@@ -15,59 +14,27 @@ use gpui_kit::{
     base::StyledExt,
     component::{
         WindowExt,
-        input::{Input, InputState, Textarea, TextareaState},
-        searchable_list::SearchableListItem,
-        select::{SearchableVec, Select},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
     },
     div,
     prelude::FluentBuilder,
     px,
 };
 use neondojo::{
-    annotations::{Annotation, AnnotationKind, AnnotationTag, AnnotationUpdate},
+    annotations::{
+        Annotation, AnnotationKind, AnnotationTag, AnnotationTagColor, AnnotationTagStyle,
+        AnnotationUpdate,
+    },
     domain_error::ErrorKind,
     facade::BackendFacade,
 };
 use neondojo_i18n::{I18n, Param};
 use std::rc::Rc;
 
-#[derive(Clone, Hash)]
-pub(crate) struct TagOption(String);
+mod cloud;
 
-impl SearchableListItem for TagOption {
-    type Value = String;
-
-    fn title(&self) -> SharedString {
-        self.0.clone().into()
-    }
-
-    fn value(&self) -> &String {
-        &self.0
-    }
-}
-
-pub(crate) fn tag_picker<V: 'static>(
-    id: &'static str,
-    names: impl IntoIterator<Item = String>,
-    selected: Option<String>,
-    on_pick: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Select<SearchableVec<TagOption>> {
-    let locale = current_locale(cx);
-    let choose = I18n::t(locale, "annotation", "chooseTag");
-    searchable_select(
-        id,
-        names.into_iter().map(TagOption).collect(),
-        selected,
-        on_pick,
-        window,
-        cx,
-    )
-    .accessibility_label(choose)
-    .placeholder(choose)
-    .search_placeholder(I18n::t(locale, "annotation", "searchTags"))
-}
+use cloud::{TagCloud, TagCloudItem, tag_cloud, tag_color_swatches};
+pub(crate) use cloud::{edit_tag_cloud, tag_badge, tag_color, tag_dot};
 
 pub(crate) fn lowercase_tag(text: &str) -> String {
     text.trim().to_lowercase()
@@ -80,18 +47,32 @@ pub(crate) fn tag_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn append_tag(text: &str, tag: String) -> String {
+pub(crate) fn toggle_tag_line(text: &str, tag: &str) -> String {
     let mut tags = tag_lines(text);
-    if !tags.contains(&tag) {
-        tags.push(tag);
+    if tags.iter().any(|name| name == tag) {
+        tags.retain(|name| name != tag);
+    } else {
+        tags.push(tag.to_owned());
     }
     tags.join("\n")
 }
 
 enum CatalogEdit {
     Create(String),
-    Rename { old: String, new: String },
+    Rename {
+        old: String,
+        new: String,
+    },
     Remove(AnnotationTag),
+    SetColor {
+        name: String,
+        color: Option<AnnotationTagColor>,
+    },
+}
+
+enum CatalogResult {
+    Select(Option<String>),
+    Recolor,
 }
 
 struct TagManager {
@@ -100,6 +81,8 @@ struct TagManager {
     selected: Option<String>,
     name: gpui_kit::Entity<InputState>,
     confirming_removal: bool,
+    sort_by_usage: bool,
+    unused_only: bool,
     error: Option<SharedString>,
     busy: ModalBusyLock,
     on_change: Rc<dyn Fn(&mut App)>,
@@ -121,19 +104,29 @@ pub(crate) fn open_tag_manager(
             selected: None,
             name,
             confirming_removal: false,
+            sort_by_usage: false,
+            unused_only: false,
             error: None,
             busy: busy.clone(),
             on_change: Rc::new(on_change),
         };
         cx.observe(&view.name, |_: &mut TagManager, _, cx| cx.notify())
             .detach();
+        cx.subscribe_in(&view.name, window, |view, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                view.save_name(window, cx);
+            }
+        })
+        .detach();
         view.load(cx);
         view
     });
     open_modal_dialog(
         window,
         cx,
-        ModalConfig::new(title).busy_lock(busy),
+        ModalConfig::new(title)
+            .size(ModalSize::Wide)
+            .busy_lock(busy),
         move |_, _| view.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> AnyElement>,
         None,
@@ -184,6 +177,21 @@ impl TagManager {
         cx.notify();
     }
 
+    fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = lowercase_tag(&self.name.read(cx).value());
+        if self.confirming_removal || name.is_empty() || self.selected.as_ref() == Some(&name) {
+            return;
+        }
+        let edit = match &self.selected {
+            Some(old) => CatalogEdit::Rename {
+                old: old.clone(),
+                new: name,
+            },
+            None => CatalogEdit::Create(name),
+        };
+        self.apply(edit, window, cx);
+    }
+
     fn apply(&mut self, edit: CatalogEdit, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_busy_cx(cx) {
             return;
@@ -194,14 +202,22 @@ impl TagManager {
         let facade = self.facade.clone();
         let task = TokioBridge::write(cx, move || async move {
             match edit {
-                CatalogEdit::Create(name) => facade.create_annotation_tag(name).await.map(Some),
-                CatalogEdit::Rename { old, new } => {
-                    facade.rename_annotation_tag(old, new).await.map(Some)
-                }
+                CatalogEdit::Create(name) => facade
+                    .create_annotation_tag(name)
+                    .await
+                    .map(|name| CatalogResult::Select(Some(name))),
+                CatalogEdit::Rename { old, new } => facade
+                    .rename_annotation_tag(old, new)
+                    .await
+                    .map(|name| CatalogResult::Select(Some(name))),
                 CatalogEdit::Remove(tag) => facade
                     .remove_annotation_tag(tag.name, tag.uses)
                     .await
-                    .map(|()| None),
+                    .map(|()| CatalogResult::Select(None)),
+                CatalogEdit::SetColor { name, color } => facade
+                    .set_annotation_tag_color(name, color)
+                    .await
+                    .map(|()| CatalogResult::Recolor),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -209,8 +225,10 @@ impl TagManager {
             let _ = this.update_in(cx, |view, window, cx| {
                 view.busy.set_busy_cx(false, cx);
                 match result {
-                    Ok(Ok(name)) => {
-                        view.select(name, window, cx);
+                    Ok(Ok(result)) => {
+                        if let CatalogResult::Select(name) = result {
+                            view.select(name, window, cx);
+                        }
                         (view.on_change)(cx);
                         view.load(cx);
                     }
@@ -243,11 +261,30 @@ impl Render for TagManager {
             .cloned();
         let name = lowercase_tag(&self.name.read(cx).value());
         let unchanged = selected.as_ref().is_some_and(|entry| entry.name == name);
-        let choice = tag_picker(
-            "tag-manager-picker",
-            self.entries.iter().map(|tag| tag.name.clone()),
-            selected.as_ref().map(|tag| tag.name.clone()),
-            |view, name, window, cx| view.select(Some(name), window, cx),
+        let mut entries = self
+            .entries
+            .iter()
+            .filter(|entry| !self.unused_only || entry.uses == 0)
+            .collect::<Vec<_>>();
+        if self.sort_by_usage {
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.uses));
+        }
+        let choice = tag_cloud(
+            TagCloud {
+                id: "tag-manager-cloud",
+                tags: entries
+                    .into_iter()
+                    .map(|tag| TagCloudItem {
+                        name: &tag.name,
+                        color: tag.color,
+                        uses: Some(tag.uses),
+                    })
+                    .collect(),
+                selected: self.selected.as_slice(),
+                disabled: busy || self.confirming_removal,
+                max_height: px(230.),
+            },
+            |view, name, window, cx| view.select(Some(name.to_owned()), window, cx),
             window,
             cx,
         );
@@ -267,11 +304,28 @@ impl Render for TagManager {
                     .h_flex()
                     .items_center()
                     .gap(px(8.))
+                    .flex_wrap()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(choice.disabled(busy || confirm)),
+                        ActionButton::new("tag-manager-sort")
+                            .label(t("sortTagsByUsage"))
+                            .palette(palette)
+                            .active(self.sort_by_usage)
+                            .disabled(busy || confirm)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.sort_by_usage = !view.sort_by_usage;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ActionButton::new("tag-manager-unused")
+                            .label(t("unusedTags"))
+                            .palette(palette)
+                            .active(self.unused_only)
+                            .disabled(busy || confirm)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.unused_only = !view.unused_only;
+                                cx.notify();
+                            })),
                     )
                     .child(
                         ActionButton::new("tag-manager-new")
@@ -284,6 +338,7 @@ impl Render for TagManager {
                             })),
                     ),
             )
+            .child(choice)
             .when_some(selected.clone(), |el, tag| {
                 el.child(
                     div()
@@ -315,19 +370,9 @@ impl Render for TagManager {
                                 .palette(palette)
                                 .primary()
                                 .disabled(busy || name.is_empty() || unchanged)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    let name = lowercase_tag(&view.name.read(cx).value());
-                                    if !name.is_empty() {
-                                        let edit = match &view.selected {
-                                            Some(old) => CatalogEdit::Rename {
-                                                old: old.clone(),
-                                                new: name,
-                                            },
-                                            None => CatalogEdit::Create(name),
-                                        };
-                                        view.apply(edit, window, cx);
-                                    }
-                                })),
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.save_name(window, cx)),
+                                ),
                         )
                         .when(editing, |row| {
                             row.child(
@@ -343,6 +388,27 @@ impl Render for TagManager {
                             )
                         }),
                 )
+            })
+            .when_some(selected.as_ref().filter(|_| !confirm), |el, tag| {
+                let name = tag.name.clone();
+                let color = tag.color;
+                el.child(tag_color_swatches(
+                    color,
+                    busy,
+                    cx.listener(move |view, &new_color, window, cx| {
+                        if new_color != color {
+                            view.apply(
+                                CatalogEdit::SetColor {
+                                    name: name.clone(),
+                                    color: new_color,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+                    cx,
+                ))
             })
             .when_some(selected.filter(|_| confirm), |el, tag| {
                 el.child(div().text_body().child(I18n::format(
@@ -392,7 +458,7 @@ struct PositionTagEditor {
     id: uuid::Uuid,
     annotation: Option<Annotation>,
     field: gpui_kit::Entity<TextareaState>,
-    names: Vec<String>,
+    tag_styles: Vec<AnnotationTagStyle>,
     facade: BackendFacade,
     busy: ModalBusyLock,
     error: Option<SharedString>,
@@ -419,10 +485,11 @@ pub(crate) fn open_position_tags(
     let task = TokioBridge::read(cx, move || async move {
         tokio::join!(
             data.get_annotations(AnnotationKind::Position, id),
-            data.annotation_tag_names(),
+            data.annotation_tag_styles(),
         )
     });
     let view = cx.new(|cx: &mut Context<PositionTagEditor>| {
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
@@ -432,7 +499,7 @@ pub(crate) fn open_position_tags(
                         view.field.update(cx, |input, cx| {
                             input.set_value(annotation.tags.join("\n"), window, cx)
                         });
-                        view.names = names.unwrap_or_default();
+                        view.tag_styles = names.unwrap_or_default();
                         view.annotation = Some(annotation);
                     }
                     Ok((Err(err), _)) => {
@@ -448,7 +515,7 @@ pub(crate) fn open_position_tags(
             id,
             annotation: None,
             field,
-            names: Vec::new(),
+            tag_styles: Vec::new(),
             facade,
             busy: busy.clone(),
             error: None,
@@ -516,19 +583,20 @@ impl Render for PositionTagEditor {
         let label = |key| I18n::t(locale, "annotation", key);
         let busy = self.busy.is_busy_cx(cx);
         let ready = !busy && self.annotation.is_some();
-        let picker = tag_picker(
-            "saved-position-tag-picker",
-            self.names.iter().cloned(),
-            None,
+        let selected = tag_lines(&self.field.read(cx).value());
+        let picker = edit_tag_cloud(
+            "saved-position-tag-cloud",
+            &self.tag_styles,
+            &selected,
+            !ready,
             |view, tag, window, cx| {
                 view.field.update(cx, |field, cx| {
-                    field.set_value(append_tag(&field.value(), tag), window, cx);
+                    field.set_value(toggle_tag_line(&field.value(), tag), window, cx);
                 });
             },
             window,
             cx,
-        )
-        .disabled(!ready);
+        );
         div()
             .v_flex()
             .gap(px(8.))
@@ -579,9 +647,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tags_from_the_picker_and_custom_lines_are_lowercase() {
-        let tags = append_tag(" Race \nHolding Game\n", "bearoff".into());
+    fn clicking_a_tag_toggles_it_and_keeps_custom_tags_lowercase() {
+        let tags = toggle_tag_line(" Race \nHolding Game\n", "bearoff");
         assert_eq!(tag_lines(&tags), ["race", "holding game", "bearoff"]);
-        assert_eq!(append_tag(&tags, "race".into()), tags);
+        assert_eq!(
+            tag_lines(&toggle_tag_line(&tags, "race")),
+            ["holding game", "bearoff"]
+        );
     }
 }
