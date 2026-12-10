@@ -804,6 +804,46 @@ async fn profiles_on_a_library() {
 }
 
 #[tokio::test]
+async fn startup_reads_saved_profiles_that_predate_top_two() {
+    let library = test_support::OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    library
+        .store()
+        .write(|tx| -> anyhow::Result<()> {
+            tx.execute_batch(
+                "INSERT INTO configuration_profiles
+                 (id, name, name_key, configuration, created_at, updated_at)
+                 SELECT X'00000000000040008000000000000001', 'Legacy', 'legacy',
+                        json_remove(json_set(configuration, '$.play.match_length', 9),
+                                    '$.play.top_two'), created_at, updated_at
+                 FROM configuration_profiles WHERE name_key = 'standard';
+                 UPDATE configuration_profiles
+                 SET configuration = json_set(configuration, '$.play.plies', 2,
+                                              '$.play.top_two', json('true'))
+                 WHERE name_key = 'standard';
+                 UPDATE configuration_state
+                 SET current_configuration = json_set(current_configuration, '$.play.plies', 2,
+                                                      '$.play.top_two', json('true'));",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let (state, profiles) = tokio::try_join!(
+        library.facade.get_configuration(),
+        library.facade.list_profiles()
+    )
+    .unwrap();
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[0].name, "Legacy");
+    assert_eq!(profiles[0].configuration.play.match_length, 9);
+    assert!(!profiles[0].configuration.play.top_two);
+    assert!(state.active_profile.configuration.play.top_two);
+    assert!(state.current_configuration.play.top_two);
+    library.close().await;
+}
+
+#[tokio::test]
 async fn host_settings_on_a_library() {
     test_support::on_library(MISSING_GNUBG, |state| state, host_settings_scenario).await;
 }

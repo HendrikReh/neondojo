@@ -6,6 +6,12 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-11
+
+### Fixed
+
+- **Older profiles load at startup.** The **Choose a profile** dialog now opens when a saved configuration profile predates **2-ply + Top-2**. The missing setting defaults to off and the profile keeps its other settings. [Configuration profiles](docs/reference/settings.md#configuration-profiles)
+
 ## [2.6.0] - 2026-12-10
 
 ### Added
@@ -388,7 +394,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.6.1...HEAD
+[2.6.1]: https://github.com/HendrikReh/neondojo/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/HendrikReh/neondojo/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/HendrikReh/neondojo/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/HendrikReh/neondojo/compare/v2.4.0...v2.4.1
