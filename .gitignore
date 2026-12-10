@@ -9,6 +9,8 @@
 # Local third-party Anki decks used as the import reference corpus.
 /assets/anki decks/
 /tools/__pycache__/
+/tools/neongammon/__pycache__/
+/tools/perf/__pycache__/
 
 # Private test/demo matches and local data must never be committed.
 /assets/matches/
