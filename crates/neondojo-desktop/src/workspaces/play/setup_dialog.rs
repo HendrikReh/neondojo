@@ -554,9 +554,8 @@ pub fn render_play_setup_form(
             .when(!is_human, |this| {
                 this.child(
                     div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(12.0))
+                        .v_flex()
+                        .gap(px(6.0))
                         .child(div().text_label().text_color(p.muted).child(I18n::t(
                             locale,
                             "play",
@@ -620,6 +619,7 @@ pub fn render_play_setup_form(
                             .or(choices.saved.map(|s| s.training_auto_analysis));
                         this.child(
                             Switch::new("play-setup-training-auto")
+                                .flex_none()
                                 .label(I18n::t(locale, "play-mode", "automatic"))
                                 .checked(automatic.unwrap_or_default())
                                 .disabled(busy || automatic.is_none())
@@ -649,11 +649,21 @@ pub fn render_play_setup_form(
         .child(
             div()
                 .flex()
-                .gap(px(16.0))
+                .gap(px(12.0))
                 .when(!wide, |el| el.flex_col())
-                .when(wide, |el| el.flex_row().items_start())
-                .child(players_and_engines)
-                .child(match_options),
+                .when(wide, |el| el.flex_row().items_stretch())
+                .child(
+                    crate::ui::modal::dialog_card(p)
+                        .flex_1()
+                        .min_w_0()
+                        .child(players_and_engines),
+                )
+                .child(
+                    crate::ui::modal::dialog_card(p)
+                        .flex_1()
+                        .min_w_0()
+                        .child(match_options),
+                ),
         )
         .into_any_element();
     let footer = div()
@@ -661,42 +671,10 @@ pub fn render_play_setup_form(
         .items_center()
         .gap(px(8.0))
         .flex_wrap()
-        .justify_end()
-        .pt(px(8.0))
+        .justify_between()
+        .pt(px(10.0))
         .border_t_1()
         .border_color(p.border)
-        .child(
-            ActionButton::new("play-setup-start")
-                .icon(ActionIconName::Play)
-                .tab_stop()
-                .label(I18n::t(locale, "play", "start"))
-                .primary()
-                .shortcut("Cmd+Enter")
-                .disabled(!can_start)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_submit(window, cx)),
-        )
-        .when_some(session, |this, s| {
-            let key = if s.paused {
-                "resumeMatch"
-            } else {
-                "backToMatch"
-            };
-            let icon = if s.paused {
-                ActionIconName::Resume
-            } else {
-                ActionIconName::Back
-            };
-            this.child(
-                ActionButton::new("play-setup-resume-or-back")
-                    .icon(icon)
-                    .tab_stop()
-                    .label(I18n::t(locale, "play", key))
-                    .disabled(busy)
-                    .palette(p)
-                    .on_click(move |_: &ClickEvent, window, cx| on_resume(window, cx)),
-            )
-        })
         .child(
             ActionButton::new("play-setup-paused-matches")
                 .icon(ActionIconName::Open)
@@ -705,6 +683,45 @@ pub fn render_play_setup_form(
                 .disabled(busy)
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_open_paused_matches(window, cx)),
+        )
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .when_some(session, |this, s| {
+                    let key = if s.paused {
+                        "resumeMatch"
+                    } else {
+                        "backToMatch"
+                    };
+                    let icon = if s.paused {
+                        ActionIconName::Resume
+                    } else {
+                        ActionIconName::Back
+                    };
+                    this.child(
+                        ActionButton::new("play-setup-resume-or-back")
+                            .icon(icon)
+                            .tab_stop()
+                            .label(I18n::t(locale, "play", key))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(move |_: &ClickEvent, window, cx| on_resume(window, cx)),
+                    )
+                })
+                .child(
+                    ActionButton::new("play-setup-start")
+                        .icon(ActionIconName::Play)
+                        .tab_stop()
+                        .label(I18n::t(locale, "play", "start"))
+                        .primary()
+                        .shortcut("Cmd+Enter")
+                        .disabled(!can_start)
+                        .palette(p)
+                        .on_click(move |_: &ClickEvent, window, cx| on_submit(window, cx)),
+                ),
         )
         .into_any_element();
     (body, footer)

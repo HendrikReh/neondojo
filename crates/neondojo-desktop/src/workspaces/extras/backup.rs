@@ -15,7 +15,7 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, dialog_card, open_modal_dialog};
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
@@ -323,10 +323,14 @@ impl Render for RestoreReviewDialog {
         let created_text = format_backup_created_at(locale, &self.contents, &self.filename);
 
         let diff_table = match &self.target_counts {
-            TargetCountsState::Loading => div()
-                .text_body()
-                .text_color(p.muted)
-                .child(I18n::t(locale, "database-backup", "targetLoading"))
+            TargetCountsState::Loading => dialog_card(p)
+                .child(
+                    div()
+                        .py(px(8.0))
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "database-backup", "targetLoading")),
+                )
                 .into_any_element(),
             TargetCountsState::Error(msg) => {
                 let ent = entity.clone();
@@ -352,15 +356,15 @@ impl Render for RestoreReviewDialog {
                 let columns = [
                     (Fill(0.), I18n::t(locale, "database-backup", "contents")),
                     (
-                        Fixed(90.),
+                        Fixed(96.),
                         I18n::t(locale, "database-backup", "backupColumn"),
                     ),
                     (
-                        Fixed(120.),
+                        Fixed(140.),
                         I18n::t(locale, "database-backup", "targetColumn"),
                     ),
                     (
-                        Fixed(90.),
+                        Fixed(108.),
                         I18n::t(locale, "database-backup", "differenceColumn"),
                     ),
                 ];
@@ -386,10 +390,18 @@ impl Render for RestoreReviewDialog {
                             [
                                 div().font_weight(FontWeight::MEDIUM).child(name),
                                 div()
+                                    .h_flex()
+                                    .justify_end()
                                     .tabular_nums()
                                     .child(format_int(locale, row.backup as i64)),
-                                div().tabular_nums().child(format_int(locale, row.target)),
                                 div()
+                                    .h_flex()
+                                    .justify_end()
+                                    .tabular_nums()
+                                    .child(format_int(locale, row.target)),
+                                div()
+                                    .h_flex()
+                                    .justify_end()
                                     .tabular_nums()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(color)
@@ -404,7 +416,7 @@ impl Render for RestoreReviewDialog {
 
         div()
             .v_flex()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .when(self.restoring, |this| {
                 this.child(
                     StatusBanner::new(
@@ -416,33 +428,44 @@ impl Render for RestoreReviewDialog {
                 )
             })
             .child(
-                div()
-                    .h_flex()
-                    .justify_between()
-                    .text_body()
-                    .child(div().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "database-backup",
-                        "file",
-                    )))
+                dialog_card(p)
+                    .gap(px(6.0))
                     .child(
                         div()
-                            .mono_font()
-                            .text_color(p.text)
-                            .child(self.filename.clone()),
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .text_body()
+                            .child(div().flex_shrink_0().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "database-backup",
+                                "file",
+                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .mono_font()
+                                    .text_color(p.text)
+                                    .child(self.filename.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .text_body()
+                            .child(div().flex_shrink_0().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "database-backup",
+                                "createdAt",
+                            )))
+                            .child(div().tabular_nums().text_color(p.text).child(created_text)),
                     ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .justify_between()
-                    .text_body()
-                    .child(div().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "database-backup",
-                        "createdAt",
-                    )))
-                    .child(div().text_color(p.text).child(created_text)),
             )
             .child(diff_table)
             .child(

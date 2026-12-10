@@ -247,46 +247,61 @@ impl Render for DecisionDeckDialogView {
         div()
             .v_flex()
             .gap(px(12.0))
-            .child(decks_row)
+            .child(crate::ui::modal::dialog_card(p).child(decks_row))
             .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.new_deck_input).id("ds-new-deck-in")),
-                    )
-                    .child({
-                        let ent_c = ent.clone();
-                        ActionButton::new("ds-create-deck-btn")
-                            .icon(ActionIconName::Add)
-                            .label(pb("createDeck"))
-                            .disabled(
-                                disabled || self.new_deck_input.read(cx).value().trim().is_empty(),
-                            )
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                ent_c.update(cx, |v, cx| v.create_deck(window, cx));
-                            })
-                    }),
+                crate::ui::modal::dialog_section_card(pb("createDeck"), None, p).child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.new_deck_input)
+                                    .id("ds-new-deck-in")
+                                    .disabled(disabled),
+                            ),
+                        )
+                        .child({
+                            let ent_c = ent.clone();
+                            ActionButton::new("ds-create-deck-btn")
+                                .icon(ActionIconName::Add)
+                                .label(pb("createDeck"))
+                                .disabled(
+                                    disabled
+                                        || self.new_deck_input.read(cx).value().trim().is_empty(),
+                                )
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    ent_c.update(cx, |v, cx| v.create_deck(window, cx));
+                                })
+                        }),
+                ),
             )
             .when_some(self.error.clone(), |this, err| {
                 this.child(StatusBanner::new("ds-deck-err", BannerKind::Error, err).palette(p))
             })
-            .child(div().h_flex().justify_end().child({
-                let ent_s = ent.clone();
-                ActionButton::new("ds-deck-submit")
-                    .icon(ActionIconName::Add)
-                    .label(add_lbl)
-                    .primary()
-                    .disabled(disabled || self.selected_deck_id.is_none())
-                    .palette(p)
-                    .on_click(move |_, window, cx| {
-                        ent_s.update(cx, |v, cx| v.submit(window, cx));
-                    })
-            }))
+            .child(
+                crate::ui::modal::dialog_footer_row(p)
+                    .child(
+                        ActionButton::new("ds-deck-cancel")
+                            .label(I18n::t(locale, "library", "cancel"))
+                            .disabled(disabled)
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child({
+                        let ent_s = ent.clone();
+                        ActionButton::new("ds-deck-submit")
+                            .icon(ActionIconName::Add)
+                            .label(add_lbl)
+                            .primary()
+                            .disabled(disabled || self.selected_deck_id.is_none())
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent_s.update(cx, |v, cx| v.submit(window, cx));
+                            })
+                    }),
+            )
     }
 }
 
@@ -971,9 +986,12 @@ impl Render for DecisionPracticeDialogView {
         );
 
         let side_panel = div()
+            .id("ds-prac-side-scroll")
             .v_flex()
             .gap(px(10.0))
             .w(px(MISTAKE_PRACTICE_CONTROLS_WIDTH))
+            .max_h(px(board_h))
+            .overflow_y_scroll()
             .flex_shrink_0()
             .child(controls)
             .when_some(self.error.clone(), |this, err| {
@@ -984,6 +1002,83 @@ impl Render for DecisionPracticeDialogView {
         div()
             .id("decision-practice-modal")
             .test_support()
+            .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+                let stroke = &event.keystroke;
+                if stroke.modifiers.platform || stroke.modifiers.control || stroke.modifiers.alt {
+                    return;
+                }
+                let Some(q) = this.questions.get(this.index).cloned() else {
+                    return;
+                };
+                if this.submitting {
+                    return;
+                }
+                if this.outcome.is_some() {
+                    if stroke.key == "enter" {
+                        cx.stop_propagation();
+                        this.next_question(cx);
+                    }
+                    return;
+                }
+                match q.kind.as_str() {
+                    "checker" => {
+                        if stroke.key.eq_ignore_ascii_case("z") {
+                            if let Some(d) = &mut this.checker_draft
+                                && d.undo_step()
+                            {
+                                cx.stop_propagation();
+                                this.sync_board(cx);
+                            }
+                        } else if stroke.key == "enter"
+                            && let Some(d) = this.checker_draft.as_ref()
+                            && d.can_submit()
+                        {
+                            let steps = d.play_steps();
+                            cx.stop_propagation();
+                            this.submit_answer(PracticeAnswer::Checker { steps }, cx);
+                        }
+                    }
+                    "cube_offer" => {
+                        if stroke.key.eq_ignore_ascii_case("n") {
+                            cx.stop_propagation();
+                            this.submit_answer(
+                                PracticeAnswer::CubeOffer {
+                                    action: CubeOfferAction::NoDouble,
+                                },
+                                cx,
+                            );
+                        } else if stroke.key.eq_ignore_ascii_case("d") {
+                            cx.stop_propagation();
+                            this.submit_answer(
+                                PracticeAnswer::CubeOffer {
+                                    action: CubeOfferAction::Double,
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    "cube_response" => {
+                        if stroke.key.eq_ignore_ascii_case("t") {
+                            cx.stop_propagation();
+                            this.submit_answer(
+                                PracticeAnswer::CubeResponse {
+                                    action: CubeResponseAction::Take,
+                                },
+                                cx,
+                            );
+                        } else if stroke.key.eq_ignore_ascii_case("p") {
+                            cx.stop_propagation();
+                            this.submit_answer(
+                                PracticeAnswer::CubeResponse {
+                                    action: CubeResponseAction::Drop,
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }))
             .on_action(cx.listener(|this, _: &SplitterShrink, window, cx| {
                 this.adjust_board_width(-24, window, cx);
             }))
@@ -1035,8 +1130,12 @@ impl Render for DecisionPracticeDialogView {
                     .h_flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(12.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_panel()
                             .tabular_nums()
                             .text_color(p.text)
@@ -1047,6 +1146,7 @@ impl Render for DecisionPracticeDialogView {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_meta()
                             .text_color(p.muted)
                             .child(rm("practiceHelp")),
@@ -1079,27 +1179,61 @@ fn render_attempt_feedback(
         PracticeVerdict::Error => (p.danger_bg, p.danger_text),
     };
 
-    let summary = format!(
-        "{}: {} ({}) · {}: {} ({}) · {}: {}",
-        I18n::t(locale, "position-browser", "practiceYourMove"),
+    let verdict_label = match eval.verdict {
+        PracticeVerdict::Best => rm("best"),
+        PracticeVerdict::Playable => I18n::t(locale, "learning", "verdictPlayable"),
+        PracticeVerdict::Error => I18n::t(locale, "learning", "verdictError"),
+        PracticeVerdict::Forced => I18n::t(locale, "app", "decision.cannotMove"),
+    };
+    let chosen_text = format!(
+        "{} ({})",
         localize_decision(locale, &eval.chosen),
         eval.chosen_equity
             .map(|e| format_equity(locale, e))
-            .unwrap_or_else(|| "—".into()),
-        rm("best"),
+            .unwrap_or_else(|| "—".into())
+    );
+    let best_text = format!(
+        "{} ({})",
         localize_decision(locale, &eval.best),
         eval.best_equity
             .map(|e| format_equity(locale, e))
-            .unwrap_or_else(|| "—".into()),
-        rm("loss"),
-        format_decimal(locale, eval.equity_loss, 3, 3)
+            .unwrap_or_else(|| "—".into())
     );
+    let loss_text = format_decimal(locale, eval.equity_loss, 3, 3);
+    let summary = format!(
+        "{}: {chosen_text} · {}: {best_text} · {}: {loss_text}",
+        I18n::t(locale, "position-browser", "practiceYourMove"),
+        rm("best"),
+        rm("loss"),
+    );
+    let kv_row = |lbl: &'static str, val: String| {
+        div()
+            .h_flex()
+            .items_baseline()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(lbl),
+            )
+            .child(
+                div()
+                    .text_body()
+                    .tabular_nums()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text)
+                    .child(val),
+            )
+    };
     let mut box_el = div()
         .id("ds-prac-attempt-feedback")
         .role(gpui_kit::accesskit::Role::Group)
-        .aria_label(summary.clone())
+        .aria_label(summary)
         .v_flex()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .p(px(10.0))
         .rounded(px(8.0))
         .bg(p.surface_alt)
@@ -1108,8 +1242,8 @@ fn render_attempt_feedback(
         .child(
             div()
                 .h_flex()
-                .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(px(8.0))
                 .child(
                     div()
@@ -1120,16 +1254,21 @@ fn render_attempt_feedback(
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(verdict_fg)
-                        .child(format!("{:?}", eval.verdict)),
+                        .child(verdict_label),
                 )
                 .child(
                     div()
-                        .text_body()
+                        .text_meta()
                         .tabular_nums()
-                        .text_color(p.text)
-                        .child(summary),
+                        .text_color(p.muted)
+                        .child(format!("{}: {loss_text}", rm("loss"))),
                 ),
-        );
+        )
+        .child(kv_row(
+            I18n::t(locale, "position-browser", "practiceYourMove"),
+            chosen_text,
+        ))
+        .child(kv_row(rm("best"), best_text));
 
     if let Some(cube_eval) = &eval.cube_evaluation {
         let unit = match cube_eval.unit {

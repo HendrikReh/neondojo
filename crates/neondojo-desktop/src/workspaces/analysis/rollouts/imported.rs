@@ -124,12 +124,30 @@ impl Render for ImportedDialog {
         } else {
             "offerer"
         };
-        body = body.child(format!(
-            "eXtreme Gammon {} · {} · {}",
-            detail.engine_version.as_deref().unwrap_or(""),
-            label(locale, status),
-            label(locale, perspective)
-        ));
+        let engine_title = match detail.engine_version.as_deref().map(str::trim) {
+            Some(v) if !v.is_empty() => format!("eXtreme Gammon {v}"),
+            _ => "eXtreme Gammon".to_owned(),
+        };
+        body = body.child(
+            crate::ui::modal::dialog_card(p).py(px(8.)).child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_meta()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(engine_title),
+                    )
+                    .child(div().text_color(p.muted).child("·"))
+                    .child(div().text_color(p.muted).child(label(locale, status)))
+                    .child(div().text_color(p.muted).child("·"))
+                    .child(div().text_color(p.muted).child(label(locale, perspective))),
+            ),
+        );
         if !detail.lines.is_empty() {
             let best_idx = detail
                 .lines
@@ -288,10 +306,10 @@ impl Render for ImportedDialog {
             .into_iter()
             .enumerate()
         {
-            body = body.child(
-                crate::ui::panel_toggle(key, label(locale, key), None, self.sections[ix]).on_click(
-                    cx.listener(move |s, _, _, cx| {
-                        s.sections[ix] = !s.sections[ix];
+            let mut section = crate::ui::modal::dialog_card(p).gap(px(6.)).child(
+                crate::ui::disclosure_toggle(key, label(locale, key), self.sections[ix]).on_click(
+                    cx.listener(move |s, &next, _, cx| {
+                        s.sections[ix] = next;
                         cx.notify();
                     }),
                 ),
@@ -302,8 +320,17 @@ impl Render for ImportedDialog {
                     1 => outcomes(locale, detail),
                     _ => first_rolls(locale, detail),
                 };
-                body = body.child(rows(values));
+                section = section.child(
+                    div()
+                        .pt(px(6.))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .when(ix > 0, |el| el.mono_font())
+                        .tabular_nums()
+                        .child(rows(values)),
+                );
             }
+            body = body.child(section);
         }
         body
     }

@@ -8,14 +8,18 @@ use crate::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
         icons::ActionIconName,
-        modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
+        modal::{
+            ModalBusyLock, ModalConfig, ModalSize, dialog_footer_row, dialog_section_card,
+            open_modal_dialog,
+        },
         tags::{edit_tag_cloud, tag_lines, toggle_tag_line},
     },
 };
 use chrono::NaiveDate;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window,
     base::{Disableable, StyledExt},
     component::{
         WindowExt,
@@ -57,14 +61,18 @@ enum Field {
 
 use Field::*;
 
-const FIELD_ROWS: &[&[Field]] = &[
-    &[Name, White, Black],
-    &[Played, Event, Round, Place],
-    &[WhiteScore, BlackScore],
-    &[ResultState],
-    &[WhitePr, BlackPr],
-    &[Comment],
-    &[Tags, AddTags, RemoveTags],
+const FIELD_SECTIONS: &[(&str, &[&[Field]])] = &[
+    ("match", &[&[Name], &[White, Black]]),
+    ("tournament", &[&[Played, Event], &[Round, Place]]),
+    (
+        "result",
+        &[
+            &[WhiteScore, BlackScore],
+            &[ResultState],
+            &[WhitePr, BlackPr],
+        ],
+    ),
+    ("tags", &[&[Comment], &[Tags], &[AddTags], &[RemoveTags]]),
 ];
 
 impl Field {
@@ -187,7 +195,10 @@ impl MatchDraft {
         });
         let rated = rows.iter().all(can_show_match_pr);
         let mut fields = BTreeMap::new();
-        for field in FIELD_ROWS.iter().flat_map(|row| row.iter().copied()) {
+        for field in FIELD_SECTIONS
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().flat_map(|row| row.iter().copied()))
+        {
             let present = match field {
                 Tags => single.is_some(),
                 AddTags | RemoveTags => single.is_none(),
@@ -419,40 +430,55 @@ impl MatchEditorView {
                 .into_any_element()
         } else {
             div()
-                .text_meta()
+                .text_label()
                 .text_color(p.muted)
                 .child(label)
                 .into_any_element()
         };
         let editor = match &field.editor {
-            Editor::Text(state) => Input::new(state)
-                .id(key.input_id())
-                .aria_label(label)
-                .disabled(disabled)
+            Editor::Text(state) => div()
+                .when(
+                    matches!(key, Played | WhiteScore | BlackScore | WhitePr | BlackPr),
+                    |el| el.mono_font(),
+                )
+                .child(
+                    Input::new(state)
+                        .id(key.input_id())
+                        .aria_label(label)
+                        .disabled(disabled),
+                )
                 .into_any_element(),
             Editor::Multiline(state) => Textarea::new(state)
                 .accessibility_id(key.input_id())
                 .aria_label(label)
                 .disabled(disabled)
                 .into_any_element(),
-            Editor::Result(value) => RadioGroup::horizontal(key.input_id())
-                .selected_index(
-                    METADATA_RESULT_STATES
-                        .iter()
-                        .position(|&state| state == value),
+            Editor::Result(value) => div()
+                .min_h(px(32.0))
+                .h_flex()
+                .items_center()
+                .child(
+                    RadioGroup::horizontal(key.input_id())
+                        .flex_none()
+                        .selected_index(
+                            METADATA_RESULT_STATES
+                                .iter()
+                                .position(|&state| state == value),
+                        )
+                        .children(METADATA_RESULT_STATES.map(|key| I18n::t(locale, "library", key)))
+                        .disabled(disabled)
+                        .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                            if let Some(field) = view
+                                .draft
+                                .as_mut()
+                                .and_then(|draft| draft.fields.get_mut(&ResultState))
+                            {
+                                field.editor =
+                                    Editor::Result(METADATA_RESULT_STATES[index].to_owned());
+                                cx.notify();
+                            }
+                        })),
                 )
-                .children(METADATA_RESULT_STATES.map(|key| I18n::t(locale, "library", key)))
-                .disabled(disabled)
-                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                    if let Some(field) = view
-                        .draft
-                        .as_mut()
-                        .and_then(|draft| draft.fields.get_mut(&ResultState))
-                    {
-                        field.editor = Editor::Result(METADATA_RESULT_STATES[index].to_owned());
-                        cx.notify();
-                    }
-                }))
                 .into_any_element(),
         };
         div()
@@ -498,71 +524,113 @@ impl Render for MatchEditorView {
         let t = |key| I18n::t(locale, "library", key);
         let p = NeonTheme::current_palette(cx);
         let busy = self.busy.is_busy_cx(cx);
-        let footer = div()
-            .h_flex()
-            .justify_end()
-            .gap(px(8.0))
-            .pt(px(8.0))
-            .border_t_1()
-            .border_color(p.border)
+        let bulk_applied = self.draft.as_ref().and_then(|draft| {
+            (draft.targets.len() > 1).then(|| {
+                let n = draft.fields.values().filter(|field| field.apply).count();
+                SharedString::from(I18n::format(
+                    locale,
+                    "library",
+                    "selected",
+                    &[("count", Param::from(n))],
+                ))
+            })
+        });
+        let footer = dialog_footer_row(p)
+            .when_some(bulk_applied, |row, badge| {
+                row.justify_between().child(
+                    div()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(badge),
+                )
+            })
             .child(
-                ActionButton::new("library-edit-match-cancel")
-                    .label(t("cancel"))
-                    .disabled(busy)
-                    .palette(p)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
-                ActionButton::new("library-edit-match-save")
-                    .icon(ActionIconName::Save)
-                    .label(t("save"))
-                    .primary()
-                    .disabled(busy || self.draft.is_none())
-                    .palette(p)
-                    .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        ActionButton::new("library-edit-match-cancel")
+                            .label(t("cancel"))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        ActionButton::new("library-edit-match-save")
+                            .icon(ActionIconName::Save)
+                            .label(t("save"))
+                            .shortcut("Cmd+Enter")
+                            .primary()
+                            .disabled(busy || self.draft.is_none())
+                            .palette(p)
+                            .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
+                    ),
             );
 
         let mut body = div()
             .id("library-match-editor-fields")
             .v_flex()
             .gap(px(10.0))
-            .max_h((window.viewport_size().height - px(170.0)).max(px(180.0)))
+            .max_h((window.viewport_size().height - px(240.0)).max(px(180.0)))
             .overflow_y_scroll();
         if let Some(draft) = &self.draft {
-            for keys in FIELD_ROWS {
-                let mut row = div().h_flex().items_start().gap(px(12.0)).flex_none();
-                for &key in *keys {
-                    if let Some(field) = draft.fields.get(&key) {
+            for &(section_key, rows) in FIELD_SECTIONS {
+                let mut card = dialog_section_card(t(section_key), None, p);
+                let mut has_any = false;
+                for &keys in rows {
+                    let present: Vec<_> = keys
+                        .iter()
+                        .filter_map(|&key| draft.fields.get(&key).map(|field| (key, field)))
+                        .collect();
+                    if present.is_empty() {
+                        continue;
+                    }
+                    has_any = true;
+                    let mut row = div().h_flex().items_start().gap(px(12.0)).flex_none();
+                    for (key, field) in present {
                         row = row.child(self.render_field(key, field, window, cx));
                     }
+                    card = card.child(row);
                 }
-                body = body.child(row);
+                if section_key == "result" {
+                    card = card
+                        .when(draft.live, |el| {
+                            el.child(
+                                div()
+                                    .text_meta()
+                                    .text_color(p.muted)
+                                    .child(t("editLiveMatchHint")),
+                            )
+                        })
+                        .when(!draft.rated, |el| {
+                            el.child(
+                                div()
+                                    .text_meta()
+                                    .text_color(p.muted)
+                                    .child(t("editPrUnavailable")),
+                            )
+                        });
+                }
+                if has_any {
+                    body = body.child(card);
+                }
             }
-            body = body
-                .when(draft.live, |el| {
-                    el.child(
-                        div()
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(t("editLiveMatchHint")),
-                    )
-                })
-                .when(!draft.rated, |el| {
-                    el.child(
-                        div()
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(t("editPrUnavailable")),
-                    )
-                });
         } else if busy {
             body = body.child(div().text_meta().text_color(p.muted).child(t("loading")));
         }
         div()
             .id("library-edit-match-modal")
             .test_support()
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.platform && event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                    view.submit(window, cx);
+                }
+            }))
             .v_flex()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .when_some(self.error.clone(), |el, error| {
                 el.child(
                     StatusBanner::new("library-edit-match-error", BannerKind::Error, error)

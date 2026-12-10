@@ -643,30 +643,39 @@ impl Render for LocalDialog {
             });
         }
         if self.move_id.is_none() {
-            body = body.child(self.choices_view(locale, w, cx));
+            body = body
+                .child(crate::ui::modal::dialog_card(p).child(self.choices_view(locale, w, cx)));
         }
         let subject = if self.move_id.is_some() {
             RolloutSubject::Cube
         } else {
             RolloutSubject::Checker
         };
-        let trials_hint = format!("36–{}", subject.settings().max_trials);
+        let max_trials = subject.settings().max_trials;
+        let trials_hint = format!("36–{max_trials}");
+        let current_trials = self.trials.read(cx).value().trim().parse::<u32>().ok();
         let input = |key: &'static str, state: &Entity<InputState>, hint: Option<String>| {
             div()
                 .v_flex()
-                .gap(px(2.))
-                .w(px(152.))
+                .gap(px(4.))
+                .w(px(164.))
                 .child(
                     div()
                         .h_flex()
                         .items_baseline()
-                        .flex_wrap()
                         .justify_between()
                         .gap(px(4.))
-                        .child(label(locale, key))
+                        .child(
+                            div()
+                                .text_label()
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(label(locale, key)),
+                        )
                         .when_some(hint, |el, h| {
                             el.child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_micro()
                                     .tabular_nums()
                                     .text_color(p.muted)
@@ -674,18 +683,47 @@ impl Render for LocalDialog {
                             )
                         }),
                 )
-                .child(Input::new(state).id(key))
+                .child(div().mono_font().child(Input::new(state).id(key)))
         };
         let tachiai = self.engine == Some(MatchAnalysisEngine::Tachiai);
         let puretd = self.engine == Some(MatchAnalysisEngine::Puretd);
         let weak = cx.entity().downgrade();
-        body = body.child(
+        let can_start = !(self.busy
+            || self.engine.is_none()
+            || (self.move_id.is_none()
+                && (self.selected[0].is_none() || self.selected[1].is_none())));
+
+        let mut trials_presets = div().h_flex().flex_wrap().items_center().gap(px(5.));
+        for &n in &[144u32, 324, 648, 1296] {
+            if n <= max_trials as u32 {
+                trials_presets = trials_presets.child(crate::ui::modal::dialog_preset_chip(
+                    SharedString::from(format!("rollout-trials-preset-{n}")),
+                    SharedString::from(n.to_string()),
+                    current_trials == Some(n),
+                    self.busy,
+                    p,
+                    cx.listener(move |s, _, window, cx| {
+                        s.trials
+                            .update(cx, |inp, cx| inp.set_value(n.to_string(), window, cx));
+                        s.error = None;
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+
+        let mut config_card = crate::ui::modal::dialog_card(p).gap(px(10.)).child(
             div()
                 .h_flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(7.))
-                .child(label(locale, "engine"))
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_label()
+                        .text_color(p.muted)
+                        .child(label(locale, "engine")),
+                )
                 .child(rollout_engine_radios(
                     "rollout-engine",
                     &self.engines,
@@ -701,6 +739,7 @@ impl Render for LocalDialog {
                 .when(tachiai && subject == RolloutSubject::Checker, |row| {
                     row.child(
                         Switch::new("rollout-cubeful")
+                            .flex_none()
                             .label(label(locale, "cubeful"))
                             .checked(self.cubeful)
                             .on_change(cx.listener(|s, &checked, _, cx| {
@@ -711,7 +750,7 @@ impl Render for LocalDialog {
                 }),
         );
         if self.engine.is_none() {
-            body = body.child(
+            config_card = config_card.child(
                 div()
                     .id("rollout-engines-reading")
                     .test_support()
@@ -728,7 +767,7 @@ impl Render for LocalDialog {
             } else {
                 "tachiaiCubeless"
             };
-            body = body.child(
+            config_card = config_card.child(
                 div()
                     .text_meta()
                     .text_color(p.muted)
@@ -740,37 +779,50 @@ impl Render for LocalDialog {
             } else {
                 "puretdChecker"
             };
-            body = body.child(
+            config_card = config_card.child(
                 div()
                     .text_meta()
                     .text_color(p.muted)
                     .child(label(locale, hint)),
             );
         }
-        body = body
+        config_card = config_card
             .child(
                 div()
                     .h_flex()
                     .flex_wrap()
-                    .items_end()
-                    .gap(px(7.))
-                    .child(input("trials", &self.trials, Some(trials_hint)))
+                    .items_start()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap(px(5.))
+                            .child(input("trials", &self.trials, Some(trials_hint)))
+                            .child(trials_presets),
+                    )
                     .child(input("seed", &self.seed, None))
                     .when(subject == RolloutSubject::Checker, |row| {
                         row.child(
                             div()
                                 .v_flex()
-                                .gap(px(2.))
-                                .child(label(locale, "simulationDepth"))
-                                .child(depth_radios(
-                                    "rollout-depth",
-                                    locale,
-                                    (1..=subject.settings().decision_plies).collect(),
-                                    self.decision_plies,
-                                    cx.listener(|s, &depth, _, cx| {
-                                        s.decision_plies = depth;
-                                        cx.notify();
-                                    }),
+                                .gap(px(4.))
+                                .child(
+                                    div()
+                                        .text_label()
+                                        .text_color(p.muted)
+                                        .child(label(locale, "simulationDepth")),
+                                )
+                                .child(div().min_h(px(32.)).h_flex().items_center().child(
+                                    depth_radios(
+                                        "rollout-depth",
+                                        locale,
+                                        (1..=subject.settings().decision_plies).collect(),
+                                        self.decision_plies,
+                                        cx.listener(|s, &depth, _, cx| {
+                                            s.decision_plies = depth;
+                                            cx.notify();
+                                        }),
+                                    ),
                                 )),
                         )
                     })
@@ -782,171 +834,211 @@ impl Render for LocalDialog {
                         ))
                     })
                     .child(
-                        Switch::new("rollout-full")
-                            .label(label(locale, "full"))
-                            .checked(self.full_game)
-                            .on_change(cx.listener(|s, &checked, _, cx| {
-                                s.full_game = checked;
-                                cx.notify();
-                            })),
+                        div()
+                            .v_flex()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .text_color(p.muted)
+                                    .child(label(locale, "full")),
+                            )
+                            .child(
+                                div().min_h(px(32.)).h_flex().items_center().child(
+                                    Switch::new("rollout-full")
+                                        .flex_none()
+                                        .checked(self.full_game)
+                                        .on_change(cx.listener(|s, &checked, _, cx| {
+                                            s.full_game = checked;
+                                            cx.notify();
+                                        })),
+                                ),
+                            ),
                     ),
             )
             .child(
-                ActionButton::new("rollout-start")
-                    .label(label(locale, "start"))
-                    .primary()
-                    .tab_stop()
-                    .disabled(
-                        self.busy
-                            || self.engine.is_none()
-                            || (self.move_id.is_none()
-                                && (self.selected[0].is_none() || self.selected[1].is_none())),
-                    )
-                    .on_click(cx.listener(|s, _, _, cx| s.mutate(None, cx))),
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_end()
+                    .pt(px(4.))
+                    .child(
+                        ActionButton::new("rollout-start")
+                            .icon(crate::ui::icons::ActionIconName::Play)
+                            .label(label(locale, "start"))
+                            .primary()
+                            .palette(p)
+                            .tab_stop()
+                            .disabled(!can_start)
+                            .on_click(cx.listener(|s, _, _, cx| s.mutate(None, cx))),
+                    ),
             );
+
+        body = body.child(config_card);
         if !self.jobs.is_empty() {
-            body = body
-                .child(div().text_label().child(label(locale, "saved")))
-                .child(radios_by_id(
-                    "rollout-saved-runs",
-                    self.jobs.iter().map(|job| {
-                        let status = if job.error.as_deref() == Some("Cancelled by user") {
-                            "cancelled"
-                        } else {
-                            job.status.as_str()
-                        };
-                        let (engine, _) = job_engine(&job.engine_snapshot);
-                        let caption = format!(
-                            "{engine} · {} · {} · {}",
-                            format_datetime_short_local(locale, job.created_at),
-                            I18n::t(locale, "rollouts", status),
-                            format_percent(locale, f64::from(job.progress) / 100., 0),
-                        );
-                        (job.id, caption)
-                    }),
-                    self.selected_job,
-                    |dialog, id, _, _| dialog.selected_job = Some(id),
-                    cx,
-                ));
-        }
-        if let Some(j) = self.jobs.iter().find(|j| Some(j.id) == self.selected_job) {
-            let id = j.id;
-            if active(j) {
-                body = body.child(
-                    ActionButton::new("rollout-cancel")
-                        .label(label(locale, "cancel"))
-                        .disabled(self.busy)
-                        .tab_stop()
-                        .on_click(cx.listener(move |s, _, _, cx| s.mutate(Some(id), cx))),
-                );
-            }
-            if let Some(err) = j
-                .error
-                .as_ref()
-                .filter(|e| e.as_str() != "Cancelled by user")
-            {
-                body = body.child(div().text_color(p.danger_text).child(err.clone()));
-            }
-            if let Some(engine) = j.engine_snapshot.neongammon.as_ref() {
-                let full_fp = engine.artifact_fingerprint.clone();
-                let short_fp: String = full_fp.chars().take(12).collect();
-                let short_display = if full_fp.chars().count() > 12 {
-                    format!("{short_fp}…")
-                } else {
-                    short_fp
-                };
-                body = body.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(format!(
-                            "NeonGammon {} · {}",
-                            engine.package_version,
-                            field(locale, "threads", engine.threads),
-                        ))
-                        .child(
-                            div()
-                                .id("rollout-model-fingerprint")
-                                .tab_index(0)
-                                .mono_font()
-                                .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
-                                .child(field(locale, "model", short_display)),
+            let mut runs_card = crate::ui::modal::dialog_section_card(
+                label(locale, "saved"),
+                Some(SharedString::from(self.jobs.len().to_string())),
+                p,
+            )
+            .child(radios_by_id(
+                "rollout-saved-runs",
+                self.jobs.iter().map(|job| {
+                    let status = if job.error.as_deref() == Some("Cancelled by user") {
+                        "cancelled"
+                    } else {
+                        job.status.as_str()
+                    };
+                    let (engine, _) = job_engine(&job.engine_snapshot);
+                    let caption = format!(
+                        "{engine} · {} · {} · {}",
+                        format_datetime_short_local(locale, job.created_at),
+                        I18n::t(locale, "rollouts", status),
+                        format_percent(locale, f64::from(job.progress) / 100., 0),
+                    );
+                    (job.id, caption)
+                }),
+                self.selected_job,
+                |dialog, id, _, _| dialog.selected_job = Some(id),
+                cx,
+            ));
+            if let Some(j) = self.jobs.iter().find(|j| Some(j.id) == self.selected_job) {
+                let id = j.id;
+                if active(j) {
+                    runs_card = runs_card.child(
+                        div().h_flex().child(
+                            ActionButton::new("rollout-cancel")
+                                .icon(crate::ui::icons::ActionIconName::Cancel)
+                                .label(label(locale, "cancel"))
+                                .palette(p)
+                                .disabled(self.busy)
+                                .tab_stop()
+                                .on_click(cx.listener(move |s, _, _, cx| s.mutate(Some(id), cx))),
                         ),
-                );
-            }
-            if let Some(engine) = j.engine_snapshot.tachiai.as_ref() {
-                let full_fp = engine.weights_fingerprint.clone();
-                let short_fp: String = full_fp.chars().take(12).collect();
-                body = body.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(format!(
-                            "{} · {}",
-                            engine.name(),
-                            field(locale, "threads", engine.threads),
-                        ))
-                        .child(
-                            div()
-                                .id("rollout-weights-fingerprint")
-                                .tab_index(0)
-                                .mono_font()
-                                .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
-                                .child(field(locale, "weights", format!("{short_fp}…"))),
-                        ),
-                );
-            }
-            if let Some(engine) = j.engine_snapshot.puretd.as_ref() {
-                let full_fp = engine.weights_fingerprint.clone();
-                let short_fp: String = full_fp.chars().take(12).collect();
-                body = body.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(format!(
-                            "{} · {}",
-                            engine.name(),
-                            field(locale, "threads", engine.threads),
-                        ))
-                        .child(
-                            div()
-                                .id("rollout-puretd-weights-fingerprint")
-                                .tab_index(0)
-                                .mono_font()
-                                .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
-                                .child(field(locale, "weights", format!("{short_fp}…"))),
-                        ),
-                );
-            }
-            if let Some(v) = &j.result {
-                match serde_json::from_value(v.clone()) {
-                    Ok(result) => {
-                        let preview = self.preview.clone();
-                        body = body.child(results::local(
-                            locale,
-                            job_engine(&j.engine_snapshot).1,
-                            &result,
-                            self.pos.as_ref(),
-                            preview,
-                            p,
-                            cx,
-                        ));
+                    );
+                }
+                if let Some(err) = j
+                    .error
+                    .as_ref()
+                    .filter(|e| e.as_str() != "Cancelled by user")
+                {
+                    runs_card = runs_card.child(
+                        crate::ui::banners::StatusBanner::new(
+                            "rollout-job-error",
+                            crate::ui::banners::BannerKind::Error,
+                            err.clone(),
+                        )
+                        .palette(p),
+                    );
+                }
+                if let Some(engine) = j.engine_snapshot.neongammon.as_ref() {
+                    let full_fp = engine.artifact_fingerprint.clone();
+                    let short_fp: String = full_fp.chars().take(12).collect();
+                    let short_display = if full_fp.chars().count() > 12 {
+                        format!("{short_fp}…")
+                    } else {
+                        short_fp
+                    };
+                    runs_card = runs_card.child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(format!(
+                                "NeonGammon {} · {}",
+                                engine.package_version,
+                                field(locale, "threads", engine.threads),
+                            ))
+                            .child(
+                                div()
+                                    .id("rollout-model-fingerprint")
+                                    .tab_index(0)
+                                    .mono_font()
+                                    .tooltip(move |w, cx| {
+                                        Tooltip::new(full_fp.clone()).build(w, cx)
+                                    })
+                                    .child(field(locale, "model", short_display)),
+                            ),
+                    );
+                }
+                if let Some(engine) = j.engine_snapshot.tachiai.as_ref() {
+                    let full_fp = engine.weights_fingerprint.clone();
+                    let short_fp: String = full_fp.chars().take(12).collect();
+                    runs_card = runs_card.child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(format!(
+                                "{} · {}",
+                                engine.name(),
+                                field(locale, "threads", engine.threads),
+                            ))
+                            .child(
+                                div()
+                                    .id("rollout-weights-fingerprint")
+                                    .tab_index(0)
+                                    .mono_font()
+                                    .tooltip(move |w, cx| {
+                                        Tooltip::new(full_fp.clone()).build(w, cx)
+                                    })
+                                    .child(field(locale, "weights", format!("{short_fp}…"))),
+                            ),
+                    );
+                }
+                if let Some(engine) = j.engine_snapshot.puretd.as_ref() {
+                    let full_fp = engine.weights_fingerprint.clone();
+                    let short_fp: String = full_fp.chars().take(12).collect();
+                    runs_card = runs_card.child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(format!(
+                                "{} · {}",
+                                engine.name(),
+                                field(locale, "threads", engine.threads),
+                            ))
+                            .child(
+                                div()
+                                    .id("rollout-puretd-weights-fingerprint")
+                                    .tab_index(0)
+                                    .mono_font()
+                                    .tooltip(move |w, cx| {
+                                        Tooltip::new(full_fp.clone()).build(w, cx)
+                                    })
+                                    .child(field(locale, "weights", format!("{short_fp}…"))),
+                            ),
+                    );
+                }
+                if let Some(v) = &j.result {
+                    match serde_json::from_value(v.clone()) {
+                        Ok(result) => {
+                            let preview = self.preview.clone();
+                            runs_card = runs_card.child(results::local(
+                                locale,
+                                job_engine(&j.engine_snapshot).1,
+                                &result,
+                                self.pos.as_ref(),
+                                preview,
+                                p,
+                                cx,
+                            ));
+                        }
+                        Err(_) => runs_card = runs_card.child(label(locale, "unreadable")),
                     }
-                    Err(_) => body = body.child(label(locale, "unreadable")),
                 }
             }
+            body = body.child(runs_card);
         }
         body
     }

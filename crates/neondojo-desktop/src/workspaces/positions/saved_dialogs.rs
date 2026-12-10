@@ -169,16 +169,19 @@ impl Render for SaveSearchDialogView {
             .v_flex()
             .gap(px(12.0))
             .child(
-                div()
-                    .v_flex()
+                crate::ui::modal::dialog_card(p)
                     .gap(px(4.0))
                     .child(
                         div()
                             .text_label()
-                            .text_color(p.text)
+                            .text_color(p.muted)
                             .child(pb("searchName")),
                     )
-                    .child(Input::new(&self.name_input).id("save-search-name-input")),
+                    .child(
+                        Input::new(&self.name_input)
+                            .id("save-search-name-input")
+                            .disabled(self.saving),
+                    ),
             )
             .when_some(self.error.clone(), |this, err| {
                 this.child(
@@ -186,10 +189,14 @@ impl Render for SaveSearchDialogView {
                 )
             })
             .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
+                crate::ui::modal::dialog_footer_row(p)
+                    .child(
+                        ActionButton::new("save-search-cancel")
+                            .label(I18n::t(locale, "library", "cancel"))
+                            .disabled(self.saving)
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
                     .child({
                         let ent_new = ent.clone();
                         let mut btn = ActionButton::new("save-search-new")
@@ -496,30 +503,42 @@ impl Render for PositionDeckTransferDialog {
                 cx,
             );
 
-            body = body.child(deck_list).child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
+            body = body
+                .child(crate::ui::modal::dialog_card(p).child(deck_list))
+                .child(
+                    crate::ui::modal::dialog_section_card(pb("createDeck"), None, p).child(
                         div()
-                            .flex_1()
-                            .child(Input::new(&self.new_deck_input).id("transfer-new-deck-in")),
-                    )
-                    .child({
-                        let ent_cr = ent.clone();
-                        ActionButton::new("transfer-create-deck-btn")
-                            .icon(ActionIconName::Add)
-                            .label(pb("createDeck"))
-                            .disabled(
-                                disabled || self.new_deck_input.read(cx).value().trim().is_empty(),
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.new_deck_input)
+                                        .id("transfer-new-deck-in")
+                                        .disabled(disabled),
+                                ),
                             )
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                ent_cr.update(cx, |v, cx| v.create_deck(window, cx));
-                            })
-                    }),
-            );
+                            .child({
+                                let ent_cr = ent.clone();
+                                ActionButton::new("transfer-create-deck-btn")
+                                    .icon(ActionIconName::Add)
+                                    .label(pb("createDeck"))
+                                    .disabled(
+                                        disabled
+                                            || self
+                                                .new_deck_input
+                                                .read(cx)
+                                                .value()
+                                                .trim()
+                                                .is_empty(),
+                                    )
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        ent_cr.update(cx, |v, cx| v.create_deck(window, cx));
+                                    })
+                            }),
+                    ),
+                );
         }
 
         if let Some(err) = self.error.clone() {
@@ -530,10 +549,14 @@ impl Render for PositionDeckTransferDialog {
 
         // Action footer
         body = body.child(
-            div()
-                .h_flex()
-                .justify_end()
-                .gap(px(8.0))
+            crate::ui::modal::dialog_footer_row(p)
+                .child(
+                    ActionButton::new("transfer-cancel-btn")
+                        .label(I18n::t(locale, "library", "cancel"))
+                        .disabled(disabled)
+                        .palette(p)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
                 .when(ready > 0, |this| {
                     let ent_go = ent.clone();
                     let lbl = if self.transferring {

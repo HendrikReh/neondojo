@@ -5,7 +5,10 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::modal::{ModalBusyLock, open_library_dialog};
+use crate::ui::icons::ActionIconName;
+use crate::ui::modal::{
+    ModalBusyLock, ModalConfig, dialog_card, dialog_footer_row, open_modal_dialog,
+};
 use gpui_kit::{
     App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     Styled, TestSupportExt, Window,
@@ -51,13 +54,20 @@ pub(crate) fn open_match_export(
         error: None,
         on_saved: Box::new(on_saved),
     });
-    open_library_dialog(
+    let dialog_for_confirm = dialog.clone();
+    let config = ModalConfig::new(I18n::t(current_locale(cx), "library", "export"))
+        .busy_lock(busy)
+        .on_confirm(std::rc::Rc::new(move |_, window, cx| {
+            dialog_for_confirm.update(cx, |view, cx| view.execute_export(window, cx));
+            false
+        }));
+    open_modal_dialog(
         window,
         cx,
-        I18n::t(current_locale(cx), "library", "export"),
-        busy,
+        config,
         move |_, _| dialog.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+        None,
     );
 }
 
@@ -176,9 +186,38 @@ impl Render for MatchExportDialog {
                 view.format = formats[*index].0;
                 cx.notify();
             }));
-        let body = div()
-            .v_flex()
-            .gap(px(8.0))
+        let suggested = suggested_export_name(&self.matches, self.format);
+        let summary_card = dialog_card(p).child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .flex_shrink_0()
+                        .child(I18n::format(
+                            locale,
+                            "library",
+                            "selectedMatches",
+                            &[("count", neondojo_i18n::Param::from(self.matches.len()))],
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .mono_font()
+                        .text_meta()
+                        .text_color(p.text)
+                        .child(suggested),
+                ),
+        );
+        let body = dialog_card(p)
             .child(div().text_label().text_color(p.muted).child(I18n::t(
                 locale,
                 "library",
@@ -201,15 +240,10 @@ impl Render for MatchExportDialog {
                         .palette(p),
                 )
             })
+            .child(summary_card)
             .child(body)
             .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(p.border)
+                dialog_footer_row(p)
                     .child(
                         ActionButton::new("library-batch-modal-cancel")
                             .label(I18n::t(locale, "library", "cancel"))
@@ -219,6 +253,7 @@ impl Render for MatchExportDialog {
                     )
                     .child(
                         ActionButton::new("library-batch-modal-confirm")
+                            .icon(ActionIconName::Export)
                             .label(I18n::t(locale, "library", "export"))
                             .variant(ActionButtonVariant::Primary)
                             .disabled(busy)

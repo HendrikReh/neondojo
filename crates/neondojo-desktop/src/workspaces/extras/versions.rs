@@ -546,9 +546,13 @@ impl Render for VersionInfoView {
                                         .h_flex()
                                         .items_center()
                                         .justify_between()
-                                        .pt(px(2.0))
+                                        .gap(px(8.0))
+                                        .py(px(6.0))
+                                        .border_b_1()
+                                        .border_color(p.border)
                                         .child(
                                             div()
+                                                .flex_shrink_0()
                                                 .text_label()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(p.text)
@@ -559,9 +563,12 @@ impl Render for VersionInfoView {
                                                 .h_flex()
                                                 .items_center()
                                                 .gap(px(8.0))
+                                                .min_w_0()
                                                 .when_some(native_short, |this, ver| {
                                                     this.child(
                                                         div()
+                                                            .min_w_0()
+                                                            .truncate()
                                                             .mono_font()
                                                             .text_body()
                                                             .text_color(p.text)
@@ -580,9 +587,13 @@ impl Render for VersionInfoView {
                                         .h_flex()
                                         .items_center()
                                         .justify_between()
-                                        .pt(px(2.0))
+                                        .gap(px(8.0))
+                                        .py(px(6.0))
+                                        .border_b_1()
+                                        .border_color(p.border)
                                         .child(
                                             div()
+                                                .flex_shrink_0()
                                                 .text_label()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(p.text)
@@ -593,11 +604,14 @@ impl Render for VersionInfoView {
                                                 .h_flex()
                                                 .items_center()
                                                 .gap(px(8.0))
+                                                .min_w_0()
                                                 .when_some(
                                                     tachiai_source.clone(),
                                                     |this, source| {
                                                         this.child(
                                                             div()
+                                                                .min_w_0()
+                                                                .truncate()
                                                                 .mono_font()
                                                                 .text_body()
                                                                 .text_color(p.text)
@@ -618,9 +632,10 @@ impl Render for VersionInfoView {
                                         .items_center()
                                         .justify_between()
                                         .gap(px(8.0))
-                                        .pt(px(2.0))
+                                        .pt(px(6.0))
                                         .child(
                                             div()
+                                                .flex_shrink_0()
                                                 .text_label()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(p.text)
@@ -631,9 +646,12 @@ impl Render for VersionInfoView {
                                                 .h_flex()
                                                 .items_center()
                                                 .gap(px(8.0))
+                                                .min_w_0()
                                                 .when_some(puretd_version, |this, version| {
                                                     this.child(
                                                         div()
+                                                            .min_w_0()
+                                                            .truncate()
                                                             .mono_font()
                                                             .text_body()
                                                             .text_color(p.text)
@@ -695,6 +713,8 @@ impl Render for VersionInfoView {
                                         .test_support()
                                         .v_flex()
                                         .gap(px(4.0))
+                                        .max_h(px(220.0))
+                                        .overflow_y_scroll()
                                         .pt(px(6.0))
                                         .border_t_1()
                                         .border_color(p.border)
@@ -747,6 +767,7 @@ impl Render for VersionInfoView {
                                                 d.child(
                                                     div()
                                                         .h_flex()
+                                                        .flex_wrap()
                                                         .items_center()
                                                         .gap(px(8.0))
                                                         .child(I18n::t(

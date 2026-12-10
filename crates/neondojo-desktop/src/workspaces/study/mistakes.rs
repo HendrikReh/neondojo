@@ -1047,11 +1047,9 @@ pub fn open_mistake_practice_modal(
                 .gap(px(10.0))
                 .w(px(MISTAKE_PRACTICE_CONTROLS_WIDTH))
                 .flex_shrink_0();
-            controls = controls.child(div().text_meta().text_color(p.muted).child(format!(
-                "{} / {} · {loc_line}",
-                st.index + 1,
-                st.items.len()
-            )));
+            controls = controls.child(div().text_meta().tabular_nums().text_color(p.muted).child(
+                format!("{} / {} · {loc_line}", st.index + 1, st.items.len()),
+            ));
 
             if !answered {
                 match q.kind.as_str() {
@@ -1118,6 +1116,7 @@ pub fn open_mistake_practice_modal(
                 controls = controls.child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .gap(px(8.0))
                         .child(
                             ActionButton::new("mistake-practice-check")
@@ -1158,6 +1157,8 @@ pub fn open_mistake_practice_modal(
                             .gap(px(4.0))
                             .p(px(10.0))
                             .rounded(px(8.0))
+                            .border_1()
+                            .border_color(p.border)
                             .bg(p.surface_alt)
                             .child(div().text_label().text_color(p.muted).child(I18n::t(
                                 locale,
@@ -1267,6 +1268,12 @@ pub fn open_mistake_practice_modal(
             div()
                 .h_flex()
                 .gap(px(8.0))
+                .child(
+                    ActionButton::new("mistake-practice-close")
+                        .label(I18n::t(locale, "recurring-mistakes", "close"))
+                        .palette(p)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
                 .when(answered, |this| {
                     this.child(
                         ActionButton::new("mistake-practice-next")
@@ -1281,12 +1288,6 @@ pub fn open_mistake_practice_modal(
                             .on_click(move |_, window, cx| cb_next(st_next.clone(), window, cx)),
                     )
                 })
-                .child(
-                    ActionButton::new("mistake-practice-close")
-                        .label(I18n::t(locale, "recurring-mistakes", "close"))
-                        .palette(p)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
                 .into_any_element()
         }),
         on_close,

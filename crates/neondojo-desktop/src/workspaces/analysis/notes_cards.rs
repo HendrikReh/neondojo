@@ -626,7 +626,7 @@ pub fn open_move_notes_dialog(
         "moveNotesGame",
         [("game", game_no.into())],
     ))
-    .size(ModalSize::Wide);
+    .size(ModalSize::ExtraWide);
     let body_state = state.clone();
     open_modal_dialog(
         window,
@@ -716,25 +716,35 @@ pub fn open_move_notes_dialog(
                 let draft = s.drafts.read(cx).get(key);
                 let tags = draft.map(|d| d.tags.clone()).unwrap_or_default();
                 let saving = s.saving;
-                let over_limit =
-                    s.comment_input.read(cx).value().chars().count() > MAX_COMMENT_CHARS;
+                let char_count = s.comment_input.read(cx).value().chars().count();
+                let over_limit = char_count > MAX_COMMENT_CHARS;
+                let tag_empty = s.tag_input.read(cx).value().trim().is_empty();
                 let status = if over_limit {
                     Some(I18n::t(locale, "annotation", "commentTooLong").into())
                 } else {
                     s.status_msg.as_ref().map(|message| message.resolve(cx))
                 };
+                let pid_copy = mv.position_id.clone();
 
                 div()
+                    .id("move-notes-detail-scroll")
                     .v_flex()
                     .flex_1()
-                    .gap(px(8.0))
+                    .min_w_0()
+                    .max_h(px(520.0))
+                    .overflow_y_scroll()
+                    .gap(px(10.0))
                     .child(
                         div()
                             .h_flex()
                             .items_center()
                             .justify_between()
+                            .gap(px(8.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_label()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
@@ -756,17 +766,38 @@ pub fn open_move_notes_dialog(
                             )
                             .child(
                                 div()
-                                    .mono_font()
-                                    .text_micro()
-                                    .text_color(p.muted)
-                                    .child(mv.position_id.clone()),
+                                    .id("move-notes-pid-copy")
+                                    .h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(p.surface_alt)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(p.selected))
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                            pid_copy.clone(),
+                                        ));
+                                    })
+                                    .child(
+                                        div()
+                                            .mono_font()
+                                            .text_micro()
+                                            .text_color(p.muted)
+                                            .child(mv.position_id.clone()),
+                                    ),
                             ),
                     )
                     .child(
                         div()
-                            .w(px(360.0))
-                            .h(px(230.0))
-                            .rounded(px(6.0))
+                            .w(px(390.0))
+                            .h(px(250.0))
+                            .rounded(px(8.0))
                             .overflow_hidden()
                             .border_1()
                             .border_color(p.border)
@@ -784,8 +815,10 @@ pub fn open_move_notes_dialog(
                             div()
                                 .v_flex()
                                 .gap(px(2.0))
-                                .p(px(6.0))
-                                .rounded(px(5.0))
+                                .p(px(8.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(p.border)
                                 .bg(p.surface_alt)
                                 .child(
                                     div()
@@ -805,71 +838,135 @@ pub fn open_move_notes_dialog(
                         )
                     })
                     .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(div().flex_1().child(Input::new(&s.tag_input)))
+                        crate::ui::modal::dialog_card(p)
+                            .gap(px(8.0))
                             .child(
-                                ActionButton::new("move-notes-add-tag")
-                                    .label(I18n::t(current_locale(cx), "annotation", "addTag"))
-                                    .palette(p)
-                                    .on_click(move |_, w, cx| {
-                                        let raw =
-                                            st_tag.read(cx).tag_input.read(cx).value().to_string();
-                                        let tag_ent = st_tag.read(cx).tag_input.clone();
-                                        st_tag.update(cx, |m, cx| {
-                                            let result =
-                                                m.drafts.as_mut(cx).ensure_entry(key).add_tag(&raw);
-                                            if let Err(err) = result {
-                                                m.status_msg = Some(err);
-                                            }
-                                            cx.notify();
-                                        });
-                                        tag_ent.update(cx, |inp, cx| inp.set_value("", w, cx));
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(Input::new(&s.tag_input).disabled(saving)),
+                                    )
+                                    .child(
+                                        ActionButton::new("move-notes-add-tag")
+                                            .icon(ActionIconName::Add)
+                                            .label(I18n::t(
+                                                current_locale(cx),
+                                                "annotation",
+                                                "addTag",
+                                            ))
+                                            .disabled(saving || tag_empty)
+                                            .palette(p)
+                                            .on_click(move |_, w, cx| {
+                                                let raw = st_tag
+                                                    .read(cx)
+                                                    .tag_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .to_string();
+                                                let tag_ent = st_tag.read(cx).tag_input.clone();
+                                                st_tag.update(cx, |m, cx| {
+                                                    let result = m
+                                                        .drafts
+                                                        .as_mut(cx)
+                                                        .ensure_entry(key)
+                                                        .add_tag(&raw);
+                                                    if let Err(err) = result {
+                                                        m.status_msg = Some(err);
+                                                    }
+                                                    cx.notify();
+                                                });
+                                                tag_ent
+                                                    .update(cx, |inp, cx| inp.set_value("", w, cx));
+                                            }),
+                                    ),
+                            )
+                            .child(picker)
+                            .when(!tags.is_empty(), |el| {
+                                el.child(div().h_flex().flex_wrap().gap(px(4.0)).children(
+                                    tags.iter().map(|tag| {
+                                        tag_badge(tag, tag_color(&s.tag_styles, tag), p)
                                     }),
+                                ))
+                            })
+                            .child(
+                                div().id("move-notes-comment").test_support().child(
+                                    Textarea::new(&s.comment_input)
+                                        .aria_label(I18n::t(
+                                            current_locale(cx),
+                                            "annotation",
+                                            "comment",
+                                        ))
+                                        .disabled(saving),
+                                ),
                             ),
                     )
-                    .child(picker)
-                    .when(!tags.is_empty(), |el| {
-                        el.child(
-                            div().h_flex().flex_wrap().gap(px(4.0)).children(
-                                tags.iter()
-                                    .map(|tag| tag_badge(tag, tag_color(&s.tag_styles, tag), p)),
-                            ),
-                        )
-                    })
-                    .child(div().id("move-notes-comment").test_support().child(
-                        Textarea::new(&s.comment_input).aria_label(I18n::t(
-                            current_locale(cx),
-                            "annotation",
-                            "comment",
-                        )),
-                    ))
                     .child(
-                        div()
-                            .h_flex()
-                            .items_center()
+                        crate::ui::modal::dialog_footer_row(p)
                             .justify_between()
                             .child(
                                 div()
-                                    .text_micro()
-                                    .text_color(p.muted)
-                                    .child(status.unwrap_or_default()),
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(if over_limit {
+                                                p.danger_text
+                                            } else {
+                                                p.muted
+                                            })
+                                            .child(format!("{char_count} / {MAX_COMMENT_CHARS}")),
+                                    )
+                                    .when_some(status, |row, msg| {
+                                        row.child(
+                                            div()
+                                                .text_micro()
+                                                .text_color(if over_limit {
+                                                    p.danger_text
+                                                } else {
+                                                    p.muted
+                                                })
+                                                .child(msg),
+                                        )
+                                    }),
                             )
                             .child(
-                                ActionButton::new("move-notes-save")
-                                    .label(I18n::t(
-                                        current_locale(cx),
-                                        "annotation",
-                                        if saving { "saving" } else { "save" },
-                                    ))
-                                    .primary()
-                                    .disabled(saving || over_limit)
-                                    .palette(p)
-                                    .on_click(move |_, _w, cx| {
-                                        save_move_note_from_dialog(&st_save, key, cx);
-                                    }),
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        ActionButton::new("move-notes-close")
+                                            .label(I18n::t(locale, "library", "close"))
+                                            .disabled(saving)
+                                            .palette(p)
+                                            .on_click(|_, window, cx| {
+                                                use gpui_kit::component::WindowExt;
+                                                window.close_dialog(cx);
+                                            }),
+                                    )
+                                    .child(
+                                        ActionButton::new("move-notes-save")
+                                            .icon(ActionIconName::Save)
+                                            .label(I18n::t(
+                                                current_locale(cx),
+                                                "annotation",
+                                                if saving { "saving" } else { "save" },
+                                            ))
+                                            .primary()
+                                            .disabled(saving || over_limit)
+                                            .palette(p)
+                                            .on_click(move |_, _w, cx| {
+                                                save_move_note_from_dialog(&st_save, key, cx);
+                                            }),
+                                    ),
                             ),
                     )
                     .into_any_element()

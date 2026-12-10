@@ -153,13 +153,43 @@ pub fn open_profile_rename_dialog(
         cx,
         config,
         move |_, cx| {
+            let locale = current_locale(cx);
             let palette = NeonTheme::current_palette(cx);
             let err = err_for_body.read(cx).clone();
+            let char_count = input_for_body.read(cx).value().chars().count();
             div()
                 .id("profile-rename-dialog-body")
                 .v_flex()
                 .gap(px(8.0))
-                .child(Input::new(&input_for_body).id("profile-rename-input"))
+                .child(
+                    div()
+                        .v_flex()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_label()
+                                        .text_color(palette.muted)
+                                        .child(I18n::t(locale, "library", "name")),
+                                )
+                                .child(
+                                    div()
+                                        .text_micro()
+                                        .tabular_nums()
+                                        .text_color(if char_count > 80 {
+                                            palette.danger_text
+                                        } else {
+                                            palette.muted
+                                        })
+                                        .child(format!("{char_count} / 80")),
+                                ),
+                        )
+                        .child(Input::new(&input_for_body).id("profile-rename-input")),
+                )
                 .when_some(err, |this, message| {
                     this.child(
                         div()
@@ -532,10 +562,12 @@ pub fn render_profiles_section(
         .child(
             div()
                 .h_flex()
+                .items_center()
                 .gap(px(8.0))
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .child(Input::new(profile_name_input).id("settings-profile-name-input")),
                 )
                 .child(

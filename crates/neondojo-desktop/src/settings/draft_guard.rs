@@ -598,7 +598,7 @@ pub fn open_settings_draft_guard_dialog(
 ) {
     let locale = current_locale(cx);
     let config = ModalConfig::new(I18n::t(locale, "profile", "draftGuardTitle"))
-        .size(ModalSize::Custom(580.0))
+        .size(ModalSize::Custom(620.0))
         .busy_lock(busy.clone());
 
     let busy_for_footer = busy;
@@ -609,11 +609,9 @@ pub fn open_settings_draft_guard_dialog(
         move |_window, cx| {
             let locale = current_locale(cx);
             let p: NeonPalette = NeonTheme::current_palette(cx);
-            let mut body = div()
+            let mut body = crate::ui::modal::dialog_card(p)
                 .id("settings-draft-guard-body")
                 .test_support()
-                .v_flex()
-                .gap(px(8.0))
                 .child(div().text_body().text_color(p.text).child(I18n::t(
                     locale,
                     "profile",

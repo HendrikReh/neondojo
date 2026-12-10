@@ -494,7 +494,16 @@ pub fn render_decision_details(
                         .on_mode(move |m, window, cx| on_mode(m, window, cx))
                         .on_reset(move |_: &ClickEvent, window, cx| on_reset(window, cx)),
                 )
-                .child(div().w_full().h(px(230.0)).child(board_entity.clone())),
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(280.0))
+                        .rounded(px(6.0))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.border)
+                        .child(board_entity.clone()),
+                ),
         );
     }
 
@@ -506,7 +515,7 @@ pub fn render_decision_details(
             "play-coach-alternatives"
         };
         let layout = table::Layout::new(id, cx);
-        let widths = layout.widths([Fill(80.), Fixed(62.), Fixed(72.), Fixed(148.)]);
+        let widths = layout.widths([Fill(80.), Fixed(62.), Fixed(72.), Fixed(178.)]);
         let mut table = table::sized(
             "play-feedback-alternatives",
             p,
@@ -703,15 +712,19 @@ pub fn render_feedback_body(
     let tutor_warning = session.play_mode == PlayMode::Tutor && decision.warning;
 
     let can_continue = decision.action.is_some() && session.play_mode != PlayMode::Coach;
-    let actions = {
+    let show_retry = !quiet && decision.action.is_some();
+    let show_reveal = !quiet && (!decision.revealed || tutor_warning);
+    let has_actions = show_retry || show_reveal || can_continue;
+    let actions = has_actions.then(|| {
         let on_retry = cb.on_retry.clone();
         let on_reveal = cb.on_reveal.clone();
         let on_continue = cb.on_continue.clone();
         div()
             .h_flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
-            .when(!quiet && decision.action.is_some(), |this| {
+            .when(show_retry, |this| {
                 this.child(
                     ActionButton::new("play-feedback-retry")
                         .icon(ActionIconName::Reset)
@@ -721,7 +734,7 @@ pub fn render_feedback_body(
                         .on_click(move |_: &ClickEvent, window, cx| on_retry(window, cx)),
                 )
             })
-            .when(!quiet && (!decision.revealed || tutor_warning), |this| {
+            .when(show_reveal, |this| {
                 this.child(
                     ActionButton::new("play-feedback-reveal")
                         .icon(ActionIconName::Solution)
@@ -748,7 +761,7 @@ pub fn render_feedback_body(
                         .on_click(move |_: &ClickEvent, window, cx| on_continue(window, cx)),
                 )
             })
-    };
+    });
 
     let mut panel = div()
         .id("play-feedback-panel")
@@ -764,6 +777,8 @@ pub fn render_feedback_body(
                 .py(px(8.0))
                 .rounded(px(6.0))
                 .bg(p.warning_bg)
+                .border_1()
+                .border_color(p.warning_border)
                 .text_body()
                 .text_color(p.warning_text)
                 .child(I18n::t(locale, "play-mode", "warning")),
@@ -771,7 +786,9 @@ pub fn render_feedback_body(
     }
 
     // A long candidate table can fill the dialog before the primary action.
-    panel = panel.child(actions);
+    if let Some(actions) = actions {
+        panel = panel.child(actions);
+    }
 
     if !quiet && decision.revealed {
         panel = panel.child(render_decision_details(
@@ -897,6 +914,7 @@ pub fn render_coach_panel(
             ActionButton::new("play-coach-continue")
                 .icon(main_icon)
                 .label(main_label)
+                .wrap_label()
                 .shortcut("Enter")
                 .primary()
                 .disabled(busy)
@@ -907,13 +925,22 @@ pub fn render_coach_panel(
             ActionButton::new("play-coach-details")
                 .icon(ActionIconName::Analysis)
                 .label(I18n::t(locale, "play-mode", "details"))
+                .wrap_label()
                 .disabled(busy)
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_open_details(window, cx)),
         )
         .when_some(help_key, |this, (namespace, key)| {
             let help = I18n::t(locale, namespace, key);
-            this.child(div().text_meta().text_color(p.muted).child(help))
+            this.child(
+                div()
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(help),
+            )
         })
         .when_some(error_banner, |this, err| this.child(err))
         .into_any_element()
@@ -957,6 +984,7 @@ pub fn render_cube_dialog_body(
         .child(
             div()
                 .h_flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
                 .px(px(12.0))
@@ -965,11 +993,17 @@ pub fn render_cube_dialog_body(
                 .bg(p.surface_alt)
                 .border_1()
                 .border_color(p.border)
-                .child(div().text_body().text_color(p.muted).child(format!(
-                    "{} {}",
-                    I18n::t(locale, "play", "cubeBefore"),
-                    format_int(locale, i64::from(current_cube))
-                )))
+                .child(
+                    div()
+                        .text_body()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{} {}",
+                            I18n::t(locale, "play", "cubeBefore"),
+                            format_int(locale, i64::from(current_cube))
+                        )),
+                )
                 .child(div().text_subject().text_color(p.muted).child("→"))
                 .child(
                     div()
@@ -989,11 +1023,14 @@ pub fn render_cube_dialog_body(
             "cubeDecisionRequired",
         )))
         .when_some(error_banner, |this, err| this.child(err))
-        .when_some(feedback_panel, |this, fb| this.child(fb))
+        .when_some(feedback_panel, |this, fb| {
+            this.child(crate::ui::modal::dialog_card(p).child(fb))
+        })
         .when(!awaiting_feedback, |this| {
             this.child(
                 div()
                     .h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -1028,29 +1065,40 @@ pub fn render_cube_dialog_body(
         .child(
             div()
                 .h_flex()
+                .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(px(8.0))
-                .pt(px(8.0))
+                .pt(px(10.0))
                 .border_t_1()
                 .border_color(p.border)
-                .when(can_take_back, |this| {
-                    this.child(
-                        ActionButton::new("play-cube-take-back")
-                            .icon(ActionIconName::Undo)
-                            .label(I18n::t(locale, "play", "takeBack"))
-                            .tooltip(I18n::t(locale, "play", "takeBackHelp"))
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(move |_: &ClickEvent, window, cx| on_take_back(window, cx)),
-                    )
-                })
                 .child(
-                    ActionButton::new("play-cube-pause")
-                        .icon(ActionIconName::Pause)
-                        .label(I18n::t(locale, "play", "pauseMatch"))
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_: &ClickEvent, window, cx| on_pause(window, cx)),
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .when(can_take_back, |this| {
+                            this.child(
+                                ActionButton::new("play-cube-take-back")
+                                    .icon(ActionIconName::Undo)
+                                    .label(I18n::t(locale, "play", "takeBack"))
+                                    .tooltip(I18n::t(locale, "play", "takeBackHelp"))
+                                    .disabled(busy)
+                                    .palette(p)
+                                    .on_click(move |_: &ClickEvent, window, cx| {
+                                        on_take_back(window, cx)
+                                    }),
+                            )
+                        })
+                        .child(
+                            ActionButton::new("play-cube-pause")
+                                .icon(ActionIconName::Pause)
+                                .label(I18n::t(locale, "play", "pauseMatch"))
+                                .disabled(busy)
+                                .palette(p)
+                                .on_click(move |_: &ClickEvent, window, cx| on_pause(window, cx)),
+                        ),
                 )
                 .when(can_forfeit, |this| {
                     this.child(
@@ -1270,46 +1318,63 @@ pub fn render_resign_dialog_body(
         .child(
             div()
                 .h_flex()
+                .flex_wrap()
                 .items_center()
-                .justify_end()
+                .justify_between()
                 .gap(px(8.0))
+                .pt(px(10.0))
+                .border_t_1()
+                .border_color(p.border)
                 .child(
-                    ActionButton::new("play-resign-cancel")
-                        .icon(ActionIconName::Cancel)
-                        .label(I18n::t(locale, "play-resign", "cancel"))
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_: &ClickEvent, window, cx| on_cancel(window, cx)),
-                )
-                .when(can_forfeit && !proj.ends_match, |this| {
-                    this.child(
-                        ActionButton::new("play-resign-forfeit-instead")
-                            .icon(ActionIconName::Resign)
-                            .label(I18n::t(locale, "play-resign", "forfeitMatch"))
-                            .danger()
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(move |_: &ClickEvent, window, cx| on_forfeit(window, cx)),
-                    )
-                })
-                .child(
-                    ActionButton::new("play-resign-confirm")
-                        .icon(ActionIconName::Resign)
-                        .label(I18n::t(
-                            locale,
-                            "play-resign",
-                            if proj.ends_match && session.match_length > 0 {
-                                "confirmMatch"
-                            } else {
-                                "confirmGame"
-                            },
-                        ))
-                        .danger_solid()
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_: &ClickEvent, window, cx| {
-                            on_confirm(selected_level, window, cx);
+                    div()
+                        .h_flex()
+                        .when(can_forfeit && !proj.ends_match, |this| {
+                            this.child(
+                                ActionButton::new("play-resign-forfeit-instead")
+                                    .icon(ActionIconName::Resign)
+                                    .label(I18n::t(locale, "play-resign", "forfeitMatch"))
+                                    .danger()
+                                    .disabled(busy)
+                                    .palette(p)
+                                    .on_click(move |_: &ClickEvent, window, cx| {
+                                        on_forfeit(window, cx)
+                                    }),
+                            )
                         }),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            ActionButton::new("play-resign-cancel")
+                                .icon(ActionIconName::Cancel)
+                                .label(I18n::t(locale, "play-resign", "cancel"))
+                                .disabled(busy)
+                                .palette(p)
+                                .on_click(move |_: &ClickEvent, window, cx| on_cancel(window, cx)),
+                        )
+                        .child(
+                            ActionButton::new("play-resign-confirm")
+                                .icon(ActionIconName::Resign)
+                                .label(I18n::t(
+                                    locale,
+                                    "play-resign",
+                                    if proj.ends_match && session.match_length > 0 {
+                                        "confirmMatch"
+                                    } else {
+                                        "confirmGame"
+                                    },
+                                ))
+                                .danger_solid()
+                                .disabled(busy)
+                                .palette(p)
+                                .on_click(move |_: &ClickEvent, window, cx| {
+                                    on_confirm(selected_level, window, cx);
+                                }),
+                        ),
                 ),
         )
         .into_any_element()
@@ -1331,18 +1396,16 @@ pub fn render_forfeit_dialog_body(
         .test_support()
         .v_flex()
         .gap(px(12.0))
-        .child(div().text_body().text_color(p.muted).child(I18n::t(
-            locale,
-            "play-resign",
-            "forfeitHelp",
-        )))
+        .child(crate::ui::modal::dialog_card(p).child(
+            div().text_body().text_color(p.text).child(I18n::t(
+                locale,
+                "play-resign",
+                "forfeitHelp",
+            )),
+        ))
         .when_some(error_banner, |this, err| this.child(err))
         .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
+            crate::ui::modal::dialog_footer_row(p)
                 .child(
                     ActionButton::new("play-forfeit-cancel")
                         .icon(ActionIconName::Cancel)
@@ -1380,21 +1443,21 @@ pub fn render_pause_warning_body(
         .test_support()
         .v_flex()
         .gap(px(12.0))
-        .child(div().text_body().text_color(p.muted).child(I18n::t(
-            locale,
-            "play",
-            "pauseDraftHelp",
-        )))
+        .child(
+            crate::ui::modal::dialog_card(p).child(
+                div().text_body().text_color(p.text).child(I18n::t(
+                    locale,
+                    "play",
+                    "pauseDraftHelp",
+                )),
+            ),
+        )
         .when_some(error_banner, |this, err| this.child(err))
         .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
+            crate::ui::modal::dialog_footer_row(p)
                 .child(
                     ActionButton::new("play-pause-cancel")
-                        .icon(ActionIconName::Close)
+                        .icon(ActionIconName::Cancel)
                         .label(I18n::t(locale, "library", "cancel"))
                         .disabled(busy)
                         .palette(p)
@@ -1460,14 +1523,22 @@ pub fn render_result_dialog_body(
         .v_flex()
         .gap(px(12.0))
         .when_some(error_banner, |this, err| this.child(err))
-        .when_some(feedback_panel, |this, fb| this.child(fb));
+        .when_some(feedback_panel, |this, fb| {
+            this.child(crate::ui::modal::dialog_card(p).child(fb))
+        });
 
     if session.match_forfeited {
-        root = root.child(div().text_body().text_color(p.danger_text).child(I18n::t(
-            locale,
-            "play-resign",
-            "matchForfeited",
-        )));
+        root = root.child(
+            div()
+                .p(px(12.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(p.danger_border)
+                .bg(p.danger_bg)
+                .text_body()
+                .text_color(p.danger_text)
+                .child(I18n::t(locale, "play-resign", "matchForfeited")),
+        );
     } else if let Some(res) = current_result {
         root = root.child(
             GameResultSummaryView::new(
@@ -1480,10 +1551,12 @@ pub fn render_result_dialog_body(
         );
     } else if let Some(winner) = session.winner {
         let winner_name = if winner == 0 { white_name } else { black_name };
-        root = root.child(div().text_panel().text_color(p.text).child(format!(
-            "{}: {winner_name}",
-            I18n::t(locale, "play", "winner")
-        )));
+        root = root.child(crate::ui::modal::dialog_card(p).child(
+            div().text_panel().text_color(p.text).child(format!(
+                "{}: {winner_name}",
+                I18n::t(locale, "play", "winner")
+            )),
+        ));
     }
 
     let mut actions = div()
@@ -1491,7 +1564,10 @@ pub fn render_result_dialog_body(
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(8.0));
+        .gap(px(8.0))
+        .pt(px(10.0))
+        .border_t_1()
+        .border_color(p.border);
     if kind == PlayInterruption::GameOver {
         let next_disabled = busy || (money_finished && session.review.is_none() && !failed);
         let on_next = cb.on_next_game.clone();
@@ -1630,39 +1706,45 @@ pub fn render_learning_review_body(
         .gap(px(12.0))
         .child(
             div()
-                .h_flex()
-                .flex_wrap()
-                .gap(px(12.0))
-                .p(px(12.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface_alt)
-                .child(metric_tile(
-                    I18n::t(locale, "play-mode", "firstPr"),
-                    pr_text,
-                    p,
-                ))
-                .child(metric_tile(
-                    I18n::t(locale, "play-mode", "totalLoss"),
-                    total_loss,
-                    p,
-                ))
-                .child(metric_tile(
-                    I18n::t(locale, "play-mode", "played"),
-                    final_loss,
-                    p,
-                ))
-                .child(metric_tile(
-                    I18n::t(locale, "play-mode", "attempts"),
-                    format!(
-                        "{} ({} / {})",
-                        format_int(locale, review.first_attempt_count as i64),
-                        format_int(locale, review.independent_first_attempt_count as i64),
-                        format_int(locale, review.assisted_first_attempt_count as i64),
-                    ),
-                    p,
-                )),
+                .v_flex()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_stretch()
+                        .gap(px(8.0))
+                        .child(metric_tile(
+                            I18n::t(locale, "play-mode", "firstPr"),
+                            pr_text,
+                            p,
+                        ))
+                        .child(metric_tile(
+                            I18n::t(locale, "play-mode", "totalLoss"),
+                            total_loss,
+                            p,
+                        )),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_stretch()
+                        .gap(px(8.0))
+                        .child(metric_tile(
+                            I18n::t(locale, "play-mode", "played"),
+                            final_loss,
+                            p,
+                        ))
+                        .child(metric_tile(
+                            I18n::t(locale, "play-mode", "attempts"),
+                            format!(
+                                "{} ({} / {})",
+                                format_int(locale, review.first_attempt_count as i64),
+                                format_int(locale, review.independent_first_attempt_count as i64),
+                                format_int(locale, review.assisted_first_attempt_count as i64),
+                            ),
+                            p,
+                        )),
+                ),
         )
         .child(div().text_meta().text_color(p.muted).child(I18n::t(
             locale,
@@ -1677,7 +1759,7 @@ pub fn render_learning_review_body(
         )
         .when_some(session.library_match_id, |this, mid| {
             this.child(
-                div().h_flex().justify_end().child(
+                crate::ui::modal::dialog_footer_row(p).child(
                     ActionButton::new("play-learning-review-open-study")
                         .icon(ActionIconName::Open)
                         .label(I18n::t(locale, "study", "open"))
@@ -1695,8 +1777,14 @@ pub fn render_learning_review_body(
 fn metric_tile(label: &str, value: String, p: NeonPalette) -> AnyElement {
     div()
         .v_flex()
-        .gap(px(2.0))
-        .min_w(px(110.0))
+        .flex_1()
+        .min_w_0()
+        .gap(px(4.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.surface_alt)
         .child(
             div()
                 .text_meta()

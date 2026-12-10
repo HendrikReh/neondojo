@@ -8,7 +8,8 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::icons::ActionIconName;
+use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, dialog_card, open_modal_dialog};
 use anyhow::Context as _;
 use gpui_kit::{
     App, AppContext, BorrowAppContext, Context, Entity, InteractiveElement, IntoElement,
@@ -140,8 +141,18 @@ impl AppShell {
                     .id("library-file-body")
                     .test_support()
                     .v_flex()
-                    .gap(px(10.0))
-                    .child(div().text_body().child(current))
+                    .gap(px(12.0))
+                    .child(
+                        dialog_card(p).child(
+                            div()
+                                .text_body()
+                                .when(current_library(cx).is_some(), |el| {
+                                    el.mono_font().text_meta()
+                                })
+                                .text_color(p.text)
+                                .child(current),
+                        ),
+                    )
                     .when_some(problem, |this, problem| {
                         this.child(
                             StatusBanner::new(
@@ -159,11 +170,16 @@ impl AppShell {
                     )))
                     .when_some(phase.status(locale), |el, status| {
                         el.child(
-                            div()
-                                .id("library-file-status")
-                                .text_body()
-                                .when(failed, |el| el.text_color(p.danger_text))
-                                .child(status),
+                            StatusBanner::new(
+                                "library-file-status",
+                                if failed {
+                                    BannerKind::Error
+                                } else {
+                                    BannerKind::Info
+                                },
+                                status,
+                            )
+                            .palette(p),
                         )
                     })
                     .into_any_element()
@@ -181,21 +197,10 @@ impl AppShell {
                 let new_shell = shell.clone();
                 let open_sheet = footer_sheet.clone();
                 let new_sheet = footer_sheet.clone();
-                let row = div().h_flex().gap(px(8.0));
+                let row = div().h_flex().flex_wrap().items_center().gap(px(8.0));
                 row.child(
-                    ActionButton::new("library-file-open")
-                        .disabled(busy)
-                        .label(t("openLibrary"))
-                        .palette(p)
-                        .on_click(move |_, window, cx| {
-                            let sheet = open_sheet.clone();
-                            open_shell.update(cx, |shell, cx| {
-                                shell.choose_library(Choice::Open, sheet, window, cx)
-                            });
-                        }),
-                )
-                .child(
                     ActionButton::new("library-file-new")
+                        .icon(ActionIconName::Add)
                         .disabled(busy)
                         .label(t("newLibrary"))
                         .palette(p)
@@ -203,6 +208,20 @@ impl AppShell {
                             let sheet = new_sheet.clone();
                             new_shell.update(cx, |shell, cx| {
                                 shell.choose_library(Choice::Create, sheet, window, cx)
+                            });
+                        }),
+                )
+                .child(
+                    ActionButton::new("library-file-open")
+                        .icon(ActionIconName::Open)
+                        .primary()
+                        .disabled(busy)
+                        .label(t("openLibrary"))
+                        .palette(p)
+                        .on_click(move |_, window, cx| {
+                            let sheet = open_sheet.clone();
+                            open_shell.update(cx, |shell, cx| {
+                                shell.choose_library(Choice::Open, sheet, window, cx)
                             });
                         }),
                 )

@@ -50,7 +50,7 @@ use crate::ui::engine_choices::{
     supported_depth_or_first,
 };
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::modal::{ModalBusyLock, ModalConfig, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
@@ -1530,7 +1530,8 @@ impl Render for SettingsDialogView {
             .collect();
 
         let sidebar = div()
-            .w(px(164.0))
+            .w(px(178.0))
+            .h_full()
             .flex_shrink_0()
             .pr(px(12.0))
             .border_r_1()
@@ -2135,14 +2136,15 @@ pub fn open_settings_dialog(
         )
     });
 
-    let win_w = f32::from(window.viewport_size().width);
-    let modal_w = (win_w * 0.78)
-        .clamp(880.0, 1280.0)
-        .min((win_w - 48.0).max(640.0));
     let close_view = view.clone();
     let config = ModalConfig::new(crate::i18n::UiText::localized("settings", "title"))
         .subtitle(crate::i18n::UiText::localized("settings", "description"))
-        .size(ModalSize::Custom(modal_w))
+        .dynamic_width(|window, _| {
+            let win_w = f32::from(window.viewport_size().width);
+            (win_w * 0.78)
+                .clamp(880.0, 1280.0)
+                .min((win_w - 48.0).max(640.0))
+        })
         .on_request_close(Rc::new(move |_, window, cx| {
             close_view.update(cx, |view, cx| {
                 view.request_destination(GuardedDestination::Close, window, cx)

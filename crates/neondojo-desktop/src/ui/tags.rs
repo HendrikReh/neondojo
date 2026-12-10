@@ -5,12 +5,17 @@ use crate::{
     ui::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
-        modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
+        icons::ActionIconName,
+        modal::{
+            ModalBusyLock, ModalConfig, ModalSize, dialog_footer_row, dialog_section_card,
+            open_modal_dialog,
+        },
     },
 };
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -78,6 +83,7 @@ enum CatalogResult {
 struct TagManager {
     facade: BackendFacade,
     entries: Vec<AnnotationTag>,
+    loaded: bool,
     selected: Option<String>,
     name: gpui_kit::Entity<InputState>,
     pending_removal: Option<AnnotationTag>,
@@ -101,6 +107,7 @@ pub(crate) fn open_tag_manager(
         let mut view = TagManager {
             facade,
             entries: Vec::new(),
+            loaded: false,
             selected: None,
             name,
             pending_removal: None,
@@ -145,6 +152,7 @@ impl TagManager {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.busy.set_busy_cx(false, cx);
+                view.loaded = true;
                 match result {
                     Ok(Ok(entries)) => {
                         if view
@@ -305,45 +313,69 @@ impl Render for TagManager {
             cx,
         );
         let editing = selected.is_some();
-        div()
-            .v_flex()
-            .gap(px(10.))
-            .when_some(self.error.clone(), |el, message| {
-                el.child(
-                    StatusBanner::new("tag-manager-error", BannerKind::Error, message)
-                        .palette(palette),
-                )
-            })
+        let unused_count = self.entries.iter().filter(|entry| entry.uses == 0).count();
+        let total_badge = self
+            .loaded
+            .then(|| SharedString::from(self.entries.len().to_string()));
+        let active_tag = self.pending_removal.as_ref().or(selected.as_ref());
+        let editor_title: SharedString = match active_tag {
+            Some(tag) => SharedString::from(tag.name.clone()),
+            None => SharedString::from(t("newTag")),
+        };
+        let editor_badge = active_tag.map(|tag| {
+            SharedString::from(I18n::format(
+                locale,
+                "annotation",
+                "tagUses",
+                &[("count", Param::from(tag.uses))],
+            ))
+        });
+        let unused_label: SharedString = if unused_count > 0 {
+            SharedString::from(format!("{} ({unused_count})", t("unusedTags")))
+        } else {
+            SharedString::from(t("unusedTags"))
+        };
+
+        let catalog_card = dialog_section_card(t("manageTags"), total_badge, palette)
             .child(
                 div()
                     .h_flex()
                     .items_center()
+                    .justify_between()
                     .gap(px(8.))
                     .flex_wrap()
                     .child(
-                        ActionButton::new("tag-manager-sort")
-                            .label(t("sortTagsByUsage"))
-                            .palette(palette)
-                            .active(self.sort_by_usage)
-                            .disabled(busy || confirm)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.sort_by_usage = !view.sort_by_usage;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        ActionButton::new("tag-manager-unused")
-                            .label(t("unusedTags"))
-                            .palette(palette)
-                            .active(self.unused_only)
-                            .disabled(busy || confirm)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.unused_only = !view.unused_only;
-                                cx.notify();
-                            })),
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .flex_wrap()
+                            .child(
+                                ActionButton::new("tag-manager-sort")
+                                    .label(t("sortTagsByUsage"))
+                                    .palette(palette)
+                                    .active(self.sort_by_usage)
+                                    .disabled(busy || confirm)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.sort_by_usage = !view.sort_by_usage;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                ActionButton::new("tag-manager-unused")
+                                    .label(unused_label)
+                                    .palette(palette)
+                                    .active(self.unused_only)
+                                    .disabled(busy || confirm)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.unused_only = !view.unused_only;
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(
                         ActionButton::new("tag-manager-new")
+                            .icon(ActionIconName::Add)
                             .label(t("newTag"))
                             .palette(palette)
                             .disabled(busy || confirm)
@@ -353,54 +385,67 @@ impl Render for TagManager {
                             })),
                     ),
             )
-            .child(choice)
-            .when_some(selected.as_ref().filter(|_| !confirm), |el, tag| {
-                el.child(
-                    div()
-                        .text_meta()
-                        .text_color(palette.muted)
-                        .child(I18n::format(
-                            locale,
-                            "annotation",
-                            "tagUses",
-                            &[("count", Param::from(tag.uses))],
-                        )),
-                )
-            })
+            .child(if !self.loaded && busy {
+                div()
+                    .py(px(16.))
+                    .text_body()
+                    .text_color(palette.muted)
+                    .child(I18n::t(locale, "library", "loading"))
+                    .into_any_element()
+            } else {
+                choice.into_any_element()
+            });
+
+        let editor_card = dialog_section_card(editor_title, editor_badge, palette)
             .when(!confirm, |el| {
                 el.child(
-                    Input::new(&self.name)
-                        .id("tag-manager-name")
-                        .aria_label(t("tagName"))
-                        .disabled(busy),
-                )
-                .child(
                     div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(8.))
+                        .v_flex()
+                        .gap(px(4.))
                         .child(
-                            ActionButton::new("tag-manager-save")
-                                .label(t(if editing { "renameTag" } else { "createTag" }))
-                                .palette(palette)
-                                .primary()
-                                .disabled(busy || name.is_empty() || unchanged)
-                                .on_click(
-                                    cx.listener(|view, _, window, cx| view.save_name(window, cx)),
-                                ),
+                            div()
+                                .text_meta()
+                                .text_color(palette.muted)
+                                .child(t("tagName")),
                         )
-                        .when_some(selected.clone(), |row, tag| {
-                            row.child(
-                                ActionButton::new("tag-manager-delete")
-                                    .label(t("deleteTag"))
-                                    .palette(palette)
-                                    .danger()
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.request_removal(tag.clone(), cx);
-                                    })),
-                            )
-                        }),
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new(&self.name)
+                                            .id("tag-manager-name")
+                                            .aria_label(t("tagName"))
+                                            .disabled(busy),
+                                    ),
+                                )
+                                .child(
+                                    ActionButton::new("tag-manager-save")
+                                        .icon(ActionIconName::Save)
+                                        .label(t(if editing { "renameTag" } else { "createTag" }))
+                                        .palette(palette)
+                                        .primary()
+                                        .disabled(busy || name.is_empty() || unchanged)
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.save_name(window, cx)
+                                        })),
+                                )
+                                .when_some(selected.clone(), |row, tag| {
+                                    row.child(
+                                        ActionButton::new("tag-manager-delete")
+                                            .icon(ActionIconName::Delete)
+                                            .label(t("deleteTag"))
+                                            .palette(palette)
+                                            .danger()
+                                            .disabled(busy)
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.request_removal(tag.clone(), cx);
+                                            })),
+                                    )
+                                }),
+                        ),
                 )
             })
             .when_some(selected.as_ref().filter(|_| !confirm), |el, tag| {
@@ -436,43 +481,75 @@ impl Render for TagManager {
                 );
                 el.child(
                     div()
-                        .id("tag-manager-delete-message")
-                        .role(Role::Label)
-                        .aria_label(message.clone())
-                        .test_support()
-                        .text_body()
-                        .child(message),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap(px(8.))
+                        .v_flex()
+                        .gap(px(10.))
+                        .p(px(10.))
+                        .rounded(px(6.))
+                        .bg(palette.danger_bg)
+                        .border_1()
+                        .border_color(palette.danger_border)
                         .child(
-                            ActionButton::new("tag-manager-keep")
-                                .label(I18n::t(locale, "library", "cancel"))
-                                .palette(palette)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.pending_removal = None;
-                                    cx.notify();
-                                })),
+                            div()
+                                .id("tag-manager-delete-message")
+                                .role(Role::Label)
+                                .aria_label(message.clone())
+                                .test_support()
+                                .text_body()
+                                .text_color(palette.danger_text)
+                                .child(message),
                         )
                         .child(
-                            ActionButton::new("tag-manager-confirm-delete")
-                                .label(t("deleteTag"))
-                                .palette(palette)
-                                .danger()
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.apply(CatalogEdit::Remove(tag.clone()), window, cx);
-                                })),
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(8.))
+                                .child(
+                                    ActionButton::new("tag-manager-keep")
+                                        .label(I18n::t(locale, "library", "cancel"))
+                                        .palette(palette)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.pending_removal = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    ActionButton::new("tag-manager-confirm-delete")
+                                        .icon(ActionIconName::Delete)
+                                        .label(t("deleteTag"))
+                                        .palette(palette)
+                                        .danger_solid()
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.apply(
+                                                CatalogEdit::Remove(tag.clone()),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                ),
                         ),
                 )
+            });
+
+        div()
+            .v_flex()
+            .gap(px(12.))
+            .when_some(self.error.clone(), |el, message| {
+                el.child(
+                    StatusBanner::new("tag-manager-error", BannerKind::Error, message)
+                        .palette(palette),
+                )
             })
+            .child(catalog_card)
+            .child(editor_card)
             .child(
-                ActionButton::new("tag-manager-close")
-                    .label(I18n::t(locale, "recurring-mistakes", "close"))
-                    .palette(palette)
-                    .disabled(busy)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                dialog_footer_row(palette).child(
+                    ActionButton::new("tag-manager-close")
+                        .label(I18n::t(locale, "recurring-mistakes", "close"))
+                        .palette(palette)
+                        .disabled(busy)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
             )
     }
 }
@@ -622,30 +699,77 @@ impl Render for PositionTagEditor {
         );
         div()
             .v_flex()
-            .gap(px(8.))
+            .gap(px(12.))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.platform && event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                    view.save(window, cx);
+                }
+            }))
             .when_some(self.error.clone(), |el, error| {
                 el.child(
                     StatusBanner::new("position-tag-error", BannerKind::Error, error).palette(p),
                 )
             })
             .child(
-                div()
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child(label("tagNamesHint")),
+                dialog_section_card(
+                    label("tags"),
+                    Some(SharedString::from(selected.len().to_string())),
+                    p,
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(label("tagNamesHint")),
+                        )
+                        .when(!selected.is_empty(), |row| {
+                            row.child(
+                                ActionButton::new("position-tag-clear")
+                                    .icon(ActionIconName::Clear)
+                                    .tooltip(I18n::t(locale, "position-editor", "remove"))
+                                    .ghost()
+                                    .dense_nav()
+                                    .palette(p)
+                                    .disabled(!ready)
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.field.update(cx, |field, cx| {
+                                            field.set_value(String::new(), window, cx);
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+                .child(
+                    Textarea::new(&self.field)
+                        .accessibility_id("position-tag-lines")
+                        .aria_label(label("tagEntryLines"))
+                        .disabled(!ready),
+                ),
             )
+            .child(dialog_section_card(label("chooseTag"), None, p).child(
+                if self.annotation.is_none() && busy {
+                    div()
+                        .py(px(10.))
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "library", "loading"))
+                        .into_any_element()
+                } else {
+                    picker.into_any_element()
+                },
+            ))
             .child(
-                Textarea::new(&self.field)
-                    .accessibility_id("position-tag-lines")
-                    .aria_label(label("tagEntryLines"))
-                    .disabled(!ready),
-            )
-            .child(picker)
-            .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.))
+                dialog_footer_row(p)
                     .child(
                         ActionButton::new("position-tag-cancel")
                             .label(I18n::t(locale, "library", "cancel"))
@@ -655,7 +779,9 @@ impl Render for PositionTagEditor {
                     )
                     .child(
                         ActionButton::new("position-tag-save")
+                            .icon(ActionIconName::Save)
                             .label(I18n::t(locale, "library", "save"))
+                            .shortcut("Cmd+Enter")
                             .palette(p)
                             .primary()
                             .disabled(!ready)
@@ -717,6 +843,7 @@ mod tests {
                         color: None,
                     },
                 ],
+                loaded: true,
                 selected: None,
                 name: localized_input("annotation", "tagName", window, cx),
                 pending_removal: None,
