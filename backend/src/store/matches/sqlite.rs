@@ -100,12 +100,6 @@ pub(crate) struct OwnedImport {
     warnings: Vec<ImportWarning>,
 }
 
-impl OwnedImport {
-    pub(crate) fn source_hash(&self) -> &str {
-        &self.hash
-    }
-}
-
 impl From<MatchImport<'_>> for OwnedImport {
     fn from(prepared: MatchImport<'_>) -> Self {
         let MatchImport {

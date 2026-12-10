@@ -8,7 +8,6 @@ use crate::{
         LibraryAction, LibraryPage, LibraryQuery, MatchEdit, MatchEditTarget, MetadataWrite,
     },
     duplicate_matches::{self, DuplicateMatchPage, DuplicateMatchQuery},
-    library::standalone_import::{StandaloneImportReport, import_standalone_library},
     model::{ImportResponse, MatchSummary},
 };
 use std::path::{Path, PathBuf};
@@ -218,21 +217,6 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             api::import_match_from_path(&self.state, path, database_id).await
-        })
-    }
-
-    /// Imports matches, details, notes, saved positions, and practice history
-    /// from a NeonDojo Standalone SQLite library (`NDJ1`) into the active main
-    /// SQLite library (`NDJ2`).
-    pub fn import_standalone_library_path<'a>(
-        &'a self,
-        path: &'a Path,
-        database_id: Option<Uuid>,
-    ) -> FacadeFuture<'a, StandaloneImportReport> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            let library = self.state.library();
-            import_standalone_library(library, path, database_id).await
         })
     }
 

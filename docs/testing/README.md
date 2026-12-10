@@ -22,13 +22,6 @@ Never run destructive QA, upgrade rehearsals, or corpus stress tests against a p
   - `tutorial.mat` — small MAT match for fast import/analysis smoke tests
   - `rollout-54.sgf` — checker rollout reference position (`xs7BgCGY88gDQA:cAmvAAAAAAAE`)
 
-### Standalone decision reviewer (`NeonDojo Standalone.app`)
-
-- Build with `./tools/build_local_desktop.sh --standalone-sqlite --locked` and launch with a disposable library:
-  ```sh
-  open -n "target/local-desktop/NeonDojo Standalone.app" --args --sqlite-library /tmp/neondojo-standalone-qa.sqlite3
-  ```
-
 ---
 
 ## Manual release smoke checklist
@@ -81,11 +74,10 @@ Run this checklist on the packaged release bundle (`target/local-desktop/NeonDoj
 - [ ] Import a third-party `.apkg` / `.colpkg` (including an XG2Anki deck if available); verify interactive native board review, **Show original Anki card**, audio playback, and deck option presets.
 - [ ] Resize the board divider in Analysis, Flashcards, and Recurring Mistakes practice; verify double-click and **View → Reset Pane Widths** restore default widths.
 
-### 7. Backup, restore, and Standalone import
+### 7. Backup and restore
 
 - [ ] Export a `.neondojo-sqlite` backup in **Extras → Database backup**, modify the library, restore the backup, and confirm counts and local engine paths are preserved.
 - [ ] Click **Switch to Previous Library** and confirm toggling back works cleanly.
-- [ ] Import a Standalone `.sqlite3` or `.neondojo-sqlite` snapshot via **Import NeonDojo Standalone library** and confirm matches, checker bookmarks, notes, and practice attempts transfer without duplicates on reimport.
 
 ### 8. Localization and layout
 
@@ -128,16 +120,6 @@ For full automated Anki fidelity checks (source fields, templates, CSS, presets,
    ```
    See [Import corpus results](../import-corpus-results.md) for historical reference runs.
 
-### Standalone SQLite app smoke checklist
-
-Run against a disposable `--sqlite-library` in `NeonDojo Standalone.app`:
-
-- [ ] **Import XG…** (`WC2014.xg`) and **Import XG folder…**; check duplicate reporting and hidden-file skipping.
-- [ ] Navigate checker plays (jump to **Last**) and cube decisions (**Next cube** / **Previous cube**); save a note, quit, relaunch, and verify the most recently saved note and board reopen.
-- [ ] Open **Decisions**, filter by type, player, and **All errors**, and verify pre-roll **No double** hides the dice.
-- [ ] Open **Error search**, rank mistakes by equity loss, run **Practice results**, and check **Practice history**.
-- [ ] Test **Edit match details**, **Saved Positions** (including surviving source-match deletion), **Back up…**, **Restore…**, and **Switch to previous library**.
-
 ---
 
 ## Automated checks quick reference
@@ -145,7 +127,7 @@ Run against a disposable `--sqlite-library` in `NeonDojo Standalone.app`:
 | Goal | Command | Details |
 | --- | --- | --- |
 | Default local verification (committed `HEAD`) | `tools/verify_local.sh` | [Local verification](../development/testing.md#local-verification) |
-| Full pre-merge check (Standalone + docs + NeonGammon + TachiAI) | `tools/verify_local.sh --standalone --docs --neongammon --tachiai` | [Local verification](../development/testing.md#local-verification) |
+| Full pre-merge check (docs + NeonGammon + TachiAI) | `tools/verify_local.sh --docs --neongammon --tachiai` | [Local verification](../development/testing.md#local-verification) |
 | Uncommitted working-tree check | `tools/verify_local.sh --in-place` | [Local verification](../development/testing.md#local-verification) |
 | Full release verification & ZIP packaging | `tools/verify_local.sh --release` | [Release packaging](../development/testing.md#release-packaging-and-publication) |
 | Python helper & docs-checker unit tests | `python3 -m unittest discover -s tools -p 'test_*.py'` | [Verification](../development/testing.md#verification) |

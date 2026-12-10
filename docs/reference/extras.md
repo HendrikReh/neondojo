@@ -1,6 +1,6 @@
 # Extras
 
-Detailed behavior for version information, engine benchmarks, engine duels, database backups, and Standalone imports. For a guided overview, see the [Extras, Profiles & Settings user guide](../user-guide/settings-and-extras.md).
+Detailed behavior for version information, engine benchmarks, engine duels, and database backups. For a guided overview, see the [Extras, Profiles & Settings user guide](../user-guide/settings-and-extras.md).
 
 ---
 
@@ -92,12 +92,3 @@ Manage full portable SQLite backups of the active main library under **Extras �
 After a restore, choose **Extras → Database backup → Switch to Previous Library** to toggle back to the retained previous copy (prompting for any unsaved Analysis notes). The library you leave becomes the new previous copy, so you can toggle back again.
 
 NeonDojo retains the active and previous copies, up to two older generations in `.generations`, and the original library file on disk. Export standalone backups to preserve copies independently of generation pruning.
-
-### Import from NeonDojo Standalone
-
-Choose **Extras → Database backup → Import NeonDojo Standalone library** and select a Standalone `.sqlite3` library or `.neondojo-sqlite` snapshot to merge its contents into the open main library:
-
-- New full matches and their imported analyses import into the default collection (preserving dates and events cleared in Standalone). Bookmarked checker positions whose source match was deleted in Standalone go to the **Saved positions** system collection.
-- Checker bookmarks carry over (cube bookmarks are skipped and counted). Checker and cube notes carry over where a matching decision exists, keeping any existing main-library note without overwriting it.
-- Imported practice attempts appear under the **Standalone** game plan (cube attempts are unclassified) with their original local calendar dates preserved.
-- Re-running the import is idempotent: already-imported matches (even if moved to another collection), bookmarks, and practice attempts are skipped.

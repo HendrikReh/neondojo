@@ -4,7 +4,6 @@ pub mod anki_webview;
 pub mod app_context;
 pub mod assets;
 pub mod command_palette;
-pub mod decision_review;
 mod deck_documents;
 pub mod diagnostics;
 pub mod events;
@@ -2155,7 +2154,7 @@ mod tests {
             }
         }
 
-        // Dynamic `format!("severity.{}", grade.as_str())` in decision_review/list.rs.
+        // Dynamic `format!("severity.{}", value.id())` in workspaces/analysis/move_history.rs.
         for suffix in [
             "good",
             "inaccuracy",

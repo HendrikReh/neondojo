@@ -16,7 +16,7 @@ NeonDojo is a local backgammon study and play application for Apple Silicon macO
 | Native windows, controls, and workspaces | Use the [desktop crate](crates/neondojo-desktop/src/). Reuse its GPUI Kit controls in [ui/](crates/neondojo-desktop/src/ui/) and decision views in [review/](crates/neondojo-desktop/src/review/). Call the typed [BackendFacade](backend/src/facade/) in-process through the desktop Tokio bridge. Keep the WebKit surface scoped to third-party Anki cards. |
 | Board, rules, and language | Put rendering, animation, themes, and sound in [neondojo-board](crates/neondojo-board/). Put pure rules, legal turns, notation, and GNUbg IDs in [neondojo-rules](crates/neondojo-rules/). Use [neondojo-i18n](crates/neondojo-i18n/) for native English and German strings and locale-aware formatting. |
 | Backend behavior | Put validation, persistence, jobs and engine decisions in their owning [backend modules](docs/development/architecture.md#repository-layout). The desktop calls the typed facade. |
-| Storage | Use the embedded main [SQLite library](backend/src/library/) and its [single-writer store](backend/src/sqlite_store/). The standalone reviewer owns a separate file format. |
+| Storage | Use the embedded [SQLite library](backend/src/library/) and its [single-writer store](backend/src/sqlite_store/). |
 | Shared configuration | Change shared defaults in [configuration-options.json](shared/configuration-options.json) and check normalization with the [shared fixture](tests/fixtures/configuration-normalization.json). |
 
 Keep refactors focused. Preserve observable behavior, file formats, and errors unless the task calls for a change.
@@ -41,7 +41,7 @@ Keep refactors focused. Preserve observable behavior, file formats, and errors u
 
 ## Storage and user data
 
-The desktop runs on the main SQLite library. Standalone uses a separate SQLite format.
+The desktop runs on its embedded SQLite library.
 
 - Put new schema and queries in the SQLite library that owns the workflow. Preserve released schema versions and test migration from an existing file.
 - Preserve structured conflicts, stable pagination, Position and Match IDs, checker and cube perspective, incomplete analyses, engine snapshots and one FSRS schedule per card.

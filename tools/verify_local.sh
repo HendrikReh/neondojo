@@ -3,21 +3,19 @@
 #
 #   tools/verify_local.sh                 verify the committed HEAD in a clean worktree
 #   tools/verify_local.sh --in-place      verify this checkout, uncommitted changes included
-#   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
 #   tools/verify_local.sh --neongammon    run NeonGammon on the pinned 5.0.0 assets
 #   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
-#   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
+#   tools/verify_local.sh --release       verify, build and archive the desktop app and the handbook
 #
 # TACHIAI_ORACLE_DIR overrides where --tachiai reads BGBlitz's results
 # (default: local-data/tachiai-oracle in the main checkout).
 set -euo pipefail
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 in_place=0
-standalone=0
 documentation=0
 neongammon=0
 tachiai=0
@@ -26,13 +24,11 @@ rev=HEAD
 while [ $# -gt 0 ]; do
   case "$1" in
     --in-place) in_place=1 ;;
-    --standalone) standalone=1 ;;
     --docs) documentation=1 ;;
     --neongammon) neongammon=1 ;;
     --tachiai) tachiai=1 ;;
     --release)
       release=1
-      standalone=1
       documentation=1
       neongammon=1
       tachiai=1
@@ -106,18 +102,6 @@ step() {
   printf '\n==> %s\n' "$name"
   "$@"
   printf '    %s: %ss\n' "$name" "$((SECONDS - t))"
-}
-
-standalone_restore() {
-  cargo test --locked --release \
-    --target-dir target/local-desktop -p neondojo --lib decision_library::sqlite \
-    -- --test-threads=1
-}
-
-standalone_gpui() {
-  cargo test --locked --release \
-    --target-dir target/local-desktop -p neondojo-desktop --lib \
-    decision_review::tests:: -- --test-threads=1
 }
 
 # Verifies the hash-locked release wheel and extracts its assets directly
@@ -208,23 +192,17 @@ check_documentation() {
 
 archive_release() (
   local standard="$CARGO_TARGET_DIR/NeonDojo.app"
-  local standalone_app="$CARGO_TARGET_DIR/NeonDojo Standalone.app"
-  local version standalone_version short output scratch
+  local version short output scratch
   version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$standard/Contents/Info.plist")
-  standalone_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$standalone_app/Contents/Info.plist")
-  test "$version" = "$standalone_version"
   short=$(git rev-parse --short=12 "$commit")
   mkdir -p "$root/target/local-release"
   scratch=$(mktemp -d "$root/target/local-release/staging.XXXXXX")
   output="$root/target/local-release/$commit-${scratch##*.}"
   trap 'rm -rf -- "$scratch"' EXIT
   codesign --verify --strict "$standard"
-  codesign --verify --strict "$standalone_app"
   lipo -verify_arch arm64 "$standard/Contents/MacOS/neondojo-desktop"
-  lipo -verify_arch arm64 "$standalone_app/Contents/MacOS/neondojo-desktop"
-  test "$("$standalone_app/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
+  test "$("$standard/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
   ditto -c -k --sequesterRsrc --keepParent "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"
-  ditto -c -k --sequesterRsrc --keepParent "$standalone_app" "$scratch/NeonDojo-Standalone-$version-$short-arm64.zip"
   ditto -c -k "$root/target/docs-site" "$scratch/NeonDojo-Handbook-$version-$short.zip"
   printf '%s\n' "$commit" > "$scratch/COMMIT"
   (cd "$scratch" && shasum -a 256 ./*.zip > SHA256SUMS)
@@ -249,11 +227,6 @@ step "Rust unit and integration tests" env RUST_MIN_STACK=16777216 \
 step "Rust documentation tests" env RUST_MIN_STACK=16777216 \
   cargo test --locked --release --workspace --doc
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
-if [ "$standalone" = 1 ]; then
-  step "Standalone bundle" ./tools/build_local_desktop.sh --standalone-sqlite --locked
-  step "Standalone SQLite integration" standalone_restore
-  step "Standalone GPUI reviewer" standalone_gpui
-fi
 if [ "$neongammon" = 1 ]; then
   step "NeonGammon on the pinned assets" check_neongammon
 fi

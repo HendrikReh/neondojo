@@ -54,7 +54,6 @@ if [ -n "${CARGO_PROFILE_RELEASE_STRIP:-}" ] && [ "${CARGO_PROFILE_RELEASE_STRIP
 fi
 
 app_name=NeonDojo
-standalone_sqlite=false
 restart_app=false
 cargo_args=()
 pass_through=false
@@ -64,9 +63,6 @@ for arg in "$@"; do
         continue
     fi
     case "$arg" in
-        --standalone-sqlite)
-            standalone_sqlite=true
-            ;;
         --restart)
             restart_app=true
             ;;
@@ -81,10 +77,6 @@ for arg in "$@"; do
 done
 build=(cargo build)
 package_options=()
-if [ "$standalone_sqlite" = true ]; then
-    app_name="NeonDojo Standalone"
-    package_options+=(--standalone-sqlite)
-fi
 if [ "$restart_app" = true ]; then
     package_options+=(--restart)
 fi

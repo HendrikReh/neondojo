@@ -14,7 +14,6 @@ use crate::keybindings::{
 use crate::local_state::LocalUiState;
 use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::deck_picker::deck_picker;
@@ -38,7 +37,6 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::decision_library::{DecisionLibrary, ImportedPracticeQuestion};
 use neondojo::facade::BackendFacade;
 use neondojo::learning::{AddDecisionsResult, DecisionAddStatus, Deck};
 use neondojo::match_analysis::CubeEquityUnit as BackendCubeEquityUnit;
@@ -52,7 +50,6 @@ use neondojo::recurring_mistakes::{
 use neondojo_board::{BoardEvent, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_equity, localize_decision};
 use std::rc::Rc;
-use std::sync::Arc;
 use uuid::Uuid;
 
 // ── Add Decisions to Deck Dialog ─────────────────────────────────────────────
@@ -327,16 +324,6 @@ fn format_decision_deck_outcome(locale: Locale, outcome: &AddDecisionsResult) ->
 enum DecisionPracticeOutcome {
     Attempt(Box<MistakeAttempt>),
     Revealed(MistakeAnswer),
-    NotEvaluated(MistakeAnswer),
-}
-
-#[derive(Clone)]
-enum PracticeSource {
-    Native(MistakeReference),
-    Imported {
-        question: Arc<ImportedPracticeQuestion>,
-        library: Arc<DecisionLibrary>,
-    },
 }
 
 #[derive(Clone)]
@@ -346,39 +333,7 @@ struct RoundQuestion {
     players: [String; 2],
     game_no: i32,
     event: i32,
-    source: PracticeSource,
-}
-
-pub(crate) fn open_imported_practice(
-    window: &mut Window,
-    cx: &mut App,
-    questions: Vec<ImportedPracticeQuestion>,
-    library: Arc<DecisionLibrary>,
-) {
-    let busy = ModalBusyLock::new_entity(false, cx);
-    let dialog = cx.new(|cx| {
-        DecisionPracticeDialogView::with_questions(
-            None,
-            questions
-                .into_iter()
-                .map(|question| RoundQuestion {
-                    kind: question.kind.into(),
-                    position: question.position.clone(),
-                    players: question.players.clone(),
-                    game_no: question.game_no,
-                    event: question.event,
-                    source: PracticeSource::Imported {
-                        question: Arc::new(question),
-                        library: library.clone(),
-                    },
-                })
-                .collect(),
-            busy.clone(),
-            window,
-            cx,
-        )
-    });
-    DecisionPracticeDialogView::open_modal(dialog, busy, window, cx);
+    reference: MistakeReference,
 }
 
 pub(super) struct DecisionPracticeDialogView {
@@ -445,7 +400,7 @@ impl DecisionPracticeDialogView {
                 players: row.players,
                 game_no: row.reference.game_no,
                 event: row.reference.decision_no,
-                source: PracticeSource::Native(row.reference),
+                reference: row.reference,
             })
             .collect();
         Self::with_questions(facade, questions, busy, window, cx)
@@ -602,8 +557,7 @@ impl DecisionPracticeDialogView {
             let preview = self.outcome.as_ref().map(|o| {
                 let best = match o {
                     DecisionPracticeOutcome::Attempt(a) => &a.evaluation.best,
-                    DecisionPracticeOutcome::Revealed(r)
-                    | DecisionPracticeOutcome::NotEvaluated(r) => &r.best,
+                    DecisionPracticeOutcome::Revealed(r) => &r.best,
                 };
                 draft.project_notation_preview(best)
             });
@@ -643,35 +597,16 @@ impl DecisionPracticeDialogView {
             return;
         }
         self.error = None;
-        let task = match q.source {
-            PracticeSource::Imported { question, library } => {
-                Some(TokioBridge::write(cx, move || async move {
-                    let evaluation = library.check_practice_answer(&question, &answer).await?;
-                    let original = question.original.clone();
-                    Ok(match evaluation {
-                        Some(evaluation) => {
-                            DecisionPracticeOutcome::Attempt(Box::new(MistakeAttempt {
-                                evaluation,
-                                original,
-                            }))
-                        }
-                        None => DecisionPracticeOutcome::NotEvaluated(original),
-                    })
-                }))
-            }
-            PracticeSource::Native(reference) => {
-                let Some(facade) = self.facade.clone() else {
-                    return;
-                };
-                spawn_facade_write(cx, move || async move {
-                    let attempt = facade
-                        .attempt_recurring_mistake(MistakeAttemptRequest { reference, answer })
-                        .await?;
-                    Ok(DecisionPracticeOutcome::Attempt(Box::new(attempt)))
-                })
-            }
+        let Some(facade) = self.facade.clone() else {
+            return;
         };
-        let Some(task) = task else {
+        let reference = q.reference;
+        let Some(task) = spawn_facade_write(cx, move || async move {
+            let attempt = facade
+                .attempt_recurring_mistake(MistakeAttemptRequest { reference, answer })
+                .await?;
+            Ok(DecisionPracticeOutcome::Attempt(Box::new(attempt)))
+        }) else {
             return;
         };
         self.submitting = true;
@@ -710,14 +645,7 @@ impl DecisionPracticeDialogView {
             return;
         }
         self.error = None;
-        let reference = match q.source {
-            PracticeSource::Imported { question, .. } => {
-                self.outcome = Some(DecisionPracticeOutcome::Revealed(question.original.clone()));
-                self.sync_board(cx);
-                return;
-            }
-            PracticeSource::Native(reference) => reference,
-        };
+        let reference = q.reference;
         let Some(facade) = self.facade.clone() else {
             return;
         };
@@ -965,41 +893,24 @@ impl Render for DecisionPracticeDialogView {
             DecisionPracticeOutcome::Attempt(attempt) => {
                 render_attempt_feedback(locale, p, &q, &attempt.evaluation)
             }
-            DecisionPracticeOutcome::Revealed(ans) | DecisionPracticeOutcome::NotEvaluated(ans) => {
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .p(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(p.surface_alt)
-                    .border_1()
-                    .border_color(p.border)
-                    .when(
-                        matches!(outcome, DecisionPracticeOutcome::NotEvaluated(_)),
-                        |view| {
-                            let label = I18n::t(locale, "app", "matchAnalysis.unavailable");
-                            view.child(
-                                div()
-                                    .id("ds-prac-not-evaluated")
-                                    .test_support()
-                                    .role(gpui_kit::accesskit::Role::Group)
-                                    .aria_label(label)
-                                    .text_color(p.text)
-                                    .child(label),
-                            )
-                        },
-                    )
-                    .child(div().text_body().text_color(p.text).child(format!(
-                        "{}: {} · {}: {} · {}: {}",
-                        rm("best"),
-                        localize_decision(locale, &ans.best),
-                        rm("played"),
-                        localize_decision(locale, &ans.played),
-                        rm("loss"),
-                        format_decimal(locale, ans.equity_loss, 3, 3)
-                    )))
-                    .into_any_element()
-            }
+            DecisionPracticeOutcome::Revealed(ans) => div()
+                .v_flex()
+                .gap(px(4.0))
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .bg(p.surface_alt)
+                .border_1()
+                .border_color(p.border)
+                .child(div().text_body().text_color(p.text).child(format!(
+                    "{}: {} · {}: {} · {}: {}",
+                    rm("best"),
+                    localize_decision(locale, &ans.best),
+                    rm("played"),
+                    localize_decision(locale, &ans.played),
+                    rm("loss"),
+                    format_decimal(locale, ans.equity_loss, 3, 3)
+                )))
+                .into_any_element(),
         });
 
         let vp = window.viewport_size();
@@ -1068,20 +979,7 @@ impl Render for DecisionPracticeDialogView {
             .when_some(self.error.clone(), |this, err| {
                 this.child(StatusBanner::new("ds-prac-err", BannerKind::Error, err).palette(p))
             })
-            .when_some(feedback, |this, fb| this.child(fb))
-            .when_some(
-                self.outcome.as_ref().and_then(|_| match &q.source {
-                    PracticeSource::Imported { question, .. } => Some(&question.original),
-                    PracticeSource::Native(_) => None,
-                }),
-                |this, original| {
-                    this.child(div().text_meta().text_color(p.muted).child(format!(
-                        "{} · {}",
-                        original.engine,
-                        original.depth.as_deref().unwrap_or(rm("unknownDepth")),
-                    )))
-                },
-            );
+            .when_some(feedback, |this, fb| this.child(fb));
 
         div()
             .id("decision-practice-modal")
@@ -1151,10 +1049,7 @@ impl Render for DecisionPracticeDialogView {
                         div()
                             .text_meta()
                             .text_color(p.muted)
-                            .child(match &q.source {
-                                PracticeSource::Imported { .. } => rm("xgSource"),
-                                PracticeSource::Native(_) => rm("practiceHelp"),
-                            }),
+                            .child(rm("practiceHelp")),
                     ),
             )
             .child(
@@ -1324,12 +1219,12 @@ mod tests {
             players: ["Alice".into(), "Bob".into()],
             game_no: 1,
             event: 1,
-            source: PracticeSource::Native(MistakeReference {
+            reference: MistakeReference {
                 job_id: Some(Uuid::new_v4()),
                 imported_analysis_id: None,
                 game_no: 1,
                 decision_no: 1,
-            }),
+            },
         };
 
         cx.update_window(window, |_, window, cx| {

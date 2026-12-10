@@ -24,7 +24,7 @@ Inside `crates/neondojo-desktop/`, `TokioBridge` drives `BackendFacade` futures 
 | --- | --- |
 | [`mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/mod.rs) | `BackendFacade`, restore-coordination guard (`db_access_guard`), version/health, job status/cancellation, job event stream, and broadcast channel subscriptions |
 | [`analysis.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/analysis.rs) | Match/game/position analysis, candidate comparisons, dice equity, rollouts, cube context/chances, move explanations, notes, and statistics |
-| [`extras.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/extras.rs) | Engine benchmarks, engine duels, `.neondojo-sqlite` backup/restore, previous-library switching, and Standalone library import |
+| [`extras.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/extras.rs) | Engine benchmarks, engine duels, `.neondojo-sqlite` backup/restore, and previous-library switching |
 | [`library.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/library.rs) | Match collections, match search/filters/sorting, duplicate detection, metadata edits, imports, bulk actions, and exports |
 | [`library_jobs.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/library_jobs.rs) | Active library-wide analysis job snapshots (`LibraryJobScope`, `LibraryJobSnapshot`) for live list updates |
 | [`play.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/play.rs) | Live play sessions (vs Bot, Two Humans, manual dice, take back), actions, feedback modes, hints, SGF export, and learning reviews |

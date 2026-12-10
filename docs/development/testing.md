@@ -6,7 +6,7 @@ Automated verification suites, release packaging, handbook checks, SQLite query 
 
 ## Verification
 
-Run the default tests from the repository root. Storage tests create temporary SQLite libraries. Cargo builds SQLite 3.51.3 through the pinned `rusqlite` 0.39.0 dependency for development, tests and both packaged apps.
+Run the default tests from the repository root. Storage tests create temporary SQLite libraries. Cargo builds SQLite 3.51.3 through the pinned `rusqlite` 0.39.0 dependency for development, tests and the packaged app.
 
 ```sh
 cargo fmt --all --check
@@ -21,15 +21,13 @@ Run verification on the Apple Silicon Mac used to build and run NeonDojo.
 
 ```sh
 tools/verify_local.sh
-tools/verify_local.sh --standalone --docs --neongammon --tachiai
+tools/verify_local.sh --docs --neongammon --tachiai
 tools/verify_local.sh --in-place
 ```
 
 By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build outputs under `target/` and reuses the handbook builder’s ignored `.cache/` directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
 
 The default checks cover formatting, workspace Clippy, Rust tests with the SQLite library and Python tool tests.
-
-`--standalone` also builds the signed decision reviewer and runs its SQLite integration and GPUI checks.
 
 `--neongammon` runs NeonGammon on the pinned 5.0.0 assets: live checker, cube, and match analysis (`neongammon::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. `tools/neongammon/extract_assets.py` verifies the wheel's SHA-256 against the [wheel manifest](https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256) and extracts `neongammon/_assets/*` under `target/` (reusing `local-data/neongammon-5.0.0/assets` if present). The script takes the wheel from `local-data/neongammon-<version>/wheels` of the main checkout ([developer setup](../neongammon-native.md#download-and-extract-the-verified-wheel)), or downloads it with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip extraction. [Parity with the 5.0.0 wheel](../neongammon-native.md#parity-with-the-500-wheel)
 
@@ -55,7 +53,7 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
-A successful run includes the `--standalone`, `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the main SQLite app and standalone decision reviewer, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
+A successful run includes the `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the desktop app, verifies its local signature, builds the handbook, and archives the app bundle and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
 cd "/path/to/printed-release-directory"
@@ -124,14 +122,7 @@ cargo test --locked -p neondojo --lib library::
 cargo test --locked -p neondojo --test library_facade
 ```
 
-The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, backup and restore, and import from Standalone. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
-
-To test the [Standalone reviewer](architecture.md#standalone-sqlite-library), run its library and GPUI cases. They import into temporary files, check duplicates, paging and search, reopen notes and saved positions, and exercise backup, restore and library generations.
-
-```sh
-cargo test --locked -p neondojo --lib decision_library::
-cargo test --locked -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
-```
+The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
 #### Study browser and queue query plans
 

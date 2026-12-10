@@ -78,7 +78,6 @@ pub mod runtime;
 
 pub mod analysis_catalog;
 
-pub mod decision_library;
 pub mod library;
 pub mod sqlite_store;
 mod worker_lease;

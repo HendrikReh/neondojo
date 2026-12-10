@@ -41,7 +41,6 @@ Keep portable `.neondojo-sqlite` snapshots of your entire library (matches, anal
 - **Export backup:** Saves a verified `.neondojo-sqlite` snapshot (within the 16 GiB restore limit).
 - **Restore backup:** Choose a compatible snapshot to preview counts, compare against your current library, and replace the active library. Your Mac keeps its local GNUbg path, engine thread counts, opening-book paths, and benchmark machine identity. Finish active benchmarks, duels, AI assessments, or Anki syncs before restoring.
 - **Switch to Previous Library:** After any restore, toggle back to the retained previous copy in one click.
-- **Import NeonDojo Standalone library:** Merge matches, bookmarks, notes, and practice attempts from a `NeonDojo Standalone` library or backup into your main library.
 
 ```mermaid
 sequenceDiagram
