@@ -6,6 +6,18 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-10
+
+### Added
+
+- **Player profile details.** **Edit profile** in **Player database** stores a country (chosen by name or three-letter code and shown as a flag in the directory), a year of birth, a manually entered **Profile PR**, a comment and tags. Merging two profiles keeps the retained profile's values, fills its blank fields from the absorbed profile and combines both sets of tags. Existing libraries are migrated when they are opened. [Player database](docs/reference/library.md#player-database)
+- **Year-only match dates.** **Played on** in **Edit match details** accepts a four-digit year such as `1998` as well as a full date. A match with only a year appears in every played-date range that overlaps that year. [Table and metadata](docs/reference/library.md#table-and-metadata)
+
+### Changed
+
+- **Profile choice at every launch.** NeonDojo opens **Choose a profile** before the workspace becomes usable, with the last-used configuration profile preselected. Confirm with **Continue**, switch to another profile, create a named profile from NeonDojo's defaults with **Create profile…**, or choose **Quit NeonDojo**. [Configuration profiles](docs/reference/settings.md#configuration-profiles)
+- **Shared tag editor in Match database.** **Edit match details** uses the same searchable tag cloud as **Edit position tags**, with **Clear tags** to empty the field. **Tags** in the selection toolbar edits tags on their own: one selected match starts with its current tags, and several selected matches get separate **Add tags** and **Remove tags** clouds. [Bulk actions and exports](docs/reference/library.md#bulk-actions-and-exports)
+
 ### Fixed
 
 - **No copy of a running Competition match.** **Copy** in **Match database** is unavailable for a Competition match that is still being played, and the library refuses such a copy. A copy made mid-match could be analyzed before the match ended and counted toward the performance rating next to the original. [Match database](docs/reference/library.md#match-databases) · [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
@@ -376,7 +388,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/HendrikReh/neondojo/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/HendrikReh/neondojo/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/HendrikReh/neondojo/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/HendrikReh/neondojo/compare/v2.3.0...v2.4.0
