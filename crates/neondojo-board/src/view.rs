@@ -287,7 +287,7 @@ impl BoardPaintCache {
     }
 }
 
-/// Interactive GPU-accelerated Backgammon Board view supporting all 9 built-in
+/// Interactive GPU-accelerated Backgammon Board view supporting the built-in
 /// themes, 13 BGBlitz ZIP themes, mixed piece artwork, 4 orientations, move
 /// preview arrows, live animations, hit-testing, and game audio.
 pub struct BoardView {

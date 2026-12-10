@@ -217,11 +217,7 @@ pub fn default_profile_configuration(
             match_length: 7,
         },
         appearance: ConfigurationAppearance {
-            ui_theme: match palette_id {
-                NeonPaletteId::Graphite => ConfigurationUiTheme::Graphite,
-                NeonPaletteId::Club => ConfigurationUiTheme::Club,
-                NeonPaletteId::Paper => ConfigurationUiTheme::Paper,
-            },
+            ui_theme: palette_id_to_ui_theme(palette_id),
             mode: match mode {
                 ThemeMode::Light => ConfigurationMode::Light,
                 ThemeMode::Dark => ConfigurationMode::Dark,
@@ -536,6 +532,8 @@ pub fn ui_theme_to_palette_id(theme: &ConfigurationUiTheme) -> NeonPaletteId {
         ConfigurationUiTheme::Graphite => NeonPaletteId::Graphite,
         ConfigurationUiTheme::Club => NeonPaletteId::Club,
         ConfigurationUiTheme::Paper => NeonPaletteId::Paper,
+        ConfigurationUiTheme::Ocean => NeonPaletteId::Ocean,
+        ConfigurationUiTheme::Leonie => NeonPaletteId::Leonie,
     }
 }
 
@@ -545,6 +543,8 @@ pub fn palette_id_to_ui_theme(palette: NeonPaletteId) -> ConfigurationUiTheme {
         NeonPaletteId::Graphite => ConfigurationUiTheme::Graphite,
         NeonPaletteId::Club => ConfigurationUiTheme::Club,
         NeonPaletteId::Paper => ConfigurationUiTheme::Paper,
+        NeonPaletteId::Ocean => ConfigurationUiTheme::Ocean,
+        NeonPaletteId::Leonie => ConfigurationUiTheme::Leonie,
     }
 }
 

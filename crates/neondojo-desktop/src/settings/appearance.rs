@@ -1,6 +1,6 @@
 //! Settings → Appearance section.
 //!
-//! Renders Interface Theme (`Graphite`, `Club`, `Paper`) and Display Mode
+//! Renders Interface Theme and Display Mode
 //! (`Light`, `Dark`, `System`) pickers alongside a scoped `&NeonPalette`
 //! live preview card that does NOT mutate the active shell theme until Apply.
 

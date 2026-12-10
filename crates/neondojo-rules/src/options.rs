@@ -167,7 +167,8 @@ mod tests {
         assert_eq!(engine_default_threads("neongammon", "analysis"), 4);
         assert_eq!(engine_default_threads("neongammon", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
-        assert_eq!(board_themes().len(), 9);
+        assert!(valid_board_theme("leonie"));
+        assert_eq!(board_themes().len(), 10);
         assert!(board_themes().contains(&"forest"));
         assert!(board_themes().iter().all(|t| !t.starts_with("bgblitz:")));
         assert!(valid_board_theme("forest"));

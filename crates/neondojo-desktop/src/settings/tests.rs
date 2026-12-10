@@ -746,12 +746,19 @@ async fn board_settings_keeps_valid_bgblitz_theme_and_shows_warning_on_corrupt_z
         assert_eq!(view.bgblitz_themes[0].id, "bgblitz:synthetic-board");
         assert_eq!(view.bgblitz_scan_warnings.len(), 1);
         assert_eq!(view.bgblitz_scan_warnings[0].filename, "aaa_corrupt.zip");
+        assert!(window.find("settings-board-scan-warnings").visible());
+
+        window.scroll(
+            "settings-board-gallery-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1800.))),
+            cx,
+        );
+        window.render_frame(cx);
         assert!(
             window
                 .find("settings-board-tile-wrap-bgblitz:synthetic-board")
                 .visible()
         );
-        assert!(window.find("settings-board-scan-warnings").visible());
     })
     .unwrap();
 }

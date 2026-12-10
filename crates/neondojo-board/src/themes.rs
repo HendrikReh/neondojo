@@ -1,5 +1,5 @@
-//! Built-in board themes (9 surfaces, 6 embedded SVGs, 24 WebP checkers, 9 WebP
-//! cubes), direct Rust BGBlitz ZIP theme loader with full `prepare_themes.py`
+//! Built-in board surfaces and pieces, direct Rust BGBlitz ZIP theme loader
+//! with full `prepare_themes.py`
 //! security parity, Rec.709 luminance light/dark assignment, and GPUI
 //! `RenderImage` texture cache (`RGBA → BGRA` swap, quantized `resvg` surface
 //! cache, `~320×216` gallery thumbnails, and LRU eviction via `cx.drop_image`).
@@ -130,15 +130,16 @@ pub const SURFACE_RASTER_BUCKET_PX: u32 = 64;
 /// Default max resident full-resolution BGBlitz themes in GPU atlas memory.
 pub const DEFAULT_MAX_RESIDENT_BGBLITZ: usize = 3;
 
-// Embedded built-in SVG surfaces (6 textured finishes).
+// Embedded built-in SVG surfaces.
 const SURFACE_MOONSTONE_SVG: &[u8] = include_bytes!("../assets/surfaces/moonstone.svg");
 const SURFACE_VIRIDIAN_SVG: &[u8] = include_bytes!("../assets/surfaces/viridian.svg");
 const SURFACE_TERRA_ROSSA_SVG: &[u8] = include_bytes!("../assets/surfaces/terra-rossa.svg");
 const SURFACE_ION_SVG: &[u8] = include_bytes!("../assets/surfaces/ion.svg");
 const SURFACE_PELAGIC_SVG: &[u8] = include_bytes!("../assets/surfaces/pelagic.svg");
 const SURFACE_CARBON_SVG: &[u8] = include_bytes!("../assets/surfaces/carbon.svg");
+const SURFACE_LEONIE_SVG: &[u8] = include_bytes!("../assets/surfaces/leonie.svg");
 
-// Embedded built-in 192×192 WebP checkers (24 files).
+// Embedded built-in 192×192 WebP checkers.
 const CHECKER_MOONSTONE_W0: &[u8] = include_bytes!("../assets/checkers/moonstone-white-0.webp");
 const CHECKER_MOONSTONE_W1: &[u8] = include_bytes!("../assets/checkers/moonstone-white-1.webp");
 const CHECKER_MOONSTONE_B0: &[u8] = include_bytes!("../assets/checkers/moonstone-black-0.webp");
@@ -163,8 +164,12 @@ const CHECKER_CARBON_W0: &[u8] = include_bytes!("../assets/checkers/carbon-white
 const CHECKER_CARBON_W1: &[u8] = include_bytes!("../assets/checkers/carbon-white-1.webp");
 const CHECKER_CARBON_B0: &[u8] = include_bytes!("../assets/checkers/carbon-black-0.webp");
 const CHECKER_CARBON_B1: &[u8] = include_bytes!("../assets/checkers/carbon-black-1.webp");
+const CHECKER_LEONIE_W0: &[u8] = include_bytes!("../assets/checkers/leonie-white-0.webp");
+const CHECKER_LEONIE_W1: &[u8] = include_bytes!("../assets/checkers/leonie-white-1.webp");
+const CHECKER_LEONIE_B0: &[u8] = include_bytes!("../assets/checkers/leonie-black-0.webp");
+const CHECKER_LEONIE_B1: &[u8] = include_bytes!("../assets/checkers/leonie-black-1.webp");
 
-// Embedded built-in 192×192 WebP cubes (9 files).
+// Embedded built-in 192×192 WebP cubes.
 const CUBE_FOREST: &[u8] = include_bytes!("../assets/cubes/forest.webp");
 const CUBE_WALNUT: &[u8] = include_bytes!("../assets/cubes/walnut.webp");
 const CUBE_SLATE: &[u8] = include_bytes!("../assets/cubes/slate.webp");
@@ -174,8 +179,9 @@ const CUBE_TERRA_ROSSA: &[u8] = include_bytes!("../assets/cubes/terra-rossa.webp
 const CUBE_ION: &[u8] = include_bytes!("../assets/cubes/ion.webp");
 const CUBE_PELAGIC: &[u8] = include_bytes!("../assets/cubes/pelagic.webp");
 const CUBE_CARBON: &[u8] = include_bytes!("../assets/cubes/carbon.webp");
+const CUBE_LEONIE: &[u8] = include_bytes!("../assets/cubes/leonie.webp");
 
-/// Canonical identifiers for the 9 built-in board themes.
+/// Canonical identifiers for the built-in board themes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BuiltInThemeId {
     Forest,
@@ -187,10 +193,11 @@ pub enum BuiltInThemeId {
     Ion,
     Pelagic,
     Carbon,
+    Leonie,
 }
 
 impl BuiltInThemeId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Forest,
         Self::Walnut,
         Self::Slate,
@@ -200,6 +207,7 @@ impl BuiltInThemeId {
         Self::Ion,
         Self::Pelagic,
         Self::Carbon,
+        Self::Leonie,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -213,6 +221,7 @@ impl BuiltInThemeId {
             Self::Ion => "ion",
             Self::Pelagic => "pelagic",
             Self::Carbon => "carbon",
+            Self::Leonie => "leonie",
         }
     }
 
@@ -227,6 +236,7 @@ impl BuiltInThemeId {
             Self::Ion => "Ion",
             Self::Pelagic => "Pelagic",
             Self::Carbon => "Carbon",
+            Self::Leonie => "Leonie",
         }
     }
 
@@ -241,6 +251,7 @@ impl BuiltInThemeId {
             "ion" => Some(Self::Ion),
             "pelagic" => Some(Self::Pelagic),
             "carbon" => Some(Self::Carbon),
+            "leonie" => Some(Self::Leonie),
             _ => None,
         }
     }
@@ -254,6 +265,7 @@ impl BuiltInThemeId {
             Self::Ion => Some(SURFACE_ION_SVG),
             Self::Pelagic => Some(SURFACE_PELAGIC_SVG),
             Self::Carbon => Some(SURFACE_CARBON_SVG),
+            Self::Leonie => Some(SURFACE_LEONIE_SVG),
         }
     }
 
@@ -272,6 +284,8 @@ impl BuiltInThemeId {
             (Self::Pelagic, false) => Some([CHECKER_PELAGIC_B0, CHECKER_PELAGIC_B1]),
             (Self::Carbon, true) => Some([CHECKER_CARBON_W0, CHECKER_CARBON_W1]),
             (Self::Carbon, false) => Some([CHECKER_CARBON_B0, CHECKER_CARBON_B1]),
+            (Self::Leonie, true) => Some([CHECKER_LEONIE_W0, CHECKER_LEONIE_W1]),
+            (Self::Leonie, false) => Some([CHECKER_LEONIE_B0, CHECKER_LEONIE_B1]),
         }
     }
 
@@ -286,6 +300,7 @@ impl BuiltInThemeId {
             Self::Ion => CUBE_ION,
             Self::Pelagic => CUBE_PELAGIC,
             Self::Carbon => CUBE_CARBON,
+            Self::Leonie => CUBE_LEONIE,
         }
     }
 
@@ -417,6 +432,20 @@ impl BuiltInThemeId {
                 cube_numeral: 0xf5f4eb,
                 die_light: 0xf3f0e9,
                 die_dark: 0x222229,
+            },
+            Self::Leonie => BuiltInBoardPalette {
+                frame: 0x753954,
+                felt: 0xf5bfd9,
+                bar: 0x6f3552,
+                point_light: 0xffe1ed,
+                point_dark: 0xaf5284,
+                white_checker: 0xffedf5,
+                black_checker: 0x633054,
+                inlay: Some(0xe9a1c4),
+                point_number: 0xfff2f8,
+                cube_numeral: 0x592b47,
+                die_light: 0xffedf5,
+                die_dark: 0x633054,
             },
         }
     }
@@ -2232,7 +2261,7 @@ mod tests {
     }
 
     #[test]
-    fn all_nine_builtin_themes_produce_cached_gallery_assets() {
+    fn all_builtin_themes_produce_cached_gallery_assets() {
         for theme in BuiltInThemeId::ALL {
             let assets = builtin_gallery_assets(theme);
             assert!(assets.cube.is_some(), "gallery cube missing for {theme:?}");
@@ -2258,7 +2287,7 @@ mod tests {
     }
 
     #[test]
-    fn all_nine_builtin_themes_decode_surfaces_checkers_and_cubes() {
+    fn all_builtin_themes_decode_surfaces_checkers_and_cubes() {
         let mut cache = ThemeAtlasCache::default();
         for theme in BuiltInThemeId::ALL {
             assert_eq!(BuiltInThemeId::parse(theme.as_str()), Some(theme));

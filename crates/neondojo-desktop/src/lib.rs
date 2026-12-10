@@ -351,7 +351,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[gpui_kit::test]
-    async fn all_six_palettes_apply_to_gpui_theme_and_meet_wcag_contrast(
+    async fn all_palettes_apply_to_gpui_theme_and_meet_wcag_contrast(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(|cx| {
@@ -707,7 +707,7 @@ mod tests {
                 .clone();
             let cmd_state2 = palette2.read(cx).command_state().clone();
             cmd_state2.update(cx, |state, cx| {
-                state.set_query("club", window, cx);
+                state.set_query("ocean", window, cx);
                 state.focus(window, cx);
             });
             window.render_frame(cx);
@@ -720,7 +720,7 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(
                 cx.global::<NeonTheme>().palette_id,
-                NeonPaletteId::Club,
+                NeonPaletteId::Ocean,
                 "Command Palette must apply the selected appearance palette"
             );
         })
@@ -1138,7 +1138,7 @@ mod tests {
                 Some(true)
             );
 
-            // Switch to Appearance: choose Club + Dark -> scoped preview stays isolated until Apply
+            // Switch to Appearance: choose Ocean + Dark -> scoped preview stays isolated until Apply
             window.click("settings-cat-appearance", cx);
             window.render_frame(cx);
             assert!(window.find("settings-ui-appearance-preview").visible());
@@ -1152,11 +1152,11 @@ mod tests {
                 window.within(mode).find_by_label("System").checked(),
                 Some(true)
             );
-            window.within(palette).click(1usize, cx);
+            window.within(palette).click(3usize, cx);
             window.within(mode).click(1usize, cx);
             window.render_frame(cx);
             assert_eq!(
-                window.within(palette).find_by_label("Club").checked(),
+                window.within(palette).find_by_label("Ocean").checked(),
                 Some(true)
             );
             assert_eq!(
@@ -1202,14 +1202,14 @@ mod tests {
             window.render_frame(cx);
             assert!(window.find("settings-draft-guard-body").visible());
 
-            // Click Apply & Continue inside the draft guard -> applies live DE + Club Dark and closes!
+            // Click Apply & Continue inside the draft guard -> applies live DE + Ocean Dark and closes!
             window.click("draft-guard-apply", cx);
             window.render_frame(cx);
 
             assert!(!window.has_active_dialog(cx));
             assert_eq!(current_locale(cx), Locale::De);
             let active = NeonTheme::current_palette(cx);
-            assert_eq!(active.id, NeonPaletteId::Club);
+            assert_eq!(active.id, NeonPaletteId::Ocean);
             assert_eq!(active.mode, ResolvedMode::Dark);
 
             // Verify live re-translation of AppError notice & workspace labels
@@ -1291,7 +1291,7 @@ mod tests {
         LocalUiState::flush_pending_saves();
         let reloaded = LocalUiState::load_or_default(&state_path);
         assert_eq!(reloaded.locale, "en");
-        assert_eq!(reloaded.appearance.theme, NeonPaletteId::Club);
+        assert_eq!(reloaded.appearance.theme, NeonPaletteId::Ocean);
         assert_eq!(reloaded.appearance.mode, ThemeMode::Dark);
     }
 

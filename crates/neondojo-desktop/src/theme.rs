@@ -1,4 +1,4 @@
-//! NeonDojo design system: 6 color palettes, semantic error severities,
+//! NeonDojo design system: interface palettes, semantic error severities,
 //! sRGB `color-mix` derivation, typography scale, tabular numerals, and
 //! `gpui-kit` theme projection.
 //!
@@ -49,16 +49,26 @@ pub enum NeonPaletteId {
     Graphite,
     Club,
     Paper,
+    Ocean,
+    Leonie,
 }
 
 impl NeonPaletteId {
-    pub const ALL: &'static [Self] = &[Self::Graphite, Self::Club, Self::Paper];
+    pub const ALL: &'static [Self] = &[
+        Self::Graphite,
+        Self::Club,
+        Self::Paper,
+        Self::Ocean,
+        Self::Leonie,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Graphite => "graphite",
             Self::Club => "club",
             Self::Paper => "paper",
+            Self::Ocean => "ocean",
+            Self::Leonie => "leonie",
         }
     }
 
@@ -67,6 +77,8 @@ impl NeonPaletteId {
             Self::Graphite => "Graphite",
             Self::Club => "Club",
             Self::Paper => "Paper",
+            Self::Ocean => "Ocean",
+            Self::Leonie => "Leonie",
         }
     }
 
@@ -74,6 +86,8 @@ impl NeonPaletteId {
         match value.trim().to_ascii_lowercase().as_str() {
             "club" => Self::Club,
             "paper" => Self::Paper,
+            "ocean" => Self::Ocean,
+            "leonie" => Self::Leonie,
             _ => Self::Graphite,
         }
     }
@@ -360,6 +374,50 @@ impl NeonPalette {
                 RgbHex(0xd0aae6),
                 RgbHex(0x453248),
             ),
+            (NeonPaletteId::Ocean, ResolvedMode::Light) => (
+                RgbHex(0xe5ecfb),
+                RgbHex(0xf7faff),
+                RgbHex(0xedf3fd),
+                RgbHex(0x192e50),
+                RgbHex(0x4c6285),
+                RgbHex(0xcad7ec),
+                RgbHex(0x667fa8),
+                RgbHex(0x2255ad),
+                RgbHex(0xd8e6fc),
+            ),
+            (NeonPaletteId::Ocean, ResolvedMode::Dark) => (
+                RgbHex(0x10182d),
+                RgbHex(0x172541),
+                RgbHex(0x202f50),
+                RgbHex(0xe6efff),
+                RgbHex(0xa9bbdc),
+                RgbHex(0x30466d),
+                RgbHex(0x789ac4),
+                RgbHex(0x8cb9ff),
+                RgbHex(0x263d66),
+            ),
+            (NeonPaletteId::Leonie, ResolvedMode::Light) => (
+                RgbHex(0xf7e5ef),
+                RgbHex(0xfff7fb),
+                RgbHex(0xfaeaf3),
+                RgbHex(0x43223b),
+                RgbHex(0x785268),
+                RgbHex(0xe8cadc),
+                RgbHex(0x936585),
+                RgbHex(0x9b326d),
+                RgbHex(0xf2d8e8),
+            ),
+            (NeonPaletteId::Leonie, ResolvedMode::Dark) => (
+                RgbHex(0x211522),
+                RgbHex(0x2c1b2d),
+                RgbHex(0x382337),
+                RgbHex(0xfaeaf4),
+                RgbHex(0xd2afc6),
+                RgbHex(0x573a52),
+                RgbHex(0xa57c99),
+                RgbHex(0xf1a4ce),
+                RgbHex(0x513049),
+            ),
         };
 
         let (
@@ -484,7 +542,7 @@ impl NeonPalette {
     /// - `+1.0`: strongly above mean (rich emerald-teal)
     ///
     /// Every stop and interpolated point maintains >= 5.5:1 WCAG AA text
-    /// contrast across all 6 NeonDojo palettes without flipping text polarity.
+    /// contrast across the NeonDojo palettes without flipping text polarity.
     pub fn equity_heatmap_hex(&self, intensity: f32) -> (RgbHex, RgbHex) {
         let t = if intensity.is_finite() {
             intensity.clamp(-1.0, 1.0)
@@ -881,7 +939,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn approved_six_palettes_match_exact_hex_tokens() {
+    fn palettes_match_exact_hex_tokens() {
         let expected = [
             (
                 NeonPaletteId::Graphite,
@@ -925,6 +983,34 @@ mod tests {
                 0x2b2525,
                 0xd0aae6,
             ),
+            (
+                NeonPaletteId::Ocean,
+                ResolvedMode::Light,
+                0xe5ecfb,
+                0xf7faff,
+                0x2255ad,
+            ),
+            (
+                NeonPaletteId::Ocean,
+                ResolvedMode::Dark,
+                0x10182d,
+                0x172541,
+                0x8cb9ff,
+            ),
+            (
+                NeonPaletteId::Leonie,
+                ResolvedMode::Light,
+                0xf7e5ef,
+                0xfff7fb,
+                0x9b326d,
+            ),
+            (
+                NeonPaletteId::Leonie,
+                ResolvedMode::Dark,
+                0x211522,
+                0x2c1b2d,
+                0xf1a4ce,
+            ),
         ];
 
         for (id, mode, bg, surface, accent) in expected {
@@ -946,7 +1032,7 @@ mod tests {
     /// Verifies WCAG 2.1 SC 1.4.11 non-text contrast requirements,
     /// including `selected` rows/bars, focus rings, and semantic `Alert` wash contrast.
     #[test]
-    fn control_border_meets_wcag_3_to_1_across_all_six_palettes() {
+    fn control_border_meets_wcag_3_to_1_across_all_palettes() {
         for &id in NeonPaletteId::ALL {
             for &mode in ResolvedMode::ALL {
                 let p = NeonPalette::resolve(id, mode);
