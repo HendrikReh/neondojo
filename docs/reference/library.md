@@ -4,6 +4,8 @@ Detailed behavior for match collections, duplicate detection, import formats, sa
 
 In every desktop table, click column headings to sort/reverse, drag header right edges to resize, and customize visible columns under **Columns** — NeonDojo persists column widths and sort orders locally on this Mac.
 
+Use **Rows per page** below the match table, Player Directory, player match list, Saved Positions, or analyzed-decision results to choose **50**, **75**, or **100**. Each table starts at **50** and remembers its own setting on this Mac. Changing the size returns to page 1 with the current filters and any checked rows still selected.
+
 ---
 
 ## Match databases
@@ -23,7 +25,7 @@ In every desktop table, click column headings to sort/reverse, drag header right
 
 ### Filtering and navigating matches
 
-- Loads 50 rows per page; sorting applies across all matching rows before pagination (names case-insensitively via Unicode folding; IDs, PR, scores, positions, games, and moves numerically; missing values last).
+- Sorting applies across all matching rows before pagination. Names sort case-insensitively with Unicode folding. IDs, PR, scores, positions, games, and moves sort numerically. Missing values sort last.
 - Quick search matches players, filenames, display names, events, rounds, tags, and comments. Expandable panels (**Filters**, **Notes**, **Position ID**, **Duplicates**) toggle cleanly while keeping inputs, and applied filters stay visible as removable chips.
 - **Advanced filters** include player, match name, event, location, round, played or imported dates, tag, comment, match type, result, and match-point range. Enter dates as `YYYY-MM-DD`, German `D.M.YYYY`, or English `M/D/YYYY` with a four-digit year. Invalid dates show an inline note and are excluded from the search.
 - **Exact Position ID search:** Lists every occurrence as its own row with **Database**, **Game**, and **Move** columns (clicking the move number opens that exact occurrence; checkboxes still select the parent match once).

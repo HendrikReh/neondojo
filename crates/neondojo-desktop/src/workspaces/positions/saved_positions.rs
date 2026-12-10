@@ -32,7 +32,9 @@ use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
-use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::pagination::{
+    NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
+};
 use crate::workspaces::scope_picker::database_scope_choices;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
@@ -61,9 +63,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use uuid::Uuid;
-
-/// Page size for Saved Positions pagination.
-pub const SAVED_PAGE_SIZE: i64 = 25;
 
 /// Events emitted by [`SavedPositionsView`] to [`super::PositionsWorkspace`].
 #[derive(Debug, Clone)]
@@ -516,6 +515,7 @@ pub struct SavedPositionsView {
 
     // Results & pagination
     pub(super) page: i64,
+    page_size: usize,
     total: i64,
     pub(super) items: Vec<PositionBrowserHit>,
     loading: bool,
@@ -723,6 +723,7 @@ impl SavedPositionsView {
             databases: Vec::new(),
             saved_searches: SavedSearchesState::default(),
             page: 1,
+            page_size: saved_page_size("saved-positions", cx),
             total: 0,
             items: Vec::new(),
             loading: false,
@@ -1140,10 +1141,11 @@ impl SavedPositionsView {
         self.load_error = None;
         let filters = self.definition.clone();
         let req_page = self.page;
+        let limit = self.page_size as i64;
 
         let Some(task) = spawn_facade_read(cx, move || async move {
             facade
-                .search_saved_positions(filters, None, Some(req_page), Some(SAVED_PAGE_SIZE))
+                .search_saved_positions(filters, None, Some(req_page), Some(limit))
                 .await
         }) else {
             self.loading = false;
@@ -2264,7 +2266,7 @@ impl SavedPositionsView {
             })
         });
 
-        let last_page = ((self.total.max(0) as usize).div_ceil(SAVED_PAGE_SIZE as usize)).max(1);
+        let last_page = (self.total.max(0) as usize).div_ceil(self.page_size).max(1);
         let ent_page = ent.clone();
 
         let mut wrapper = div()
@@ -2448,25 +2450,43 @@ impl SavedPositionsView {
                     div()
                         .h_flex()
                         .items_center()
+                        .flex_wrap()
                         .justify_between()
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .text_meta()
                                 .text_color(p.muted)
                                 .child(pb("selectionLimit")),
                         )
-                        .child(
-                            NumberedSearchPagination::new(
-                                "saved-positions-pagination",
-                                self.page.max(1) as usize,
-                                last_page,
-                            )
-                            .disabled(self.loading)
-                            .palette(p)
-                            .on_select(move |target, _, cx| {
-                                ent_page.update(cx, |v, cx| v.load_page(target as i64, cx));
+                        .child(rows_per_page(
+                            "saved-positions-page-size",
+                            self.page_size,
+                            p,
+                            cx,
+                            cx.listener(|view, &size, _, cx| {
+                                view.page_size = size;
+                                save_page_size("saved-positions", size, cx);
+                                view.table_state
+                                    .update(cx, |table, cx| table.scroll_to_row(0, cx));
+                                view.load_page(1, cx);
+                                cx.notify();
                             }),
-                        ),
+                        ))
+                        .when(last_page > 1, |footer| {
+                            footer.child(
+                                NumberedSearchPagination::new(
+                                    "saved-positions-pagination",
+                                    self.page.max(1) as usize,
+                                    last_page,
+                                )
+                                .disabled(self.loading)
+                                .palette(p)
+                                .on_select(move |target, _, cx| {
+                                    ent_page.update(cx, |v, cx| v.load_page(target as i64, cx));
+                                }),
+                            )
+                        }),
                 );
         }
 

@@ -34,8 +34,6 @@ pub const MAX_SELECTION: usize = 100;
 pub const MAX_EXPORT_SELECTION: usize = 50;
 /// Maximum combined export payload size enforced by the backend (64 MiB).
 pub const MAX_EXPORT_BYTES: usize = 64 * 1024 * 1024;
-/// Default page size for the match table.
-pub const PAGE_SIZE: usize = 50;
 /// Default page size for annotation / notes search.
 pub const NOTES_PAGE_SIZE: usize = 20;
 /// Default group page size for the cursor-paged duplicate match finder.
@@ -1025,6 +1023,7 @@ impl LibraryFilterState {
         sort: &str,
         direction: SortDirection,
         page: usize,
+        page_size: usize,
     ) -> LibraryQuery {
         let valid_pos = non_empty_trimmed(&self.position_id).filter(|p| is_valid_position_id(p));
         let effective_sort =
@@ -1072,7 +1071,7 @@ impl LibraryFilterState {
             direction: Some(direction.as_str().to_string()),
             after: None,
             page: Some(page.max(1) as i64),
-            limit: Some(PAGE_SIZE as i64),
+            limit: Some(page_size as i64),
         }
     }
 

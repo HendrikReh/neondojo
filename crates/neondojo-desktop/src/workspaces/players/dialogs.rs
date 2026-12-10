@@ -632,6 +632,7 @@ impl PlayerMergeDialogView {
             direction: Some(PlayerSortDirection::Desc),
             exclude_id: Some(self.target.profile.id),
             page: Some(1),
+            limit: None,
         };
         let locale = current_locale(cx);
         let Some(read_task) =
@@ -1454,6 +1455,7 @@ impl VirtualProfileMemberDialogView {
             direction: Some(PlayerSortDirection::Desc),
             exclude_id: None,
             page: Some(1),
+            limit: None,
         };
         let locale = current_locale(cx);
         let Some(read_task) =

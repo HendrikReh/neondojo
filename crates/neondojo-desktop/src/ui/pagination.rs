@@ -3,19 +3,72 @@
 //! Displays First, Previous (`‹`), up to 5 nearby page numbers with tabular
 //! numerals, Next (`›`), and Last controls.
 
-use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::{i18n::current_locale, local_state::LocalUiState};
 use gpui_kit::{
     App, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     base::{Pagination, PaginationState, StyledExt},
-    hsla, px,
+    component::radio::RadioGroup,
+    div, hsla, px,
 };
 use neondojo_i18n::I18n;
 use std::rc::Rc;
 use std::sync::Arc;
 
 type PageSelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
+
+pub const DEFAULT_PAGE_SIZE: usize = 50;
+const PAGE_SIZE_OPTIONS: [usize; 3] = [DEFAULT_PAGE_SIZE, 75, 100];
+
+pub fn saved_page_size(table: &str, cx: &App) -> usize {
+    cx.try_global::<LocalUiState>()
+        .and_then(|state| state.tables.get(table))
+        .and_then(|prefs| prefs.page_size)
+        .filter(|size| PAGE_SIZE_OPTIONS.contains(size))
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+}
+
+pub fn save_page_size(table: &'static str, size: usize, cx: &mut App) {
+    super::table::update_preferences(table, cx, |prefs| {
+        prefs.page_size = (size != DEFAULT_PAGE_SIZE).then_some(size);
+    });
+}
+
+pub fn rows_per_page(
+    id: impl Into<ElementId>,
+    current: usize,
+    p: NeonPalette,
+    cx: &App,
+    on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let id = id.into();
+    let label = I18n::t(current_locale(cx), "position-browser", "rowsPerPage");
+    div()
+        .id(ElementId::NamedChild(
+            Arc::new(id.clone()),
+            "control".into(),
+        ))
+        .role(gpui_kit::accesskit::Role::Group)
+        .aria_label(label)
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(div().text_meta().text_color(p.muted).child(label))
+        .child(
+            RadioGroup::horizontal(id)
+                .flex_none()
+                .selected_index(PAGE_SIZE_OPTIONS.iter().position(|&size| size == current))
+                .children(PAGE_SIZE_OPTIONS.map(|size| size.to_string()))
+                .on_change(move |&index, window, cx| {
+                    let size = PAGE_SIZE_OPTIONS[index];
+                    if size != current {
+                        on_change(&size, window, cx);
+                    }
+                }),
+        )
+}
 
 /// Maximum number of individual page links displayed at once.
 pub const MAX_VISIBLE_PAGES: usize = 5;

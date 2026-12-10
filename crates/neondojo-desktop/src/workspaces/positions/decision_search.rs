@@ -33,7 +33,9 @@ use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
-use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::pagination::{
+    NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
+};
 use crate::workspaces::scope_picker::{PlayerPicker, database_scope_picker};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -61,7 +63,6 @@ use serde::Deserialize;
 use std::rc::Rc;
 use uuid::Uuid;
 
-pub const DECISION_PAGE_SIZE: usize = 50;
 pub const MAX_PRACTICE_ERRORS: usize = 20;
 
 /// Typed deserialization of `DecisionSearchPage::items` entries (`DecisionHit` with
@@ -170,6 +171,7 @@ impl DecisionFilterDraft {
         profile_error_loss: f64,
         direction: LossDirection,
         page: usize,
+        page_size: usize,
     ) -> Option<DecisionSearchQuery> {
         if self.player.trim().is_empty() {
             return None;
@@ -226,7 +228,7 @@ impl DecisionFilterDraft {
             cube_owner: self.cube_owner,
             direction: Some(direction),
             page: Some(page.max(1)),
-            limit: Some(DECISION_PAGE_SIZE),
+            limit: Some(page_size),
         })
     }
 }
@@ -260,6 +262,7 @@ pub struct DecisionSearchView {
     pub(super) direction: LossDirection,
     pub(super) sort_column: DecisionTableColumn,
     page: usize,
+    page_size: usize,
     total: usize,
     items: Vec<DecisionHitRow>,
     loading: bool,
@@ -426,6 +429,7 @@ impl DecisionSearchView {
             direction,
             sort_column,
             page: 1,
+            page_size: saved_page_size("decision-search", cx),
             total: 0,
             items: Vec::new(),
             loading: false,
@@ -694,7 +698,12 @@ impl DecisionSearchView {
     pub fn submit_search(&mut self, cx: &mut Context<Self>) {
         if self
             .draft
-            .to_query(self.error_thresholds.error, self.direction, 1)
+            .to_query(
+                self.error_thresholds.error,
+                self.direction,
+                1,
+                self.page_size,
+            )
             .is_none()
         {
             return;
@@ -775,8 +784,12 @@ impl DecisionSearchView {
         let Some(applied) = &self.applied_query else {
             return;
         };
-        let Some(query) = applied.to_query(self.error_thresholds.error, self.direction, self.page)
-        else {
+        let Some(query) = applied.to_query(
+            self.error_thresholds.error,
+            self.direction,
+            self.page,
+            self.page_size,
+        ) else {
             return;
         };
         let sort = self.sort_column.sort();
@@ -1040,7 +1053,12 @@ impl DecisionSearchView {
 
         let can_search = self
             .draft
-            .to_query(self.error_thresholds.error, self.direction, 1)
+            .to_query(
+                self.error_thresholds.error,
+                self.direction,
+                1,
+                self.page_size,
+            )
             .is_some();
 
         let action_row = div()
@@ -1397,7 +1415,7 @@ impl DecisionSearchView {
             })
         });
 
-        let last_page = self.total.div_ceil(DECISION_PAGE_SIZE).max(1);
+        let last_page = self.total.div_ceil(self.page_size).max(1);
         let ent_pg = ent.clone();
 
         let mut container = div()
@@ -1486,18 +1504,39 @@ impl DecisionSearchView {
             );
         } else {
             container = container.child(self.table_host.clone()).child(
-                div().h_flex().justify_end().child(
-                    NumberedSearchPagination::new(
-                        "decision-search-pagination",
-                        self.page,
-                        last_page,
-                    )
-                    .disabled(self.loading)
-                    .palette(p)
-                    .on_select(move |target, _, cx| {
-                        ent_pg.update(cx, |v, cx| v.go_to_page(target, cx));
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(rows_per_page(
+                        "decision-search-page-size",
+                        self.page_size,
+                        p,
+                        cx,
+                        cx.listener(|view, &size, _, cx| {
+                            view.page_size = size;
+                            save_page_size("decision-search", size, cx);
+                            view.table_state
+                                .update(cx, |table, cx| table.scroll_to_row(0, cx));
+                            view.go_to_page(1, cx);
+                        }),
+                    ))
+                    .when(last_page > 1, |footer| {
+                        footer.child(
+                            NumberedSearchPagination::new(
+                                "decision-search-pagination",
+                                self.page,
+                                last_page,
+                            )
+                            .disabled(self.loading)
+                            .palette(p)
+                            .on_select(move |target, _, cx| {
+                                ent_pg.update(cx, |v, cx| v.go_to_page(target, cx));
+                            }),
+                        )
                     }),
-                ),
             );
         }
 

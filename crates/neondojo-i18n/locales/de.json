@@ -1615,6 +1615,7 @@
     "retry": "Erneut versuchen"
   },
   "position-browser": {
+    "rowsPerPage": "Zeilen pro Seite",
     "chooseAnotherPosition": "Andere Stellung auswählen",
     "broadenSearch": "Suche erweitern",
     "similar": "Ähnliche Stellungen",

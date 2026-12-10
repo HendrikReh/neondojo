@@ -202,7 +202,7 @@ impl Default for StudyUiPrefs {
     }
 }
 
-/// Column preferences for native tables, keyed by stable table identity.
+/// Preferences for native tables, keyed by stable table identity.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TablePreferences {
@@ -210,6 +210,8 @@ pub struct TablePreferences {
     pub widths: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<TableSort>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -710,6 +712,13 @@ mod tests {
                 column_widths: BTreeMap::from([("origin".into(), 140)]),
                 show_played: true,
             },
+            tables: BTreeMap::from([(
+                "library-matches".into(),
+                TablePreferences {
+                    page_size: Some(75),
+                    ..TablePreferences::default()
+                },
+            )]),
             card_preview_width: Some(500),
             study_board_width: Some(860),
             extras_tool: "duels".into(),
@@ -737,6 +746,7 @@ mod tests {
         assert_eq!(loaded.analysis_board_widths.overview, Some(820));
         assert_eq!(loaded.analysis_board_widths.errors, Some(1680));
         assert_eq!(loaded.library.column_widths.get("huge"), Some(&2400));
+        assert_eq!(loaded.tables["library-matches"].page_size, Some(75));
         assert_eq!(loaded.card_preview_width, Some(500));
         assert_eq!(loaded.study_board_width, Some(860));
         assert_eq!(loaded.play_session_id, Some(play_id));

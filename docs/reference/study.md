@@ -61,6 +61,7 @@ Groups a selected player's errors by **game plan** and **decision type** (*Check
 
 ### Find and preview cards
 
+- Use **Rows per page** below the Flashcards table to choose **50**, **75**, or **100**. NeonDojo remembers the setting on this Mac and returns to page 1 with the current filters and checked cards.
 - Search across **All flashcards**, **Without a deck**, or a specific deck by text, player on roll, exact tag, comment text (reads live source notes including retained notes after match deletion), exact GNUbg Position ID, **Card type**, **Game plan**, and **Review status** (**New**, **Due**, **Reviewed**).
 - **Bulk operations (up to 200 cards across pages):** **Add to deck**, **Move cards**, **Remove from this deck** (all preserve review history), and **Delete permanently** (confirmed; deletes cards and review history).
 - **Topic tags & Saved topics:** Hierarchical tags use `::` (e.g. `cube::take-point`), matching descendants by segment. Store filter + deck sets as **Saved topics** (deletion prompts for confirmation).

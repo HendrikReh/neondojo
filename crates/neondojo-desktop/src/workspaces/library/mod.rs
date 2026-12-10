@@ -32,6 +32,7 @@ use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::drop_zone::{DroppedMatchBatch, collect_match_files_in_background};
+use crate::ui::pagination::{save_page_size, saved_page_size};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ListAlignment,
@@ -98,6 +99,7 @@ pub struct LibraryWorkspace {
     pub(super) matches: Rc<[DatabaseMatch]>,
     pub(super) total_matches: Option<i64>,
     pub(super) page: usize,
+    pub(super) page_size: usize,
     pub(super) sort: String,
     pub(super) direction: SortDirection,
     pub(super) loading_matches: bool,
@@ -351,6 +353,7 @@ impl LibraryWorkspace {
             matches: Rc::default(),
             total_matches: None,
             page: 1,
+            page_size: saved_page_size("library-matches", cx),
             sort: saved_sort.map_or_else(|| "created_at".to_owned(), |sort| sort.column.clone()),
             direction: if saved_sort.is_some_and(|sort| !sort.descending) {
                 SortDirection::Asc
@@ -752,6 +755,17 @@ impl LibraryWorkspace {
         cx.notify();
     }
 
+    pub(super) fn set_page_size(&mut self, size: usize, cx: &mut Context<Self>) {
+        if self.page_size == size {
+            return;
+        }
+        self.page_size = size;
+        save_page_size("library-matches", size, cx);
+        self.match_table
+            .update(cx, |table, cx| table.scroll_to_row(0, cx));
+        self.apply_current_filters(cx);
+    }
+
     pub(super) fn go_to_page(&mut self, target_page: usize, cx: &mut Context<Self>) {
         let next = target_page.max(1);
         if self.page == next {
@@ -913,6 +927,7 @@ impl LibraryWorkspace {
             &self.sort,
             self.direction,
             self.page,
+            self.page_size,
         );
         let locale = current_locale(cx);
         self.pending_job_refresh = false;

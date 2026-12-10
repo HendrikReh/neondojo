@@ -149,6 +149,8 @@ pub struct PlayerQuery {
     pub exclude_id: Option<Uuid>,
     /// One-based result page. Mutually exclusive with `after`.
     pub page: Option<i64>,
+    /// Maximum profiles to return. Omitted: 50.
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +169,7 @@ struct ListPlan {
     pattern: String,
     /// Rows to skip on a numbered page; `None` without one.
     offset: Option<i64>,
+    limit: i64,
     descending: bool,
 }
 
@@ -176,7 +179,11 @@ impl ListPlan {
         if search.chars().count() > 240 {
             return Err(DomainError::invalid("Player search is too long"));
         }
-        let offset = crate::search::page_offset(params.page, params.after.is_some(), 50)?;
+        let limit = params.limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err(DomainError::invalid("limit must be between 1 and 100"));
+        }
+        let offset = crate::search::page_offset(params.page, params.after.is_some(), limit)?;
         let descending = match params.direction {
             Some(direction) => direction == PlayerSortDirection::Desc,
             None => params.sort != PlayerSort::Name,
@@ -190,14 +197,15 @@ impl ListPlan {
             search: search.to_owned(),
             pattern: literal_pattern(search),
             offset,
+            limit,
             descending,
         })
     }
 
     /// One more row than a page: the page and whether another follows.
-    fn page(items: Vec<PlayerSearchHit>, total: Option<i64>) -> PlayerPage {
+    fn page(&self, items: Vec<PlayerSearchHit>, total: Option<i64>) -> PlayerPage {
         let mut items = items;
-        let next_cursor = if items.len() > 50 {
+        let next_cursor = if items.len() > self.limit as usize {
             items.pop();
             items.last().map(|item| item.profile.id)
         } else {

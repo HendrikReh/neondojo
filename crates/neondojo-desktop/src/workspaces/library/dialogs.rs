@@ -1437,8 +1437,10 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            for radio in window.find_all_by_role(Role::RadioButton) {
-                assert_eq!(radio.disabled(), Some(true));
+            for group in [engines, depths] {
+                for radio in window.within(group).find_all_by_role(Role::RadioButton) {
+                    assert_eq!(radio.disabled(), Some(true));
+                }
             }
             modal.update(cx, |view, cx| {
                 view.busy.set_busy_cx(false, cx);
@@ -1447,7 +1449,16 @@ mod tests {
             });
             window.render_frame(cx);
             // The four engines; GNUbg reports no depths.
-            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 4);
+            assert_eq!(
+                window
+                    .within(engines)
+                    .find_all_by_role(Role::RadioButton)
+                    .len(),
+                4,
+            );
+            for depth in gnubg_depths {
+                assert!(window.try_find_by_label(depth).is_none());
+            }
             window.click("library-bulk-start", cx);
             assert!(!modal.read(cx).busy.is_busy_cx(cx));
         })

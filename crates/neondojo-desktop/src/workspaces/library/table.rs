@@ -7,11 +7,11 @@ use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
-use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::pagination::{NumberedSearchPagination, rows_per_page};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::dialogs::BatchDialogKind;
 use crate::workspaces::library::state::{
-    ColumnLayoutState, PAGE_SIZE, clone_database_match, database_display_name, resumable_session_id,
+    ColumnLayoutState, clone_database_match, database_display_name, resumable_session_id,
 };
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -747,7 +747,7 @@ impl LibraryWorkspace {
         let has_occurrences = self.filters.has_position_filter();
         let total_pages = self
             .total_matches
-            .map(|t| (t.max(0) as usize).div_ceil(PAGE_SIZE))
+            .map(|t| (t.max(0) as usize).div_ceil(self.page_size))
             .unwrap_or(1)
             .max(1);
 
@@ -818,7 +818,35 @@ impl LibraryWorkspace {
                 .into_any_element()
         };
 
-        let ent_page = entity.clone();
+        let footer = div()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .pt(px(2.0))
+            .child(rows_per_page(
+                "library-match-page-size",
+                self.page_size,
+                p,
+                cx,
+                cx.listener(|this, &size, _, cx| this.set_page_size(size, cx)),
+            ))
+            .when(total_pages > 1 || self.page > 1, |el| {
+                el.child(
+                    NumberedSearchPagination::new(
+                        "library-table-pagination",
+                        self.page,
+                        total_pages,
+                    )
+                    .disabled(self.loading_matches)
+                    .palette(p)
+                    .on_select(move |target_page, _, cx| {
+                        entity.update(cx, |this, cx| this.go_to_page(target_page, cx));
+                    }),
+                )
+            });
+
         div()
             .v_flex()
             .flex_1()
@@ -832,23 +860,6 @@ impl LibraryWorkspace {
                 )))
             })
             .child(table_content)
-            .when(total_pages > 1 || self.page > 1, |el| {
-                el.child(
-                    div().h_flex().justify_end().pt(px(2.0)).child(
-                        NumberedSearchPagination::new(
-                            "library-table-pagination",
-                            self.page,
-                            total_pages,
-                        )
-                        .disabled(self.loading_matches)
-                        .palette(p)
-                        .on_select(move |target_page, _, cx| {
-                            ent_page.update(cx, |this, cx| {
-                                this.go_to_page(target_page, cx);
-                            });
-                        }),
-                    ),
-                )
-            })
+            .child(footer)
     }
 }

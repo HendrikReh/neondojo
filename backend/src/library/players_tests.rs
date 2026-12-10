@@ -11,6 +11,82 @@ fn query(q: Option<&str>) -> PlayerQuery {
     }
 }
 
+#[tokio::test]
+async fn player_directory_uses_the_requested_page_size() -> anyhow::Result<()> {
+    use crate::{api::AppState, sqlite_store::codec::Id};
+    use rusqlite::params;
+
+    let dir = tempfile::tempdir()?;
+    let library = super::Library::open(dir.path().join("library.sqlite3")).await?;
+    library
+        .store()
+        .write(|tx| -> anyhow::Result<()> {
+            let mut insert = tx.prepare(
+                "INSERT INTO player_profiles (id, source_name, first_name) VALUES (?1, ?2, ?2)",
+            )?;
+            for index in 1..=151 {
+                insert.execute(params![
+                    Id(Uuid::from_u128(index)),
+                    format!("Player {index:03}")
+                ])?;
+            }
+            Ok(())
+        })
+        .await?;
+    let facade = BackendFacade::new(
+        AppState::on_library(
+            library,
+            crate::engine::Engine::new("/missing/gnubg".into()),
+            crate::match_assessment::AssessmentProvider::unavailable(),
+            None,
+        )
+        .await?,
+    );
+
+    for limit in [None, Some(75), Some(100)] {
+        let size = limit.unwrap_or(50);
+        let first = facade
+            .list_players(PlayerQuery {
+                page: Some(1),
+                limit,
+                ..query(Some("Player"))
+            })
+            .await?;
+        assert_eq!(first.total, Some(151));
+        assert_eq!(first.items.len(), size as usize);
+        assert_eq!(first.next_cursor, Some(Uuid::from_u128(size as u128)));
+
+        let second = facade
+            .list_players(PlayerQuery {
+                page: Some(2),
+                limit,
+                ..query(Some("Player"))
+            })
+            .await?;
+        let cursor = facade
+            .list_players(PlayerQuery {
+                after: first.next_cursor,
+                limit,
+                ..query(Some("Player"))
+            })
+            .await?;
+        assert_eq!(second.total, Some(151));
+        assert_eq!(cursor.total, None);
+        let ids = |page: crate::player_directory::PlayerPage| {
+            page.items
+                .into_iter()
+                .map(|hit| hit.profile.id)
+                .collect::<Vec<_>>()
+        };
+        let expected = ((size + 1)..=(size * 2).min(151))
+            .map(|index| Uuid::from_u128(index as u128))
+            .collect::<Vec<_>>();
+        assert_eq!(ids(second), expected);
+        assert_eq!(ids(cursor), expected);
+    }
+    Ok(())
+}
+
 /// The read-only cases of [`players_timings_on_a_library_file`].
 async fn measure_reads(facade: &BackendFacade, busiest: Uuid) {
     use PlayerSort::{Games, Matches};

@@ -126,8 +126,6 @@ pub(super) fn independent_only_checkbox(
 pub const ALL_CARDS_DECK: &str = "__all__";
 /// Sentinel deck ID representing cards without any deck membership.
 pub const WITHOUT_DECK_ID: &str = "__none__";
-/// Cards fetched per browser page.
-pub const CARDS_PER_PAGE: i64 = 50;
 /// Strict cross-page multi-select cap matching backend `MAX_SELECTION = 200`.
 pub const CARD_SELECTION_LIMIT: usize = 200;
 /// Maximum daily new-card allowance matching `backend/src/learning/daily.rs`.

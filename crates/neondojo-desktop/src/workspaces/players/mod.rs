@@ -23,7 +23,9 @@ pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
-use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::pagination::{
+    NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
+};
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
@@ -64,8 +66,8 @@ fn alias_platform_label(locale: Locale, platform: &str) -> &str {
     }
 }
 
-const PLAYERS_PAGE_SIZE: i64 = 50;
-const MATCHES_PAGE_SIZE: i64 = 25;
+const DIRECTORY_TABLE_ID: &str = "player-directory";
+const MATCHES_TABLE_ID: &str = "player-matches-table";
 
 #[derive(Clone)]
 enum SelectedDetails {
@@ -85,6 +87,7 @@ pub struct PlayersWorkspace {
     sort: PlayerSort,
     direction: PlayerSortDirection,
     players_page: usize,
+    players_page_size: usize,
     players_total: i64,
     players: Vec<PlayerSearchHit>,
     players_loading: bool,
@@ -100,6 +103,7 @@ pub struct PlayersWorkspace {
     databases: Vec<Database>,
     selected_database_id: Option<Uuid>,
     matches_page: usize,
+    matches_page_size: usize,
     matches_total: i64,
     matches: Vec<DatabaseMatch>,
     matches_loading: bool,
@@ -130,7 +134,7 @@ impl PlayersWorkspace {
             }
         });
 
-        let (sort, direction) = table::Layout::new("player-directory", cx).sort().map_or(
+        let (sort, direction) = table::Layout::new(DIRECTORY_TABLE_ID, cx).sort().map_or(
             (PlayerSort::Matches, PlayerSortDirection::Desc),
             |(column, descending)| {
                 let sort = match column {
@@ -155,6 +159,7 @@ impl PlayersWorkspace {
             sort,
             direction,
             players_page: 1,
+            players_page_size: saved_page_size(DIRECTORY_TABLE_ID, cx),
             players_total: 0,
             players: Vec::new(),
             players_loading: false,
@@ -168,6 +173,7 @@ impl PlayersWorkspace {
             databases: Vec::new(),
             selected_database_id: None,
             matches_page: 1,
+            matches_page_size: saved_page_size(MATCHES_TABLE_ID, cx),
             matches_total: 0,
             matches: Vec::new(),
             matches_loading: false,
@@ -317,6 +323,7 @@ impl PlayersWorkspace {
             direction: Some(self.direction),
             exclude_id: None,
             page: Some(self.players_page as i64),
+            limit: Some(self.players_page_size as i64),
         };
         let locale = current_locale(cx);
         let Some(read_task) =
@@ -500,7 +507,7 @@ impl PlayersWorkspace {
             self.matches_total = 0;
             return;
         };
-        let (sort, descending) = table::Layout::new("player-matches-table", cx)
+        let (sort, descending) = table::Layout::new(MATCHES_TABLE_ID, cx)
             .sort()
             .unwrap_or((0, true));
         let sort = [
@@ -518,7 +525,7 @@ impl PlayersWorkspace {
             sort: Some(sort.to_owned()),
             direction: Some(if descending { "desc" } else { "asc" }.to_owned()),
             page: Some(self.matches_page as i64),
-            limit: Some(MATCHES_PAGE_SIZE),
+            limit: Some(self.matches_page_size as i64),
             ..Default::default()
         };
         match selection {
@@ -837,8 +844,9 @@ impl PlayersWorkspace {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity().clone();
-        let last_page = ((self.players_total.max(0) + PLAYERS_PAGE_SIZE - 1) / PLAYERS_PAGE_SIZE)
-            .max(1) as usize;
+        let last_page = (self.players_total.max(0) as usize)
+            .div_ceil(self.players_page_size)
+            .max(1);
 
         let sort_btn = |id: &'static str, sort: PlayerSort, label_key: &'static str| {
             let active = self.sort == sort;
@@ -1045,15 +1053,29 @@ impl PlayersWorkspace {
                     ),
             )
             .child(rows)
-            .when(last_page > 1, |this| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .justify_center()
-                        .p(px(8.0))
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
+            .child(
+                div()
+                    .v_flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .p(px(8.0))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(rows_per_page(
+                        "players-list-page-size",
+                        self.players_page_size,
+                        p,
+                        cx,
+                        cx.listener(|ws, &size, _, cx| {
+                            ws.players_page_size = size;
+                            ws.players_page = 1;
+                            save_page_size(DIRECTORY_TABLE_ID, size, cx);
+                            ws.load_players(cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .when(last_page > 1, |footer| {
+                        footer.child(
                             NumberedSearchPagination::new(
                                 "players-list-pagination",
                                 self.players_page,
@@ -1067,9 +1089,9 @@ impl PlayersWorkspace {
                                     ws.load_players(cx);
                                 });
                             }),
-                        ),
-                )
-            })
+                        )
+                    }),
+            )
     }
 
     fn render_detail_pane(
@@ -1496,7 +1518,7 @@ impl PlayersWorkspace {
 
         // The opponent breakdown and match list share one database-filtered page.
         let matches_last_page = (self.matches_total.max(0) as usize)
-            .div_ceil(MATCHES_PAGE_SIZE as usize)
+            .div_ceil(self.matches_page_size)
             .max(1);
         let match_pagination = |id: &'static str| {
             let ent = entity.clone();
@@ -1645,7 +1667,7 @@ impl PlayersWorkspace {
                     .child(db_bar),
             );
 
-        let layout = table::Layout::new("player-matches-table", cx);
+        let layout = table::Layout::new(MATCHES_TABLE_ID, cx);
         let columns = layout.columns([
             (Fixed(96.), I18n::t(locale, "player-directory", "date")),
             (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
@@ -1815,15 +1837,31 @@ impl PlayersWorkspace {
                 match_section.child(table::scroll("player-matches-scroll", match_table));
         }
 
-        if matches_last_page > 1 {
-            match_section = match_section.child(
-                div()
-                    .h_flex()
-                    .justify_center()
-                    .pt(px(8.0))
-                    .child(match_pagination("player-matches-pagination")),
-            );
-        }
+        match_section = match_section.child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .pt(px(8.0))
+                .child(rows_per_page(
+                    "player-matches-page-size",
+                    self.matches_page_size,
+                    p,
+                    cx,
+                    cx.listener(|ws, &size, _, cx| {
+                        ws.matches_page_size = size;
+                        ws.matches_page = 1;
+                        save_page_size(MATCHES_TABLE_ID, size, cx);
+                        ws.load_selected_matches(cx);
+                        cx.notify();
+                    }),
+                ))
+                .when(matches_last_page > 1, |footer| {
+                    footer.child(match_pagination("player-matches-pagination"))
+                }),
+        );
 
         let reload_ent = entity;
 
@@ -1996,6 +2034,73 @@ mod tests {
     use gpui_kit::{WindowOptions, component::WindowExt, test::TestWindowExt};
     use neondojo::player_directory::{PlayerAlias, PlayerProfile, PlayerRating, PlayerRatingPoint};
     use std::sync::{Arc, Mutex};
+
+    #[gpui_kit::test]
+    fn player_tables_remember_separate_page_sizes(cx: &mut gpui_kit::TestAppContext) {
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| PlayersWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        let (directory, matches) = ("players-list-page-size", "player-matches-page-size");
+        workspace.update(cx, |ws, cx| {
+            let id = Uuid::new_v4();
+            ws.selection = Some(PlayerSelection::Real(id));
+            ws.details = Some(SelectedDetails::Real(PlayerDetails {
+                profile: PlayerProfile {
+                    id,
+                    display_name: "Alice".into(),
+                    first_name: "Alice".into(),
+                    last_name: String::new(),
+                    match_count: 0,
+                    game_count: 0,
+                    version: 1,
+                    virtual_profile: None,
+                },
+                aliases: Vec::new(),
+                ratings: Vec::new(),
+                rating_history: Vec::new(),
+                rateable_match_count: 0,
+            }));
+            ws.players_total = 151;
+            ws.players_page = 3;
+            cx.notify();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(directory).find_by_label("50").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(matches).find_by_label("50").checked(),
+                Some(true)
+            );
+            window.within(directory).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(directory).find_by_label("75").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(matches).find_by_label("50").checked(),
+                Some(true)
+            );
+            assert_eq!(workspace.read(cx).players_page, 1);
+            window.within(matches).click(2usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(matches).find_by_label("100").checked(),
+                Some(true)
+            );
+            assert_eq!(saved_page_size(DIRECTORY_TABLE_ID, cx), 75);
+            assert_eq!(saved_page_size(MATCHES_TABLE_ID, cx), 100);
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     async fn players_workspace_renders_and_emits_analysis_events(

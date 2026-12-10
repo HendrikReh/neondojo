@@ -11,12 +11,11 @@
 //!   `facade.subscribe_anki_sync_updates()`.
 
 use super::common::{
-    ALL_CARDS_DECK, ALL_GAME_PLANS, CARD_SELECTION_LIMIT, CARDS_PER_PAGE, CardSelectionSet,
-    DECK_FILTER_THRESHOLD, DEFAULT_CARD_PREVIEW_WIDTH, SelectedCardMeta, UiAction, UiCallback,
-    UiCallback2, UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label,
-    card_kind_str_label, clamp_preview_width, clamp_preview_width_for_viewport, format_cards_count,
-    format_due_count, game_plan_label, position_to_board_position, preview_for_notation,
-    study_board_height_px,
+    ALL_CARDS_DECK, ALL_GAME_PLANS, CARD_SELECTION_LIMIT, CardSelectionSet, DECK_FILTER_THRESHOLD,
+    DEFAULT_CARD_PREVIEW_WIDTH, SelectedCardMeta, UiAction, UiCallback, UiCallback2, UiCallback3,
+    UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label, card_kind_str_label,
+    clamp_preview_width, clamp_preview_width_for_viewport, format_cards_count, format_due_count,
+    game_plan_label, position_to_board_position, preview_for_notation, study_board_height_px,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
@@ -29,7 +28,7 @@ use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
-use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::pagination::{NumberedSearchPagination, rows_per_page, saved_page_size};
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
@@ -151,7 +150,7 @@ pub struct CardFilterState {
 }
 
 impl CardFilterState {
-    pub fn to_query(&self, selected_deck: &str, page: usize) -> CardQuery {
+    pub fn to_query(&self, selected_deck: &str, page: usize, limit: Option<i64>) -> CardQuery {
         let (deck_id, without_deck) = match selected_deck {
             ALL_CARDS_DECK => (None, None),
             WITHOUT_DECK_ID => (None, Some(true)),
@@ -164,7 +163,7 @@ impl CardFilterState {
         CardQuery {
             after: None,
             page: Some(page.max(1) as i64),
-            limit: Some(CARDS_PER_PAGE),
+            limit,
             deck_id,
             without_deck,
             q: opt_str(&self.q),
@@ -279,6 +278,7 @@ pub struct FlashcardsState {
     pub topic_name_input: Entity<InputState>,
     pub edit_tag_input: Entity<InputState>,
     pub page: usize,
+    pub page_size: usize,
     pub card_page: Option<CardPage>,
     pub cards_loading: bool,
     pub cards_error: Option<String>,
@@ -348,6 +348,7 @@ impl FlashcardsState {
             topic_name_input,
             edit_tag_input,
             page: 1,
+            page_size: saved_page_size("study-card-browser-table", cx),
             card_page: None,
             cards_loading: false,
             cards_error: None,
@@ -476,7 +477,7 @@ impl FlashcardsState {
 
     pub fn last_page(&self) -> usize {
         let total = self.card_page.as_ref().map_or(0, |p| p.total.max(0)) as usize;
-        total.div_ceil(CARDS_PER_PAGE as usize).max(1)
+        total.div_ceil(self.page_size).max(1)
     }
 }
 
@@ -509,6 +510,7 @@ pub struct FlashcardsCallbacks {
     pub on_apply_topic: UiCallback<CardQuery>,
     pub on_delete_topic: UiCallback<Uuid>,
     pub on_select_page: UiCallback<usize>,
+    pub on_page_size: UiCallback<usize>,
     pub on_toggle_card_select: UiCallback<SelectedCardMeta>,
     pub on_select_all_page: UiAction,
     pub on_clear_selection: UiAction,
@@ -1569,6 +1571,7 @@ pub fn render_flashcards_browser(
 
     let last_page = state.last_page();
     let on_page = cb.on_select_page.clone();
+    let on_page_size = cb.on_page_size.clone();
     let center_col = div()
         .v_flex()
         .flex_1()
@@ -1593,15 +1596,29 @@ pub fn render_flashcards_browser(
         })
         .child(selection_bar)
         .child(browser)
-        .when(last_page > 1, |this| {
-            this.child(
-                div().h_flex().justify_end().child(
-                    NumberedSearchPagination::new("cards-pagination", state.page, last_page)
-                        .palette(palette)
-                        .on_select(move |p, window, cx| on_page(p, window, cx)),
-                ),
-            )
-        });
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(rows_per_page(
+                    "cards-page-size",
+                    state.page_size,
+                    palette,
+                    cx,
+                    move |&size, window, cx| on_page_size(size, window, cx),
+                ))
+                .when(last_page > 1, |footer| {
+                    footer.child(
+                        NumberedSearchPagination::new("cards-pagination", state.page, last_page)
+                            .disabled(state.cards_loading)
+                            .palette(palette)
+                            .on_select(move |p, window, cx| on_page(p, window, cx)),
+                    )
+                }),
+        );
 
     // ── Resizable Splitter Handle (`CTX_SPLITTER`, persists `LocalUiState::card_preview_width`)
     let on_shrink = cb.on_adjust_preview_width.clone();

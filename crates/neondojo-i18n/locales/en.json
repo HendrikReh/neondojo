@@ -1615,6 +1615,7 @@
     "retry": "Retry"
   },
   "position-browser": {
+    "rowsPerPage": "Rows per page",
     "chooseAnotherPosition": "Choose another position",
     "broadenSearch": "Broaden search",
     "similar": "Similar positions",

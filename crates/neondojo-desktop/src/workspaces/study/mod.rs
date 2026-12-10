@@ -1080,13 +1080,13 @@ impl StudyWorkspace {
         self.cards_load_gen = self.cards_load_gen.wrapping_add(1);
         let seq = self.cards_load_gen;
         let locale = current_locale(cx);
-        let deck_sel = self.flashcards.read(cx).selected_deck.clone();
-        let query = self
-            .flashcards
-            .read(cx)
-            .filters
-            .to_query(&deck_sel, self.flashcards.read(cx).page);
-        let deck_uuid = self.flashcards.read(cx).selected_deck_uuid();
+        let cards = self.flashcards.read(cx);
+        let query = cards.filters.to_query(
+            &cards.selected_deck,
+            cards.page,
+            Some(cards.page_size as i64),
+        );
+        let deck_uuid = cards.selected_deck_uuid();
 
         let order = crate::ui::table::Layout::new("study-card-browser-table", cx).sort();
         let sort = order.and_then(|(column, descending)| {
@@ -1168,9 +1168,12 @@ impl StudyWorkspace {
             practice_round.loading = true;
         }
         let deck_sel = self.flashcards.read(cx).selected_deck.clone();
-        let mut query = self.flashcards.read(cx).filters.to_query(&deck_sel, 1);
+        let mut query = self.flashcards.read(cx).filters.to_query(
+            &deck_sel,
+            1,
+            Some(if limit == 20 { 20 } else { 10 }),
+        );
         query.page = None;
-        query.limit = Some(if limit == 20 { 20 } else { 10 });
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
 
@@ -5414,7 +5417,11 @@ mod tests {
                 assert_eq!(study.read(cx).flashcards.read(cx).page, 1);
             }
             let cards = study.read(cx).flashcards.read(cx);
-            let query = cards.filters.to_query(&cards.selected_deck, cards.page);
+            let query = cards.filters.to_query(
+                &cards.selected_deck,
+                cards.page,
+                Some(cards.page_size as i64),
+            );
             assert_eq!(query.kind, Some(CardKind::CubeResponse));
             assert_eq!(query.status, Some(CardReviewState::Due));
             assert_eq!(query.game_plan, Some(GamePlan::Anchoring));

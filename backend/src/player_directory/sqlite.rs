@@ -120,7 +120,7 @@ pub(super) async fn list(
                          AND (?4 IS NULL OR (nd_lower({DISPLAY_NAME}), p.id) >
                              (SELECT nd_lower({DISPLAY_NAME}), p.id FROM player_profiles p
                                  WHERE p.id = ?4))
-                     ORDER BY {page_order} LIMIT 51 OFFSET ?5),
+                     ORDER BY {page_order} LIMIT ?6 OFFSET ?5),
                  -- Display names on this page that another listed profile shares.
                  shared AS MATERIALIZED (
                      SELECT nd_lower({DISPLAY_NAME}) AS name_key FROM player_profiles p
@@ -147,7 +147,8 @@ pub(super) async fn list(
                         plan.pattern,
                         exclude,
                         params.after.map(Id),
-                        plan.offset.unwrap_or(0)
+                        plan.offset.unwrap_or(0),
+                        plan.limit + 1,
                     ],
                     |row| {
                         Ok(PlayerSearchHit {
@@ -160,7 +161,7 @@ pub(super) async fn list(
                     },
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(ListPlan::page(items, total))
+            Ok(plan.page(items, total))
         })
         .await
 }

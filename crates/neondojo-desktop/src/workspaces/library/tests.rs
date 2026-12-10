@@ -1,6 +1,6 @@
 use super::state::*;
 use super::*;
-use crate::configure_app;
+use crate::{configure_app, ui::pagination::DEFAULT_PAGE_SIZE};
 use chrono::{NaiveDate, Utc};
 use gpui_kit::{
     WindowOptions,
@@ -37,6 +37,70 @@ fn sample_database(
         updated_at: now,
         match_count: count,
     }
+}
+
+#[gpui_kit::test]
+async fn match_table_page_size_updates_navigation_and_survives_reopen(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let row = sample_match(Uuid::new_v4(), 1, Uuid::new_v4());
+    workspace.update(cx, |ws, cx| {
+        ws.selection.set_many(std::slice::from_ref(&row), true);
+        ws.seed_test_data(cx, Vec::new(), vec![row]);
+        ws.total_matches = Some(151);
+        ws.page = 3;
+        ws.filters.player = "Alice".into();
+        cx.notify();
+    });
+
+    let group = "library-match-page-size";
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("50").checked(),
+            Some(true)
+        );
+        for (index, label, last_page, next_page) in [
+            (1usize, "75", "Page 3", "Page 4"),
+            (2, "100", "Page 2", "Page 3"),
+        ] {
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label(label).checked(),
+                Some(true)
+            );
+            assert!(window.find_by_label(last_page).visible());
+            assert!(window.try_find_by_label(next_page).is_none());
+            assert_eq!(workspace.read(cx).page, 1);
+            assert_eq!(workspace.read(cx).selection.len(), 1);
+            assert_eq!(workspace.read(cx).filters.player, "Alice");
+        }
+    })
+    .unwrap();
+
+    let (reopened, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(reopened, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("100").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
 }
 
 #[test]
@@ -189,7 +253,13 @@ fn date_filters_apply_locale_dates_and_drop_unreadable_ones() {
         ..LibraryFilterState::default()
     };
     assert!(!filters.has_invalid_date());
-    let query = filters.to_library_query(None, "created_at", SortDirection::Desc, 1);
+    let query = filters.to_library_query(
+        None,
+        "created_at",
+        SortDirection::Desc,
+        1,
+        DEFAULT_PAGE_SIZE,
+    );
     assert_eq!(query.date_from, NaiveDate::from_ymd_opt(2026, 12, 1));
     assert_eq!(query.date_to, NaiveDate::from_ymd_opt(2026, 12, 31));
     let values = |filters: &LibraryFilterState, locale| {
@@ -211,7 +281,13 @@ fn date_filters_apply_locale_dates_and_drop_unreadable_ones() {
     // An unreadable date stays out of the query and gets no chip.
     filters.date_from = "31.02.2026".to_string();
     assert!(filters.has_invalid_date());
-    let query = filters.to_library_query(None, "created_at", SortDirection::Desc, 1);
+    let query = filters.to_library_query(
+        None,
+        "created_at",
+        SortDirection::Desc,
+        1,
+        DEFAULT_PAGE_SIZE,
+    );
     assert_eq!(query.date_from, None);
     assert_eq!(query.date_to, NaiveDate::from_ymd_opt(2026, 12, 31));
     assert_eq!(values(&filters, Locale::En), ["date_to=Dec 31, 2026"]);
@@ -730,13 +806,20 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
     };
     let chips = filters.applied_chips(Locale::En);
     assert_eq!(chips.len(), 4);
-    let q_with_pos = filters.to_library_query(None, "occurrence_game", SortDirection::Asc, 2);
+    let q_with_pos = filters.to_library_query(None, "occurrence_game", SortDirection::Asc, 2, 100);
+    assert_eq!(q_with_pos.limit, Some(100));
     assert_eq!(q_with_pos.sort.as_deref(), Some("occurrence_game"));
     assert_eq!(q_with_pos.position_id.as_deref(), Some("4HPwATDgc/ABMA"));
     assert_eq!(q_with_pos.page, Some(2));
 
     assert!(filters.remove_filter("position_id"));
-    let q_without_pos = filters.to_library_query(None, "occurrence_game", SortDirection::Asc, 1);
+    let q_without_pos = filters.to_library_query(
+        None,
+        "occurrence_game",
+        SortDirection::Asc,
+        1,
+        DEFAULT_PAGE_SIZE,
+    );
     assert_eq!(q_without_pos.sort.as_deref(), Some("created_at"));
 
     // Notes validation
@@ -995,11 +1078,13 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let query =
-            workspace
-                .read(cx)
-                .filters
-                .to_library_query(None, "created_at", SortDirection::Desc, 1);
+        let query = workspace.read(cx).filters.to_library_query(
+            None,
+            "created_at",
+            SortDirection::Desc,
+            1,
+            DEFAULT_PAGE_SIZE,
+        );
         assert_eq!(query.place.as_deref(), Some("Zürich"));
         window.click("filter-chip-remove-place", cx);
     })
@@ -2224,7 +2309,7 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
     cx.update_window(window, |_, window, cx| {
         let db_id = Uuid::new_v4();
         workspace.update(cx, |ws, cx| {
-            let matches = (1..=PAGE_SIZE)
+            let matches = (1..=DEFAULT_PAGE_SIZE)
                 .map(|i| sample_match(Uuid::from_u128(i as u128), i as i64, db_id))
                 .collect();
             ws.seed_test_data(cx, vec![], matches);
@@ -2240,7 +2325,7 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
         );
         let first_rows = table.read(cx).visible_range().rows();
         assert_eq!(first_rows.start, 0);
-        assert!((1..PAGE_SIZE).contains(&first_rows.end));
+        assert!((1..DEFAULT_PAGE_SIZE).contains(&first_rows.end));
 
         // The native handle is the right edge of the ID column, after selection.
         let header = window.find(("col-header", 1usize)).bounds();
@@ -2269,13 +2354,13 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
             cx,
         );
         window.render_frame(cx);
-        let last_id = Uuid::from_u128(PAGE_SIZE as u128);
+        let last_id = Uuid::from_u128(DEFAULT_PAGE_SIZE as u128);
         window.click(
             SharedString::from(format!("library-row-check-{last_id}")),
             cx,
         );
         assert!(workspace.read(cx).selection.contains(last_id));
-        assert_eq!(table.read(cx).visible_range().rows().end, PAGE_SIZE);
+        assert_eq!(table.read(cx).visible_range().rows().end, DEFAULT_PAGE_SIZE);
     })
     .unwrap();
 }

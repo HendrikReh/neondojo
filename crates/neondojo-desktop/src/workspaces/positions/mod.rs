@@ -871,7 +871,7 @@ mod tests {
             ..DecisionFilterDraft::default()
         };
         let q = draft
-            .to_query(0.025, LossDirection::Desc, 1)
+            .to_query(0.025, LossDirection::Desc, 1, 50)
             .expect("valid decision query");
         assert_eq!(q.min_loss, Some(0.025));
     }

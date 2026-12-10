@@ -732,9 +732,9 @@ impl Render for StudyTabView {
                                     w.flashcards
                                         .update(cx, |state, cx| state.sync_filters_from_inputs(cx));
                                     let sel = w.flashcards.read(cx).selected_deck.clone();
-                                    let mut q = w.flashcards.read(cx).filters.to_query(&sel, 1);
+                                    let mut q =
+                                        w.flashcards.read(cx).filters.to_query(&sel, 1, None);
                                     q.page = None;
-                                    q.limit = None;
                                     q
                                 });
                                 let locale = current_locale(cx);
@@ -807,6 +807,25 @@ impl Render for StudyTabView {
                             move |pg, _, cx| {
                                 ws.update(cx, |w, cx| {
                                     w.flashcards.as_mut(cx).page = pg;
+                                    w.load_cards_only(cx);
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                        on_page_size: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |size, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    {
+                                        let mut cards = w.flashcards.as_mut(cx);
+                                        cards.page_size = size;
+                                        cards.page = 1;
+                                    }
+                                    crate::ui::pagination::save_page_size(
+                                        "study-card-browser-table",
+                                        size,
+                                        cx,
+                                    );
                                     w.load_cards_only(cx);
                                     cx.notify();
                                 })
