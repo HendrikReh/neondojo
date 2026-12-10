@@ -1650,7 +1650,7 @@
     "undo": "Undo",
     "clear": "Clear board",
     "opening": "Starting position",
-    "boardHint": "Click a point or bar to place a checker. Right-click to remove one. Checkers off the board count as borne off.",
+    "boardHint": "Drag checkers between points, the bar and the bear-off tray. To place by click, choose White or Black and click a point or bar. Right-click removes a checker.",
     "cancel": "Cancel",
     "saving": "Saving…",
     "save": "Save and open",

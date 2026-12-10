@@ -100,7 +100,7 @@ Bookmark checker decisions with **Save position** in Analysis. Bookmarked positi
 
 ### Position editor
 
-Use **Positions → Saved Positions → New position** to start with an empty board. Choose White or Black and click a point or the corresponding half of the bar to place a checker. Right-click or choose **Remove** to take a checker off. Checkers off the board count as borne off. Use **Starting position** to load the standard setup or **Undo** to reverse board edits.
+Use **Positions → Saved Positions → New position** to start with an empty board. Drag a checker to an empty point, a stack of the same color, its half of the bar, or its bear-off tray. Drag from the tray to put a checker back on the board. Choose White or Black to place checkers by clicking points or the corresponding half of the bar. Right-click or choose **Remove** to take a checker off. Use **Starting position** to load the standard setup or **Undo** to reverse board edits.
 
 Set the player on roll, dice, match length and scores, and cube rules for the position. Enter `0` for the match length for money play. Leave the dice field blank for a position before the roll. **Save and open** adds the result to **Saved Positions** and opens it in **Analysis**.
 

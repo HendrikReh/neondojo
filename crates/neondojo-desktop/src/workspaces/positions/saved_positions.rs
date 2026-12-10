@@ -2991,14 +2991,11 @@ mod tests {
     use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
 
     #[gpui_kit::test]
-    async fn position_editor_saves_a_clicked_board_and_edits_it_as_a_variant(
+    async fn position_editor_saves_a_clicked_board_and_drags_a_checker_in_a_variant(
         cx: &mut TestAppContext,
     ) {
         use crate::tokio_bridge::TokioBridge;
-        use gpui_kit::{
-            BorrowAppContext, Bounds, MouseButton, WindowBounds, base::Root, point, size,
-            test::ClickOptions,
-        };
+        use gpui_kit::{BorrowAppContext, Bounds, WindowBounds, base::Root, point, size};
         use neondojo::runtime::{CoreConfig, CoreRuntime};
         use std::{
             sync::Arc,
@@ -3128,18 +3125,8 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             assert_eq!(window.find("position-editor-dice").value(), Some("3 1"));
             let bounds = window.find(board_id).bounds();
-            window.click_with_options(
-                board_id,
-                ClickOptions::new()
-                    .with_button(MouseButton::Right)
-                    .with_offset(point(bounds.size.width * 0.35, bounds.size.height * 0.70)),
-                cx,
-            );
-            window.click_at(
-                board_id,
-                point(bounds.size.width * 0.20, bounds.size.height * 0.70),
-                cx,
-            );
+            let at = |x| bounds.origin + point(bounds.size.width * x, bounds.size.height * 0.70);
+            window.drag(at(0.35), at(0.20), cx);
             window.click("position-editor-save", cx);
         })
         .unwrap();
@@ -3157,7 +3144,25 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert_ne!(saved[0].position.position_id, saved[1].position.position_id);
+        let variant = saved
+            .iter()
+            .find(|hit| hit.position.id != original_position.id)
+            .unwrap();
+        let source = original_position
+            .board
+            .iter()
+            .position(|&count| count > 0)
+            .unwrap();
+        assert_eq!(variant.position.board[source], 0);
+        assert_eq!(
+            variant
+                .position
+                .board
+                .iter()
+                .filter(|&&c| c > 0)
+                .sum::<i32>(),
+            1
+        );
         assert!(
             saved
                 .iter()

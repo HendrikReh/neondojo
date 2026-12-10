@@ -12,8 +12,8 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, CursorStyle, Entity, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString, Styled,
-    Subscription, TestSupportExt, Window,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::{
@@ -24,20 +24,23 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder,
-    px,
+    px, rgb,
 };
 use neondojo::{
     facade::BackendFacade,
     model::Position,
     position_editor::{PositionSetup, PositionSetupError},
 };
-use neondojo_board::{BoardPosition, BoardView};
+use neondojo_board::{BoardPosition, BoardView, borne_off_counts};
 use neondojo_i18n::{I18n, Locale};
 use neondojo_rules::backgammon::board::{initial_board, validate};
 use std::rc::Rc;
 use uuid::Uuid;
 
 type SavedCallback = Rc<dyn Fn(&Position, &mut App)>;
+
+const WHITE_TRAY: i32 = -1;
+const BLACK_TRAY: i32 = 26;
 
 #[derive(Clone, Copy)]
 enum Field {
@@ -81,6 +84,19 @@ enum Tool {
 impl Tool {
     const ALL: [Self; 3] = [Self::White, Self::Black, Self::Remove];
 
+    fn checker_at(board: &[i32; 26], point: i32) -> Option<Self> {
+        match point {
+            WHITE_TRAY => (borne_off_counts(board)[0] > 0).then_some(Self::White),
+            BLACK_TRAY => (borne_off_counts(board)[1] > 0).then_some(Self::Black),
+            0..=25 => match board[point as usize].signum() {
+                1 => Some(Self::White),
+                -1 => Some(Self::Black),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn apply(self, board: &[i32; 26], point: i32) -> Option<[i32; 26]> {
         let index = usize::try_from(point).ok()?;
         let count = *board.get(index)?;
@@ -97,10 +113,60 @@ impl Tool {
     }
 }
 
+fn move_checker(board: &[i32; 26], from: i32, to: i32) -> Option<[i32; 26]> {
+    if from == to {
+        return None;
+    }
+    let checker = Tool::checker_at(board, from)?;
+    let next = if matches!(from, WHITE_TRAY | BLACK_TRAY) {
+        *board
+    } else {
+        Tool::Remove.apply(board, from)?
+    };
+    match (checker, to) {
+        (Tool::White, WHITE_TRAY) | (Tool::Black, BLACK_TRAY) => Some(next),
+        _ => checker.apply(&next, to),
+    }
+}
+
+struct CheckerDragPreview {
+    checker: Option<Tool>,
+    cursor_offset: Point<Pixels>,
+}
+
+impl Render for CheckerDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let color = match self.checker {
+            Some(Tool::White) => Some(rgb(0xf6f0dc)),
+            Some(Tool::Black) => Some(rgb(0x282c33)),
+            _ => None,
+        };
+        let radius = px(15.0);
+        div()
+            .relative()
+            .size(px(0.0))
+            .when_some(color, |ghost, color| {
+                ghost.child(
+                    div()
+                        .absolute()
+                        .left(self.cursor_offset.x - radius)
+                        .top(self.cursor_offset.y - radius)
+                        .size(radius * 2.0)
+                        .rounded_full()
+                        .bg(color)
+                        .border_1()
+                        .border_color(rgb(0x99978f))
+                        .shadow_sm(),
+                )
+            })
+    }
+}
+
 struct PositionEditor {
     setup: PositionSetup,
     inputs: [Entity<InputState>; 6],
     tool: Tool,
+    drag_source: Option<i32>,
     undo: Vec<[i32; 26]>,
     board: Entity<BoardView>,
     editing: bool,
@@ -220,21 +286,61 @@ impl PositionEditor {
         }
     }
 
-    fn edit_board(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let tool = if event.button == MouseButton::Right || event.modifiers.control {
-            Tool::Remove
+    fn board_point(&self, position: Point<Pixels>, cx: &App) -> Option<i32> {
+        self.board.read(cx).last_hitboxes().hit_test_point(position)
+    }
+
+    fn apply_tool(&mut self, tool: Tool, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(point) = self.board_point(position, cx)
+            && let Some(board) = tool.apply(&self.setup.board, point)
+        {
+            self.replace_board(board, cx);
+        }
+    }
+
+    fn prepare_drag(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drag_source = if self.busy.is_busy_cx(cx) || event.modifiers.control {
+            None
         } else {
-            self.tool
+            self.board_point(event.position, cx)
         };
-        let Some(point) = self
-            .board
-            .read(cx)
-            .last_hitboxes()
-            .hit_test_point(event.position)
-        else {
-            return;
-        };
-        if let Some(board) = tool.apply(&self.setup.board, point) {
+    }
+
+    fn drag_preview(
+        source: &WeakEntity<Self>,
+        cursor_offset: Point<Pixels>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<CheckerDragPreview> {
+        let checker = source
+            .read_with(cx, |editor, _| {
+                let from = editor.drag_source?;
+                Tool::checker_at(&editor.setup.board, from)
+            })
+            .ok()
+            .flatten();
+        cx.new(|_| CheckerDragPreview {
+            checker,
+            cursor_offset,
+        })
+    }
+
+    fn drop_checker(
+        &mut self,
+        source: &WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source.entity_id() == cx.entity_id()
+            && let Some(from) = self.drag_source.take()
+            && let Some(to) = self.board_point(window.mouse_position(), cx)
+            && let Some(board) = move_checker(&self.setup.board, from, to)
+        {
             self.replace_board(board, cx);
         }
     }
@@ -495,11 +601,26 @@ impl Render for PositionEditor {
                                     .rounded(px(8.0))
                                     .overflow_hidden()
                                     .cursor(CursorStyle::PointingHand)
-                                    .on_mouse_down(MouseButton::Left, cx.listener(Self::edit_board))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(Self::prepare_drag),
+                                    )
                                     .on_mouse_down(
                                         MouseButton::Right,
-                                        cx.listener(Self::edit_board),
+                                        cx.listener(|editor, event: &MouseDownEvent, _, cx| {
+                                            editor.apply_tool(Tool::Remove, event.position, cx);
+                                        }),
                                     )
+                                    .on_click(cx.listener(|editor, event: &ClickEvent, _, cx| {
+                                        let tool = if event.modifiers().control {
+                                            Tool::Remove
+                                        } else {
+                                            editor.tool
+                                        };
+                                        editor.apply_tool(tool, event.position(), cx);
+                                    }))
+                                    .on_drag(cx.entity().downgrade(), Self::drag_preview)
+                                    .on_drop(cx.listener(Self::drop_checker))
                                     .child(self.board.clone()),
                             )
                             .child(div().text_meta().text_color(p.muted).child(t("boardHint"))),
@@ -618,6 +739,7 @@ pub(crate) fn open(
             setup: PositionSetup::default(),
             inputs,
             tool: Tool::White,
+            drag_source: None,
             undo: Vec::new(),
             board: cx.new(|cx| themed_board("position-editor-board", cx)),
             editing: source.is_some(),
@@ -696,6 +818,28 @@ mod tests {
         assert!(Tool::Black.apply(&board, 6).is_none());
         assert_eq!(Tool::Remove.apply(&board, 6).unwrap()[6], 0);
         assert!(Tool::White.apply(&initial_board(), 7).is_none());
+    }
+
+    #[test]
+    fn dragging_moves_one_checker_even_when_all_fifteen_are_on_the_board() {
+        let opening = initial_board();
+        let board = move_checker(&opening, 6, 5).unwrap();
+        assert_eq!((board[6], board[5]), (4, 1));
+        assert_eq!(borne_off_counts(&board), [0, 0]);
+        assert!(move_checker(&opening, 6, 1).is_none());
+        assert!(move_checker(&opening, 6, 0).is_none());
+        assert!(move_checker(&opening, WHITE_TRAY, 5).is_none());
+    }
+
+    #[test]
+    fn dragging_transfers_checkers_between_a_point_the_bar_and_its_tray() {
+        let opening = initial_board();
+        let on_bar = move_checker(&opening, 19, 0).unwrap();
+        assert_eq!((on_bar[19], on_bar[0]), (-4, -1));
+        assert!(move_checker(&on_bar, 0, WHITE_TRAY).is_none());
+        let off = move_checker(&on_bar, 0, BLACK_TRAY).unwrap();
+        assert_eq!(borne_off_counts(&off), [0, 1]);
+        assert_eq!(move_checker(&off, BLACK_TRAY, 19), Some(opening));
     }
 
     #[test]

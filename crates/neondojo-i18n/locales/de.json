@@ -1650,7 +1650,7 @@
     "undo": "Rückgängig",
     "clear": "Brett leeren",
     "opening": "Startaufstellung",
-    "boardHint": "Klicke auf einen Punkt oder die Bar, um einen Checker zu setzen. Rechtsklick entfernt einen Checker. Checker außerhalb des Bretts gelten als ausgewürfelt.",
+    "boardHint": "Ziehe Checker zwischen Punkten, Bar und Auswürfelablage. Zum Setzen per Klick wähle Weiß oder Schwarz und klicke auf einen Punkt oder die Bar. Ein Rechtsklick entfernt einen Checker.",
     "cancel": "Abbrechen",
     "saving": "Wird gespeichert …",
     "save": "Speichern und öffnen",
