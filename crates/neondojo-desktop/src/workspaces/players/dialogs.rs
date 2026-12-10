@@ -1,5 +1,5 @@
 //! Players workspace modals:
-//! - Edit Player (`PlayerEditDialogView`): first/last name + aliases + unsaved-discard guard + 409 reload recovery
+//! - Edit Player (`PlayerEditDialogView`): profile details + aliases + unsaved-discard guard + 409 reload recovery
 //! - Merge Players (`PlayerMergeDialogView`): seeded candidate search + target/source compare + 409 reload recovery
 //! - Virtual Profile Name (`VirtualProfileNameDialogView`): create / rename + unsaved-discard guard + 409 recovery
 //! - Virtual Profile Member (`VirtualProfileMemberDialogView`): search & add member + 409 reload recovery
@@ -13,6 +13,8 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_section_card, open_modal_dialog,
 };
+use crate::ui::searchable_select::searchable_select;
+use crate::ui::tags::tag_lines;
 use crate::workspaces::players::summary::merge_search_seed;
 use crate::workspaces::players::{PlayersWorkspace, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
@@ -21,8 +23,9 @@ use gpui_kit::{
     base::StyledExt,
     component::{
         WindowExt,
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         radio::RadioGroup,
+        searchable_list::SearchableListItem,
     },
     div,
     prelude::FluentBuilder,
@@ -31,9 +34,11 @@ use gpui_kit::{
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::player_directory::{
     PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
-    PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection, VirtualPlayerDetails,
+    PlayerProfileWrite, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
+    VirtualPlayerDetails, countries, country_for_code,
 };
-use neondojo_i18n::{I18n, Param, format_int};
+use neondojo_i18n::{I18n, Locale, Param, compare_locale_base, format_int};
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 pub fn is_revision_conflict(err: &DomainError) -> bool {
@@ -44,10 +49,73 @@ pub fn is_revision_conflict(err: &DomainError) -> bool {
 // Edit Player Dialog
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Hash)]
+struct CountryOption {
+    code: &'static str,
+    label: SharedString,
+}
+
+impl SearchableListItem for CountryOption {
+    type Value = &'static str;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.code
+    }
+}
+
+fn country_options(locale: Locale) -> Vec<CountryOption> {
+    fn build(locale: Locale) -> Vec<CountryOption> {
+        let mut options = countries()
+            .iter()
+            .map(|&country| {
+                let name = super::country_name(locale, country);
+                (
+                    name,
+                    CountryOption {
+                        code: country.alpha3,
+                        label: format!("{} {name} ({})", country.flag(), country.alpha3).into(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        options.sort_by(|(a, _), (b, _)| compare_locale_base(locale, a, b).then(a.cmp(b)));
+        std::iter::once(CountryOption {
+            code: "",
+            label: I18n::t(locale, "player-directory", "noCountry").into(),
+        })
+        .chain(options.into_iter().map(|(_, option)| option))
+        .collect()
+    }
+
+    static EN: LazyLock<Vec<CountryOption>> = LazyLock::new(|| build(Locale::En));
+    static DE: LazyLock<Vec<CountryOption>> = LazyLock::new(|| build(Locale::De));
+    match locale {
+        Locale::En => EN.clone(),
+        Locale::De => DE.clone(),
+    }
+}
+
+fn pr_input_text(locale: Locale, pr: Option<f64>) -> String {
+    let value = pr.map(|value| value.to_string()).unwrap_or_default();
+    match locale {
+        Locale::En => value,
+        Locale::De => value.replace('.', ","),
+    }
+}
+
 struct PlayerEditDialogView {
     details: PlayerDetails,
     first_input: Entity<InputState>,
     last_input: Entity<InputState>,
+    country_code: Option<String>,
+    birth_year_input: Entity<InputState>,
+    pr_input: Entity<InputState>,
+    comment_input: Entity<TextareaState>,
+    tags_input: Entity<TextareaState>,
     alias_platform: &'static str,
     alias_name_input: Entity<InputState>,
     confirm_discard: bool,
@@ -82,17 +150,51 @@ impl PlayerEditDialogView {
                 .default_value(last_val)
                 .placeholder(I18n::t(locale, "player-directory", "last"))
         });
+        let country_code = details.profile.country_code.clone();
+        let birth_year_input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(
+                details
+                    .birth_year
+                    .map(|year| year.to_string())
+                    .unwrap_or_default(),
+            )
+        });
+        let pr_input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(pr_input_text(locale, details.profile_pr))
+        });
+        let comment_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .default_value(details.comment.clone())
+        });
+        let tags_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .placeholder(I18n::t(locale, "annotation", "tagEntryLines"))
+                .default_value(details.tags.join("\n"))
+        });
         let alias_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(I18n::t(locale, "player-directory", "alias"))
         });
 
         let mut subs = Vec::new();
-        for inp in [&first_input, &last_input, &alias_name_input] {
-            subs.push(cx.subscribe(inp, |this, _, event: &InputEvent, cx| {
+        for input in [
+            &first_input,
+            &last_input,
+            &birth_year_input,
+            &pr_input,
+            &alias_name_input,
+        ] {
+            subs.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.confirm_discard = false;
-                    this.saved_notice = false;
-                    cx.notify();
+                    this.draft_changed(cx);
+                }
+            }));
+        }
+        for input in [&comment_input, &tags_input] {
+            subs.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.draft_changed(cx);
                 }
             }));
         }
@@ -101,6 +203,11 @@ impl PlayerEditDialogView {
             details,
             first_input,
             last_input,
+            country_code,
+            birth_year_input,
+            pr_input,
+            comment_input,
+            tags_input,
             alias_platform: "",
             alias_name_input,
             confirm_discard: false,
@@ -114,13 +221,57 @@ impl PlayerEditDialogView {
         }
     }
 
+    fn draft_changed(&mut self, cx: &mut Context<Self>) {
+        self.confirm_discard = false;
+        self.saved_notice = false;
+        cx.notify();
+    }
+
+    fn reset_profile_inputs(
+        &mut self,
+        details: &PlayerDetails,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.country_code.clone_from(&details.profile.country_code);
+        let locale = current_locale(cx);
+        for (input, value) in [
+            (&self.first_input, details.profile.first_name.clone()),
+            (&self.last_input, details.profile.last_name.clone()),
+            (
+                &self.birth_year_input,
+                details
+                    .birth_year
+                    .map(|year| year.to_string())
+                    .unwrap_or_default(),
+            ),
+            (&self.pr_input, pr_input_text(locale, details.profile_pr)),
+        ] {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        for (input, value) in [
+            (&self.comment_input, details.comment.clone()),
+            (&self.tags_input, details.tags.join("\n")),
+        ] {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+
     fn is_dirty(&self, cx: &App) -> bool {
-        let first = self.first_input.read(cx).value().trim().to_string();
-        let last = self.last_input.read(cx).value().trim().to_string();
-        let alias = self.alias_name_input.read(cx).value().trim().to_string();
-        first != self.details.profile.first_name.trim()
-            || last != self.details.profile.last_name.trim()
-            || !alias.is_empty()
+        let details = &self.details;
+        self.first_input.read(cx).value().trim() != details.profile.first_name
+            || self.last_input.read(cx).value().trim() != details.profile.last_name
+            || self.country_code != details.profile.country_code
+            || self.birth_year_input.read(cx).value().trim()
+                != details
+                    .birth_year
+                    .map(|year| year.to_string())
+                    .unwrap_or_default()
+            || self.pr_input.read(cx).value().trim().replace(',', ".")
+                != pr_input_text(Locale::En, details.profile_pr)
+            || *self.comment_input.read(cx).value() != details.comment
+            || tag_lines(&self.tags_input.read(cx).value()) != details.tags
+            || !self.alias_name_input.read(cx).value().trim().is_empty()
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,27 +286,52 @@ impl PlayerEditDialogView {
         window.close_dialog(cx);
     }
 
-    fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_busy_cx(cx) {
             return;
         }
         let id = self.details.profile.id;
-        let version = self.details.profile.version;
-        let first_name = self.first_input.read(cx).value().trim().to_string();
-        let last_name = self.last_input.read(cx).value().trim().to_string();
         let locale = current_locale(cx);
-
+        let birth_year_text = self.birth_year_input.read(cx).value();
+        let birth_year = match birth_year_text.trim() {
+            "" => None,
+            text => match text.parse::<i32>() {
+                Ok(year) => Some(year),
+                Err(_) => {
+                    self.error =
+                        Some(I18n::t(locale, "player-directory", "invalidBirthYear").into());
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+        let pr_text = self.pr_input.read(cx).value();
+        let profile_pr = match pr_text.trim() {
+            "" => None,
+            text => match text.replace(',', ".").parse::<f64>() {
+                Ok(pr) => Some(pr),
+                Err(_) => {
+                    self.error =
+                        Some(I18n::t(locale, "player-directory", "invalidProfilePr").into());
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+        let input = PlayerProfileWrite {
+            name: PlayerNameWrite {
+                first_name: self.first_input.read(cx).value().trim().to_owned(),
+                last_name: self.last_input.read(cx).value().trim().to_owned(),
+                version: self.details.profile.version,
+            },
+            country_code: self.country_code.clone(),
+            birth_year,
+            profile_pr,
+            comment: self.comment_input.read(cx).value().to_string(),
+            tags: tag_lines(&self.tags_input.read(cx).value()),
+        };
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
-            facade
-                .update_player(
-                    id,
-                    PlayerNameWrite {
-                        first_name,
-                        last_name,
-                        version,
-                    },
-                )
-                .await
+            facade.update_player_profile(id, input).await
         }) else {
             return;
         };
@@ -173,13 +349,8 @@ impl PlayerEditDialogView {
                 dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(updated)) => {
-                        let first_v = updated.profile.first_name.clone();
-                        let last_v = updated.profile.last_name.clone();
+                        dlg.reset_profile_inputs(&updated, window, cx);
                         dlg.details = updated.clone();
-                        dlg.first_input
-                            .update(cx, |inp, cx| inp.set_value(first_v, window, cx));
-                        dlg.last_input
-                            .update(cx, |inp, cx| inp.set_value(last_v, window, cx));
                         dlg.saved_notice = true;
                         parent.update(cx, |ws, cx| ws.on_player_updated(updated, cx));
                     }
@@ -277,28 +448,22 @@ impl PlayerEditDialogView {
 
         let parent = self.parent.clone();
         self._task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
+            let result = read_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
                 dlg.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(fresh) => {
-                        let first_v = fresh.profile.first_name.clone();
-                        let last_v = fresh.profile.last_name.clone();
+                match result {
+                    Ok(Ok(fresh)) => {
+                        dlg.reset_profile_inputs(&fresh, window, cx);
                         dlg.details = fresh.clone();
-                        dlg.first_input
-                            .update(cx, |inp, cx| inp.set_value(first_v, window, cx));
-                        dlg.last_input
-                            .update(cx, |inp, cx| inp.set_value(last_v, window, cx));
                         dlg.conflict = None;
                         dlg.error = None;
                         dlg.confirm_discard = false;
                         parent.update(cx, |ws, cx| ws.on_player_updated(fresh, cx));
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         dlg.error = Some(format_domain_error(locale, &err).into());
                     }
+                    Err(err) => dlg.error = Some(err.to_string().into()),
                 }
                 cx.notify();
             });
@@ -307,7 +472,7 @@ impl PlayerEditDialogView {
 }
 
 impl Render for PlayerEditDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let entity = cx.entity().clone();
@@ -359,43 +524,103 @@ impl Render for PlayerEditDialogView {
         let add_ent = entity.clone();
         let reload_ent = entity.clone();
         let keep_ent = entity.clone();
+        let label = |key| I18n::t(locale, "player-directory", key);
+        let field = |key| {
+            div()
+                .v_flex()
+                .gap(px(4.0))
+                .flex_1()
+                .min_w_0()
+                .child(div().text_label().text_color(p.muted).child(label(key)))
+        };
+        let country = searchable_select(
+            "player-edit-country",
+            country_options(locale),
+            Some(
+                self.country_code
+                    .as_deref()
+                    .and_then(country_for_code)
+                    .map_or("", |c| c.alpha3),
+            ),
+            |dialog: &mut Self, code, _, cx| {
+                dialog.country_code = (!code.is_empty()).then(|| code.to_owned());
+                dialog.draft_changed(cx);
+            },
+            window,
+            cx,
+        )
+        .accessibility_label(label("country"))
+        .search_placeholder(label("countrySearch"))
+        .highlight_matches(true)
+        .disabled(busy);
 
         div()
             .v_flex()
             .gap(px(12.0))
             .child(
-                dialog_section_card(I18n::t(locale, "player-directory", "profile"), None, p).child(
-                    div()
-                        .h_flex()
-                        .items_start()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .v_flex()
-                                .gap(px(4.0))
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_label().text_color(p.muted).child(I18n::t(
-                                    locale,
-                                    "player-directory",
-                                    "first",
-                                )))
-                                .child(Input::new(&self.first_input).disabled(busy)),
-                        )
-                        .child(
-                            div()
-                                .v_flex()
-                                .gap(px(4.0))
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_label().text_color(p.muted).child(I18n::t(
-                                    locale,
-                                    "player-directory",
-                                    "last",
-                                )))
-                                .child(Input::new(&self.last_input).disabled(busy)),
-                        ),
-                ),
+                dialog_section_card(label("profile"), None, p)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .gap(px(10.0))
+                            .child(
+                                field("first").child(Input::new(&self.first_input).disabled(busy)),
+                            )
+                            .child(
+                                field("last").child(Input::new(&self.last_input).disabled(busy)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .gap(px(10.0))
+                            .child(
+                                field("country")
+                                    .w(gpui_kit::relative(0.5))
+                                    .flex_none()
+                                    .child(country),
+                            )
+                            .child(
+                                field("birthYear").child(
+                                    Input::new(&self.birth_year_input)
+                                        .accessibility_id("player-edit-birth-year")
+                                        .aria_label(label("birthYear"))
+                                        .disabled(busy),
+                                ),
+                            )
+                            .child(
+                                field("profilePr").child(
+                                    Input::new(&self.pr_input)
+                                        .accessibility_id("player-edit-pr")
+                                        .aria_label(label("profilePr"))
+                                        .disabled(busy),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .gap(px(10.0))
+                            .child(
+                                field("comment").child(
+                                    Textarea::new(&self.comment_input)
+                                        .accessibility_id("player-edit-comment")
+                                        .aria_label(label("comment"))
+                                        .disabled(busy),
+                                ),
+                            )
+                            .child(
+                                field("tags").child(
+                                    Textarea::new(&self.tags_input)
+                                        .accessibility_id("player-edit-tags")
+                                        .aria_label(label("tags"))
+                                        .disabled(busy),
+                                ),
+                            ),
+                    ),
             )
             // Aliases section
             .child(
@@ -566,7 +791,7 @@ pub fn open_edit_player_dialog(
                         .disabled(is_busy)
                         .palette(p)
                         .on_click(move |_, window, cx| {
-                            save_dlg.update(cx, |d, cx| d.save_name(window, cx));
+                            save_dlg.update(cx, |d, cx| d.save_profile(window, cx));
                         }),
                 )
                 .into_any_element()

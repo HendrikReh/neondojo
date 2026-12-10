@@ -118,7 +118,7 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 - **Search & sort:** Find players by display name or alias; sort by name, matches, or games. Duplicate names across platforms display their platform badges underneath.
 - **Profile view:** Shows known aliases, overall/checker/cube **PR** per analysis profile, opponent breakdown for the current page, match history, and (from two fully analyzed matches on) a **PR trend chart** with a rolling 10-match weighted average.
-- **Edit & Merge …:** Rename a player, add platform-scoped aliases (`backgammongalaxy.com`, `opengammon.com`, `NeonDojo`, or `Other sources`), or merge duplicate profiles irreversibly.
+- In **Edit profile**, rename the player, choose a country by name or three-letter code, and enter a year of birth, **Profile PR**, comment, or tags (one per line). The country flag appears next to the player in the directory. Enter Profile PR manually. Use the same dialog to add platform-scoped aliases, or choose **Merge** to combine duplicate profiles.
 - **Analyze unrated matches …:** Finds every eligible match of the player that still lacks a PR and opens the batch analysis dialog.
 - **Virtual profiles:** Reversible groups that combine multiple real profiles (for example your Galaxy, OpenGammon, and NeonDojo accounts) into one consolidated PR, chart, and match list without altering the underlying profiles.
 

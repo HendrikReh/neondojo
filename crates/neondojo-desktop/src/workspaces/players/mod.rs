@@ -30,6 +30,7 @@ use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
 };
+use crate::ui::tags::tag_badge;
 use dialogs::{
     is_revision_conflict, open_add_virtual_member_dialog, open_create_virtual_profile_dialog,
     open_delete_virtual_profile_dialog, open_edit_player_dialog, open_merge_player_dialog,
@@ -47,16 +48,25 @@ use gpui_kit::{
 };
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
 use neondojo::player_directory::{
-    PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
-    VirtualPlayerDetails, VirtualPlayerProfile,
+    Country, PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
+    VirtualPlayerDetails, VirtualPlayerProfile, country_for_code,
 };
-use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
+use neondojo_i18n::{
+    I18n, Locale, Param, format_decimal, format_int, format_naive_date_medium, format_pr,
+};
 use rating_trend::PlayerRatingTrendView;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
     rating_histories_by_profile, resolve_match_perspective,
 };
 use uuid::Uuid;
+
+fn country_name(locale: Locale, country: Country) -> &'static str {
+    match locale {
+        Locale::En => country.name_en,
+        Locale::De => country.name_de,
+    }
+}
 
 fn alias_platform_label(locale: Locale, platform: &str) -> &str {
     match platform {
@@ -962,7 +972,24 @@ impl PlayersWorkspace {
                                         .text_label()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text)
-                                        .child(hit.profile.display_name.clone()),
+                                        .child(hit.profile.display_name.clone())
+                                        .when_some(
+                                            hit.profile
+                                                .country_code
+                                                .as_deref()
+                                                .and_then(country_for_code),
+                                            |name, country| {
+                                                name.h_flex().gap(px(6.0)).child(
+                                                    div().text_meta().text_color(p.muted).child(
+                                                        format!(
+                                                            "{} {}",
+                                                            country.flag(),
+                                                            country.alpha3
+                                                        ),
+                                                    ),
+                                                )
+                                            },
+                                        ),
                                 )
                                 .when_some(hit.profile.virtual_profile.as_ref(), |this, vp| {
                                     this.child(
@@ -1986,6 +2013,15 @@ impl PlayersWorkspace {
                             )
                             .child(header_actions),
                     )
+                    .when_some(
+                        match details {
+                            SelectedDetails::Real(details) => {
+                                render_profile_metadata(details, locale, p)
+                            }
+                            SelectedDetails::Virtual(_) => None,
+                        },
+                        |card, metadata| card.child(metadata),
+                    )
                     .child(identity_strip),
             )
             .child(pr_section)
@@ -1996,6 +2032,112 @@ impl PlayersWorkspace {
             .child(match_section)
             .into_any_element()
     }
+}
+
+fn render_profile_metadata(
+    details: &PlayerDetails,
+    locale: Locale,
+    palette: NeonPalette,
+) -> Option<gpui_kit::Div> {
+    let country = details
+        .profile
+        .country_code
+        .as_deref()
+        .and_then(country_for_code);
+    let year = details.birth_year;
+    let pr = details.profile_pr;
+    if country.is_none()
+        && year.is_none()
+        && pr.is_none()
+        && details.comment.trim().is_empty()
+        && details.tags.is_empty()
+    {
+        return None;
+    }
+
+    let label = |key| I18n::t(locale, "player-directory", key);
+    let fact = |key, value: String| {
+        div()
+            .h_flex()
+            .gap(px(4.0))
+            .items_baseline()
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(palette.muted)
+                    .child(label(key)),
+            )
+            .child(div().text_label().text_color(palette.text).child(value))
+    };
+    Some(
+        div()
+            .v_flex()
+            .gap(px(8.0))
+            .when(
+                country.is_some() || year.is_some() || pr.is_some(),
+                |block| {
+                    block.child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .gap(px(14.0))
+                            .when_some(country, |row, country| {
+                                row.child(fact(
+                                    "country",
+                                    format!(
+                                        "{} {} ({})",
+                                        country.flag(),
+                                        country_name(locale, country),
+                                        country.alpha3
+                                    ),
+                                ))
+                            })
+                            .when_some(year, |row, year| {
+                                row.child(fact("birthYear", year.to_string()))
+                            })
+                            .when_some(pr, |row, pr| {
+                                row.child(fact("profilePr", format_decimal(locale, pr, 0, 3)))
+                            }),
+                    )
+                },
+            )
+            .when(!details.comment.trim().is_empty(), |block| {
+                block.child(
+                    div()
+                        .v_flex()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_meta()
+                                .text_color(palette.muted)
+                                .child(label("comment")),
+                        )
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(palette.text)
+                                .whitespace_normal()
+                                .child(details.comment.clone()),
+                        ),
+                )
+            })
+            .when(!details.tags.is_empty(), |block| {
+                block.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_meta()
+                                .text_color(palette.muted)
+                                .child(label("tags")),
+                        )
+                        .children(details.tags.iter().map(|tag| tag_badge(tag, None, palette))),
+                )
+            }),
+    )
 }
 
 impl EventEmitter<WorkspaceEvent> for PlayersWorkspace {}
@@ -2031,7 +2173,11 @@ mod tests {
     use crate::configure_app;
     use crate::local_state::LocalUiState;
     use chrono::NaiveDate;
-    use gpui_kit::{WindowOptions, component::WindowExt, test::TestWindowExt};
+    use gpui_kit::{
+        WindowOptions,
+        component::WindowExt,
+        test::{TestQueryExt, TestWindowExt},
+    };
     use neondojo::player_directory::{PlayerAlias, PlayerProfile, PlayerRating, PlayerRatingPoint};
     use std::sync::{Arc, Mutex};
 
@@ -2058,8 +2204,13 @@ mod tests {
                     match_count: 0,
                     game_count: 0,
                     version: 1,
+                    country_code: None,
                     virtual_profile: None,
                 },
+                birth_year: None,
+                profile_pr: None,
+                comment: String::new(),
+                tags: Vec::new(),
                 aliases: Vec::new(),
                 ratings: Vec::new(),
                 rating_history: Vec::new(),
@@ -2146,8 +2297,13 @@ mod tests {
                 version: 1,
                 match_count: 12,
                 game_count: 64,
+                country_code: Some("DEU".into()),
                 virtual_profile: None,
             },
+            birth_year: Some(1985),
+            profile_pr: Some(4.2),
+            comment: "Club player".into(),
+            tags: vec!["tournament".into()],
             rateable_match_count: 12,
             aliases: vec![PlayerAlias {
                 platform: "local".into(),
@@ -2212,6 +2368,14 @@ mod tests {
 
             window.click("player-action-edit", cx);
             window.render_frame(cx);
+            assert_eq!(
+                window.find_by_label("Country").value(),
+                Some("🇩🇪 Germany (DEU)")
+            );
+            assert_eq!(window.find_by_label("Year of birth").value(), Some("1985"));
+            assert_eq!(window.find_by_label("Profile PR").value(), Some("4.2"));
+            assert_eq!(window.find_by_label("Comment").value(), Some("Club player"));
+            assert_eq!(window.find_by_label("Tags").value(), Some("tournament"));
             let platforms = "player-alias-platform";
             assert_eq!(
                 window
@@ -2253,7 +2417,33 @@ mod tests {
                     .checked(),
                 Some(true)
             );
+            window.click("player-edit-country", cx);
+        })
+        .expect("open country selector");
+
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find_by_label("Country").expanded(), Some(true));
+            window.input("AUT", cx);
+        })
+        .expect("search countries by code");
+
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .expect("choose the country result");
+
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find_by_label("Country").value(),
+                Some("🇦🇹 Austria (AUT)")
+            );
             window.click("player-edit-close", cx);
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            window.click("player-edit-discard", cx);
 
             workspace.update(cx, |_, cx| {
                 cx.emit(WorkspaceEvent::OpenMatchInAnalysis {

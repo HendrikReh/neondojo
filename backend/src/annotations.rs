@@ -246,9 +246,14 @@ pub(crate) fn validate_update(mut update: AnnotationUpdate) -> ApiResult<Annotat
     if update.expected_version < 0 {
         return Err(ApiError::invalid("expected_version must be nonnegative"));
     }
-    if update.comment.chars().count() > 20_000
-        || update
-            .comment
+    validate_comment(&update.comment)?;
+    update.tags = normalize_tag_list(update.tags)?;
+    Ok(update)
+}
+
+pub(crate) fn validate_comment(comment: &str) -> ApiResult<()> {
+    if comment.chars().count() > 20_000
+        || comment
             .chars()
             .any(|c| c.is_control() && !['\n', '\r', '\t'].contains(&c))
     {
@@ -256,8 +261,12 @@ pub(crate) fn validate_update(mut update: AnnotationUpdate) -> ApiResult<Annotat
             "Comments must be at most 20000 characters and cannot contain control characters other than line breaks and tabs",
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn normalize_tag_list(input: Vec<String>) -> ApiResult<Vec<String>> {
     let mut tags = BTreeSet::new();
-    for tag in update.tags {
+    for tag in input {
         let normalized = normalize_tag(&tag)?;
         if !normalized.is_empty() {
             tags.insert(normalized);
@@ -266,8 +275,7 @@ pub(crate) fn validate_update(mut update: AnnotationUpdate) -> ApiResult<Annotat
     if tags.len() > MAX_TAGS {
         return Err(ApiError::invalid("At most 30 tags are allowed"));
     }
-    update.tags = tags.into_iter().collect();
-    Ok(update)
+    Ok(tags.into_iter().collect())
 }
 
 pub(crate) async fn save_target_annotation(

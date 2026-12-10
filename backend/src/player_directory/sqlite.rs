@@ -8,8 +8,9 @@
 //! the row locks PostgreSQL takes during a merge are not needed.
 
 use super::{
-    ListPlan, PlayerAlias, PlayerDetails, PlayerMerge, PlayerPage, PlayerProfile, PlayerQuery,
-    PlayerSearchHit, PlayerSort, RatingHistory, VirtualPlayerRef, alias_taken, stale,
+    ListPlan, PlayerAlias, PlayerDetails, PlayerMerge, PlayerNameWrite, PlayerPage, PlayerProfile,
+    PlayerProfileWrite, PlayerQuery, PlayerSearchHit, PlayerSort, RatingHistory, VirtualPlayerRef,
+    alias_taken, stale,
 };
 use crate::{
     api::ApiError,
@@ -26,10 +27,12 @@ use uuid::Uuid;
 /// catalogued under.
 pub(crate) const DISPLAY_NAME: &str = "coalesce(nullif(concat_ws(' ', nullif(p.first_name, ''),
     nullif(p.last_name, '')), ''), p.source_name)";
-/// Profiles the directory lists: those with a match or a name of their own.
+/// Keep edited profiles discoverable even after their last match is removed.
 const LISTED: &str = "(EXISTS (SELECT 1 FROM player_aliases a
         JOIN match_players mp ON mp.alias_id = a.id WHERE a.profile_id = p.id)
-    OR p.first_name <> '' OR p.last_name <> '')";
+    OR p.first_name <> '' OR p.last_name <> ''
+    OR p.country_code IS NOT NULL OR p.birth_year IS NOT NULL OR p.profile_pr IS NOT NULL
+    OR p.comment <> '' OR p.tags <> '[]')";
 const MATCHING_ALIAS: &str = "FROM player_aliases a
     WHERE a.profile_id = p.id AND nd_lower(a.name) LIKE ?2 ESCAPE '\\'";
 pub(super) const MATCH_COUNT: &str = "(SELECT count(DISTINCT mp.match_id) FROM player_aliases a
@@ -44,13 +47,7 @@ const VIRTUAL_PROFILE: &str = "vp.id, vp.name";
 const VIRTUAL_PROFILE_JOINS: &str = "LEFT JOIN virtual_player_members v ON v.profile_id = p.id
     LEFT JOIN virtual_player_profiles vp ON vp.id = v.virtual_id";
 
-/// The columns of [`profile`] after the profile's id, display name, names
-/// and version.
-fn profile_columns() -> String {
-    format!("{MATCH_COUNT}, {GAME_COUNT}, {VIRTUAL_PROFILE}")
-}
-
-/// A profile from nine columns starting at `at`.
+/// A profile from ten columns starting at `at`.
 fn profile(row: &Row<'_>, at: usize) -> rusqlite::Result<PlayerProfile> {
     let virtual_id = row.get::<_, Option<Id>>(at + 7)?;
     Ok(PlayerProfile {
@@ -61,6 +58,7 @@ fn profile(row: &Row<'_>, at: usize) -> rusqlite::Result<PlayerProfile> {
         version: row.get(at + 4)?,
         match_count: row.get(at + 5)?,
         game_count: row.get(at + 6)?,
+        country_code: row.get(at + 9)?,
         virtual_profile: virtual_id
             .map(|id| {
                 Ok::<_, rusqlite::Error>(VirtualPlayerRef {
@@ -114,7 +112,7 @@ pub(super) async fn list(
             let sql = format!(
                 "WITH page AS MATERIALIZED (
                      SELECT p.id, p.first_name, p.last_name, p.version,
-                         {DISPLAY_NAME} AS display_name
+                         {DISPLAY_NAME} AS display_name, p.country_code
                      FROM player_profiles p
                      WHERE {filters}
                          AND (?4 IS NULL OR (nd_lower({DISPLAY_NAME}), p.id) >
@@ -128,7 +126,7 @@ pub(super) async fn list(
                          (SELECT nd_lower(display_name) FROM page)
                      GROUP BY 1 HAVING count(*) > 1)
                  SELECT p.id, p.display_name, p.first_name, p.last_name, p.version,
-                     {MATCH_COUNT} AS match_count, {GAME_COUNT} AS game_count, {VIRTUAL_PROFILE},
+                     {MATCH_COUNT} AS match_count, {GAME_COUNT} AS game_count, {VIRTUAL_PROFILE}, p.country_code,
                      CASE WHEN ?1 <> '' AND nd_lower(p.display_name) NOT LIKE ?2 ESCAPE '\\' THEN (
                          SELECT json_object('name', a.name, 'platform', a.platform)
                          {MATCHING_ALIAS} ORDER BY a.name, a.platform LIMIT 1) END,
@@ -154,9 +152,9 @@ pub(super) async fn list(
                         Ok(PlayerSearchHit {
                             profile: profile(row, 0)?,
                             matching_alias: row
-                                .get::<_, Option<Json<PlayerAlias>>>(9)?
+                                .get::<_, Option<Json<PlayerAlias>>>(10)?
                                 .map(|alias| alias.0),
-                            name_platforms: row.get::<_, Json<Vec<String>>>(10)?.0,
+                            name_platforms: row.get::<_, Json<Vec<String>>>(11)?.0,
                         })
                     },
                 )?
@@ -168,15 +166,24 @@ pub(super) async fn list(
 
 /// A profile with its aliases and ratings.
 pub(super) fn details(db: &Connection, id: Uuid) -> Result<PlayerDetails, DomainError> {
-    let profile = db
+    let (profile, birth_year, profile_pr, comment, tags) = db
         .query_row(
             &format!(
-                "SELECT p.id, {DISPLAY_NAME}, p.first_name, p.last_name, p.version, {}
-                 FROM player_profiles p {VIRTUAL_PROFILE_JOINS} WHERE p.id = ?1",
-                profile_columns()
+                "SELECT p.id, {DISPLAY_NAME}, p.first_name, p.last_name, p.version,
+                     {MATCH_COUNT}, {GAME_COUNT}, {VIRTUAL_PROFILE}, p.country_code,
+                     p.birth_year, p.profile_pr, p.comment, p.tags
+                 FROM player_profiles p {VIRTUAL_PROFILE_JOINS} WHERE p.id = ?1"
             ),
             [Id(id)],
-            |row| profile(row, 0),
+            |row| {
+                Ok((
+                    profile(row, 0)?,
+                    row.get(10)?,
+                    row.get(11)?,
+                    row.get(12)?,
+                    row.get::<_, Json<Vec<String>>>(13)?.0,
+                ))
+            },
         )
         .optional()?
         .ok_or_else(ApiError::missing)?;
@@ -201,6 +208,10 @@ pub(super) fn details(db: &Connection, id: Uuid) -> Result<PlayerDetails, Domain
     let (ratings, rating_history) = ratings(db, id, false)?;
     Ok(PlayerDetails {
         profile,
+        birth_year,
+        profile_pr,
+        comment,
+        tags,
         rateable_match_count,
         aliases,
         ratings,
@@ -276,16 +287,15 @@ pub(super) fn ratings(
 pub(super) async fn update(
     library: &Store,
     id: Uuid,
-    first_name: String,
-    last_name: String,
-    version: i64,
+    name: PlayerNameWrite,
+    profile: Option<PlayerProfileWrite>,
 ) -> Result<PlayerDetails, DomainError> {
     library
         .write(move |tx| {
             let changed = tx.execute(
                 "UPDATE player_profiles SET first_name = ?2, last_name = ?3, version = version + 1
                  WHERE id = ?1 AND version = ?4",
-                params![Id(id), first_name, last_name, version],
+                params![Id(id), name.first_name, name.last_name, name.version],
             )?;
             if changed == 0 {
                 return Err(if exists(tx, id)? {
@@ -293,6 +303,21 @@ pub(super) async fn update(
                 } else {
                     DomainError::missing()
                 });
+            }
+            if let Some(profile) = profile {
+                tx.execute(
+                    "UPDATE player_profiles
+                     SET country_code = ?2, birth_year = ?3, profile_pr = ?4, comment = ?5, tags = ?6
+                     WHERE id = ?1",
+                    params![
+                        Id(id),
+                        profile.country_code,
+                        profile.birth_year,
+                        profile.profile_pr,
+                        profile.comment,
+                        Json(profile.tags),
+                    ],
+                )?;
             }
             details(tx, id)
         })
@@ -343,11 +368,26 @@ pub(super) async fn merge(
                  WHERE id IN (SELECT virtual_id FROM virtual_player_members WHERE profile_id = ?1)",
                 [source],
             )?;
-            tx.execute("DELETE FROM player_profiles WHERE id = ?1", [source])?;
+            let tags = tx
+                .prepare(
+                    "SELECT tag.value FROM player_profiles p, json_each(p.tags) tag
+                     WHERE p.id IN (?1, ?2)",
+                )?
+                .query_map(params![target, source], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let tags = crate::annotations::normalize_tag_list(tags)?;
             tx.execute(
-                "UPDATE player_profiles SET version = version + 1 WHERE id = ?1",
-                [target],
+                "UPDATE player_profiles AS target SET
+                     country_code = coalesce(target.country_code, source.country_code),
+                     birth_year = coalesce(target.birth_year, source.birth_year),
+                     profile_pr = coalesce(target.profile_pr, source.profile_pr),
+                     comment = coalesce(nullif(target.comment, ''), source.comment),
+                     tags = ?3,
+                     version = target.version + 1
+                 FROM player_profiles AS source WHERE target.id = ?1 AND source.id = ?2",
+                params![target, source, Json(tags)],
             )?;
+            tx.execute("DELETE FROM player_profiles WHERE id = ?1", [source])?;
             details(tx, id)
         })
         .await

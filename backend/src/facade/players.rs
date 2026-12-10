@@ -3,7 +3,7 @@
 use super::{BackendFacade, FacadeFuture};
 use crate::player_directory::{
     self, MyPlayerProfile, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
-    PlayerPage, PlayerQuery, VirtualPlayerDetails, VirtualPlayerList,
+    PlayerPage, PlayerProfileWrite, PlayerQuery, VirtualPlayerDetails, VirtualPlayerList,
 };
 use uuid::Uuid;
 
@@ -30,6 +30,17 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             player_directory::update_player_service(&self.state, id, input).await
+        })
+    }
+
+    pub fn update_player_profile(
+        &self,
+        id: Uuid,
+        input: PlayerProfileWrite,
+    ) -> FacadeFuture<'_, PlayerDetails> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_directory::update_player_profile_service(&self.state, id, input).await
         })
     }
 

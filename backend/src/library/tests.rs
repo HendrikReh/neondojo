@@ -1025,3 +1025,44 @@ async fn settings_accept_puretd_at_its_analysis_depths() -> Result<()> {
     );
     library.close().await
 }
+
+#[tokio::test]
+async fn upgrading_v13_keeps_existing_players_and_leaves_profile_details_empty() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store, codec::Id};
+
+    static V13: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(13).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let id = Uuid::new_v4();
+    let previous = Store::open(fixture.path.clone(), &V13).await?;
+    previous
+        .write(move |tx| -> Result<()> {
+            tx.execute(
+                "INSERT INTO player_profiles (id, source_name, first_name, version)
+                 VALUES (?1, 'Original Name', 'Original', 7)",
+                [Id(id)],
+            )?;
+            Ok(())
+        })
+        .await?;
+    previous.close().await?;
+
+    let library = Library::open_existing(fixture.path.clone()).await?;
+    library
+        .store()
+        .read(move |db| -> Result<()> {
+            let (name, version, defaults): (String, i64, bool) = db.query_row(
+                "SELECT first_name, version, country_code IS NULL AND birth_year IS NULL
+                     AND profile_pr IS NULL AND comment = '' AND tags = '[]'
+                 FROM player_profiles WHERE id = ?1",
+                [Id(id)],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!((name.as_str(), version, defaults), ("Original", 7, true));
+            Ok(())
+        })
+        .await?;
+    library.close().await
+}

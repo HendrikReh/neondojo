@@ -13,7 +13,7 @@ fn query(q: Option<&str>) -> PlayerQuery {
 
 #[tokio::test]
 async fn player_directory_uses_the_requested_page_size() -> anyhow::Result<()> {
-    use crate::{api::AppState, sqlite_store::codec::Id};
+    use crate::sqlite_store::codec::Id;
     use rusqlite::params;
 
     let dir = tempfile::tempdir()?;
@@ -33,15 +33,7 @@ async fn player_directory_uses_the_requested_page_size() -> anyhow::Result<()> {
             Ok(())
         })
         .await?;
-    let facade = BackendFacade::new(
-        AppState::on_library(
-            library,
-            crate::engine::Engine::new("/missing/gnubg".into()),
-            crate::match_assessment::AssessmentProvider::unavailable(),
-            None,
-        )
-        .await?,
-    );
+    let facade = player_facade(library).await?;
 
     for limit in [None, Some(75), Some(100)] {
         let size = limit.unwrap_or(50);
@@ -220,4 +212,189 @@ async fn players_timings_on_a_library_file() {
     .await
     .unwrap();
     library.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn player_profile_details_survive_reopening_and_can_be_cleared() -> anyhow::Result<()> {
+    use crate::{
+        domain_error::ErrorKind,
+        player_directory::{PlayerNameWrite, PlayerProfileWrite, country_for_code},
+        sqlite_store::codec::Id,
+    };
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("players.sqlite3");
+    let library = super::Library::open(path.clone()).await?;
+    let id = Uuid::new_v4();
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "INSERT INTO player_profiles (id, source_name) VALUES (?1, 'Anna Beispiel')",
+                [Id(id)],
+            )?;
+            Ok(())
+        })
+        .await?;
+
+    let facade = player_facade(library.clone()).await?;
+    let mut profile = PlayerProfileWrite {
+        name: PlayerNameWrite {
+            first_name: String::new(),
+            last_name: String::new(),
+            version: 0,
+        },
+        country_code: Some(" deu ".into()),
+        birth_year: Some(1985),
+        profile_pr: Some(3.75),
+        comment: "Club player\nTournament regular".into(),
+        tags: vec![
+            "  Club   player ".into(),
+            "club player".into(),
+            "Travel".into(),
+        ],
+    };
+    assert!(facade.list_players(query(None)).await?.items.is_empty());
+    let saved = facade.update_player_profile(id, profile.clone()).await?;
+    let country = saved
+        .profile
+        .country_code
+        .as_deref()
+        .and_then(country_for_code)
+        .unwrap();
+    assert_eq!((country.alpha3, country.flag().as_str()), ("DEU", "🇩🇪"));
+    assert_eq!(saved.profile_pr, Some(3.75));
+    assert!(saved.ratings.is_empty());
+    assert_eq!(saved.tags, ["club player", "travel"]);
+
+    let stale = facade
+        .update_player_profile(id, profile.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, ErrorKind::Conflict);
+    drop(facade);
+    library.close().await?;
+
+    let library = super::Library::open_existing(path).await?;
+    let facade = player_facade(library).await?;
+    let fresh = facade.get_player_summary(id).await?;
+    assert_eq!(fresh.profile.display_name, "Anna Beispiel");
+    assert_eq!(fresh.profile.country_code.as_deref(), Some("DEU"));
+    assert_eq!(fresh.birth_year, Some(1985));
+    assert_eq!(fresh.profile_pr, Some(3.75));
+    assert_eq!(fresh.comment, profile.comment);
+    assert_eq!(fresh.tags, ["club player", "travel"]);
+    assert_eq!(
+        facade.list_players(query(None)).await?.items[0]
+            .profile
+            .country_code
+            .as_deref(),
+        Some("DEU"),
+    );
+
+    profile.name.version = fresh.profile.version;
+    for invalid in [
+        PlayerProfileWrite {
+            country_code: Some("ZZZ".into()),
+            ..profile.clone()
+        },
+        PlayerProfileWrite {
+            birth_year: Some(9999),
+            ..profile.clone()
+        },
+        PlayerProfileWrite {
+            profile_pr: Some(f64::INFINITY),
+            ..profile.clone()
+        },
+        PlayerProfileWrite {
+            profile_pr: Some(-1.0),
+            ..profile.clone()
+        },
+    ] {
+        let error = facade.update_player_profile(id, invalid).await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::UnprocessableEntity);
+    }
+    profile.name.first_name = "Anna".into();
+    profile.name.last_name = "Beispiel".into();
+    let renamed = facade.update_player(id, profile.name.clone()).await?;
+    assert_eq!(renamed.profile.first_name, "Anna");
+    assert_eq!(renamed.profile.country_code.as_deref(), Some("DEU"));
+    assert_eq!(renamed.tags, fresh.tags);
+    profile.name.version = renamed.profile.version;
+    let cleared = facade
+        .update_player_profile(
+            id,
+            PlayerProfileWrite {
+                name: profile.name,
+                country_code: None,
+                birth_year: None,
+                profile_pr: None,
+                comment: String::new(),
+                tags: Vec::new(),
+            },
+        )
+        .await?;
+    assert_eq!(cleared.profile.country_code, None);
+    assert_eq!(cleared.birth_year, None);
+    assert_eq!(cleared.profile_pr, None);
+    assert!(cleared.comment.is_empty());
+    assert!(cleared.tags.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn merging_players_carries_over_missing_fields_and_tags() -> anyhow::Result<()> {
+    use crate::{player_directory::PlayerMerge, sqlite_store::codec::Id};
+    use rusqlite::params;
+
+    let dir = tempfile::tempdir()?;
+    let library = super::Library::open(dir.path().join("players.sqlite3")).await?;
+    let target = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "INSERT INTO player_profiles (id, source_name, country_code, tags)
+                 VALUES (?1, 'Anna', 'DEU', '[\"club\"]')",
+                [Id(target)],
+            )?;
+            tx.execute(
+                "INSERT INTO player_profiles
+                     (id, source_name, country_code, birth_year, profile_pr, comment, tags)
+                 VALUES (?1, 'Anna B.', 'AUT', 1985, 3.75, 'Club player', '[\"club\",\"travel\"]')",
+                params![Id(source)],
+            )?;
+            Ok(())
+        })
+        .await?;
+    let facade = player_facade(library).await?;
+    let merged = facade
+        .merge_players(
+            target,
+            PlayerMerge {
+                source_id: source,
+                source_version: 0,
+                version: 0,
+            },
+        )
+        .await?;
+    assert_eq!(merged.profile.country_code.as_deref(), Some("DEU"));
+    assert_eq!(merged.birth_year, Some(1985));
+    assert_eq!(merged.profile_pr, Some(3.75));
+    assert_eq!(merged.comment, "Club player");
+    assert_eq!(merged.tags, ["club", "travel"]);
+    Ok(())
+}
+
+async fn player_facade(library: super::Library) -> anyhow::Result<BackendFacade> {
+    Ok(BackendFacade::new(
+        crate::api::AppState::on_library(
+            library,
+            crate::engine::Engine::new("/missing/gnubg".into()),
+            crate::match_assessment::AssessmentProvider::unavailable(),
+            None,
+        )
+        .await?,
+    ))
 }

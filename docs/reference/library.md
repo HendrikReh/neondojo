@@ -150,7 +150,8 @@ Catalogues every player from imported matches and the human side of NeonDojo bot
 
 - **Search, sort & disambiguation:** Search by display name or alias; sort by name, matches, or games (default: most matches first). Duplicate display names across platforms show their platform badges underneath.
 - **Profile view:** Displays known aliases, separate **Overall / Checker / Cube PR** per analysis profile (weighted by unforced checker plays and close cube decisions), opponent summary for the current match page, paginated match list filterable by database, and (from 2+ fully analyzed matches on) a **PR trend chart** with a rolling 10-match weighted average.
-- **Edit & Merge …:** Rename display names, add platform-scoped aliases (**Other sources**, `backgammongalaxy.com`, `opengammon.com`, **NeonDojo**), or merge duplicate profiles irreversibly (retaining original stored names in match files).
+- In **Edit profile**, choose a country by name or three-letter code. The directory and profile display its flag. You can also save a year of birth, a manually entered **Profile PR**, a comment, and tags (one per line). The same dialog edits display names and adds platform-scoped aliases.
+- When you **merge profiles**, the retained profile keeps its existing field values, fills blank fields from the absorbed profile, and combines both sets of tags. The match files retain the original player names.
 - **Analyze unrated matches …:** Finds every PR-eligible match of the profile across the entire library that lacks both a PR and any queued/running/completed analysis, then opens the batch analysis dialog.
 
 ### Virtual player profiles

@@ -5,11 +5,14 @@ use crate::{
     match_analysis::{match_performance_rating, performance_rating_value},
     search::literal_pattern,
 };
+use chrono::{Datelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod countries;
 pub(crate) mod sqlite;
+pub use countries::{Country, countries, country_for_code};
 mod virtual_profiles;
 pub use virtual_profiles::{
     MyPlayerProfile, MyPlayerProfileWrite, VirtualPlayerCreate, VirtualPlayerDetails,
@@ -31,6 +34,7 @@ pub struct PlayerProfile {
     pub version: i64,
     pub match_count: i64,
     pub game_count: i64,
+    pub country_code: Option<String>,
     /// The virtual profile this profile belongs to, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub virtual_profile: Option<VirtualPlayerRef>,
@@ -89,6 +93,11 @@ pub struct PlayerRatingPoint {
 pub struct PlayerDetails {
     #[serde(flatten)]
     pub profile: PlayerProfile,
+    pub birth_year: Option<i32>,
+    /// Manually entered PR, independent of the ratings calculated from matches.
+    pub profile_pr: Option<f64>,
+    pub comment: String,
+    pub tags: Vec<String>,
     /// The matches that can enter the PR once analyzed: all but bot matches
     /// played with learning aids or still running in Competition mode.
     pub rateable_match_count: i64,
@@ -103,6 +112,16 @@ pub struct PlayerNameWrite {
     pub first_name: String,
     pub last_name: String,
     pub version: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayerProfileWrite {
+    pub name: PlayerNameWrite,
+    pub country_code: Option<String>,
+    pub birth_year: Option<i32>,
+    pub profile_pr: Option<f64>,
+    pub comment: String,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -363,9 +382,46 @@ pub(crate) async fn update_player_service(
     id: Uuid,
     body: PlayerNameWrite,
 ) -> Result<PlayerDetails, DomainError> {
-    let first_name = clean_name(&body.first_name, 120)?.to_owned();
-    let last_name = clean_name(&body.last_name, 120)?.to_owned();
-    sqlite::update(state.library(), id, first_name, last_name, body.version).await
+    let name = clean_profile_name(body)?;
+    sqlite::update(state.library(), id, name, None).await
+}
+
+pub(crate) async fn update_player_profile_service(
+    state: &AppState,
+    id: Uuid,
+    mut body: PlayerProfileWrite,
+) -> Result<PlayerDetails, DomainError> {
+    body.country_code = body
+        .country_code
+        .map(|code| code.trim().to_ascii_uppercase())
+        .filter(|code| !code.is_empty());
+    if let Some(code) = &body.country_code
+        && country_for_code(code).is_none()
+    {
+        return Err(DomainError::invalid("Choose a country from the list"));
+    }
+    if let Some(year) = body.birth_year
+        && !(1000..=Utc::now().year()).contains(&year)
+    {
+        return Err(DomainError::invalid("Enter a valid year of birth"));
+    }
+    if let Some(pr) = body.profile_pr
+        && (!pr.is_finite() || pr < 0.0)
+    {
+        return Err(DomainError::invalid(
+            "Profile PR must be a nonnegative number",
+        ));
+    }
+    crate::annotations::validate_comment(&body.comment)?;
+    body.tags = crate::annotations::normalize_tag_list(body.tags)?;
+    let name = clean_profile_name(body.name.clone())?;
+    sqlite::update(state.library(), id, name, Some(body)).await
+}
+
+fn clean_profile_name(mut name: PlayerNameWrite) -> ApiResult<PlayerNameWrite> {
+    name.first_name = clean_name(&name.first_name, 120)?.to_owned();
+    name.last_name = clean_name(&name.last_name, 120)?.to_owned();
+    Ok(name)
 }
 
 fn stale() -> ApiError {
