@@ -148,17 +148,19 @@ Click **Practice results** to drill every decision from the current similar-posi
 
 Catalogues every player from imported matches and the human side of NeonDojo bot matches (platform `neondojo`; bot opponents have no profile).
 
+Each **player profile** has a display name and may have several **aliases**. An alias pairs a name with its source platform. Matches linked to any of the profile's aliases appear together, and the same handle can identify different players on different platforms.
+
 - **Search, sort & disambiguation:** Search by display name or alias; sort by name, matches, or games (default: most matches first). Duplicate display names across platforms show their platform badges underneath.
 - **Profile view:** Displays known aliases, separate **Overall / Checker / Cube PR** per analysis profile (weighted by unforced checker plays and close cube decisions), opponent summary for the current match page, paginated match list filterable by database, and (from 2+ fully analyzed matches on) a **PR trend chart** with a rolling 10-match weighted average.
 - In **Edit profile**, choose a country by name or three-letter code. The directory and profile display its flag. You can also save a year of birth, a manually entered **Profile PR**, a comment, and tags (one per line). The same dialog edits display names and adds platform-scoped aliases.
-- When you **merge profiles**, the retained profile keeps its existing field values, fills blank fields from the absorbed profile, and combines both sets of tags. The match files retain the original player names.
+- **Merge player profiles** moves the absorbed profile's aliases and match history to the retained profile and removes the absorbed entry. The retained profile fills missing country, birth year, **Profile PR**, and comment from the absorbed profile, and combines both sets of tags. The match files retain the original player names.
 - **Analyze unrated matches …:** Finds every PR-eligible match of the profile across the entire library that lacks both a PR and any queued/running/completed analysis, then opens the batch analysis dialog.
 
 ### Virtual player profiles
 
-A **virtual player profile** reversibly groups multiple real profiles (for example your Galaxy, OpenGammon, and NeonDojo bot-play profiles) without modifying or merging them:
+A **virtual player profile** links one or more player profiles as members. Each member contributes all of its aliases. For example, a single member can already include your Galaxy, OpenGammon, and NeonDojo names.
 
-- Each real profile belongs to at most one virtual profile so no match is double-counted. Members keep their own rows and display **Part of** links; removing a member or deleting a virtual profile leaves all underlying profiles, matches, and analyses intact.
-- Shows consolidated PR per analysis profile, PR trend chart, and combined match list (matches between two members list both sides).
-- **Settings → General → My player profile** designates your personal virtual profile: it opens first in **Player database** and pre-populates **Study**, **My recurring mistakes**, and **All analyzed decisions**.
+- Each player profile belongs to at most one virtual profile. Members keep their own entries and display **Part of** links to the group. You can remove a member to exclude its matches from the combined view, or delete the virtual profile to remove the group and its membership links.
+- The virtual profile shows a combined match list, PR per analysis profile, and PR trend chart. A match between two members appears once in the list and shows both sides.
+- **Settings → General → My player profile** designates your personal virtual profile. It opens first in **Player database** and preselects your player scope in **Study**, **My recurring mistakes**, and **All analyzed decisions**. This selection applies to every configuration profile in the current library. [Configuration profiles](settings.md#configuration-profiles)
 - **Bot-match PR eligibility:** Bot matches count toward PR (real or virtual) only when **completed** in **Competition** mode without hints or other learning aids. Assisted and running bot matches remain listed without contributing to PR or **Analyze unrated matches …**.

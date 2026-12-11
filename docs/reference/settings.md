@@ -9,7 +9,7 @@ Detailed behavior for application settings, engine installations and thread budg
 Open **Settings** (**⌘,**) to access eight categories: **General**, **Appearance**, **Analysis**, **Playing**, **Board**, **Engines**, **AI provider**, and **Profiles**. Navigate categories with **Up**/**Down** and **Home**/**End**.
 
 - **Apply** saves the draft while keeping the current category open; **Close** or **Escape** returns to the workspace (prompting **Apply**, **Discard draft**, or **Keep editing** if changes remain unsaved).
-- **General** stores interface language (**English** or **Deutsch**; English is default), default player name, and **My player profile** (the [virtual player profile](library.md#virtual-player-profiles) stored in the library and shared across all configuration profiles).
+- **General** sets the interface language (**English** or **Deutsch**, default **English**) and **Player name** for new games in the active configuration profile. **My player profile** selects the virtual player profile used for personal study and match history across all configuration profiles in the library. [Virtual player profiles](library.md#virtual-player-profiles)
 - **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
 - **Playing** configures the default **Engine for future games**, playing strength, default match length (**Money game** or 3, 5, 7, 9, 11 points), checker color, default play mode (**Competition**, **Training**, **Coach**, **Tutor**), **Open training analysis automatically**, **Game sounds**, and **Bear-off direction** (**Left** or **Right**).
 
@@ -101,7 +101,7 @@ On every launch, NeonDojo opens **Choose a profile** before the workspace become
 The header shows the active configuration profile and flags it **modified** whenever live settings diverge from its saved snapshot.
 
 - **Switching & reverting:** Switching away from a modified profile prompts **Save and switch**, **Manage profiles**, or **Discard and switch**. **Show changes** lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and **Reset all changes**.
-- **What a profile stores:** Engines, default depths, error thresholds, playing/training defaults, language, sound, interface and board appearance, and opening-book references.
+- **What a profile stores:** Engines, default depths, error thresholds, playing/training defaults, default player name, language, sound, interface and board appearance, and opening-book references.
 - **What stays outside profiles:**
   - **Local to this Mac (`ui-state.json`):** Database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (`~/Library/Application Support/NeonDojo/ui-state.json`).
   - **Local to this Mac (engine installation):** GNUbg executable path, thread overrides, and simultaneous job limit.

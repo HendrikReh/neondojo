@@ -41,7 +41,7 @@ flowchart LR
 ### Advanced: find and fix your leaks
 
 1. Import your online and tournament matches into a dedicated collection (for example *My Online Games*).
-2. In **Player database**, group your accounts (including your NeonDojo bot-play name) into a virtual profile, select it as **My player profile** in Settings, and click **Analyze unrated matches …**.
+2. Set up your virtual profile and select it as **My player profile**. In **Player database**, open that virtual profile and click **Analyze unrated matches …**. [Set My player profile](library.md#set-my-player-profile)
 3. Open **Study → My recurring mistakes**, prioritize the group with the highest *equity loss per 100 decisions*, and drill it.
 4. Track progress via your PR chart in **Player database** and the *Earlier → recent* trend.
 5. Open **Analysis → Cube** with **Inaccuracies only** to step through every cube mistake and compare take points against winning chances.

@@ -114,17 +114,28 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 ![Player database with the result table and a selected player profile](images/players.webp)
 
-**Player database** catalogues everyone in your imported and played matches (the human side of NeonDojo bot matches is catalogued under platform `neondojo`; bot opponents have no profile).
+**Player database** catalogues players from your imported matches and the human side of NeonDojo bot matches. The **Profile** button in the header opens your saved settings presets. [Configuration profiles](settings-and-extras.md#configuration-profiles)
 
-- **Search & sort:** Find players by display name or alias; sort by name, matches, or games. Duplicate names across platforms display their platform badges underneath.
+- **Search & sort.** Find players by display name or alias and sort by name, matches, or games. Duplicate names across platforms display their platform badges underneath.
 - **Profile view:** Shows known aliases, overall/checker/cube **PR** per analysis profile, opponent breakdown for the current page, match history, and (from two fully analyzed matches on) a **PR trend chart** with a rolling 10-match weighted average.
-- In **Edit profile**, rename the player, choose a country by name or three-letter code, and enter a year of birth, **Profile PR**, comment, or tags (one per line). The country flag appears next to the player in the directory. Enter Profile PR manually. Use the same dialog to add platform-scoped aliases, or choose **Merge** to combine duplicate profiles.
+- In **Edit profile**, rename the player, choose a country by name or three-letter code, and enter a year of birth, **Profile PR**, comment, or tags (one per line). The country flag appears next to the player in the directory. Enter Profile PR manually.
 - **Analyze unrated matches …:** Finds every eligible match of the player that still lacks a PR and opens the batch analysis dialog.
-- **Virtual profiles:** Reversible groups that combine multiple real profiles (for example your Galaxy, OpenGammon, and NeonDojo accounts) into one consolidated PR, chart, and match list without altering the underlying profiles.
 
-> **Advanced:** Group all your own accounts — including your NeonDojo bot-play name — into one virtual profile and select it under **Settings → General → My player profile**. Study, *My recurring mistakes*, and *All analyzed decisions* will then default to your complete match history. Bot matches count toward PR only when finished in Competition mode without learning aids.
+### Aliases, merges, and virtual profiles
 
-Details: [Player database](../reference/library.md#player-database) · [Virtual player profiles](../reference/library.md#virtual-player-profiles)
+A **player profile** is one entry in the player list. It can hold several **aliases**, each with a name and a platform. For example, a player profile called **Alex Rivera** can list `alex_og` on OpenGammon, `AlexGalaxy` on BackgammonGalaxy, and `Alex` on NeonDojo. Matches under all three aliases appear in that one player profile.
+
+- Use **Edit profile → Add alias** to register a name and platform for that player. For bot matches, use the NeonDojo platform and the name you play under. If an alias already belongs to another player entry, merge the two entries or add both to a virtual profile.
+- Use **Edit profile → Merge player profiles** when two entries should become one. The profile you keep receives the other entry's aliases and matches.
+- Use **New virtual profile … → Add member …** when you want a combined match list and PR with separate player entries. A **virtual player profile** contains whole player profiles. If all three aliases are already on **Alex Rivera**, add that player profile once. If they belong to separate player profiles, you can add each of those profiles. A member's **Part of** link opens its virtual profile.
+
+### Set My player profile
+
+Select your virtual profile under **Settings → General → My player profile** and click **Apply**. The Player database opens it first, and Study, **My recurring mistakes**, and **All analyzed decisions** start with your player selected. You can name the virtual profile **Alex Rivera** too. In that case, look for the entry under **Virtual profiles** with the **My profile** badge.
+
+Completed bot matches count toward PR when played in **Competition** mode without learning aids.
+
+[Player database reference](../reference/library.md#player-database) · [Virtual player profiles reference](../reference/library.md#virtual-player-profiles)
 
 ---
 

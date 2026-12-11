@@ -74,17 +74,19 @@ Details: [Version information](../reference/extras.md#version-information)
 
 ### Configuration profiles
 
+The **Profile** button in the header switches between **configuration profiles**, your saved presets for analysis, play, and appearance. Player identities and match history are managed in the **Player database**. [Aliases, merges, and virtual profiles](library.md#aliases-merges-and-virtual-profiles)
+
 On every launch, **Choose a profile** opens first with your last-used profile preselected so you can confirm with **Continue**, switch profiles, create a new named profile from NeonDojo's defaults (**Create profile…**), or choose **Quit NeonDojo** before entering the workspace.
 
-The **Profile** button in the header shows your active profile and flags it *modified* whenever settings diverge from saved values. Open it to:
+The header shows your active configuration profile and flags it *modified* whenever settings diverge from saved values. Use the **Profile** menu for these actions.
 
 - Switch profiles (with **Save and switch** or **Discard and switch** if modified)
 - Choose **Show changes** to inspect every modified field and revert individual settings
 - Choose **Manage profiles** to jump to **Settings → Profiles**
 
-Profiles store engines, default depths, error thresholds, playing defaults, language, sound, interface and board appearance, and opening-book references. Machine-specific engine paths and local window/table widths stay on this Mac, while **My player profile** is shared across all profiles in the library.
+Configuration profiles store engines, default depths, error thresholds, playing defaults, your default player name, language, sound, interface and board appearance, and opening-book references. Machine-specific engine paths and local window/table widths stay on this Mac.
 
-Details: [Configuration profiles](../reference/settings.md#configuration-profiles)
+[Configuration profiles reference](../reference/settings.md#configuration-profiles)
 
 ### Settings categories
 
@@ -94,7 +96,10 @@ Click the gear icon in the header (or press **⌘,**) to open Settings. Use **Up
 
 ![Settings: General](images/settings-general.webp)
 
-Choose the interface language (**English** or **Deutsch**), your default player name for new games, and **My player profile** (the virtual profile representing you across Study and Positions).
+Choose the interface language (**English** or **Deutsch**) and set the two player fields under **General**.
+
+- **Player name** fills in your name when you start a new game. It belongs to the active configuration profile. If you play bots as `Alex`, use the NeonDojo alias `Alex` on your player profile to include those matches.
+- **My player profile** selects the virtual player profile that represents you in the Player database, Study, and Positions. All configuration profiles in the library share this selection. [Set My player profile](library.md#set-my-player-profile)
 
 #### Appearance
 
