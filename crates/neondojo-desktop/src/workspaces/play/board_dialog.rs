@@ -15,7 +15,7 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, CursorStyle, ElementId, FocusHandle,
+    AnyElement, App, BoxShadow, ClickEvent, CursorStyle, ElementId, FocusHandle, Hsla,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
     Window, base::StyledExt, div, hsla, point, prelude::FluentBuilder, px,
@@ -159,7 +159,7 @@ pub struct PlayBoardDialogProps {
     pub width_px: f32,
     pub max_height_px: f32,
     pub footer: Option<AnyElement>,
-    pub modal: bool,
+    pub modal_backdrop: Option<Hsla>,
     pub dismissible: bool,
     pub busy: bool,
     pub palette: NeonPalette,
@@ -184,6 +184,7 @@ pub fn render_play_board_dialog(
 ) -> AnyElement {
     let locale = current_locale(cx);
     let p = props.palette;
+    let modal = props.modal_backdrop.is_some();
     let can_dismiss = props.dismissible && !props.busy && on_close.is_some();
 
     let viewport = window.viewport_size();
@@ -315,7 +316,7 @@ pub fn render_play_board_dialog(
             el.child(div().v_flex().flex_shrink_0().child(footer))
         });
 
-    let card: AnyElement = if props.modal {
+    let card: AnyElement = if modal {
         let close_modal = on_close.clone();
         let inner = card
             .track_focus(&state.focus_handle)
@@ -349,11 +350,7 @@ pub fn render_play_board_dialog(
             .into_any_element()
     };
 
-    let backdrop_bg = if props.modal {
-        p.overlay
-    } else {
-        hsla(0.0, 0.0, 0.0, 0.0)
-    };
+    let backdrop_bg = props.modal_backdrop.unwrap_or(hsla(0.0, 0.0, 0.0, 0.0));
 
     let mut overlay = div()
         .id(SharedString::from(format!("{}-overlay", props.id)))
@@ -382,7 +379,7 @@ pub fn render_play_board_dialog(
                 .child(card),
         );
 
-    if props.modal {
+    if modal {
         let backdrop_close = on_close;
         overlay = overlay.on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
