@@ -2116,7 +2116,7 @@
     "themeInUse": "Wähle für Brett, Checker, Doppler und Würfel, die dieses Theme verwenden, eine andere Grafik und klicke auf Anwenden.",
     "themeRemoved": "Theme in den Papierkorb verschoben.",
     "removeThemeFailed": "Das Theme konnte nicht entfernt werden. {error}",
-    "importThemes": "BGBlitz-ZIPs importieren…",
+    "importThemes": "Theme-ZIPs importieren…",
     "themesImported": "Importierte Designs:",
     "themePickerFailed": "Die Dateiauswahl konnte nicht geöffnet werden.",
     "themeScanWarnings": "{count, plural, one {# benutzerdefiniertes Design-Archiv wurde übersprungen: {files}} other {# benutzerdefinierte Design-Archive wurden übersprungen: {files}}}",

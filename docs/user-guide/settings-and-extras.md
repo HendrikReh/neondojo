@@ -123,7 +123,7 @@ Select the default **Engine for future games**, playing strength (including **2-
 
 ![Settings: Board](images/settings-board.webp)
 
-Choose from ten built-in boards, including the pink **Leonie** board with a subtle unicorn silhouette, or import third-party archives via **Import BGBlitz ZIPs…**. Mix and match **Playing surface**, **Checker set**, **Doubling cube**, and **Dice** independently (**Match board** follows the board; **Match checkers** follows the checker set), customize **Move preview arrows** color and opacity, and save combinations with **Save theme…**.
+Choose from ten built-in boards, including the pink **Leonie** board with a subtle unicorn silhouette, or import third-party archives via **Import theme ZIPs…**. Mix and match **Playing surface**, **Checker set**, **Doubling cube**, and **Dice** independently (**Match board** follows the board; **Match checkers** follows the checker set), customize **Move preview arrows** color and opacity, and save combinations with **Save theme…**.
 
 #### Profiles
 
