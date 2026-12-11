@@ -1266,11 +1266,18 @@ mod tests {
             .unwrap();
 
         cx.run_until_parked();
-        let (title, _) = cx
-            .pending_prompt()
-            .expect("restore asks about unsaved notes");
-        assert_eq!(title, "Save your notes before restoring the backup?");
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(window, |_, window, cx| {
+            use gpui_kit::test::{TestQueryExt, TestWindowExt};
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find_by_label("Save your notes before restoring the backup?")
+                    .visible()
+            );
+            window.click("exit-unsaved-notes-cancel", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.read(|cx| {
             assert_eq!(analysis.read(cx).unsaved_note_count(cx), 1);

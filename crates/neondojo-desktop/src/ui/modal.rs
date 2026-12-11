@@ -323,6 +323,7 @@ pub fn open_modal_dialog<B, F>(
                         Arc::clone(&modal_scope),
                         "modal-dialog-content".into(),
                     ))
+                    .test_support()
                     .role(gpui_kit::accesskit::Role::Dialog)
                     .aria_label(config.title.resolve(cx))
                     .v_flex()

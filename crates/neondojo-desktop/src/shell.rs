@@ -23,7 +23,7 @@ use crate::diagnostics::{
     last_domain_error, record_domain_error, redact_uri_passwords,
 };
 use crate::events::WorkspaceEvent;
-use crate::exit_guard::{self, ExitIntent};
+use crate::exit_guard::{self, ExitIntent, RecoveredNotesChoice, UnsavedNotesChoice};
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
@@ -67,10 +67,9 @@ use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity,
     EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render,
-    SharedString, StyleRefinement, Styled, Task, TestSupportExt, WeakEntity, Window,
-    base::StyledExt, component::WindowExt, component::popover::Popover,
-    component::status_bar::StatusBar, div, prelude::FluentBuilder, px,
+    KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
+    Task, TestSupportExt, WeakEntity, Window, base::StyledExt, component::WindowExt,
+    component::popover::Popover, component::status_bar::StatusBar, div, prelude::FluentBuilder, px,
 };
 use neondojo::api::{VersionInfo, version_info};
 use neondojo::runtime::CoreRuntime;
@@ -878,29 +877,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<NotesReview> {
-        let locale = current_locale(cx);
-        let text = |key| I18n::t(locale, "annotation", key);
-        let detail = I18n::format(
-            locale,
-            "annotation",
-            detail,
-            &[("count", Param::from(count as i64))],
-        );
-        let choice = window.prompt(
-            PromptLevel::Warning,
-            text(title),
-            Some(&detail),
-            &[
-                PromptButton::new(text("exitSave")),
-                PromptButton::new(text("exitDiscard")),
-                PromptButton::cancel(text("exitCancel")),
-            ],
-            cx,
-        );
+        let choice = exit_guard::prompt_unsaved_notes(title, detail, count, window, cx);
         let generation = self.reset_generation;
         cx.spawn_in(window, async move |this, cx| {
             let save = match choice.await {
-                Ok(0) => this.update_in(cx, |shell, window, cx| {
+                UnsavedNotesChoice::Save => this.update_in(cx, |shell, window, cx| {
                     if shell.reset_generation != generation {
                         return None;
                     }
@@ -908,8 +889,8 @@ impl AppShell {
                         analysis.update(cx, |ws, cx| ws.save_unsaved_notes(window, cx))
                     })
                 }),
-                Ok(1) => return NotesReview::Proceed,
-                _ => return NotesReview::Cancel,
+                UnsavedNotesChoice::Discard => return NotesReview::Proceed,
+                UnsavedNotesChoice::Cancel => return NotesReview::Cancel,
             };
             let Ok(Some(save)) = save else {
                 return NotesReview::Cancel;
@@ -918,28 +899,16 @@ impl AppShell {
             if unsaved == 0 {
                 return NotesReview::Proceed;
             }
-            let choice = cx.update(|window, cx| {
-                let locale = current_locale(cx);
-                let text = |key| I18n::t(locale, "annotation", key);
-                let detail = I18n::format(
-                    locale,
-                    "annotation",
-                    "exitSaveFailedDetail",
-                    &[("count", Param::from(unsaved as i64))],
-                );
-                window.prompt(
-                    PromptLevel::Warning,
-                    text("exitSaveFailedTitle"),
-                    Some(&detail),
-                    &[
-                        PromptButton::cancel(text("exitKeepEditing")),
-                        PromptButton::new(text(discard_after_failure)),
-                    ],
+            let discard = cx.update(|window, cx| {
+                exit_guard::prompt_unsaved_notes_save_failed(
+                    discard_after_failure,
+                    unsaved,
+                    window,
                     cx,
                 )
             });
-            if let Ok(choice) = choice
-                && choice.await == Ok(1)
+            if let Ok(discard) = discard
+                && discard.await
             {
                 return NotesReview::Proceed;
             }
@@ -957,26 +926,14 @@ impl AppShell {
     fn finish_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.recovered_notes.is_empty() {
             self.exit_prompt_intent = Some(intent);
-            let locale = current_locale(cx);
-            let text = |key| I18n::t(locale, "annotation", key);
-            let choice = window.prompt(
-                PromptLevel::Warning,
-                text("exitRecoveredTitle"),
-                Some(text("recoveredNotes")),
-                &[
-                    PromptButton::new(text("copyRecoveredNotes")),
-                    PromptButton::new(text("exitDiscard")),
-                    PromptButton::cancel(text("exitCancel")),
-                ],
-                cx,
-            );
+            let choice = exit_guard::prompt_recovered_notes(window, cx);
             cx.spawn_in(window, async move |this, cx| {
                 let choice = choice.await;
                 let updated = this.update_in(cx, |shell, window, cx| {
                     match choice {
-                        Ok(0) => shell.copy_recovered_notes(cx),
-                        Ok(1) => shell.recovered_notes.clear(),
-                        _ => {
+                        RecoveredNotesChoice::Copy => shell.copy_recovered_notes(cx),
+                        RecoveredNotesChoice::Discard => shell.recovered_notes.clear(),
+                        RecoveredNotesChoice::Cancel => {
                             shell.cancel_exit(intent);
                             return;
                         }
@@ -4113,7 +4070,10 @@ mod tests {
     #[gpui_kit::test]
     fn quit_and_close_confirm_before_exiting(cx: &mut gpui_kit::TestAppContext) {
         use crate::keybindings::{CloseWindow, Quit};
-        use gpui_kit::WindowOptions;
+        use gpui_kit::{
+            WindowOptions,
+            test::{TestQueryExt, TestWindowExt},
+        };
 
         let (window, shell) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -4125,54 +4085,90 @@ mod tests {
         });
         let may_quit = |cx: &mut gpui_kit::TestAppContext| cx.update(exit_guard::may_quit);
 
-        // ⌘Q asks to confirm; Cancel keeps the window open.
+        // ⌘Q opens the NeonDojo Quit modal; Cancel keeps the window open.
         cx.dispatch_action(window, Quit);
         cx.run_until_parked();
-        let (title, detail) = cx.pending_prompt().expect("quit asks for confirmation");
-        assert_eq!(title, "Quit NeonDojo?");
-        assert_eq!(detail, "Are you sure you want to quit NeonDojo?");
-        assert!(!may_quit(cx), "a second request waits for the open prompt");
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.find_by_label("Quit NeonDojo?").visible());
+            assert_eq!(
+                window.find("exit-confirm-message").label(),
+                Some("Are you sure you want to quit NeonDojo?")
+            );
+            assert!(window.try_find("exit-confirm-active-jobs").is_none());
+        })
+        .unwrap();
+        assert!(!may_quit(cx), "a second request waits for the open modal");
+        cx.update_window(window, |_, window, cx| {
+            window.click("exit-confirm-cancel", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
         cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
         assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 
-        // Active analyses are mentioned in the Quit confirmation detail.
+        // Active analyses are called out in a warning banner; Escape cancels.
         cx.update(|cx| {
             shell.update(cx, |s, _| s.active_jobs = 2);
         });
         cx.dispatch_action(window, Quit);
         cx.run_until_parked();
-        let (title, detail) = cx
-            .pending_prompt()
-            .expect("quit with active jobs asks for confirmation");
-        assert_eq!(title, "Quit NeonDojo?");
-        assert!(
-            detail.starts_with("2 analyses are still running."),
-            "{detail}"
-        );
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find_by_label("Quit NeonDojo?").visible());
+            let banner = window.find("exit-confirm-active-jobs");
+            assert!(banner.visible());
+            assert!(
+                banner
+                    .label()
+                    .is_some_and(|l| l.starts_with("2 analyses are still running.")),
+                "{:?}",
+                banner.label()
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
         cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 
         // ⌘W asks with the close wording; Cancel keeps the window open,
         // Close Window closes it.
         cx.dispatch_action(window, CloseWindow);
         cx.run_until_parked();
-        let (title, detail) = cx.pending_prompt().expect("close asks for confirmation");
-        assert_eq!(title, "Close NeonDojo window?");
-        assert_eq!(detail, "Are you sure you want to close this window?");
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find_by_label("Close NeonDojo window?").visible());
+            assert_eq!(
+                window.find("exit-confirm-message").label(),
+                Some("Are you sure you want to close this window?")
+            );
+            assert_eq!(
+                window.find("exit-confirm-accept").label(),
+                Some("Close Window")
+            );
+            window.click("exit-confirm-cancel", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 
         cx.dispatch_action(window, CloseWindow);
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Close Window");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("exit-confirm-accept", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert!(cx.update(|cx| cx.windows().is_empty()), "window closed");
 
-        // Confirming Quit proceeds and marks exit_confirmed.
+        // Confirming Quit proceeds via Return and marks exit_confirmed.
         let (window, shell) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| AppShell::new(None, window, cx))
@@ -4181,20 +4177,31 @@ mod tests {
         });
         cx.dispatch_action(window, Quit);
         cx.run_until_parked();
-        let (title, _) = cx.pending_prompt().expect("quit asks for confirmation");
-        assert_eq!(title, "Quit NeonDojo?");
-        cx.simulate_prompt_answer("Quit NeonDojo");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find_by_label("Quit NeonDojo?").visible());
+            assert_eq!(
+                window.find("exit-confirm-accept").label(),
+                Some("Quit NeonDojo")
+            );
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
         cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
         assert!(cx.read(|cx| shell.read(cx).exit_confirmed));
     }
 
-    /// Without a backend, saving fails, so the follow-up prompt is covered too.
+    /// Without a backend, saving fails, so the follow-up modal is covered too.
     #[gpui_kit::test]
     fn quit_and_close_ask_before_dropping_unsaved_notes(cx: &mut gpui_kit::TestAppContext) {
         use crate::keybindings::{CloseWindow, Quit};
         use crate::workspaces::analysis::state::NoteTargetKey;
-        use gpui_kit::WindowOptions;
+        use gpui_kit::{
+            WindowOptions,
+            test::{TestQueryExt, TestWindowExt},
+        };
         use neondojo::annotations::AnnotationKind;
 
         let (window, shell) = cx.update(|cx| {
@@ -4231,13 +4238,32 @@ mod tests {
         // ⌘Q asks; Cancel keeps the app and the draft.
         cx.dispatch_action(window, Quit);
         cx.run_until_parked();
-        let (title, detail) = cx.pending_prompt().expect("quit asks about unsaved notes");
-        assert_eq!(title, "Save your notes before quitting?");
-        assert!(detail.starts_with("1 note has unsaved changes"), "{detail}");
-        assert!(!may_quit(cx), "a second request waits for the open prompt");
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find_by_label("Save your notes before quitting?")
+                    .visible()
+            );
+            let banner = window.find("exit-unsaved-notes-banner");
+            assert!(banner.visible());
+            assert!(
+                banner
+                    .label()
+                    .is_some_and(|l| l.starts_with("1 note has unsaved changes")),
+                "{:?}",
+                banner.label()
+            );
+        })
+        .unwrap();
+        assert!(!may_quit(cx), "a second request waits for the open modal");
+        cx.update_window(window, |_, window, cx| {
+            window.click("exit-unsaved-notes-cancel", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
         cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
         assert_eq!(cx.read(|cx| analysis.read(cx).unsaved_note_count(cx)), 1);
 
         // Save fails without a backend; Keep Editing returns to Analysis.
@@ -4249,11 +4275,24 @@ mod tests {
         .unwrap();
         cx.dispatch_action(window, Quit);
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Save");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("exit-unsaved-notes-save", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
-        let (title, _) = cx.pending_prompt().expect("failed save is reported");
-        assert_eq!(title, "Not all notes could be saved");
-        cx.simulate_prompt_answer("Keep Editing");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find_by_label("Not all notes could be saved")
+                    .visible()
+            );
+            window.click("exit-save-failed-keep-editing", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
         cx.run_until_parked();
         assert_eq!(
             cx.read(|cx| shell.read(cx).view),
@@ -4264,17 +4303,143 @@ mod tests {
         // ⌘W asks with the close wording; Don't Save closes the window.
         cx.dispatch_action(window, CloseWindow);
         cx.run_until_parked();
-        let (title, _) = cx.pending_prompt().expect("close asks about unsaved notes");
-        assert_eq!(title, "Save your notes before closing the window?");
-        cx.simulate_prompt_answer("Don’t Save");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find_by_label("Save your notes before closing the window?")
+                    .visible()
+            );
+            window.click("exit-unsaved-notes-discard", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert!(cx.update(|cx| cx.windows().is_empty()), "window closed");
     }
 
     #[gpui_kit::test]
+    async fn german_exit_dialogs_keep_buttons_within_dialog_bounds(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, size, test::TestWindowExt};
+
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(
+                LocalUiState {
+                    locale: "de".into(),
+                    ..LocalUiState::default()
+                },
+                false,
+                cx,
+            );
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.0), px(0.0)),
+                        size(px(1280.0), px(800.0)),
+                    ))),
+                    ..WindowOptions::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| AppShell::new(None, window, cx)),
+            )
+            .unwrap()
+        });
+
+        let assert_buttons_fit = |window: &mut Window,
+                                  cx: &mut gpui_kit::App,
+                                  body_id: &'static str,
+                                  button_ids: &[&'static str]| {
+            window.render_frame(cx);
+            let body = window.find(body_id);
+            assert!(body.visible(), "{body_id} must be visible in German");
+            let max_right = body.bounds().right() + px(2.0);
+            for &btn_id in button_ids {
+                let btn = window.find(btn_id);
+                assert!(btn.visible(), "DE {btn_id} must be visible");
+                assert!(
+                    btn.bounds().right() <= max_right,
+                    "DE {btn_id} ({:?}) overflows {body_id} right ({:?})",
+                    btn.bounds(),
+                    max_right
+                );
+            }
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+        };
+
+        let (quit_fut, close_fut, notes_fut, failed_fut, recovered_fut) = cx
+            .update_window(window, |_, window, cx| {
+                let quit_fut = exit_guard::prompt_confirm(ExitIntent::Quit, 2, window, cx);
+                assert_buttons_fit(
+                    window,
+                    cx,
+                    "exit-confirm-dialog-body",
+                    &["exit-confirm-cancel", "exit-confirm-accept"],
+                );
+
+                let close_fut = exit_guard::prompt_confirm(ExitIntent::CloseWindow, 0, window, cx);
+                assert_buttons_fit(
+                    window,
+                    cx,
+                    "exit-confirm-dialog-body",
+                    &["exit-confirm-cancel", "exit-confirm-accept"],
+                );
+
+                let notes_fut =
+                    exit_guard::prompt_unsaved_notes("exitQuitTitle", "exitDetail", 3, window, cx);
+                assert_buttons_fit(
+                    window,
+                    cx,
+                    "exit-unsaved-notes-body",
+                    &[
+                        "exit-unsaved-notes-cancel",
+                        "exit-unsaved-notes-discard",
+                        "exit-unsaved-notes-save",
+                    ],
+                );
+
+                let failed_fut =
+                    exit_guard::prompt_unsaved_notes_save_failed("exitDiscardQuit", 2, window, cx);
+                assert_buttons_fit(
+                    window,
+                    cx,
+                    "exit-save-failed-body",
+                    &["exit-save-failed-discard", "exit-save-failed-keep-editing"],
+                );
+
+                let recovered_fut = exit_guard::prompt_recovered_notes(window, cx);
+                assert_buttons_fit(
+                    window,
+                    cx,
+                    "exit-recovered-notes-body",
+                    &[
+                        "exit-recovered-notes-cancel",
+                        "exit-recovered-notes-discard",
+                        "exit-recovered-notes-copy",
+                    ],
+                );
+
+                (quit_fut, close_fut, notes_fut, failed_fut, recovered_fut)
+            })
+            .unwrap();
+
+        assert!(!quit_fut.await);
+        assert!(!close_fut.await);
+        assert_eq!(notes_fut.await, UnsavedNotesChoice::Cancel);
+        assert!(!failed_fut.await);
+        assert_eq!(recovered_fut.await, RecoveredNotesChoice::Cancel);
+    }
+
+    #[gpui_kit::test]
     fn cancelling_library_switch_keeps_unsaved_notes(cx: &mut gpui_kit::TestAppContext) {
         use crate::workspaces::analysis::state::NoteTargetKey;
-        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use gpui_kit::{
+            WindowOptions,
+            test::{TestQueryExt, TestWindowExt},
+        };
         use neondojo::annotations::AnnotationKind;
 
         let dir = tempfile::tempdir().unwrap();
@@ -4318,11 +4483,17 @@ mod tests {
         .unwrap();
         cx.simulate_new_path_selection(|_| Some(replacement.clone()));
         cx.run_until_parked();
-        let (title, _) = cx
-            .pending_prompt()
-            .expect("library switch asks about notes");
-        assert_eq!(title, "Save your notes before switching libraries?");
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find_by_label("Save your notes before switching libraries?")
+                    .visible()
+            );
+            window.click("exit-unsaved-notes-cancel", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.read(|cx| shell.read(cx).unsaved_note_count(cx)), 1);
         assert_eq!(
