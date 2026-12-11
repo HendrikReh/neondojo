@@ -123,15 +123,47 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 ### Aliases, merges, and virtual profiles
 
-A **player profile** is one entry in the player list. It can hold several **aliases**, each with a name and a platform. For example, a player profile called **Alex Rivera** can list `alex_og` on OpenGammon, `AlexGalaxy` on BackgammonGalaxy, and `Alex` on NeonDojo. Matches under all three aliases appear in that one player profile.
+A **player profile** is one entry in the player list. It can hold several **aliases**, each with a name and a platform. A **virtual player profile** groups whole player entries and shows their combined match history and performance rating (PR).
 
 - Use **Edit profile → Add alias** to register a name and platform for that player. For bot matches, use the NeonDojo platform and the name you play under. If an alias already belongs to another player entry, merge the two entries or add both to a virtual profile.
 - Use **Edit profile → Merge player profiles** when two entries should become one. The profile you keep receives the other entry's aliases and matches.
-- Use **New virtual profile … → Add member …** when you want a combined match list and PR with separate player entries. A **virtual player profile** contains whole player profiles. If all three aliases are already on **Alex Rivera**, add that player profile once. If they belong to separate player profiles, you can add each of those profiles. A member's **Part of** link opens its virtual profile.
+- Use **New virtual profile … → Add member …** to group player entries. Add a player profile once to include all its aliases. If your accounts have separate player entries, you can add each of them as a member. A member's **Part of** link opens its virtual profile.
+
+### A worked example
+
+Alex Rivera is a fictional player. Alex already has one player profile, one virtual player profile, and two saved configuration profiles in the same library.
+
+#### One player entry with three aliases
+
+The player list has an entry named **Alex Rivera**. Its aliases identify the names used in individual matches.
+
+| Platform | Alias | Matches in Alex's library |
+|---|---|---:|
+| NeonDojo | `Alex` | 0 |
+| OpenGammon | `rivera24` | 21 |
+| BackgammonGalaxy | `rivera24` | 62 |
+| **Total** | | **83** |
+
+Alex uses the same spelling, `rivera24`, on both sites. NeonDojo uses the name and the platform together, so an imported OpenGammon match goes under the OpenGammon alias and a Galaxy match goes under the Galaxy alias. Both aliases point to the same **Alex Rivera** player entry. The **NeonDojo** alias is already registered for future games against the bot. It currently has zero matches.
+
+#### A virtual profile with the same name
+
+The **Virtual profiles** section has another entry named **Alex Rivera**. Its member list contains just one player profile, also called **Alex Rivera**. That member brings all three aliases with it, so both entries show the same **83 matches**. The regular entry shows the aliases and has a **Part of** link. The virtual entry shows the member and has the **My profile** badge because Alex selected it under **Settings → General → My player profile**.
+
+#### The settings preset named Alex
+
+The **Profile** button in the header shows **Alex**, the active configuration preset. In this example, the library has these two presets.
+
+| Configuration profile | Default **Player name** | Analysis engine and depth | Bot engine and depth |
+|---|---|---|---|
+| **Alex** (active) | `Alex` | GNUbg, 3-ply | NeonGammon, 1-ply |
+| **Standard** | Blank | GNUbg, 3-ply | GNUbg, 1-ply |
+
+Under **Alex**, new games start with `Alex` as the default human name. A bot match played with that name is catalogued under the **NeonDojo** alias `Alex` and appears in both **Alex Rivera** entries. The **My player profile** selection is shared by the two presets. With either preset, **My recurring mistakes** in Study and **All analyzed decisions** in Positions preselect the virtual **Alex Rivera**.
 
 ### Set My player profile
 
-Select your virtual profile under **Settings → General → My player profile** and click **Apply**. The Player database opens it first, and Study, **My recurring mistakes**, and **All analyzed decisions** start with your player selected. You can name the virtual profile **Alex Rivera** too. In that case, look for the entry under **Virtual profiles** with the **My profile** badge.
+Select your virtual profile under **Settings → General → My player profile** and click **Apply**. The Player database opens it first, and Study, **My recurring mistakes**, and **All analyzed decisions** start with your player selected.
 
 Completed bot matches count toward PR when played in **Competition** mode without learning aids.
 
