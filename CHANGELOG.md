@@ -6,6 +6,22 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-11
+
+### Added
+
+- **Player profile aliases and membership.** A player profile shows each alias with its platform. A virtual profile lists its included players with their aliases underneath. **Settings → General → My player profile** previews that membership before you click **Apply**. The handbook walks through a player with one NeonDojo alias and the same handle on two online platforms. [Player profiles and aliases](docs/user-guide/library.md#aliases-merges-and-virtual-profiles)
+
+### Changed
+
+- **Analysis status colors.** The **Match database** distinguishes **Completed**, **Imported**, **Not analysed**, and failed jobs by color. A failed batch job takes priority in the status column. [Match table](docs/reference/library.md#table-and-metadata)
+- **Close, quit, and unsaved notes.** Confirmation and recovered-note dialogs use the NeonDojo theme and support Enter and Escape. Unsaved notes can be saved before exit or copied out after restoring a library. [Analysis notes](docs/reference/analysis.md#tags-and-comments)
+- **Board theme imports.** The button in **Settings → Board** is called **Import theme ZIPs…**. [Board artwork](docs/reference/settings.md#board-artwork)
+
+### Fixed
+
+- **Exit confirmation during busy dialogs.** A backup restore retains its active dialog while the library is being restored. A pending quit confirmation can appear after the operation finishes. [Database backup](docs/reference/extras.md#database-backup)
+
 ## [2.6.1] - 2026-12-11
 
 ### Fixed
@@ -394,7 +410,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.6.1...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/HendrikReh/neondojo/compare/v2.6.1...v2.7.0
 [2.6.1]: https://github.com/HendrikReh/neondojo/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/HendrikReh/neondojo/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/HendrikReh/neondojo/compare/v2.4.1...v2.5.0
