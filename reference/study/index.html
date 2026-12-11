@@ -1,0 +1,1727 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+      
+      
+      
+      
+      
+      
+        <link rel="prev" href="../library/">
+      
+      
+        <link rel="next" href="../settings/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Study & Anki - NeonDojo</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script>
+    (() => {
+      // The manuals share an origin. Keep Material's other preferences scoped to each site.
+      const paletteKey = "__palette";
+      const sharedScope = new URL("/neon-manuals/", location);
+      const get = window.__md_get;
+      const set = window.__md_set;
+
+      window.__md_get = (key, storage, scope) => {
+        if (key !== paletteKey) return get(key, storage, scope);
+
+        // Use the current manual's saved palette on the first visit after the change.
+        return get(key, storage, sharedScope) ?? get(key, storage, scope);
+      };
+
+      window.__md_set = (key, value, storage, scope) =>
+        set(key, value, storage, key === paletteKey ? sharedScope : scope);
+    })();
+  </script>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NeonDojo
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Study & Anki
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    NeonDojo
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Players (User Guide)
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Players (User Guide)
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview & Quick Start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  1. Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  2. Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  3. Study & Flashcards
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  4. Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/settings-and-extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  5. Extras, Profiles & Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reference-and-help/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Feature Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Feature Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Match Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Study & Anki
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Study & Anki
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#study_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reports" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reports
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reports">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-assessment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI assessment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#my-recurring-mistakes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        My recurring mistakes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#flashcards-and-anki" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Flashcards and Anki
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Flashcards and Anki">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#create-and-manage-decks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Create and manage decks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#find-and-preview-cards" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Find and preview cards
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#review-cards-and-export-to-anki" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review cards and export to Anki
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Review cards and export to Anki">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#native-card-review-and-fsrs-scheduling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native card review and FSRS scheduling
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#portable-neondojo-decks-ndeck" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Portable NeonDojo decks (<code>.ndeck</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#third-party-anki-packages-apkg--colpkg" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Third-party Anki packages (<code>.apkg</code> / <code>.colpkg</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#anki-compatible-export-and-ankiconnect-sync" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Anki-compatible export and AnkiConnect sync
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings, Engines & Profiles
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extras & Backup
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hedgehog-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HedgeHog Comparison
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Testers & QA
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Testers & QA
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tester & QA Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Automated Verification & Tests
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../import-corpus-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import Corpus Results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Developers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Developers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture & Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Backend Facade & API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../neongammon-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Engine
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engine-duel-cpu-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Engine Duel CPU Budget
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ui-navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  UI Navigation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../typography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Typography
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/action-icons-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Action Icons
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Manual
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#study_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Study
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reports" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reports
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reports">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-assessment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI assessment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#my-recurring-mistakes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        My recurring mistakes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#flashcards-and-anki" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Flashcards and Anki
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Flashcards and Anki">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#create-and-manage-decks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Create and manage decks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#find-and-preview-cards" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Find and preview cards
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#review-cards-and-export-to-anki" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review cards and export to Anki
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Review cards and export to Anki">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#native-card-review-and-fsrs-scheduling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native card review and FSRS scheduling
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#portable-neondojo-decks-ndeck" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Portable NeonDojo decks (<code>.ndeck</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#third-party-anki-packages-apkg--colpkg" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Third-party Anki packages (<code>.apkg</code> / <code>.colpkg</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#anki-compatible-export-and-ankiconnect-sync" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Anki-compatible export and AnkiConnect sync
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="study">Study</h1>
+<p>Detailed behavior for the <strong>Study</strong> workspace (German: <strong>Lernen</strong>), learning reports, optional AI assessments, recurring-mistake analysis, FSRS flashcards, <code>.ndeck</code> exports, third-party Anki packages, and AnkiConnect review sync. For a guided overview, see the <a href="../../user-guide/study/">Study &amp; Flashcards user guide</a>.</p>
+<hr />
+<h2 id="study_1">Study</h2>
+<p><strong>Study</strong> opens on <strong>Overview</strong>, followed by <strong>Flashcards &amp; Anki</strong>, <strong>Reports</strong>, <strong>My recurring mistakes</strong>, and <strong>Practice history</strong> (switch tabs with <strong>Left</strong>/<strong>Right</strong> and <strong>Home</strong>/<strong>End</strong>).</p>
+<ul>
+<li><strong>Shared due counts:</strong> Overview counts each due flashcard belonging to at least one deck once, even across shared deck memberships. <strong>Review due cards</strong> opens the deck holding the oldest due card and resumes any pending checked answer.</li>
+<li><strong>Mistake recommendations:</strong> Preselects <strong>My player profile</strong> (or the active profile's player name) and highlights up to three recurring mistake groups occurring across at least two matches. When no flashcards are due, <strong>Practice mistake group</strong> recommends the highest-cost group with ≥ 30 evaluable decisions (smaller groups remain playable from their rows).</li>
+<li><strong>Error resilience:</strong> Failed loads in decks, topics, tags, practice history, or Anki sync history display an explicit error with <strong>Retry</strong> while preserving already-loaded items instead of showing empty lists.</li>
+</ul>
+<hr />
+<h2 id="reports">Reports</h2>
+<p>Each completed learning review is stored in the SQLite library as an immutable snapshot with its archived SGF — remaining accessible even if the corresponding library match is deleted.</p>
+<ul>
+<li><strong>Grouping:</strong> Point-match reports list individually; completed money games group under their session header (showing cumulative score and <strong>Ongoing</strong> / <strong>Ended</strong> status). Each entry shows date, match name, score/format, play mode, learning aids, analysis depth, and first-attempt PR (when GNUbg analyzed the game).</li>
+<li><strong>Inspecting a report:</strong> Open via <strong>Open report</strong> (or <strong>Tab</strong> + <strong>Enter</strong>/<strong>Space</strong>). Point-match reports open in Study with <strong>AI assessment</strong> and <strong>Decisions and attempts</strong> tabs (<strong>Left</strong>/<strong>Right</strong> switches tabs, <strong>⌘F</strong> searches report text, <strong>⌘C</strong> copies selected text, <strong>Escape</strong> returns to the archive). Money-game reports open in a movable dialog.</li>
+<li><strong>Decision previews:</strong> Selecting any decision renders the archived board in your active theme with <strong>Initial</strong>, <strong>Arrows</strong>, and <strong>Final</strong> views — requiring neither a library entry nor an engine run.</li>
+</ul>
+<h3 id="ai-assessment">AI assessment</h3>
+<p>Optional point-match coaching report covering an overall summary, ten backgammon topics (including observed hit-vs-nonhit comparisons, backgame anchor candidates, and 3-ply opening coverage), up to three key decisions linked to their archived boards, and practice tasks.</p>
+<ul>
+<li><strong>Starting &amp; persistence:</strong> Triggered explicitly via <strong>Create AI assessment</strong> at match end or inside <strong>Study → Reports → Open report → AI assessment</strong>. Stored per report version and interface language; reopening reads from the library. Transient database outages keep unsubmitted jobs queued and retry saving completed billed results for up to 2 minutes.</li>
+<li><strong>Configuration (<code>Settings → AI provider</code>):</strong></li>
+<li><strong>OpenAI (default):</strong> Uses the Responses API with default model <code>gpt-6.2-sol</code> and configurable <strong>Reasoning effort</strong> (<code>low</code>, <code>medium</code>, <code>high</code> [default], <code>xhigh</code>, <code>max</code>). Requests time out after 10 minutes.</li>
+<li><strong>Compatible providers:</strong> Enter any HTTPS Chat Completions base URL (e.g. <code>https://provider.example/v1</code>) and model ID (reasoning effort is omitted).</li>
+<li><strong>Credential storage:</strong> Saved in plaintext with owner-only permissions (<code>0600</code>) at <code>~/Library/Application Support/NeonDojo/assessment-provider.json</code> (excluded from database backups). <strong>Remove saved key</strong> reverts to environment fallback (<code>OPENAI_API_KEY</code>, <code>NEONDOJO_ASSESSMENT_MODEL</code>, <code>NEONDOJO_ASSESSMENT_REASONING_EFFORT</code> in <code>~/Library/Application Support/NeonDojo/.env</code> or process environment).</li>
+<li><strong>Privacy:</strong> Sends only the game and decision data needed for the report; omits personal player names, free-text notes, and raw SGF. Diagnostic logs omit API keys, match data, and response text.</li>
+</ul>
+<hr />
+<h2 id="my-recurring-mistakes">My recurring mistakes</h2>
+<p>Groups a selected player's errors by <strong>game plan</strong> and <strong>decision type</strong> (<em>Checker play</em>, <em>Missed double</em>, <em>Premature double</em>, <em>Wrong take</em>, <em>Wrong pass</em>, and unclassified cube errors), combining database, game plan, and minimum-loss filters (defaulting to the <strong>Blunder</strong> threshold <code>0.080</code>).</p>
+<ul>
+<li><strong>Player scope:</strong> Matches full player names (case- and whitespace-insensitive, both colors), folding aliases of a real profile and all member aliases of a <a href="../library/#virtual-player-profiles">virtual player profile</a> (including NeonDojo bot matches under platform <code>neondojo</code>). A note below coverage counts unanalyzed matches and links directly to <strong>Player database → Analyze unrated matches …</strong>.</li>
+<li><strong>Displayed analysis &amp; source rules:</strong> Each match contributes only decisions from its <strong>Displayed analysis</strong> (completed native analyses plus validated imported XG, BGBlitz, and GNUbg SGF checker results with comparable normalized/EMG units; MWC, unknown units, placeholders like <code>-99</code>, forced moves, deleted matches, and ongoing Competition games are excluded).</li>
+<li><strong>Metrics &amp; trend:</strong> Reports error count, distinct matches, evaluable decision denominator (small samples &lt; 30 flagged), error rate, loss per 100 evaluable decisions, and <strong>Earlier → recent</strong> error-rate comparison (once each chronological half has ≥ 10 evaluable decisions; matches without a played date fall back to their local import calendar date).</li>
+<li><strong>Independent-matches filter:</strong> Tick <strong>Only matches played without learning aids</strong> (shared between Overview and My recurring mistakes) to include only imported matches and Competition bot matches played without hints.</li>
+<li><strong>Decision index:</strong> Backed by a maintained derived SQLite index refreshed transactionally as analyses, metadata, or player profiles change (omitted from backups and rebuilt automatically on restore).</li>
+<li><strong>Drilling a group:</strong> <strong>Practice</strong> opens up to 20 distinct positions (largest losses first). Missed-double, wrong-take, and wrong-pass rounds mix in up to 10 correct decisions (capped at the error count) from the same scope so answers cannot be guessed from the group name.</li>
+<li>Grading uses saved comparable evaluations or falls back to the configured analysis engine (capped at <strong>3-ply for GNUbg and PureTD</strong>, <strong>2-ply for NeonGammon and TachiAI</strong>).</li>
+<li>Practice does not create flashcards or alter FSRS schedules; checked answers log under <strong>Study → Practice history</strong> grouped by the Mac's local calendar day, player, and mistake group.</li>
+<li>Drag the vertical divider beside the board (or use keyboard arrows / double-click / <strong>View → Reset Pane Widths</strong>) to resize the practice board smoothly (width shared across Study reviews and practice dialogs in <code>ui-state.json</code>).</li>
+</ul>
+<hr />
+<h2 id="flashcards-and-anki">Flashcards and Anki</h2>
+<h3 id="create-and-manage-decks">Create and manage decks</h3>
+<ul>
+<li><strong>Adding cards from Analysis:</strong> In <strong>Analysis → Study cards</strong>, add the current decision, collect game/match errors above the configured <strong>Error</strong> threshold (<code>0.020</code> default), or run <strong>Suggest positions</strong> (up to 10 decisions: up to 3 from recurring mistake groups plus largest losses). Supports checker, double/no-double, and take/pass questions.</li>
+<li><strong>Card identity &amp; limits:</strong> Identity is the board, full match context, and question type. A card can belong to multiple decks while sharing one FSRS schedule and review history. Each deck holds up to <strong>1,000 cards</strong>.</li>
+<li><strong>Deck management:</strong> Open <strong>Deck actions → Manage decks</strong> to create, rename, or delete decks (deleting removes deck memberships while preserving cards, positions, and review history). <strong>Find duplicates</strong> detects shared or duplicated cards so you can consolidate memberships and pick which copy's review history to keep.</li>
+</ul>
+<h3 id="find-and-preview-cards">Find and preview cards</h3>
+<ul>
+<li>Use <strong>Rows per page</strong> below the Flashcards table to choose <strong>50</strong>, <strong>75</strong>, or <strong>100</strong>. NeonDojo remembers the setting on this Mac and returns to page 1 with the current filters and checked cards.</li>
+<li>Search across <strong>All flashcards</strong>, <strong>Without a deck</strong>, or a specific deck by text, player on roll, exact tag, comment text (reads live source notes including retained notes after match deletion), exact GNUbg Position ID, <strong>Card type</strong>, <strong>Game plan</strong>, and <strong>Review status</strong> (<strong>New</strong>, <strong>Due</strong>, <strong>Reviewed</strong>).</li>
+<li><strong>Bulk operations (up to 200 cards across pages):</strong> <strong>Add to deck</strong>, <strong>Move cards</strong>, <strong>Remove from this deck</strong> (all preserve review history), and <strong>Delete permanently</strong> (confirmed; deletes cards and review history).</li>
+<li><strong>Topic tags &amp; Saved topics:</strong> Hierarchical tags use <code>::</code> (e.g. <code>cube::take-point</code>), matching descendants by segment. Store filter + deck sets as <strong>Saved topics</strong> (deletion prompts for confirmation).</li>
+<li><strong>Extra study tools:</strong></li>
+<li><strong>Practice results:</strong> Shuffled 10- or 20-card extra round across current filters without touching FSRS schedules (<strong>Mark for review</strong>, <strong>Retry errors and marked cards</strong>, <strong>Resume practice</strong>).</li>
+<li><strong>Transfer practice:</strong> Baseline and follow-up rounds (repeat after 7–14 days) drawing up to 10 unseen analyzed decisions outside flashcard matches, with optional confidence (<strong>Sure</strong> / <strong>Unsure</strong>), cause diagnosis, and personal takeaway.</li>
+<li><strong>Pip count practice</strong>, <strong>Cube score variants</strong> (money + two match scores), and <strong>Timed preview</strong> (adjustable question/answer timers).</li>
+</ul>
+<h3 id="review-cards-and-export-to-anki">Review cards and export to Anki</h3>
+<h4 id="native-card-review-and-fsrs-scheduling">Native card review and FSRS scheduling</h4>
+<ul>
+<li>Play checker moves on the interactive board (same GNUbg legal-step and last-checker bear-off rules as Playing; <strong>Z</strong> undoes a step) or pick cube actions (<strong>N</strong>/<strong>D</strong>/<strong>T</strong>/<strong>P</strong>). Press <strong>Enter</strong> to check (or <strong>A</strong> to reveal for self-assessment), toggle <strong>Best decision</strong> / <strong>Your answer</strong> on checker cards, then rate <strong>Again</strong> (<strong>1</strong>), <strong>Hard</strong> (<strong>2</strong>), <strong>Good</strong> (<strong>3</strong>), or <strong>Easy</strong> (<strong>4</strong>).</li>
+<li><strong>Grading threshold:</strong> Legal answers with equity loss below the <strong>Error</strong> threshold in <strong>Settings → Analysis</strong> (<code>0.020</code> by default) count as <strong>playable</strong>; losses at or above it count as errors. When grading requires live evaluation, NeonDojo uses the configured analysis engine capped at <strong>3-ply (GNUbg, PureTD)</strong> or <strong>2-ply (NeonGammon, TachiAI)</strong>.</li>
+<li><strong>FSRS scheduling:</strong> Native cards use Rust <code>fsrs</code> at <strong>90% target retention</strong> (<strong>Again</strong> = 60 seconds; first <strong>Hard</strong> without prior reviews = 10 minutes; later intervals in whole days with <code>Hard ≤ Good &lt; Easy</code>).</li>
+<li><strong>Daily limits:</strong> Native cards default to <strong>10 new cards per local day</strong> (configurable <code>0</code>–<code>1,000</code> in <strong>Study → Overview</strong>; due reviews have no cap). Imported Anki cards follow their Anki home deck's preset and day boundary.</li>
+</ul>
+<h4 id="portable-neondojo-decks-ndeck">Portable NeonDojo decks (<code>.ndeck</code>)</h4>
+<p>Choose <strong>Deck actions → Export NeonDojo deck (.ndeck)</strong> to write a versioned ZIP containing a SQLite database and packaged media (with optional learning progress, and optional all-source-media mode for JavaScript templates). Open <code>.ndeck</code> files from Finder or via <strong>Import deck package</strong> / <strong>Import deck package with learning progress</strong>. Reimporting merges cards by identity and respects <strong>Deck actions → Existing Anki notes</strong> (<strong>Update from newer notes</strong> [default], <strong>Keep my notes</strong>, or <strong>Merge note types</strong>).</p>
+<h4 id="third-party-anki-packages-apkg--colpkg">Third-party Anki packages (<code>.apkg</code> / <code>.colpkg</code>)</h4>
+<p>NeonDojo reads Anki packages natively in Rust (no Python required), supporting legacy (<code>collection.anki2</code>, <code>anki21</code>) and modern zstd-compressed (<code>anki21b</code>) decks and whole collections:</p>
+<ul>
+<li><strong>Size limits (per package):</strong> Up to <strong>1 GiB</strong> per file, 200 decks, 1 GiB decoded media (32 MiB per media file), 1 GiB expanded ZIP budget, 512 MiB combined rendered faces/CSS (2 MiB per face, 1 MiB per model CSS), and 1 MiB per protobuf preset. Packages exceeding limits roll back cleanly while remaining selected files continue.</li>
+<li><strong>Full-fidelity rendering:</strong> Preserves source notes, fields, templates, CSS, tags, media, and deck option presets (FSRS and SM-2, including learning/relearning steps, interval fuzz, suspended/buried states, and full review logs when imported via <strong>Import deck package with learning progress</strong>). Supports standard/reversed cards, conditionals, text/hint/Japanese ruby filters, nested cloze, image occlusion, typed answers, and ordered <code>[sound:filename]</code> playback (WAV, MP3, AAC, M4A, AIFF, FLAC, Ogg Vorbis/Opus via WebKit) inside isolated reviewer frames.</li>
+<li><strong>XG2Anki interactive board:</strong> Recognized XG2Anki <strong>Backgammon Position</strong> notes open directly on NeonDojo's interactive board using the note's XGID and best action (<strong>Show original Anki card</strong> switches back to the original template, including square-bracket display options and multiple-choice answers). Use NeonGammon when an imported money/match XGID sets an explicit cube cap or beaver rule.</li>
+</ul>
+<h4 id="anki-compatible-export-and-ankiconnect-sync">Anki-compatible export and AnkiConnect sync</h4>
+<ul>
+<li><strong>Anki-compatible copy (<code>.apkg</code>):</strong> Writes a self-contained <code>.apkg</code> in Rust with stable note GUIDs, SVG diagrams, localized labels (including German cube labels), answers, tags, and comments — no external dependencies. <strong>Import NeonDojo Anki deck</strong> imports structured NeonDojo <code>.apkg</code> packages back (collection ≤ 32 MiB decompressed). To validate an exported <code>.apkg</code> against Anki Desktop, see <a href="../../testing/#verifying-exported-anki-apkg-packages">Verifying exported Anki packages</a>.</li>
+<li><strong>AnkiConnect live sync (<code>127.0.0.1:8765</code>):</strong> With Anki Desktop open and AnkiConnect installed (set <code>NEONDOJO_ANKI_CONNECT_KEY</code> if an API key is configured):</li>
+<li><strong>Send to Anki</strong> imports a native NeonDojo deck into Anki using stable GUIDs.</li>
+<li><strong>Sync Anki reviews</strong> exchanges missing rated reviews bidirectionally by decision identity (even if moved in Anki). Until NeonDojo rates a card itself, each sync replays its Anki review history through FSRS so the first NeonDojo rating continues seamlessly from Anki's memory state; once NeonDojo rates it, each app keeps its own due dates.</li>
+<li><strong>Sync reviews automatically</strong> polls every ~10 seconds (retrying linked decks ~1 minute apart) while NeonDojo is running; switching Anki profiles pauses sync safely. After a database restore, re-enable automatic sync per deck.</li>
+<li><strong>Anki sync</strong> lists linked decks, statuses, last 100 sync runs (<strong>History</strong>), filters (<strong>Failed runs only</strong>, <strong>Open errors only</strong>, <strong>Decks with open errors only</strong>), and <strong>Retry sync</strong> / <strong>Retry all open errors</strong>.</li>
+</ul>
+<p>Inspired by <a href="https://www.dirk-schiemann.de/the-anki-method.html">Dirk Schiemann's Anki method</a>, <a href="https://xg2anki.de/">XG2Anki</a>, and <a href="https://ankigammon.com/">AnkiGammon</a>. See the <a href="https://docs.ankiweb.net/manual/importing/packaged-decks">Anki manual</a> and <a href="https://docs.rs/fsrs/latest/fsrs/"><code>fsrs</code></a> for upstream specifications.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

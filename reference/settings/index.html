@@ -1,0 +1,1805 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+      
+      
+      
+      
+      
+      
+        <link rel="prev" href="../study/">
+      
+      
+        <link rel="next" href="../extras/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Settings, Engines & Profiles - NeonDojo</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script>
+    (() => {
+      // The manuals share an origin. Keep Material's other preferences scoped to each site.
+      const paletteKey = "__palette";
+      const sharedScope = new URL("/neon-manuals/", location);
+      const get = window.__md_get;
+      const set = window.__md_set;
+
+      window.__md_get = (key, storage, scope) => {
+        if (key !== paletteKey) return get(key, storage, scope);
+
+        // Use the current manual's saved palette on the first visit after the change.
+        return get(key, storage, sharedScope) ?? get(key, storage, scope);
+      };
+
+      window.__md_set = (key, value, storage, scope) =>
+        set(key, value, storage, key === paletteKey ? sharedScope : scope);
+    })();
+  </script>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NeonDojo
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Settings, Engines & Profiles
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    NeonDojo
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Players (User Guide)
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Players (User Guide)
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview & Quick Start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  1. Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  2. Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  3. Study & Flashcards
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  4. Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/settings-and-extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  5. Extras, Profiles & Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reference-and-help/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Feature Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Feature Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Match Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Study & Anki
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings, Engines & Profiles
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings, Engines & Profiles
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#settings-and-engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings and engines
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings and engines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-capabilities-at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engine capabilities at a glance
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#error-thresholds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Error thresholds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#engines-on-this-computer-and-cpu-budget" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engines on this computer and CPU budget
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tachiai" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TachiAI
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#puretd" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PureTD
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ply-convention" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Ply convention
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Configuration profiles
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#themes-and-language" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Themes and language
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Themes and language">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#board-artwork" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Board artwork
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interface-appearance-and-language" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Interface appearance and language
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#action-icons-and-tooltips" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Action icons and tooltips
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extras & Backup
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hedgehog-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HedgeHog Comparison
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Testers & QA
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Testers & QA
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tester & QA Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Automated Verification & Tests
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../import-corpus-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import Corpus Results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Developers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Developers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture & Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Backend Facade & API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../neongammon-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Engine
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engine-duel-cpu-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Engine Duel CPU Budget
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ui-navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  UI Navigation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../typography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Typography
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/action-icons-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Action Icons
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Manual
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#settings-and-engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings and engines
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings and engines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-capabilities-at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engine capabilities at a glance
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#error-thresholds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Error thresholds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#engines-on-this-computer-and-cpu-budget" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engines on this computer and CPU budget
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tachiai" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TachiAI
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#puretd" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PureTD
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ply-convention" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Ply convention
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Configuration profiles
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#themes-and-language" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Themes and language
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Themes and language">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#board-artwork" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Board artwork
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interface-appearance-and-language" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Interface appearance and language
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#action-icons-and-tooltips" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Action icons and tooltips
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="settings-engines-and-profiles">Settings, engines and profiles</h1>
+<p>Detailed behavior for application settings, engine installations and thread budgets, configuration profiles, board artwork, and interface themes/languages. For a guided overview, see the <a href="../../user-guide/settings-and-extras/">Extras, Profiles &amp; Settings user guide</a>.</p>
+<hr />
+<h2 id="settings-and-engines">Settings and engines</h2>
+<p>Open <strong>Settings</strong> (<strong>⌘,</strong>) to access eight categories: <strong>General</strong>, <strong>Appearance</strong>, <strong>Analysis</strong>, <strong>Playing</strong>, <strong>Board</strong>, <strong>Engines</strong>, <strong>AI provider</strong>, and <strong>Profiles</strong>. Navigate categories with <strong>Up</strong>/<strong>Down</strong> and <strong>Home</strong>/<strong>End</strong>.</p>
+<ul>
+<li><strong>Apply</strong> saves the draft while keeping the current category open; <strong>Close</strong> or <strong>Escape</strong> returns to the workspace (prompting <strong>Apply</strong>, <strong>Discard draft</strong>, or <strong>Keep editing</strong> if changes remain unsaved).</li>
+<li><strong>General</strong> sets the interface language (<strong>English</strong> or <strong>Deutsch</strong>, default <strong>English</strong>) and <strong>Player name</strong> for new games in the active configuration profile. <strong>My player profile</strong> selects the virtual player profile used for personal study and match history across all configuration profiles in the library. <a href="../library/#virtual-player-profiles">Virtual player profiles</a></li>
+<li><strong>Analysis</strong> configures the default <strong>Analysis engine</strong>, <strong>Default analysis profile</strong> (depth), default analysis scope, the four <strong>Error thresholds</strong>, opening books (<strong>Manage opening books</strong>), and a direct link to <strong>Benchmark</strong>.</li>
+<li><strong>Playing</strong> configures the default <strong>Engine for future games</strong>, playing strength, default match length (<strong>Money game</strong> or 3, 5, 7, 9, 11 points), checker color, default play mode (<strong>Competition</strong>, <strong>Training</strong>, <strong>Coach</strong>, <strong>Tutor</strong>), <strong>Open training analysis automatically</strong>, <strong>Game sounds</strong>, and <strong>Bear-off direction</strong> (<strong>Left</strong> or <strong>Right</strong>).</li>
+</ul>
+<h3 id="engine-capabilities-at-a-glance">Engine capabilities at a glance</h3>
+<p>New installations default to <strong>NeonGammon</strong> for both analysis and playing. Analysis and playing engines can be chosen independently; NeonDojo never silently falls back to another engine when the selected one is unavailable.</p>
+<table>
+<thead>
+<tr>
+<th>Engine</th>
+<th>Internal ID</th>
+<th>Analysis depths</th>
+<th>Play depths / options</th>
+<th>Duel depths</th>
+<th>Practice cap</th>
+<th>Rollouts</th>
+<th>Default threads (Analysis / Play)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>NeonGammon</strong> <em>(built in)</em></td>
+<td><code>neongammon</code></td>
+<td>1–4 ply</td>
+<td>1–2 ply, <strong>2-ply + Top-2</strong>, 4 presets</td>
+<td>1–4 ply</td>
+<td>2-ply</td>
+<td>Checker &amp; cube</td>
+<td>4 / 2 (min 2)</td>
+</tr>
+<tr>
+<td><strong>GNUbg</strong></td>
+<td><code>gnubg</code></td>
+<td>1–5 ply (default 3)</td>
+<td>1–3 ply (default 1)</td>
+<td>1–5 ply</td>
+<td>3-ply</td>
+<td>—</td>
+<td>1 / 1 (min 1)</td>
+</tr>
+<tr>
+<td><strong>PureTD</strong> <em>(embedded)</em></td>
+<td><code>puretd</code></td>
+<td>1–4 ply <em>(4-ply cube, 3-ply checker)</em></td>
+<td>1–3 ply</td>
+<td>1–3 ply</td>
+<td>3-ply</td>
+<td>All-core stratified VR</td>
+<td>4 / 2 (fixed)</td>
+</tr>
+<tr>
+<td><strong>TachiAI</strong> <em>(optional)</em></td>
+<td><code>tachiai</code></td>
+<td>1–4 ply</td>
+<td>1–4 ply</td>
+<td>1–4 ply</td>
+<td>2-ply</td>
+<td>Bit-exact BGBlitz</td>
+<td>4 / 2 (fixed)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>NeonGammon</strong> (<code>neongammon</code>) is NeonDojo's in-process Rust port of NeonGammon 5.0.0. Its networks and bearoff database ship inside <code>NeonDojo.app</code>, are SHA-256 verified before first use, and require no Python environment. Its 2–4 ply searches and game analyses run deterministically across the configured thread count. The former Python engine (<code>bgsage</code>) was retired on December 5, 2026 (<a href="../../neongammon-native/#retirement-of-the-python-engine">Retirement of the Python engine</a>).</li>
+<li><strong>GNUbg</strong> (<code>gnubg</code>) is required for GNUbg analysis, MAT conversion, and play rules (playing also requires GNUbg's embedded Python module).</li>
+<li><strong>2-ply + Top-2 (10 mEq)</strong> is available for NeonGammon at 2-ply (incompatible with difficulty presets): in contact positions where the two leading checker plays are within <code>0.010</code> equity at 2-ply, both are re-evaluated at 3-ply.</li>
+</ul>
+<h3 id="error-thresholds">Error thresholds</h3>
+<p>The four inclusive lower bounds in <strong>Settings → Analysis</strong> (normalized equity loss) must be strictly increasing, greater than <code>0</code>, and at most <code>1</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Grade</th>
+<th style="text-align: right;">Default threshold</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Questionable</strong></td>
+<td style="text-align: right;"><code>0.005</code></td>
+</tr>
+<tr>
+<td><strong>Error</strong></td>
+<td style="text-align: right;"><code>0.020</code></td>
+</tr>
+<tr>
+<td><strong>Blunder</strong></td>
+<td style="text-align: right;"><code>0.080</code></td>
+</tr>
+<tr>
+<td><strong>Large Blunder</strong></td>
+<td style="text-align: right;"><code>0.120</code></td>
+</tr>
+</tbody>
+</table>
+<p>Thresholds belong to the active configuration profile. Applying new thresholds immediately reclassifies existing analyses from their stored losses. New matches capture the <strong>Error</strong> threshold for Coach/Tutor feedback, and <strong>Study</strong> practice grades answers as errors starting at the <strong>Error</strong> threshold.</p>
+<h3 id="engines-on-this-computer-and-cpu-budget">Engines on this computer and CPU budget</h3>
+<p><strong>Settings → Engines</strong> displays availability, the GNUbg executable path, per-engine thread limits, and <strong>Simultaneous analysis jobs</strong> (<code>1–8</code>, <strong>Default (1)</strong>, stored per Mac).</p>
+<ul>
+<li><strong>Thread budgets:</strong> GNUbg defaults to <strong>1</strong> thread (analysis and play); NeonGammon defaults to <strong>4</strong> threads (analysis/duels) and <strong>2</strong> threads (play), configurable from <code>2</code> up to detected logical CPUs. TachiAI and PureTD use 4 threads for analysis/duels and 2 for play (PureTD rollouts use all physical cores).</li>
+<li><strong>Shared host CPU budget:</strong> All engines draw from a single CPU budget (performance-core count on Apple Silicon). Background work normally leaves two cores reserved for interactive playing, hints, Study practice, and installation checks (or one core for background work on smaller hosts). NeonGammon keeps separate locks for playing, interactive feedback/Study, and background analysis so foreground requests never wait for an entire game analysis.</li>
+<li><strong>Simultaneous jobs:</strong> Controls concurrent analysis jobs. NeonGammon analyses share one general worker and take turns between games/batches; duels and play sessions have dedicated workers and do not consume analysis job slots.</li>
+<li><strong>GNUbg executable resolution &amp; verification:</strong> Absolute paths resolve directly, paths with separators resolve from the working directory, and bare names resolve on <code>PATH</code> (the desktop app also probes <code>/opt/homebrew/bin</code> and <code>/usr/local/bin</code>). <strong>Check installation</strong> and path saves verify both version and a real position evaluation within a 10-second foreground limit using reserved foreground threads. Every job pins its executable SHA-256 and version; changing the binary mid-run fails the job rather than mixing results.</li>
+<li><strong>Revision-checked Apply:</strong> <strong>Apply</strong> saves configuration, engine installation settings, and <strong>My player profile</strong> sequentially with SQLite revision checks so self-saves never trigger spurious conflicts; if a later step fails, earlier saved steps stay committed and only the remaining draft stays unsaved.</li>
+</ul>
+<h3 id="tachiai">TachiAI</h3>
+<p><strong>TachiAI</strong> (<code>tachiai</code>) is NeonDojo's native Rust port of <a href="https://www.bgblitz.com/">BGBlitz</a>'s evaluator, built with its author's approval. NeonDojo never ships BGBlitz's weights: TachiAI reads eight files from a local BGBlitz installation (<code>/Applications/BGBlitz</code> by default, or <code>NEONDOJO_BGBLITZ_HOME</code>):</p>
+<ul>
+<li>The six <code>v6_192_nf</code> networks under <code>system/bot/tachiai/</code> (race, contact, crashed, backgame, prime-vs-prime, containment; 192 hidden units each)</li>
+<li>The Bebop bearoff database <code>system/bebop/bebop.dat</code></li>
+</ul>
+<p>NeonDojo computes BGBlitz's default match equity table internally (no <code>.met</code> file is read) and ignores BGBlitz's older <code>v5_192_nf</code>, <code>sen_180_f</code>, and <code>weak_16_nf</code> weight sets.</p>
+<ul>
+<li><strong>Capabilities:</strong> 1–4 ply analysis (positions, dice equity, matches, practice answers, play feedback), 1–4 ply bot play and engine duels, benchmarks, and bit-exact <a href="../analysis/#tachiai-rollouts">BGBlitz rollouts</a>. No difficulty presets or Top-2 search. Fixed 4 analysis / 2 play threads within the host CPU budget.</li>
+<li><strong>Bit-exact parity:</strong> Network evaluations, multi-ply search, candidate filters, match equity table, cube model, analysis values, and rollouts match BGBlitz bit for bit (with BGBlitz's cache off and noise 0), verified by <a href="../../development/testing/#tachiai-checks-against-bgblitz">TachiAI checks against BGBlitz</a>.</li>
+<li><strong>Analysis &amp; play details:</strong> Match search ranks by MWC; checker analyses list kept plays valued cubefully as BGBlitz's analyser does (adding any dropped played move evaluated alone at that depth; play feedback grades dropped moves at up to 2-ply, capped at the weakest kept move). As a bot, TachiAI makes BGBlitz's checker, cube, and resignation decisions (respecting Jacoby on centered-cube gammon resignations) while GNUbg drives game rules.</li>
+<li><strong>Integrity:</strong> Selecting TachiAI or starting a job hashes the weight and bearoff files and checks the opening position; each job records install path, BGBlitz version, weight set, SHA-256 fingerprint, and port version, failing closed if files change on disk. <strong>About NeonDojo</strong> reports the detected BGBlitz version and weight set.</li>
+</ul>
+<h3 id="puretd">PureTD</h3>
+<p><strong>PureTD</strong> (<code>puretd</code>, version <code>0.1.2</code>) is an embedded Apple Silicon self-play reinforcement-learning engine (<code>puretd-search</code> / <code>puretd-nn</code>). It reads three binary files:</p>
+<ul>
+<li><code>cubeful_money_512_512_256_256.bin</code> (BGNV v2 cubeful money network)</li>
+<li><code>cubeless_prob5_512_512_256_256.bin</code> (BGNV v2 5-outcome cubeless network)</li>
+<li><code>bg_bearoff_c.bin</code> (BGBO v1 one-sided and two-sided bearoff tables)</li>
+</ul>
+<p>NeonDojo looks for these files in order:
+1. <code>NEONDOJO_PURETD_HOME</code>
+2. <code>NeonDojo.app/Contents/Resources/puretd</code>, which the app bundle carries</p>
+<p>A packaged app looks nowhere else. Debug builds and tests also use <code>local-data/puretd</code> in the repository checkout, then a sibling <code>puretd/local-exports</code> directory.</p>
+<p><code>tools/package_macos_app.sh</code> copies the three files and PureTD's <code>LICENSE</code> into the bundle. It takes them from <code>--puretd-assets DIR</code>, then <code>NEONDOJO_PURETD_HOME</code>, then <code>local-data/puretd</code> in this checkout or a parent checkout, then a sibling <code>puretd/local-exports</code>, whose <code>LICENSE</code> is the one of that PureTD checkout. An incomplete set fails the build. Without any directory it prints a note and builds a bundle in which PureTD is unavailable; <code>tools/verify_local.sh --release</code> refuses to archive such a bundle.</p>
+<ul>
+<li><strong>Capabilities:</strong> 1–4 ply analysis (PureTD's native 0–3 ply: at 4-ply, cube decisions run threshold-gated native 3-ply <code>Analysis3PlyCube</code> while checker plays cap at 3-ply / native 2-ply, recorded as 3-ply on each candidate), 1–3 ply bot play (<code>play-2ply</code> at 3-ply) and engine duels, practice grading (capped at 3-ply), play feedback, benchmarks, and all-core stratified variance-reduced <a href="../analysis/#puretd-rollouts">PureTD rollouts</a>.</li>
+<li><strong>Money vs match evaluation:</strong> Cubeful money games use <code>cubeful_money</code> for equity and <code>cubeless_prob5</code> for the six outcome probabilities. Match play (up to 25-away) and cubeless games use <code>cubeless_prob5</code> with the Kazaross-XG2 match equity table and recursive match Janowski conversion.</li>
+<li><strong>Integrity:</strong> Selecting PureTD or starting a job hashes all three files and validates the opening position; each job records the directory and SHA-256 fingerprint, failing if files change. <strong>About NeonDojo</strong> lists PureTD and its version when assets are available.</li>
+</ul>
+<h3 id="ply-convention">Ply convention</h3>
+<p>NeonDojo stores, displays, and compares every search depth using <strong>XG / NeonGammon ply numbering</strong>: <strong>1-ply is the raw neural-network evaluation</strong>, and each higher ply looks one roll further ahead.</p>
+<ul>
+<li>GNUbg numbers the same raw evaluation <code>0-ply</code>, so NeonDojo's <strong>3-ply</strong> corresponds to GNUbg's native <code>2-ply</code> (and PureTD's native <code>2-ply</code>). NeonDojo converts only at each engine's boundary (<code>engine::gnubg_plies</code> for GNUbg, and <code>-1</code> for PureTD), so a 3-ply vs. 3-ply duel searches the same depth on both sides.</li>
+<li>New GNUbg 3-ply and 5-ply analysis jobs pin a Top-14 checker move filter (sending up to the top 14 1-ply candidates to 3-ply, and at 5-ply the top 14 3-ply candidates to 5-ply). Historical records created before the ply-unification baseline keep their original raw text labels where appropriate.</li>
+</ul>
+<hr />
+<h2 id="configuration-profiles">Configuration profiles</h2>
+<p>On every launch, NeonDojo opens <strong>Choose a profile</strong> before the workspace becomes usable. The picker lists all saved profiles with the last-used profile preselected (showing <strong>Standard</strong> alongside <strong>Create profile…</strong> on a fresh install) and requires confirming with <strong>Continue</strong> even when only one profile exists; <strong>Quit NeonDojo</strong> is available directly from the picker. Users can also create a new named profile from NeonDojo's built-in defaults within the startup flow. Continuing with a modified profile preserves its modified settings, while switching away from a modified profile — including to a newly created profile — prompts <strong>Save and switch</strong> or <strong>Discard and switch</strong>.</p>
+<p>The header shows the active configuration profile and flags it <strong>modified</strong> whenever live settings diverge from its saved snapshot.</p>
+<ul>
+<li><strong>Switching &amp; reverting:</strong> Switching away from a modified profile prompts <strong>Save and switch</strong>, <strong>Manage profiles</strong>, or <strong>Discard and switch</strong>. <strong>Show changes</strong> lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and <strong>Reset all changes</strong>.</li>
+<li><strong>What a profile stores:</strong> Engines, default depths, error thresholds, playing/training defaults, default player name, language, sound, interface and board appearance, and opening-book references.</li>
+<li><strong>What stays outside profiles:</strong></li>
+<li><strong>Local to this Mac (<code>ui-state.json</code>):</strong> Database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (<code>~/Library/Application Support/NeonDojo/ui-state.json</code>).</li>
+<li><strong>Local to this Mac (engine installation):</strong> GNUbg executable path, thread overrides, and simultaneous job limit.</li>
+<li><strong>Shared across all profiles in the library:</strong> <strong>My player profile</strong>.</li>
+<li><strong>Managing profiles:</strong> In <strong>Settings → Profiles</strong>, compare any profile against current settings, update with <strong>Save in profile</strong>, create with <strong>Save as new profile</strong>, restore with <strong>Restore saved profile</strong>, or use <strong>Profile actions</strong> to <strong>Rename</strong> or <strong>Delete</strong> an inactive profile. Running analyses and live matches keep the settings snapshot captured when they started.</li>
+</ul>
+<hr />
+<h2 id="themes-and-language">Themes and language</h2>
+<h3 id="board-artwork">Board artwork</h3>
+<p>NeonDojo ships with ten built-in boards: <strong>Forest</strong>, <strong>Walnut</strong>, <strong>Slate</strong>, <strong>Moonstone</strong>, <strong>Viridian</strong>, <strong>Terra Rossa</strong>, <strong>Ion</strong>, <strong>Pelagic</strong>, <strong>Carbon</strong>, and <strong>Leonie</strong>. Leonie has a pink playing field with a faint unicorn silhouette.</p>
+<ul>
+<li><strong>Independent slots &amp; custom themes:</strong> Under <strong>Settings → Board</strong>, select <strong>Playing surface</strong>, <strong>Checker set</strong>, <strong>Doubling cube</strong>, and <strong>Dice</strong> independently (with searchable dropdowns). <strong>Match board</strong> follows the selected board; <strong>Match checkers</strong> follows the checker set. Click <strong>Save theme…</strong> to store a combination locally in <code>ui-state.json</code> with a miniature gallery preview (updatable, renameable, and deletable).</li>
+<li><strong>Hover move-preview arrows:</strong> Configure <strong>Move preview arrows</strong> color preset (default <strong>Orange</strong>) and <strong>Arrow opacity</strong> (<code>20%</code>–<code>100%</code>, default <code>100%</code>) for live Playing and checker practice; Analysis and review arrows stay green.</li>
+<li><strong>Importing BGBlitz archives:</strong> Click <strong>Import theme ZIPs…</strong> to install original BGBlitz theme ZIPs (supports single-image and paired point-number strips and GIF checkers/dice). Valid ZIPs copy to <code>~/Library/Application Support/NeonDojo/themes/</code> (or <code>custom_themes_dir</code> in <code>bootstrap.json</code>) and survive app updates. Because BGBlitz labels checker/dice sets "red" and "green" rather than light/dark, NeonDojo measures mean relative luminance of opaque checker pixels and assigns the lighter set to White. Use <strong>Remove theme…</strong> (moves to Trash) after replacing any active slots. <a href="https://github.com/HendrikReh/neondojo/blob/main/assets/themes/README.md">Board theme formats, sources and rights</a></li>
+</ul>
+<h3 id="interface-appearance-and-language">Interface appearance and language</h3>
+<ul>
+<li><strong>Appearance:</strong> Under <strong>Settings → Appearance</strong>, pick <strong>Graphite</strong>, <strong>Club</strong>, <strong>Paper</strong>, <strong>Ocean</strong>, or <strong>Leonie</strong> in <strong>Light</strong>, <strong>Dark</strong>, or <strong>System</strong> mode with a live preview.</li>
+<li><strong>Language:</strong> Switch between <strong>English</strong> and <strong>Deutsch</strong> under <strong>Settings → General</strong>. Applying a change updates menus, dialogs, status messages, error texts, and locale-aware number/date formats while preserving stored analyses, player names, filenames, and GNUbg move notation. Untranslated backend details show a localized German summary sentence followed by the original English detail.</li>
+<li><strong>German terminology standard:</strong> The German UI uses one consistent term per concept: <strong>Doppler</strong> (<em>Dopplerentscheidung</em>, <em>Equity mit Doppler</em>, <em>Dopplerbesitz</em>, <em>Mit Doppler</em> / <em>Ohne Doppler</em>), <strong>Checker</strong> and <strong>Checkerzug</strong>, <strong>3-Ply</strong>, <strong>annehmen</strong> / <strong>passen</strong>, and <strong>Moneygame</strong> / <strong>Rennen</strong> / <strong>Auswürfeln</strong> (<em>Dopplerwürfel</em> is reserved for cube artwork). Automated i18n tests guard key parity, placeholders, ICU plurals (<code>crates/neondojo-i18n/src/icu.rs</code>), and German terminology.</li>
+</ul>
+<h3 id="action-icons-and-tooltips">Action icons and tooltips</h3>
+<p>NeonDojo uses a shared Lucide Outline icon set (<code>crates/neondojo-desktop/src/ui/action_button.rs</code>, <code>icons.rs</code>) for routine actions, pairing icons with text labels on primary game, form, and study controls. Compact icon buttons carry localized accessible names and show tooltips (including shortcuts) on hover and keyboard focus. Tooltips float above modal dialogs and dismiss cleanly with <strong>Escape</strong> without closing the underlying dialog.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

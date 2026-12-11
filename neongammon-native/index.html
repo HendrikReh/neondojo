@@ -1,0 +1,2866 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+      
+      
+      
+      
+      
+      
+        <link rel="prev" href="../development/api/">
+      
+      
+        <link rel="next" href="../engine-duel-cpu-budget/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/neondojo-logo.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>NeonGammon Engine - NeonDojo</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script>
+    (() => {
+      // The manuals share an origin. Keep Material's other preferences scoped to each site.
+      const paletteKey = "__palette";
+      const sharedScope = new URL("/neon-manuals/", location);
+      const get = window.__md_get;
+      const set = window.__md_set;
+
+      window.__md_get = (key, storage, scope) => {
+        if (key !== paletteKey) return get(key, storage, scope);
+
+        // Use the current manual's saved palette on the first visit after the change.
+        return get(key, storage, sharedScope) ?? get(key, storage, scope);
+      };
+
+      window.__md_set = (key, value, storage, scope) =>
+        set(key, value, storage, key === paletteKey ? sharedScope : scope);
+    })();
+  </script>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NeonDojo
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              NeonGammon Engine
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    NeonDojo
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Players (User Guide)
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Players (User Guide)
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview & Quick Start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  1. Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  2. Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  3. Study & Flashcards
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  4. Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/settings-and-extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  5. Extras, Profiles & Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user-guide/reference-and-help/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Feature Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Feature Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Match Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Study & Anki
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings, Engines & Profiles
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extras & Backup
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/hedgehog-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HedgeHog Comparison
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Testers & QA
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Testers & QA
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tester & QA Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Automated Verification & Tests
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../import-corpus-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import Corpus Results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Developers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Developers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture & Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Backend Facade & API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Engine
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Engine
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-offers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it offers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-in-neondojo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Use in NeonDojo
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bundled-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bundled assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#developer-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Developer setup
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Developer setup">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#download-and-extract-the-verified-wheel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Download and extract the verified wheel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#check-the-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Check the assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Packaging
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#engine-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engine behavior
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opponent-preset-measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Opponent preset measurements
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Opponent preset measurements">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#five-point-preset-pr-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Five-point preset PR benchmark
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#earlier-head-to-head-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Earlier head-to-head validation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parity-with-the-500-wheel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Parity with the 5.0.0 wheel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests-with-the-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Tests with the assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retirement-of-the-python-engine" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Retirement of the Python engine
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-of-the-python-engine" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        History of the Python engine
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="History of the Python engine">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#probe-and-source-identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Probe and source identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-410--december-2-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 4.1.0 – December 2, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-401--december-1-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 4.0.1 – December 1, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-400--november-27-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 4.0.0 – November 27, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-322--november-27-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.2.2 – November 27, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-321--november-26-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.2.1 – November 26, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-320--november-25-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.2.0 – November 25, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-312--november-25-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.1.2 – November 25, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-311--november-23-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.1.1 – November 23, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-310--november-21-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.1.0 – November 21, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-300--november-20-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.0.0 – November 20, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#engine-contract-and-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engine contract and adapter
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Engine contract and adapter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#board-and-pass-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Board and pass contract
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#offline-check-and-measurement-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Offline check and measurement limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#application-adapter-and-numerical-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Application adapter and numerical limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#performance-and-integrity-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Performance and integrity boundaries
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#warm-up-for-games" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Warm-up for games
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3--and-4-ply-analysis-and-duels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3- and 4-ply analysis and duels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#earlier-open-sage-builds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Earlier Open Sage builds
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Earlier Open Sage builds">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#limitation-of-the-original-wheel-1-ply-thread-budget" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Limitation of the original wheel: 1-ply thread budget
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#verification-of-this-implementation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verification of this implementation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#adoption-and-local-activation-on-november-12-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Adoption and local activation on November 12, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remeasurement-of-the-three-optimizations--november-12-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Remeasurement of the three optimizations – November 12, 2026
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Remeasurement of the three optimizations – November 12, 2026">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#activation-of-the-optimizations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Activation of the optimizations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#patched-local-fork-and-1-ply--november-12-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Patched local fork and 1-ply – November 12, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reused-cube-strategy-and-shorter-rules-startup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reused cube strategy and shorter rules startup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-crawford-cube--november-18-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Post-Crawford cube – November 18, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fork-release-2020261119--november-19-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Fork release 2.0.20261119 – November 19, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-duel-cpu-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Engine Duel CPU Budget
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ui-navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  UI Navigation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Typography
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/action-icons-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Action Icons
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Manual
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-offers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it offers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-in-neondojo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Use in NeonDojo
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bundled-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bundled assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#developer-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Developer setup
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Developer setup">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#download-and-extract-the-verified-wheel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Download and extract the verified wheel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#check-the-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Check the assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Packaging
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#engine-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engine behavior
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opponent-preset-measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Opponent preset measurements
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Opponent preset measurements">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#five-point-preset-pr-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Five-point preset PR benchmark
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#earlier-head-to-head-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Earlier head-to-head validation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parity-with-the-500-wheel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Parity with the 5.0.0 wheel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests-with-the-assets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Tests with the assets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retirement-of-the-python-engine" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Retirement of the Python engine
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-of-the-python-engine" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        History of the Python engine
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="History of the Python engine">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#probe-and-source-identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Probe and source identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-410--december-2-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 4.1.0 – December 2, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-401--december-1-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 4.0.1 – December 1, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-400--november-27-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 4.0.0 – November 27, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-322--november-27-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.2.2 – November 27, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-321--november-26-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.2.1 – November 26, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-320--november-25-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.2.0 – November 25, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-312--november-25-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.1.2 – November 25, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-311--november-23-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.1.1 – November 23, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-310--november-21-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.1.0 – November 21, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#neongammon-300--november-20-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        NeonGammon 3.0.0 – November 20, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#engine-contract-and-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Engine contract and adapter
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Engine contract and adapter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#board-and-pass-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Board and pass contract
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#offline-check-and-measurement-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Offline check and measurement limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#application-adapter-and-numerical-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Application adapter and numerical limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#performance-and-integrity-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Performance and integrity boundaries
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#warm-up-for-games" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Warm-up for games
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3--and-4-ply-analysis-and-duels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3- and 4-ply analysis and duels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#earlier-open-sage-builds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Earlier Open Sage builds
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Earlier Open Sage builds">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#limitation-of-the-original-wheel-1-ply-thread-budget" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Limitation of the original wheel: 1-ply thread budget
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#verification-of-this-implementation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verification of this implementation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#adoption-and-local-activation-on-november-12-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Adoption and local activation on November 12, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remeasurement-of-the-three-optimizations--november-12-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Remeasurement of the three optimizations – November 12, 2026
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Remeasurement of the three optimizations – November 12, 2026">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#activation-of-the-optimizations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Activation of the optimizations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#patched-local-fork-and-1-ply--november-12-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Patched local fork and 1-ply – November 12, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reused-cube-strategy-and-shorter-rules-startup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reused cube strategy and shorter rules startup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-crawford-cube--november-18-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Post-Crawford cube – November 18, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fork-release-2020261119--november-19-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Fork release 2.0.20261119 – November 19, 2026
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="neongammon">NeonGammon</h1>
+<p><strong>NeonGammon</strong> (engine ID <code>neongammon</code>) is NeonDojo's Rust port of <a href="https://github.com/HendrikReh/neongammon">NeonGammon</a> 5.0.0 (tag <code>v5.0.0</code>, commit <code>4433ebe4</code>), the Open Sage fork. The engine lives in <code>crates/neongammon-engine</code> and runs inside the NeonDojo process through <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs"><code>backend/src/engines/native.rs</code></a>. It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the <a href="https://hendrikreh.github.io/neongammon/">NeonGammon manual</a>.</p>
+<p>Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (<code>bgsage</code>): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. The retiring release updated the engine selection of existing settings and profiles. <a href="#retirement-of-the-python-engine">Retirement of the Python engine</a> · <a href="#history-of-the-python-engine">History of the Python engine</a></p>
+<h2 id="what-it-offers">What it offers</h2>
+<table>
+<thead>
+<tr>
+<th>Use</th>
+<th>NeonGammon</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Analysis</td>
+<td>1–4 ply for positions, games, matches, Dice Distribution, hints and Study answers</td>
+</tr>
+<tr>
+<td>Playing</td>
+<td>1-ply, 2-ply, <strong>2-ply + Top-2 (10 mEq)</strong> and the difficulty presets <strong>Beginner</strong>, <strong>Casual</strong>, <strong>Intermediate</strong> and <strong>Full Strength</strong></td>
+</tr>
+<tr>
+<td>Rollouts</td>
+<td>Local checker and cube <a href="../reference/analysis/#position-rollouts">position rollouts</a></td>
+</tr>
+<tr>
+<td>Extras</td>
+<td>Engine duels at 1–4 ply and the reference benchmarks</td>
+</tr>
+</tbody>
+</table>
+<p>GNUbg remains required. It runs the rules, dice and scoring of every game, including games against NeonGammon, so playing needs GNUbg with its embedded Python module. GNUbg also converts MAT imports. <a href="../reference/playing/#playing-against-an-engine">Playing against an engine</a></p>
+<h2 id="use-in-neondojo">Use in NeonDojo</h2>
+<ol>
+<li>Launch the native NeonDojo desktop app. For a first launch from source, follow the <a href="https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui">native macOS quick start</a> and the <a href="#developer-setup">developer setup</a>.</li>
+<li>Choose <strong>NeonGammon</strong> under <strong>Settings → Analysis</strong> for new analyses or <strong>Settings → Playing</strong> for future games, then choose <strong>Apply</strong>. These defaults are independent and are already NeonGammon on a new installation.</li>
+<li>Under <strong>Settings → Engines</strong>, <strong>NeonGammon threads for analysis</strong> and <strong>NeonGammon threads for playing</strong> can each be set from 2 up to the number of logical CPUs. <strong>Default (4)</strong> uses 4 threads for analyses and engine duels, and <strong>Default (2)</strong> uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. A search spreads the rolls of a node, the plays of a checker decision and the rows of a batch over these threads; each sum keeps its order, so the results do not depend on the thread count. GNUbg and NeonGammon reserve their threads from one host CPU budget. <a href="../reference/settings/#settings-and-engines">Settings and engines</a></li>
+<li>Under <strong>Extras → Benchmark</strong>, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings. <a href="../reference/extras/#engine-benchmark">Engine benchmark</a></li>
+</ol>
+<p>The footer shows one status dot for <strong>NeonGammon</strong>, and the <strong>About NeonDojo</strong> dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.</p>
+<h2 id="bundled-assets">Bundled assets</h2>
+<p>NeonGammon uses the networks and the bearoff database of the NeonGammon 5.0.0 wheel (identical SHA-256-verified <code>stage11r</code> assets to 4.1.0/4.1.1, without the 3 retired Stage-9-only weights): the 21 <code>stage11r</code> weight files in <code>models/*.weights.best</code> and <code>data/bearoff_1sided.db</code>. The backend looks for them in this order (<code>assets_dir</code> in <code>native.rs</code>):</p>
+<ol>
+<li>The directory in <code>NEONDOJO_NEONGAMMON_ASSETS</code>, laid out like the wheel's <code>_assets</code> folder.</li>
+<li><code>NeonDojo.app/Contents/Resources/neongammon</code>, next to the app's executable.</li>
+<li><code>local-data/neongammon-5.0.0/assets</code> in the checkout the backend was built from or a parent directory, for development builds. A worktree under <code>target/worktrees/</code> therefore finds the main checkout's extracted assets.</li>
+</ol>
+<p>The files are loaded once per process and verified against the SHA-256 digests NeonGammon 5.0.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.</p>
+<h2 id="developer-setup">Developer setup</h2>
+<p>Builds take the assets from the pinned NeonGammon 5.0.0 wheel (tag commit <code>4433ebe4e28c3b972882f737f8470a2ea329e20e</code>, cp312 wheel SHA-256 <code>ee6e067a7a1bd5fea54edfd55493cf3fbef99b0e3bb9d9cf86f94730d85d94f7</code>). Extract them once under <code>local-data/</code> of the main checkout; NeonDojo does not need a Python virtual environment, <code>pip</code>, or NumPy. Note that building the NeonDojo workspace from source also requires a sibling <code>../puretd</code> checkout for the embedded PureTD crates declared in <code>backend/Cargo.toml</code>. Run the commands from the repository root.</p>
+<h3 id="download-and-extract-the-verified-wheel">Download and extract the verified wheel</h3>
+<p>On a connected ARM64 Mac, download the release wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in <code>local-data/neongammon-5.0.0/wheels/</code> and skip the <code>gh</code> command.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">engine_dir</span><span class="o">=</span>local-data/neongammon-5.0.0
+mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$engine_dir</span><span class="s2">/wheels"</span>
+gh<span class="w"> </span>release<span class="w"> </span>download<span class="w"> </span>v5.0.0<span class="w"> </span>--repo<span class="w"> </span>HendrikReh/neongammon<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--pattern<span class="w"> </span><span class="s1">'neongammon-5.0.0-cp312-cp312-macosx_14_0_arm64.whl'</span><span class="w"> </span>--dir<span class="w"> </span><span class="s2">"</span><span class="nv">$engine_dir</span><span class="s2">/wheels"</span><span class="w"> </span>--skip-existing
+</code></pre></div>
+<p>Verify the wheel against the <a href="https://github.com/HendrikReh/neondojo/blob/main/tools/neongammon/wheel-macos-arm64.sha256">pinned SHA-256 manifest</a> and extract <code>neongammon/_assets/*</code> directly into <code>local-data/neongammon-5.0.0/assets</code> (works offline once the wheel is downloaded):</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>tools/neongammon/extract_assets.py<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--wheel<span class="w"> </span><span class="s2">"</span><span class="nv">$engine_dir</span><span class="s2">/wheels/neongammon-5.0.0-cp312-cp312-macosx_14_0_arm64.whl"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output<span class="w"> </span><span class="s2">"</span><span class="nv">$engine_dir</span><span class="s2">/assets"</span>
+</code></pre></div>
+<h3 id="check-the-assets">Check the assets</h3>
+<p>This test loads the assets, verifies their digests and plays the opening 31 through the in-process engine. Without assets it prints a notice and passes.</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>native_worker_fails_closed<span class="w"> </span>--<span class="w"> </span>--nocapture
+</code></pre></div>
+<h2 id="packaging">Packaging</h2>
+<p><code>tools/package_macos_app.sh</code>, which <code>tools/build_local_desktop.sh</code> calls, copies <code>models/*.weights.best</code> and <code>data/bearoff_1sided.db</code> into <code>NeonDojo.app/Contents/Resources/neongammon</code>. It takes the assets from <code>--neongammon-assets DIR</code>, then <code>NEONDOJO_NEONGAMMON_ASSETS</code>, then the locked install in this checkout or a parent checkout. Without them it prints a note and builds a bundle in which NeonGammon is unavailable. The app verifies the copied files when it first loads them.</p>
+<h2 id="engine-behavior">Engine behavior</h2>
+<p>NeonGammon uses 26 board entries: points 1–24 with positive values for the player's own checkers and negative values for the opponent's; the player moves downward. Index 25 is the player's bar and index 0 the opponent's bar, both non-negative. A blocked roll returns the unchanged board as the only candidate, which NeonDojo treats as an explicit pass and never as a zero loss.</p>
+<ul>
+<li><strong>Checker play.</strong> 2-ply searches the candidates that survive the move filter at full depth. NeonDojo does not mix depths, so it drops candidates below the requested depth. The played move is always evaluated at full depth, and hints and the evaluation of the player's own move request every legal move. 3- and 4-ply evaluate all candidates at full depth.</li>
+<li><strong>2-ply + Top-2 (10 mEq).</strong> With <code>play_top_two</code> at 2-ply, in contact positions where the two leading checker plays are at most 0.010 equity apart, both are rescored at 3-ply and the better one is played. Races, wider gaps and all cube decisions stay at 2-ply. It cannot be combined with a difficulty preset.</li>
+<li><strong>Difficulty presets.</strong> Beginner, Casual and Intermediate sample 1-ply checker alternatives and close cube decisions with NeonGammon's seeded <code>DifficultyPolicy</code>. Full Strength plays 3-ply checker moves and 2-ply cube decisions; Full Strength matches started with the earlier 2-ply preset keep their depth. <a href="../reference/playing/#neongammon-difficulty-presets">Opponent presets</a></li>
+<li><strong>Cube and resignations.</strong> Responses negate the doubler's take and pass equities. Bot cube actions and the continuation of a resignation use the cube decision without its probability search; analysis, hints and feedback use the full cube action. For an offered resignation, NeonGammon compares the continuation with a finished game of the offered level in the same match and cube context.</li>
+<li><strong>Probabilities.</strong> Gammons are capped at wins and backgammons at gammons, as the wheel's analyzer does. Finite deviations of up to <code>1e-7</code> from 0 or 1 are clamped to the endpoint; larger deviations, non-finite values and inconsistent nested probabilities are errors. Equities are not changed.</li>
+<li><strong>Rollouts.</strong> Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply with the bearoff database; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply. The limits come from <code>position_rollouts</code> in <a href="https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json">configuration-options.json</a>.</li>
+<li><strong>Match scores.</strong> Match evaluations support scores up to 25-away; games of a longer match outside that range are not analyzed.</li>
+</ul>
+<p>When playing, NeonGammon chooses among resulting boards, and the executed move notation comes from GNUbg's list of legal moves. On the last bear-off move NeonGammon can prefer a board that leaves playable dice unused; NeonDojo then uses the best-ranked board GNUbg accepts. NeonGammon does not provide GNUbg PR statistics.</p>
+<p>NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. Cancelling native work other than a rollout stops waiting for it, but the computation finishes in the background. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.</p>
+<h2 id="opponent-preset-measurements">Opponent preset measurements</h2>
+<p>The presets below were measured with the Python engine. NeonGammon makes the same seeded choices as the 5.0.0 wheel's <code>DifficultyPolicy</code> (see <a href="#parity-with-the-500-wheel">Parity with the 5.0.0 wheel</a>).</p>
+<h3 id="five-point-preset-pr-benchmark">Five-point preset PR benchmark</h3>
+<p>The four presets were scored on the same <strong>6,912 decisions</strong> from 130 archived
+five-point matches against the same full-rollout reference. The sample covers
+6,610 checker decisions and 302 cube decisions. Full Strength used Stage 11
+at 3-ply for checker moves and 2-ply for cube decisions.</p>
+<table>
+<thead>
+<tr>
+<th>Preset</th>
+<th style="text-align: right;">PR</th>
+<th style="text-align: right;">95% bootstrap interval</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Beginner</td>
+<td style="text-align: right;">20.26</td>
+<td style="text-align: right;">19.77–20.75</td>
+</tr>
+<tr>
+<td>Casual</td>
+<td style="text-align: right;">15.85</td>
+<td style="text-align: right;">15.48–16.21</td>
+</tr>
+<tr>
+<td>Intermediate</td>
+<td style="text-align: right;">9.26</td>
+<td style="text-align: right;">9.04–9.48</td>
+</tr>
+<tr>
+<td>Full Strength</td>
+<td style="text-align: right;">0.99</td>
+<td style="text-align: right;">0.91–1.09</td>
+</tr>
+</tbody>
+</table>
+<p>The benchmark retained the archived Stage 9 rollout equities and added
+1,296 full games per missing checker alternative that a preset could select.
+Close best-move comparisons received 2,309 additional batches. For the
+stochastic presets, each decision contributes the expected equity loss weighted
+by the preset's choice probabilities. The intervals use 10,000 bootstrap
+resamples of whole matches. The chooser rounds the unrounded PR to one decimal
+place. <a href="https://github.com/HendrikReh/neongammon/blob/6e285eb/XG_COMPARISON.md#match-play">NeonGammon rollout benchmark</a></p>
+<h3 id="earlier-head-to-head-validation">Earlier head-to-head validation</h3>
+<p>On November 21, 2026, the Apple M4 Pro validation ran 100 simulated five-point
+matches per preset against NeonDojo's Full Strength with 3-ply checker play and
+2-ply cube decisions. The bots used the bundled policies and the installed
+NeonGammon 3.0.0 Stage 11 weights. Each preset used match seeds 720000–720099,
+alternated sides and sampled each turn with 22% probability for scoring at
+Stage 11 3-ply. Each benchmark worker used one engine thread.</p>
+<table>
+<thead>
+<tr>
+<th>Preset</th>
+<th style="text-align: right;">PR</th>
+<th style="text-align: right;">95% interval</th>
+<th style="text-align: right;">Counted decisions</th>
+<th style="text-align: right;">Match wins</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Beginner</td>
+<td style="text-align: right;">21.99</td>
+<td style="text-align: right;">20.31–23.77</td>
+<td style="text-align: right;">1,125</td>
+<td style="text-align: right;">10/100</td>
+</tr>
+<tr>
+<td>Casual</td>
+<td style="text-align: right;">16.17</td>
+<td style="text-align: right;">14.83–17.55</td>
+<td style="text-align: right;">1,232</td>
+<td style="text-align: right;">22/100</td>
+</tr>
+<tr>
+<td>Intermediate</td>
+<td style="text-align: right;">8.11</td>
+<td style="text-align: right;">7.39–8.91</td>
+<td style="text-align: right;">1,430</td>
+<td style="text-align: right;">34/100</td>
+</tr>
+</tbody>
+</table>
+<p>The simulation and scoring use NeonGammon's <code>calibrate_difficulty.py</code> validation
+at <code>6e285eb</code>, with the then-bundled Full Strength policy as the opponent. PR
+pools equity loss across counted checker and cube decisions. The 95% intervals
+come from 4,000 bootstrap resamples of whole matches.</p>
+<h2 id="parity-with-the-500-wheel">Parity with the 5.0.0 wheel</h2>
+<p>The port reproduces the 5.0.0 wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the 5.0.0 wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts (including optimal/dead beavers and <code>dt_unbeavered_se</code>), difficulty presets and move notation. The generators in <code>tools/neongammon-rs/</code> write the fixtures; run them with a Python 3.12 environment that has the pinned 5.0.0 wheel installed (for example <code>local-data/neongammon-5.0.0/venv</code>, used only as the oracle).</p>
+<p>Release 5.0.0 mostly removed legacy models and APIs. The 5.0.0 fixtures for evaluation, search, cube decisions, dice, presets and rollouts equal the 4.1.1 fixtures bit for bit. Two changes reach the port:</p>
+<ul>
+<li><strong>Move notation.</strong> A board that no legal sequence of the roll reaches is an error ("no legal play for dice … connects the given boards") instead of a notation guessed from the board difference. NeonDojo writes notation only for the engine's own legal plays, so analyses are unaffected.</li>
+<li><strong>Finished games under a dead cube.</strong> A cubeful post-move rollout of a finished money game no longer applies the Jacoby rule when <code>max_cube_value</code> has killed the cube, so gammons and backgammons count.</li>
+</ul>
+<p>The wheel's other 5.0.0 rollout fixes do not apply: NeonDojo runs no adaptive <code>target_se</code> cube rollouts, and the port fills the second half-move's cache before the trials, where 5.0.0's <code>cubeful_late_threshold</code> gate never takes effect. The method and results are in the <a href="https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method">Rust port plan</a>.</p>
+<p>Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answers through its sidecar in <a href="https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures/neongammon-4.1.0"><code>backend/tests/fixtures/neongammon-4.1.0</code></a> (<a href="https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md#neongammon-410-answers">fixture notes</a>):</p>
+<ul>
+<li><code>worker-requests.json.gz</code>: every request of the differential comparison with the wheel's response. It covers checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless.</li>
+<li><code>wc2014-analysis.json.gz</code>: the WC2014 reference match (10 games, 460 checker and 278 cube decisions over changing scores and cubes) analysed at 1–4 ply as a match job analyses it.</li>
+</ul>
+<p>Two ignored tests in <code>backend/src/engines/native_tests.rs</code> send the same work to NeonGammon. Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser (with the four <code>beaver=true, max_cube_value=8</code> rollout entries #337, #338, #514 and #515 checked against the 4.1.1 wheel's exact responses after #171/#172). Run them in release:</p>
+<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>--<span class="w"> </span>engines::process::native_tests::native_matches_the_recorded_wheel<span class="w"> </span>--exact<span class="w"> </span>--ignored
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--lib<span class="w"> </span>native_matches_the_recorded_reference_match<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--nocapture
+</code></pre></div>
+<p><code>NEONGAMMON_CORPUS_PLIES</code> (default <code>1,2,3,4</code>) selects the depths of the reference match and <code>NEONGAMMON_CORPUS_THREADS</code> (default 8) its threads. The sidecar is gone, so the fixtures cannot be regenerated from a later commit.</p>
+<h2 id="tests-with-the-assets">Tests with the assets</h2>
+<p>Set <code>NEONDOJO_NEONGAMMON_ASSETS</code> to override the asset directory discovered in the checkout. The native integration suite exercises checker, cube and match analysis. <a href="#bundled-assets">Bundled assets</a></p>
+<div class="highlight"><pre><span></span><code>tools/verify_local.sh<span class="w"> </span>--neongammon
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>neondojo<span class="w"> </span>--test<span class="w"> </span>library_facade<span class="w"> </span>neongammon::<span class="w"> </span>--<span class="w"> </span>--ignored<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p>In addition to the default checks, <code>tools/verify_local.sh --neongammon</code> verifies the pinned wheel's SHA-256 and extracts its assets under <code>target/</code> (reusing <code>local-data/neongammon-5.0.0/assets</code> if present), unless <code>NEONDOJO_NEONGAMMON_ASSETS</code> is set. It then runs <code>neongammon::native_checker_cube_and_match_analysis</code> and <code>native_matches_the_recorded_wheel</code>. <a href="../development/testing/#local-verification">Local verification</a></p>
+<h2 id="retirement-of-the-python-engine">Retirement of the Python engine</h2>
+<p>On December 5, 2026, NeonDojo retired the Python engine <code>bgsage</code>. NeonGammon gives the same results as the 4.1.0 wheel and is as fast or faster at every depth, so it replaces the wheel for all work. The <strong>Settings → Engines</strong> card for its Python path, the <code>/api/engines/bgsage</code> endpoint, the installation probe, the release manifest and the rule that ran one NeonGammon analysis at a time were removed. API requests and configuration profiles that name <code>bgsage</code> are rejected.</p>
+<p>The retiring release applied migration <code>0113_retire_python_neongammon.sql</code>.</p>
+<ul>
+<li>It deleted the work saved on the Python engine, including analysis jobs with their results, benchmark runs, engine duels with their archived matches, play sessions and cached score-practice profiles. The library match of an unfinished bot session and the archived matches of a duel were also deleted unless they held saved positions.</li>
+<li>It kept finished bot matches in the library, learning cards and their review history.</li>
+<li>It changed settings and configuration profiles that chose <code>bgsage</code> to <code>neongammon</code> and dropped the <code>engine_installations</code> table, which held the Python path.</li>
+</ul>
+<p>The backup restore code in that release also applied <code>retire_bgsage()</code> after loading an older archive.</p>
+<h2 id="history-of-the-python-engine">History of the Python engine</h2>
+<p>The following sections record the Python engine <code>bgsage</code> from November 12 to December 5, 2026: the NeonGammon releases NeonDojo verified and the adapter that ran them through a JSON sidecar. Paths, commands, numbers and names reflect the state at that time. The sidecar (<code>backend/src/engines/worker.py</code>), the probe (<code>tools/probe_open_sage.py</code>), the probe reports, the batch fixture check and the release manifest were removed with the engine; links to them point to commit <a href="https://github.com/HendrikReh/neondojo/tree/d9e8a4dfbd937826556878baa535e373b63fb9d3"><code>d9e8a4d</code></a>, the last <code>main</code> commit that has them. The <a href="#neongammon-410--december-2-2026">NeonGammon 4.1.0</a> section describes the release whose assets NeonDojo bundles.</p>
+<h3 id="probe-and-source-identity">Probe and source identity</h3>
+<p>The report for the last verified build, 4.1.0, is <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-4.1.0-macos-arm64.json">probe-neongammon-4.1.0-macos-arm64.json</a>. It contains the platform, package versions, production model <code>stage11r</code>, strategy <code>backgame_pair_phased</code>, 24 model slots, and the SHA256 of every Python module, the native library and all assets. Files are checked against the SHA256 entries of the installed wheel's RECORD. The installation lock protects the original wheels; a RECORD that was tampered with together with the files cannot be detected by this local integrity check alone. Earlier reports were kept under <code>tools/open-sage/</code> (<code>probe-neongammon-4.0.1-macos-arm64.json</code>, <code>probe-neongammon-4.0.0-macos-arm64.json</code>, <code>probe-neongammon-3.2.2-macos-arm64.json</code>, <code>probe-neongammon-3.2.1-macos-arm64.json</code>, <code>probe-neongammon-3.2.0-macos-arm64.json</code>, <code>probe-neongammon-3.1.2-macos-arm64.json</code>, <code>probe-neongammon-3.1.1-macos-arm64.json</code>, <code>probe-neongammon-3.1.0-macos-arm64.json</code>, <code>probe-neongammon-3.0.0-macos-arm64.json</code>, <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64-2ply.json">probe-macos-arm64-2ply.json</a> and <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64.json">probe-macos-arm64.json</a>).</p>
+<p>For each requested level, the functional check of <code>tools/probe_open_sage.py</code> covered:</p>
+<ul>
+<li>Opening 31: legal candidates and best move <code>8/5 6/5</code>.</li>
+<li>Both perspectives, asymmetric bars, legal bar entry with a hit, and notation.</li>
+<li>Money game with and without Jacoby, cube owned by the player, by the opponent or centered, beavers explicitly off.</li>
+<li>Asymmetric match score, Crawford from both perspectives, and post-Crawford.</li>
+<li>Forced pass, bear-off and post-move evaluation.</li>
+<li>Terminal single wins and losses in money, match and Crawford play return probability 1/0 and equity +1/-1. Negative match equity rules out a direct interpretation as MWC; further domain conversions require their own references.</li>
+<li>Safely won one-checker position: money with cube 2 returns No Double ≈1, Double/Take ≈2 and Double/Pass ≈1 in units of the cube <strong>before</strong> the offer. The response perspective negates the original DT/DP values (Take −2, Pass −1); the board is not flipped and evaluated again for this. At 1-away/3-away, the match values for cube 1 and cube 2 each saturate at ≈1. The probe does not check an unstable double recommendation when the No Double and Pass values are equal.</li>
+<li><code>forced_played_move_2ply</code>: A played move that the move filter does not promote to full depth is actually evaluated at 2-ply through <code>force_boards</code>. Since 2.0.20261119, the check requires the played move at full depth, no longer every candidate.</li>
+<li>Thread budget per level with 2 and 4 requested threads (see <a href="#neongammon-300--november-20-2026">NeonGammon 3.0.0</a>).</li>
+<li>Finite equities and probabilities, and nested gammon/backgammon bounds, for all checked results.</li>
+</ul>
+<p>The regular Python tests of the probe and sidecar needed neither NumPy nor NeonGammon and checked in particular error handling, hash mismatches, process timeouts, the network block and ignored thread limits.</p>
+<h3 id="neongammon-410--december-2-2026">NeonGammon 4.1.0 – December 2, 2026</h3>
+<p>The default model is now <code>stage11r</code> (S11R2). It keeps Stage 11's standard
+networks, so ordinary play is unchanged, and retrains the seven backgame,
+containment, snake and massive specialists. Analyses of such positions can
+therefore differ from 4.0.x. At 2–4 ply, cube-action probabilities now come
+from the cube search itself and depend on the cube and the match score. Saved
+jobs and sessions continued with the 4.0.x interpreter and fingerprint they
+started with.</p>
+<p>The official CPython 3.12 ARM64 wheel was built from tag commit
+<code>913890d1f8f7acc5cc45aafba1acae7997780be9</code>. Its SHA-256 is
+<code>f0a331fe59fcc7042f4d0072a6d9759c780bf90f90bba4e5fc9594073e52ff9c</code>.
+With the locked NumPy wheel, the sidecar reports runtime fingerprint
+<code>f8d20005d1ef6f2c594bdfa60e6825773b2d85f7d10978e1961bc6e42390b579</code>.</p>
+<p>On December 2, 2026, the offline probe passed all 42 checks across 1–4 ply on
+macOS 27.0.1 with Python 3.12.13. At 3 and 4 ply, 44 checker and 43 cube
+decisions from the five-point fixture matched between scalar and batch
+evaluation, and the cubeless bearoff duel case kept its small win probability.
+The ignored native integrations for analysis, settings, play and the reference
+checker turns passed with this interpreter.</p>
+<p><a href="https://github.com/HendrikReh/neongammon/releases/tag/v4.1.0">GitHub release</a> · <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-4.1.0-macos-arm64.json">Position probe</a> · <a href="https://github.com/HendrikReh/neongammon/blob/v4.1.0/CHANGELOG.md">NeonGammon changelog</a></p>
+<h3 id="neongammon-401--december-1-2026">NeonGammon 4.0.1 – December 1, 2026</h3>
+<p>The patch corrected the win probability for rare bearoff outcomes in cubeless duels. Existing snapshots kept the 4.0.0 interpreter. A failed series could be compared again with 4.0.1 through <strong>Repeat series</strong> with the original seed.</p>
+<h3 id="neongammon-400--november-27-2026">NeonGammon 4.0.0 – November 27, 2026</h3>
+<p>The official CPython 3.12 ARM64 wheel was built from tag commit
+<code>b59fd863675613881183b9923635392060ddd880</code>. Its SHA-256 is
+<code>fb99ead91507edf67f35f8c4bd3795d64cecfc4fd3658895a80631cf43b2cf92</code>.
+With the locked NumPy wheel, the sidecar reports runtime fingerprint
+<code>ed317baac01ab5920e45fdb7b46e7d504a3219d05a2a7f0214500ff06ab7196a</code>.
+The fingerprint excludes the installer-generated <code>bin/neongammon</code> launcher
+row from <code>RECORD</code>, because its shebang varies by install path. The sidecar
+invokes the pinned Python interpreter directly and verifies the package,
+native library and model assets. The older wheel fingerprints are retained.</p>
+<p>The offline probe passed all 42 checks across 1–4 ply. At 3 and 4 ply,
+44 checker and 43 cube decisions from the five-point fixture matched between
+scalar and batch evaluation in every field. Native integrations covered
+analysis, dice distribution, duels, and play. Browser checks covered
+full-match 4-ply analysis, Top-2 and named presets. Existing 3.2.2 jobs and
+sessions continue through the earlier interpreter at its saved path.</p>
+<p><a href="https://github.com/HendrikReh/neongammon/releases/tag/v4.0.0">GitHub release</a> · <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-4.0.0-macos-arm64.json">Position probe</a> · <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/verify_game_batches.py">Batch parity fixture</a></p>
+<h3 id="neongammon-322--november-27-2026">NeonGammon 3.2.2 – November 27, 2026</h3>
+<p>The official Apple Silicon wheel includes corrected post-Crawford cube
+decisions and take points, capped money-cube evaluation, and one-turn
+bearoff gammon probabilities. It rejects matches evaluated outside the
+25-away range. The Stage 11 production model and the supported evaluation
+depths remain the same. The thread-budget probe observes the relocated
+<code>neongammon.cubeful</code> implementation for this release.</p>
+<p>The CPython 3.12 wheel was built from tag commit
+<code>81aec61a20131185269cdb2d2deedd243596b007</code>. The original installation reported
+runtime fingerprint <code>d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682</code>.
+Two fresh offline installations of the hash-locked wheels reported
+<code>428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41</code>.
+Their Python, native library and model hashes matched the release probe. The runtime
+fingerprint also includes the installed wheel RECORD. Sessions and jobs pin the
+exact fingerprint of the installation they used.
+<a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.2.2">GitHub release</a></p>
+<h3 id="neongammon-321--november-26-2026">NeonGammon 3.2.1 – November 26, 2026</h3>
+<p>The CPython 3.12 ARM64 wheel was built from <code>4553ed8727feb5f45a992a6c416da03d26e9ffe9</code>.
+Its SHA-256 is <code>42686dd524b052640e56074a99d063d332ff0c6da2372e4675bab3d72cb14b7e</code>.
+With NumPy 2.5.4 the sidecar reported runtime fingerprint
+<code>32376db9d2ea5c39264ed153e835080ccbcb3c7201b46b764c3c5511c79f4a74</code>.
+<a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.2.1">GitHub release</a> · <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.2.1-macos-arm64.json">Position probe</a></p>
+<p>The sidecar uses the cooperative scheduler for deep cubeful checker batches.
+On the seed-42 five-point game, separate scalar and batched worker processes returned identical
+results for all 44 checker and 43 cube decisions at both 3- and 4-ply, including the double twos
+with 133 legal endpoints. Both workers used four engine threads. The
+<a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/verify_game_batches.py">fixture check</a> ran under the installed interpreter.</p>
+<p>On an M4 Pro, the median cost of an unchanged 3.2.1 installation's begin/end integrity checks was
+0.179 ms across 200 warm pairs. This measures the worker's boundary calls and excludes engine
+evaluation and JSON transport. Existing sessions continue using their saved interpreter and fingerprint.</p>
+<h3 id="neongammon-320--november-25-2026">NeonGammon 3.2.0 – November 25, 2026</h3>
+<p>The official CPython 3.12 ARM64 wheel was built from <code>9d9486074fdabc6957e3694d20be354c008515d9</code>.
+Its SHA256 is <code>9362a0084be2fc5e609dcb9455962b0807d19f6de7dd8f3c89f483aec3a8e7d8</code>. With NumPy 2.5.4, the installed
+runtime fingerprint is <code>e876576f9a9daabefb8a5e98b1f19d4f79272b1e49a66d332f91aa9a705cdd92</code>. <a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.2.0">GitHub release</a></p>
+<p>The 1-ply and 2-ply position and integrity checks passed. A whole-match
+2-ply analysis of the 2014 World Championship reference match completed all
+10 games through the NeonDojo API and persisted 460 checker decisions
+and 278 cube decisions with the verified engine snapshot.
+<a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.2.0-macos-arm64.json">Position probe</a></p>
+<p>A paused 3.1.2 competition match was restored from a PostgreSQL dump with 3.2.0
+selected for new games. Its session JSON and exported SGF matched the originals.
+After resuming and playing another turn, the bot and analysis snapshots still
+identified the original 3.1.2 installation.</p>
+<h3 id="neongammon-312--november-25-2026">NeonGammon 3.1.2 – November 25, 2026</h3>
+<p>The <a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.1.2">official CPython 3.12 arm64 wheel</a>
+comes from tag commit <code>758d701</code>. Its SHA256 (<code>c824bbe4…</code>) is pinned in the
+installation lock. The verified wheel with NumPy 2.5.4 has runtime fingerprint
+<code>02d3ad593cf480a0813858fdcb8373645b0b0048e2ce31080180730a90192199</code>.
+All 1-ply and 2-ply checks passed (<a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.1.2-macos-arm64.json">report</a>;
+warm opening 31 at 2-ply: 2.2–2.3 ms with 2 threads and 1.2–1.4 ms with 4
+threads; worker total 0.78 s). Two reference values moved against 3.1.1: the
+opening 31 equity at 1-ply by 3e-7, and the forced-pass post-move equity at 2-ply
+by 4e-5. The model weights are unchanged. The probe and Rust runtime keep
+<code>3.1.1</code>, <code>3.1.0</code> and <code>3.0.0</code> in their supported list for existing installations
+and snapshots.</p>
+<h3 id="neongammon-311--november-23-2026">NeonGammon 3.1.1 – November 23, 2026</h3>
+<p>The <a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.1.1">official CPython 3.12 arm64 wheel</a>
+comes from tag commit <code>abaedf9</code>. Its SHA256 (<code>43ff3ad7…</code>) is pinned in the
+installation lock. The verified wheel with NumPy 2.5.4 has runtime fingerprint
+<code>eaa6f2a81b42320a80dc8ed2114dd84fc18239ce1f9cfcc1ca31b503e66bfebe</code>.
+All 1-ply and 2-ply checks passed (<a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.1.1-macos-arm64.json">report</a>;
+warm opening 31 at 2-ply: 2.2–2.4 ms with 2 threads and 1.2–1.5 ms with 4
+threads; worker total 0.68 s), and <strong>Extras → Versions</strong> identifies the source
+revision. The probe and Rust runtime keep <code>3.1.0</code> and <code>3.0.0</code> in their supported
+list for existing installations and snapshots.</p>
+<h3 id="neongammon-310--november-21-2026">NeonGammon 3.1.0 – November 21, 2026</h3>
+<p>The <a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.1.0">official CPython 3.12 arm64 wheel</a>
+comes from tag commit <code>04e0bb7</code>. Its SHA256 is pinned in the installation
+lock. The verified wheel with NumPy 2.5.4 has runtime fingerprint
+<code>26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5</code>.
+The 1-ply and 2-ply checks passed and Extras → Versions identifies the source
+revision. The probe and Rust runtime keep 3.0.0 in their supported list for
+older snapshots.</p>
+<h3 id="neongammon-300--november-20-2026">NeonGammon 3.0.0 – November 20, 2026</h3>
+<p>On November 20, 2026, NeonDojo switched to release <a href="https://github.com/HendrikReh/neongammon/releases/tag/v3.0.0">v3.0.0</a> (tag commit <code>cbfcb01</code>). The installed wheel is the official cp312 wheel from the release assets, SHA256 <code>4ed211b7…</code>, checked against the digest from the release API, with NumPy 2.5.4 under uv CPython 3.12.13 in <code>local-data/neongammon-3.0.0/venv</code>. Wheels, lock and provenance are in the same folder (<code>wheels/</code>, <code>requirements.lock</code>, <code>provenance.json</code>, <code>probe-1ply-2ply.json</code>). The previous installation <code>local-data/open-sage-fork-2.0.20261119/</code> remains in place unchanged, but NeonDojo no longer accepts it.</p>
+<p>The supported package versions were listed in <code>SUPPORTED_VERSIONS</code> in <code>tools/probe_open_sage.py</code> (sidecar and probe). <code>SUPPORTED_SAGE_PACKAGE_VERSIONS</code> in <code>backend/src/engines/mod.rs</code> had to contain the same list; a unit test compared the two. At that release, both listed only <code>3.0.0</code>.</p>
+<ul>
+<li><strong>Package.</strong> The worker and the probe now import only <code>neongammon</code> and check the wheel RECORD under <code>neongammon/</code>. Models and the bear-off database are unchanged (production model <code>stage11</code>, strategy <code>backgame_pair_phased</code>, 24 model slots). Because the package files and the manifest change, the runtime fingerprint is new: <code>621c3554…</code>. <strong>Extras → Versions</strong> recognizes the release by this fingerprint and shows <strong>NeonGammon source</strong> <code>HendrikReh/neongammon</code> with the tag commit.</li>
+<li><strong>Thread budget.</strong> 3.0.0 evaluates cubeful checker moves from 2-ply upward in the native routine <code>bgbot_cpp.checker_play_nply</code> and passes the budget there as <code>n_threads</code>; no Python pool is created anymore. The previous check, which observed only <code>ThreadPoolExecutor</code>, therefore rejected 2-ply. The probe and the worker now share <code>observe_thread_budgets</code>, which additionally observes this argument. Both observers delegate unchanged to the real implementation. Observed: 2-ply with 2 or 4 threads yields <code>[2]</code> or <code>[4]</code>, respectively; 1-ply stays serial without a pool. What is measured is the budget passed, not a count of concurrently running native threads.</li>
+<li><strong>Probe.</strong> All checks passed at 1- and 2-ply (<a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.0.0-macos-arm64.json">report</a>). Opening 31 at 2-ply: 4.0–4.8 ms warm with 2 or 4 threads; this applies only to this single position, not to game throughput.</li>
+<li><strong>Candidate scope.</strong> As in 2.0.20261119, 2-ply searches only the survivors of the move filter at full depth; for opening 63 that is 3 of 14 moves, while 4-ply evaluates all 14. Both versions produce the same split here. The native test <code>native_opening_analysis_retains_all_ranked_checker_candidates</code> still expected 14 candidates at 2-ply and therefore already failed with 2.0.20261119; it now expects 5 at 2-ply (filter plus played move) and 14 at 4-ply.</li>
+<li><strong>Values.</strong> Equality of the evaluations with 2.0.20261119 was not checked in general. According to the release notes, single and batch checker play return identical lists; the bear-off cache fix can change individual values when evaluations with and without the bear-off database share the same strategy.</li>
+</ul>
+<p>Verified on November 20, 2026 against this installation:</p>
+<ul>
+<li>Ignored library tests in <code>engines::</code>, <code>play::open_sage</code>, <code>engine_matches::</code> and <code>practice::evaluation</code>: 15 passed.</li>
+<li><code>--test open_sage</code>: 2 passed; <code>--test open_sage_settings</code>: 7 passed; <code>--test open_sage_play</code>: 4 passed.</li>
+<li><code>e2e/analysis/open-sage-native.spec.ts</code>: 2 passed, including 4-ply for one game and for the whole match.</li>
+</ul>
+<h3 id="engine-contract-and-adapter">Engine contract and adapter</h3>
+<p>The following sections describe the Python adapter as it stood when the engine was retired. Where a finding was made on an earlier build, this is stated. For NeonGammon, see <a href="#engine-behavior">Engine behavior</a>.</p>
+<h4 id="board-and-pass-contract">Board and pass contract</h4>
+<p>NeonGammon uses 26 entries: points 1–24 with positive values for own checkers and negative values for opposing checkers; the own direction of movement is downward. Index 25 is the own bar, index 0 the opponent's bar. <strong>Both bar values are non-negative.</strong> <code>flip_board</code> swaps the bars without changing their signs and mirrors and negates the points.</p>
+<p>Contrary to the Python docstring of the checked build 2.0.20260907, <code>possible_moves</code> returns a list containing the <strong>unchanged board</strong> for a blocked roll, not an empty list. <code>checker_play</code> evaluates this pass candidate. The public notation function returns <code>""</code> for it. The probe check <code>forced_pass_post_move</code> requires this behavior and also passes with 3.0.0. The adapter must recognize the explicit pass and must not present a missing analysis value as a zero loss.</p>
+<h4 id="offline-check-and-measurement-limits">Offline check and measurement limits</h4>
+<p>Before every engine import, a Python audit hook blocks socket connections and DNS; a separate subprocess test confirms the block. The Python hook cannot intercept direct native network system calls. An attempt on November 12, 2026 to forbid <code>network*</code> system-wide with macOS <code>sandbox-exec</code> already failed when applying the sandbox profile, with <code>Operation not permitted</code>. Therefore <strong>no native OS network block is claimed</strong>.</p>
+<p>The JSON reports contain the fresh process start including all checks, the import time, the first analyzer initialization, and three warm opening-31 evaluations each after a warm-up with 2/4 requested threads. The OS file caches were not flushed. 2-ply times apply only to this single position with the default move filter; they make no claim about game throughput or UI latency. RSS is the high-water value of the entire worker process across imports, hash checks and all analyzers created in sequence, not a per-request memory value.</p>
+<p>The probe does not modify application tables, user games or engine sources.</p>
+<h4 id="application-adapter-and-numerical-limits">Application adapter and numerical limits</h4>
+<p>The Rust adapter bundles a local JSON sidecar (<a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/backend/src/engines/worker.py"><code>worker.py</code></a>). One worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers), and one for all other requests are reused per active, immutable profile, each behind its own lock. A worker starts when it is first needed. An installation probe runs in its own process and waits for none of them, only for another probe and the CPU budget, so a game analysis does not delay creating a match, listing the engines or submitting another analysis. Workers and installation probes start with <code>OMP_NUM_THREADS</code>, <code>OPENBLAS_NUM_THREADS</code> and <code>VECLIB_MAXIMUM_THREADS</code> (Apple Accelerate) set to <code>1</code>, so the profile's thread count is NeonGammon's only parallelism; the diagnostic probe script starts its worker the same way. All workers share CPU admission with GNUbg. The host budget follows the performance-core count on Apple Silicon and available parallelism elsewhere. Background evaluations normally reserve two cores for foreground work. A background profile too large for this allowance runs alone. For match analysis, a game analysis retains the general worker for the whole game, but reserves threads per exchange rather than across the entire block, so when their threads together exceed host capacity, a waiting play move, hint or Study answer can run between analysis evaluations. A profile saved on a larger host clamps its reservation to local capacity and runs alone. Analysis blocks, other requests and restarts stay serial on the general slot. All slots are additionally under the shared engine access guard, through which benchmarks exclude all other engine work. For a play move, hint or Study answer, the deadline of a single request includes waiting for its worker, its thread reservation, and shared engine access (such as an exclusive benchmark). Background work (analysis requests and game blocks, rollouts and restarts) waits for these as long as other work holds them, and its time limit starts only afterwards, as for GNUbg analyses. A live NeonGammon play action also enforces a 180-second deadline across the turn, including waiting for engine access. Package, RECORD and model identity are guarded before and after each single request (see <a href="#performance-and-integrity-boundaries">Performance and integrity boundaries</a>); complete game analyses use the atomic blocks described below. Profile changes and explicit benchmark restarts terminate and reap the previous process. Timeouts, cancellation, malformed protocol frames and invalid typed results discard the worker.</p>
+<p>In the full WC2014 reference game 5, the float32 computation of a bear-off variation returned <code>1.0000000074505806</code> as the win probability and <code>-7.450580596923828e-09</code> as the probability of losing a gammon/backgammon. The adapter clamps only such finite deviations of up to <code>1e-7</code> (smaller than a float32 epsilon) from the endpoints 0/1 to the respective endpoint. Larger deviations, non-finite values and inconsistent nested probabilities remain errors. Equities are not changed by this. The independent diagnostic probe keeps its strict check by default.</p>
+<p>When playing, NeonGammon decides based on evaluated resulting boards; the notation actually executed comes from GNUbg's catalog of legal moves. GNUbg runs both players as humans in external mode and manages rules, dice, cube and scores. The bot, analysis and rules engines are recorded separately in the session. Double/take/pass consistently uses the context of the original doubler; responses negate the doubler's take/pass equities. For an offered resignation, NeonGammon compares against a terminal position of the same win level in the unchanged match/cube context; GNUbg then executes the explicit acceptance or rejection. Bot cube actions (also in engine duels) and the pre-roll continuation of a resignation use <code>BgBotAnalyzer.cube_decision</code> (request flag <code>decision_only</code>), which returns the same equities as <code>cube_action</code> without its second, cubeless search for probabilities; analysis, hints and feedback keep <code>cube_action</code>. On the Mac mini M4 Pro with 3.1.0, two threads and the 5-away/4-away contact position, a whole cube request took 1.2 ms instead of 2.8 ms at 2-ply and 6.8 ms instead of 15.1 ms at 3-ply (medians of five). NeonGammon does not provide GNUbg PR statistics.</p>
+<p>On the last bear-off move, NeonGammon can offer a premature final board even though GNUbg requires using further playable dice. In this special case, NeonDojo uses the best-ranked common final board and stores the executed GNUbg move notation.</p>
+<h4 id="performance-and-integrity-boundaries">Performance and integrity boundaries</h4>
+<p>For NeonGammon, the benchmarks use the protocols <code>bgsage-match-v5-{N}ply-4threads</code> (analysis) and <code>bgsage-checker-turn-v4-{N}ply-2threads-gnubg-rules</code> (play turn); <code>{N}</code> is the selected depth. The protocol explicitly restarts the NeonGammon worker, measures its initialization separately and adds it once to the total time. The worker is then reused within that run. The analysis time covers all ten reference games and 460 checker moves with their cube decisions; the play latency covers eleven fixed checker turns with GNUbg rules processes. Several fully compatible runs yield the median and range; a single measurement is not general evidence of speed. Historical results remain unchanged and are not aggregated with new protocols.</p>
+<p>A complete identity check hashes each file only once within that check. The worker records metadata for the checked files and directories. A game analysis holds the worker exclusively and checks this metadata before and after the game. Any change triggers a full verification of the installation, RECORD and weights. Only after the final check may the complete block be returned and stored. Errors, timeouts or cancellation discard the block and terminate the worker. A dice distribution forms the same kind of block for its 21 rolls: one check before the first and one after the last roll, with only the number of evaluated rolls reported as progress in between.</p>
+<p>The worker runs a complete check when it starts and at every block boundary. Each complete check first records device, inode, size, modification and status-change time (<code>st_dev</code>, <code>st_ino</code>, <code>st_size</code>, <code>st_mtime_ns</code>, <code>st_ctime_ns</code>) of every hashed file, of both wheels' <code>METADATA</code> and <code>RECORD</code> and <code>.dist-info</code> directories, and of every package directory. A single request outside a block compares that record before and after the evaluation instead of hashing again. Any difference, including a file replaced by an atomic rename, a write whose modification time was reset, an edited RECORD or a file added to a package directory, runs the complete check immediately; a mismatch fails the request and discards the worker as before. Because the record is taken before hashing, a change during a complete check also triggers the next one. On the Mac mini M4 Pro with NeonGammon 3.1.0 (warm file cache, 60 guarded paths), a complete check took 13.1 ms median and the stat comparison 0.07 ms, so the two checks around a single request dropped from about 26 ms to about 0.15 ms.</p>
+<p>For a NeonGammon play action, the isolated GNUbg rules process is kept between inspection and execution and during the bounded chain of bot actions. Each subsequent step checks the exact GNUbg ID. GNUbg still produces rules, dice and SGF; the revision and the final SGF/snapshot are stored atomically. The process is terminated before storing; on errors, the previously stored game state remains. Log lines, artifacts, runtime and the number of actions are bounded.</p>
+<p>For direct GNUbg binaries, the rules adapter and every GNUbg run that expects a saved version (analysis jobs, play sessions, engine duels and benchmarks) read the version message from the running process. They check the resolved path and SHA-256 of the binary before startup and after the process exits cleanly, which also detects a replacement that reports the same version. For executable wrappers, the separate version check before and after the action is still required, in addition to the SHA-256 of the wrapper. One implementation (<a href="https://github.com/HendrikReh/neondojo/blob/main/backend/src/engine/installation.rs"><code>engine/installation.rs</code></a>) serves both. On the Mac mini M4 Pro with a release build, the two <code>gnubg --version</code> launches that previously fenced every run took 113 ms together, the two digests of the 1.9 MB binary 8 ms (means of five).</p>
+<h4 id="warm-up-for-games">Warm-up for games</h4>
+<p>When an active NeonGammon game is created, opened or resumed, NeonDojo can load its stored bot profile in the background. The HTTP response does not wait for the sidecar. At most one warm-up runs at a time. A move still uses its stored snapshot and starts a verified worker itself when needed.</p>
+<p>An analysis or installation check does not displace the playing process or the one for hints and Study answers. Changes to the stored playing profile require a new process for that profile. Benchmark runs still start their own worker cold. The checks of artifacts, thread limits, requests, responses and game states apply as before.</p>
+<h4 id="3--and-4-ply-analysis-and-duels">3- and 4-ply analysis and duels</h4>
+<p>In the options of <strong>Analyze game</strong> (Analysis header) or <strong>Analyze entire match</strong>, choose NeonGammon as the <strong>Analysis engine</strong> and 3- or 4-ply as the <strong>Analysis depth</strong>. Each job checks and stores the engine, depth and model fingerprint. 3- and 4-ply are also allowed as a saved analysis default and for engine duels (formerly migration 0047, now part of the schema baseline). The sidecar controls the thread limit, the installation identity and the evaluation depth reported by NeonGammon. The results apply to the requested profile and the stored model fingerprint. The manual live playing depths are 1- and 2-ply, plus <strong>2-ply + Top-2 (10 mEq)</strong> for selective 3-ply checker rescoring in close contact positions. The Full Strength preset pins 3-ply for checker moves and 2-ply for cube decisions in new matches.</p>
+<p>On November 13, 2026, the fork installed at the time, <code>5b146c7d86fa965f2185e3871f3c56df030fd76f</code>, was checked for both higher levels with a real checker and cube evaluation in a 5-point context. For 3.0.0, the browser test with 4-ply for one game and for the whole match passed on November 20, 2026.</p>
+<h3 id="earlier-open-sage-builds">Earlier Open Sage builds</h3>
+<p>The following sections are historical records of the <code>bgsage</code> 2.0.x builds from November 12 to 19, 2026. Paths, commands, numbers and names (Open Sage, BG Tutor, <code>local-data/bin/bgtutor</code>, migration numbers before the schema consolidation) reflect the state at that time. The probe stopped accepting these builds with NeonGammon 3.0.0 and was removed with the Python engine, so the steps described here cannot be repeated.</p>
+<h4 id="limitation-of-the-original-wheel-1-ply-thread-budget">Limitation of the original wheel: 1-ply thread budget</h4>
+<p>As of November 12, 2026, original PyPI wheel <code>bgsage</code> 2.0.20260907. The <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64.json">complete 1-/2-ply report</a> intentionally <strong>failed</strong>; the <a href="https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64-2ply.json">2-ply report</a> passed. With <code>BgBotAnalyzer(eval_level='1ply', parallel_threads=2)</code> or <code>4</code>, the cubeful checker path created a pool with limit <strong>10</strong> on the test machine. The public parameter was not passed on when <code>_OnePlyAnalyzer</code> was created; <code>_CubefulAnalyzer.checker_play_analytics</code> fell back to <code>max(2, os.cpu_count())</code>. <code>BGBOT_MULTIPLY_THREADS</code> did not limit this particular path either. No alternative public 1-ply limit was found in this build.</p>
+<p>For this, the probe observed the real <code>ThreadPoolExecutor</code> constructor and delegated to it unchanged. It changed neither the pool size nor the computation. This measures the configured candidate pool limit, not all concurrently running native threads. At 2-ply, the requested limits 2 and 4 were respected. Because of this defect, the 1-ply measurements in the complete report actually have pool limit 10 and are not a 2-/4-thread comparison. 1-ply remained disabled until the <a href="#patched-local-fork-and-1-ply--november-12-2026">patched fork</a>; private engine fields were not modified. 3-/4-ply and rollouts were not enabled or measured at that time.</p>
+<h4 id="verification-of-this-implementation">Verification of this implementation</h4>
+<p>Run on November 12, 2026 on the local Apple Silicon Mac:</p>
+<ul>
+<li><code>cargo fmt --all --check</code>, <code>cargo clippy --workspace --all-targets -- -D warnings</code> and <code>cargo test --workspace</code> succeeded. The complete test run needed the explicit local test server because some existing SQLx tests are not marked as <code>ignored</code>.</li>
+<li>492 frontend tests succeeded; the production build and OpenAPI/TypeScript generation succeeded. Vite still reports its existing bundle and import splitting notices.</li>
+<li>121 explicitly enabled PostgreSQL/GNUbg regression cases for settings, configuration, benchmarks, estimates, result readers and databases succeeded, plus four checkpoint/lease recovery tests.</li>
+<li>Six new native installation/job/benchmark/provider/ETA tests and four native play tests succeeded. The benchmarks check the complete 460 checker moves and eleven executed play moves, respectively. The play tests cover both colors, complete games, a cube drop, accepting and rejecting resignations, resuming, settings after the start, and crossed bot/hint engines.</li>
+<li>13 affected browser cases for settings, benchmark and real Sage selection succeeded; the additional installation conflict with reload and eight resignation dialog cases were also checked successfully. Desktop screenshots were checked visually at all three reference sizes.</li>
+<li>39 Python/theme tests run: 34 succeeded, five existing optional tests skipped. Optional and native tests of the whole project that are not enabled across the board remain marked as <code>ignored</code>.</li>
+<li>Provider lookup with 10,000 synthetic analysis jobs and one matching Sage result: <code>EXPLAIN (ANALYZE, BUFFERS)</code> uses <code>jobs_engine_position_ready</code>, six shared-hit blocks, 0.027 ms database execution time. This is a single warm, highly selective test query; it makes no claim about API or UI latency.</li>
+</ul>
+<p>This original verification took place in the isolated integration worktree; the user data was not migrated in the process. The subsequent transfer to the main worktree retains the pause/resume features added there. The native Sage test plays both colors to completion and additionally checks pause/resume after a change to the global engine defaults: engine snapshots, board position, history, library identity and SGF checkpoint are preserved.</p>
+<h4 id="adoption-and-local-activation-on-november-12-2026">Adoption and local activation on November 12, 2026</h4>
+<p>The integration was transferred to the main worktree <code>/Users/hendrik/Developer/bgtutor</code> at <code>ca6631f</code>. The changes for pause/resume and decision dialogs that existed by then are retained. Original files of both worktrees, the previous local plan and check logs are under <code>backups/open-sage-integration-20261112-064429/</code>. The integration worktree remains as an additional reference.</p>
+<p>Before the restart, the PostgreSQL database was fully backed up as <code>bgtutor-before-open-sage.dump</code> (172,823,656 bytes, SHA256 in <code>database-sha256.txt</code>). The table of contents was checked with PostgreSQL 17 <code>pg_restore</code>; the older local <code>pg_restore</code> does not support this archive format. Migration <code>0041</code> is applied. A comparison of row counts and content digests of all 31 previous tables before and after activation shows only the expected changes to <code>_sqlx_migrations</code>, <code>app_settings</code> and <code>configuration_state</code>; <code>engine_installations</code> is new. For <code>benchmark_runs</code>, the two new, empty metadata columns were excluded from the comparison. All 62 games, five play sessions, and existing analyses, profiles and study progress remained unchanged. No test games or test jobs were created in the user data.</p>
+<p>At the user's explicit request, the stored defaults for new games and analyses are <strong>Open Sage, 2-ply</strong>. The benchmark selection remains independent. Existing play sessions and jobs keep their previous settings; stored profiles were not overwritten. The verified Python environment is at <code>local-data/open-sage/venv/bin/python</code>.</p>
+<p>The optimized backend build runs at <code>http://127.0.0.1:8787</code> and serves <code>web/dist</code>. Its permanent executable is <code>local-data/bin/bgtutor</code>, and its log is <code>local-data/bgtutor.log</code>. The central <code>Cargo.toml</code> explicitly disables stripping for development and release builds to avoid the Rust LINKEDIT problem under macOS 27. The former manual prefix <code>CARGO_PROFILE_RELEASE_STRIP=none</code> is therefore no longer needed; release optimization stays active.</p>
+<p>Verified successfully again after merging:</p>
+<ul>
+<li>Rust formatting, Clippy with <code>-D warnings</code>, complete workspace suite: 187 tests succeeded, 333 optional tests ignored as usual.</li>
+<li>Ten explicitly enabled native Sage tests for play, installation, jobs and complete benchmarks, plus the existing GNUbg pause/resume test. The two complete Sage games additionally check pause/resume with the stored engine identity.</li>
+<li>492 frontend tests, 43 affected browser tests, OpenAPI/TypeScript generation and the frontend production build. The browser databases were separate from the user data.</li>
+<li>39 Python/theme tests: 34 succeeded, five optional tests skipped.</li>
+<li>Optimized backend build with the strip step disabled, an actual installation check through the running API, both engines available in the catalog, and the stored Sage defaults read back.</li>
+</ul>
+<h4 id="remeasurement-of-the-three-optimizations--november-12-2026">Remeasurement of the three optimizations – November 12, 2026</h4>
+<p>At the time of the remeasurement, the implementation was uncommitted in the main worktree. Existing changes to Engine Matches and other files were preserved by a three-way merge; separate backups are under <code>backups/sage-optimization-20261112-073609</code> and <code>backups/sage-performance-merge-20261112-075315</code>. The running user instance was not replaced or restarted during the remeasurement. In particular, its database was not used for tests or benchmarks, and this work did not activate the independent migration 0042 there. The optimized release build of the merged main worktree was measured on port 8891 with <code>neondojo_e2e_sage_perf_20261112</code>.</p>
+<p>Three analysis and three play measurements per engine, run sequentially in alternating order, without parallel builds or tests. Hardware: Apple M2 Pro, 10 logical CPUs, 16 GiB RAM, macOS 27.0.1. GNUbg 1.08.003 20261108 with one thread; Sage 2.0.20260907 with four analysis threads and two play threads, respectively. The depth was numerically 2-ply in each case under the counting used at the time; under today's <a href="../reference/settings/#ply-convention">ply convention</a>, GNUbg's native 2-ply is called 3-ply. This is not evidence of identical search strength. The engine/model snapshots and reference checksums are identical to those of the baseline measurement. The OS file caches were not flushed.</p>
+<p>Analysis: ten games, 460 checker moves including forced moves, and cube analysis. Play: eleven fixed checker moves with dice already rolled. The times include the complete NeonDojo pipeline and, for Sage, one cold sidecar start per run; queue wait, installation test, database writes and UI animation are excluded. The play figure is the median of the three per-run means, not percentiles of individual user moves.</p>
+<table>
+<thead>
+<tr>
+<th>Measurement</th>
+<th>Engine</th>
+<th style="text-align: right;">Before: median</th>
+<th style="text-align: right;">After: median</th>
+<th style="text-align: right;">After: min–max</th>
+<th style="text-align: right;">Time reduction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Analysis total (s)</td>
+<td>gnubg</td>
+<td style="text-align: right;">20.215</td>
+<td style="text-align: right;">18.442</td>
+<td style="text-align: right;">18.368–18.636</td>
+<td style="text-align: right;">8.8%</td>
+</tr>
+<tr>
+<td>Analysis total (s)</td>
+<td>bgsage</td>
+<td style="text-align: right;">49.750</td>
+<td style="text-align: right;">12.915</td>
+<td style="text-align: right;">12.893–12.955</td>
+<td style="text-align: right;">74.0%</td>
+</tr>
+<tr>
+<td>Play move, mean (ms)</td>
+<td>gnubg</td>
+<td style="text-align: right;">229.470</td>
+<td style="text-align: right;">224.945</td>
+<td style="text-align: right;">224.723–226.190</td>
+<td style="text-align: right;">2.0%</td>
+</tr>
+<tr>
+<td>Play move, mean (ms)</td>
+<td>bgsage</td>
+<td style="text-align: right;">484.310</td>
+<td style="text-align: right;">302.656</td>
+<td style="text-align: right;">301.610–304.460</td>
+<td style="text-align: right;">37.5%</td>
+</tr>
+</tbody>
+</table>
+<p>Sage thus needs 74.0% less analysis time (3.85× throughput) and 37.5% less time per reference move (factor of 1.60). In the current comparison, Sage is 30.0% below GNUbg for analysis and still 34.5% above it for play moves. The GNUbg control also became faster, by 8.8% and 2.0% respectively, so the entire before/after difference cannot be attributed solely to the implementation. Normalized to the respective GNUbg control, the Sage/GNUbg time ratio drops by about 71.5% for analysis and 36.3% for play. Only run times were measured, not differences in playing strength.</p>
+<p>The three changes can be traced independently: a native identity check reads 42 instead of 67 files, or 16,854,849 instead of 31,035,709 bytes; hashes are valid only within that check. The 738 individual decisions of the reference match run in ten exclusive game blocks with complete initial and final checks. The eleven Sage reference moves start eleven instead of 22 GNUbg rules processes. A rules process must exit cleanly before the result is returned; a crash, error exit, stderr output, timeout, invalid or overlong responses and cancellation discard the action.</p>
+<p>Checks of the main worktree: <code>cargo fmt --all --check</code>, Clippy for all targets without warnings, 199 passing workspace tests (338 optional tests ignored), 492 frontend tests, frontend and release build. Full Python run: 49 tests, of which five existing optional tests were skipped. In addition, four native Sage play tests passed after the merge, as did six Sage configuration/job/benchmark tests, the native adapter tests, and the exact comparison of all 460 checker and 278 cube decisions between the single-request path and the game blocks. New error, cancellation, completion and concurrency tests check the process and batch boundaries. No UI contracts or views were changed; no additional browser end-to-end run was performed.</p>
+<p>The extended GNUbg play test suite had 34 passing and four failing tests. All four failures were reproduced at the unchanged base commit <code>d2e0291</code>: the tests change <code>play_sessions.gnubg_path</code>, while new sessions use the immutable engine snapshot; they therefore wrongly expect HTTP 503 instead of the HTTP 200 that actually succeeds. The tests were neither weakened nor rebuilt in this task. Details are in the archived logs.</p>
+<p>Measurement data, complete individual values, source and binary hashes and check logs: <code>local-data/benchmarks/20261112-075923-2ply-optimized/</code> (<code>results.json</code>, <code>summary.json</code>, <code>comparison.json</code>, <code>source-manifest.json</code>). Baseline measurement: <code>local-data/benchmarks/20261112-065856-2ply-comparison/</code>. The separate benchmark backend was stopped after the run; the test database and measurement artifacts are kept for review. No changes were committed or pushed during the remeasurement.</p>
+<h5 id="activation-of-the-optimizations">Activation of the optimizations</h5>
+<p>The optimizations needed no new database migration. For the local activation, only the verified Open Sage commit was built; independent local changes and their migrations remained in the main worktree. Before <code>local-data/bin/bgtutor</code> was replaced, the previous binary and a complete PostgreSQL dump were backed up. Active jobs had to finish before the restart. Afterwards, API health, available engines, unchanged settings and the content digests of all user tables were checked. The existing Open Sage defaults for play and analysis remained in place. Activation records are outside Git under <code>backups/sage-performance-activation-*/</code>.</p>
+<h4 id="patched-local-fork-and-1-ply--november-12-2026">Patched local fork and 1-ply – November 12, 2026</h4>
+<p>The local installation used a separately built, non-editable ARM64 wheel from <code>HendrikReh/bgsage</code>, commit <code>2e71beed9c24b5bbc7564c03374d6d588ff24119</code> (issue #6). Base: <code>139427d826dd67798226e7d23c003c90315306ba</code>. The package name and the upstream version <code>2.0.20260907</code> were kept; the commit, wheel hash and complete runtime fingerprint distinguished this build from the original PyPI wheel.</p>
+<p>Installation: <code>local-data/open-sage-fork-2e71bee/venv/bin/python</code>. The <code>requirements.lock</code>, <code>wheels/</code>, <code>provenance.json</code> and <code>probe-1ply-2ply.json</code> stored alongside it document and exactly reproduce this local build. The Sage wheel has SHA256 <code>d836dad115c39d8fc88e49c76500618a1fe421d3dadfb6420736324cfada2597</code>; the build was intended for the verified macOS 27 ARM64 with Python 3.12. It was installed offline from those wheels with <code>--require-hashes</code> and checked with the probe at 1- and 2-ply.</p>
+<p>Enabling 1-ply added an optional <code>one_ply_verified</code> record to the immutable installation/job snapshot. Old snapshots without this field stay 2-ply and keep their previous form when serialized. The installation check sets the record only after a real 1-ply evaluation with the thread budget respected and identical artifact identity. Each started worker still checks the requested profile and the actual budget; RECORD, model and native hashes and the checks at request and game-block boundaries are retained. A missing or failed 1-ply check leaves only 2-ply available.</p>
+<p>Play, analysis, benchmarks and engine matches store the selected depth separately per job or player. Benchmark protocols distinguish 1-ply from 2-ply; existing 2-ply protocols remain unchanged. Migration <code>0043</code> only extended the two Sage depth constraints, without changing user settings or data rows. The defaults remained Open Sage with 2-ply.</p>
+<p>The previous environment <code>local-data/open-sage/venv</code> was kept unchanged for old games and jobs. At the time, switching back was done through "Local Open Sage installation → Verify and save" with the old Python path; new 1-ply defaults first had to be set back to 2-ply. Check and backup artifacts are under <code>backups/sage-fork-activation-20261112/</code>.</p>
+<h4 id="reused-cube-strategy-and-shorter-rules-startup">Reused cube strategy and shorter rules startup</h4>
+<p>As of November 12, 2026. The local fork <code>HendrikReh/bgsage</code> (commit <code>5b146c7d86fa965f2185e3871f3c56df030fd76f</code>) keeps the native cube strategy per analyzer. It is loaded from the verified weights on the first cube call and stays separate from the checker strategy. Bear-off processing and temporary search state stay bound to the respective call. Cubeful 1-ply converts the candidates serially. In the real checker path, NeonDojo checks that the build declared as serial starts no candidate pool. For earlier builds and for 2-ply, the observed pool limits continued to apply.</p>
+<p>At the same time, the shorter rules startup for direct GNUbg binaries was introduced (see <a href="#performance-and-integrity-boundaries">Performance and integrity boundaries</a>).</p>
+<p>The measured wheel (SHA-256 <code>20695d1835a7af26fcfb8fe25b3ddb094d391157cb70b0b72b68aae6d7dff2dc</code>) is installed with the corresponding <code>requirements.lock</code> under <code>local-data/open-sage-fork-optimized-20695d1/venv/bin/python</code>. The runtime fingerprint distinguishes it from the previous fork even though the package version stays the same. The test environment and the raw comparison data are stored locally under <code>local-data/benchmarks/*-sage-cube-reuse/</code>.</p>
+<h4 id="post-crawford-cube--november-18-2026">Post-Crawford cube – November 18, 2026</h4>
+<p>Up to commit <code>5b146c7</code>, Open Sage undervalued "no double" for the trailing player after Crawford. In 15 positions from engine duels (3-away or 4-away against 1-away, cube centered), "no double" at 2-ply was 0.058 to 0.184 below "double/take". GNUbg (<code>hint</code> and a rollout with 1,296 games) and Open Sage's own rollout evaluate both actions equally there. The recommendation was still "double", but the analysis recorded an error for "no double". The fork fixes this in PR #9: <code>cl2cf_match</code> evaluates a cube that the trailing player can still turn as doubled once.</p>
+<p>The build from <code>340fc5346f1938d505f99f22101e059a30e9cfc6</code> is under <code>local-data/open-sage-fork-340fc53/</code> with <code>src/</code>, <code>wheels/</code>, <code>requirements.lock</code>, <code>provenance.json</code>, <code>probe-1ply-2ply.json</code> (passed) and <code>venv/</code>. The Sage wheel has SHA256 <code>a9a264d1436f613dfdbecc7ec1bb5c624f8f6589ed26e09eaaaddc306bd1c00d</code>; the runtime fingerprint in NeonDojo was <code>7c9a021a…</code>. Analyses that previously ran with <code>5b146c7</code> keep their stored values. They must be reanalyzed to obtain corrected post-Crawford cube values.</p>
+<p>On November 18, 2026, 101 local matches were reanalyzed with Open Sage 2-ply. All 101 jobs completed. According to the engine snapshot, they ran with <code>7c9a021a…</code>; the run took about two minutes. 6,452 cube decisions from the previous analyses (<code>5b741451…</code>, build <code>5b146c7</code>) were compared, paired by match, game, decision and player:</p>
+<table>
+<thead>
+<tr>
+<th>Games</th>
+<th style="text-align: right;">Decisions</th>
+<th style="text-align: right;">Different best action</th>
+<th style="text-align: right;">Cube error old − new</th>
+<th style="text-align: right;">Larger error</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Post-Crawford</td>
+<td style="text-align: right;">77</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">1.507</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Other</td>
+<td style="text-align: right;">6,375</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.026</td>
+<td style="text-align: right;">16</td>
+</tr>
+</tbody>
+</table>
+<p>Only in post-Crawford games did "no double" shift by more than 0.03, and there it did so in all 77 decisions. In the other games the deviations stayed small: for "no double" the median was 0.0003, and for "double/take" the maximum was 0.03. The best action did not change anywhere there. The cause of these residual deviations has not been investigated. Build <code>340fc53</code> differs from <code>5b146c7</code> not only by the fix. Overall, the cube error dropped from 4.302 to 2.769. The number of cube errors above 0.02 dropped from 68 to 50. For checker decisions, the total error stayed practically the same (14.419 versus 14.422). The previous analyses are still stored.</p>
+<h4 id="fork-release-2020261119--november-19-2026">Fork release 2.0.20261119 – November 19, 2026</h4>
+<p>From November 19, 2026, NeonDojo used the fork release <a href="https://github.com/HendrikReh/bgsage/releases/tag/v2.0.20261119"><code>v2.0.20261119</code></a> (commit <code>0dee4f321c0437dc142da2ae68d26f7da3038db1</code>, model still <code>stage11</code>). It was the first fork package with its own version number. Earlier fork builds still reported <code>2.0.20260907</code>. The installation is under <code>local-data/open-sage-fork-2.0.20261119/</code>. It contains <code>wheels/</code>, <code>requirements.lock</code>, <code>provenance.json</code>, <code>probe-1ply-2ply.json</code> (passed) and <code>venv/</code>. The official cp312 wheel from the GitHub release with SHA256 <code>c476a0b6edbc32021a0c7c4a7397ffcd2d869502c04bbf060a2a12b37baec4d9</code> was used. The digest was checked against the release API. The runtime fingerprint in NeonDojo was <code>9b3ffc5c…</code>.</p>
+<p>At that time, <code>SUPPORTED_VERSIONS</code> and <code>SUPPORTED_SAGE_PACKAGE_VERSIONS</code> contained <code>2.0.20261119</code> and still <code>2.0.20260907</code>, so that stored job and duel snapshots and the <code>open-sage-fork-340fc53</code> installation kept working. The upgrade to NeonGammon 3.0.0 reduced both lists to <code>3.0.0</code>.</p>
+<p>According to the release notes, the results change: at 1- and 2-ply, the cube lifetime in money contact play depends on depth and pip count. In addition, the cubeful 2-ply checker path now searches only the candidates that survive the move filter at full depth. Open Sage returns the remaining candidates with 1-ply values in the same list. NeonDojo does not mix depths. The sidecar therefore discards candidates below the requested depth, as it already did for the cubeless path. The played move is always evaluated at full depth through <code>force_boards</code>; if the engine returns it at a shallower depth, the request fails. Play hints and the evaluation of the player's own move need every legal move. For them, NeonDojo requests all legal moves (<code>all_legal</code>). For opening 31 at 2-ply, this took about 35 ms instead of 12 ms. New 2-ply analyses therefore show fewer candidates, 5 instead of 16 in the test case. 3- and 4-ply still evaluate all candidates at full depth. This behavior applies unchanged to NeonGammon 3.0.0.</p>
+<p>Analyses and duels that ran with <code>7c9a021a…</code> keep their stored values. They only receive new values through a new analysis.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":[],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

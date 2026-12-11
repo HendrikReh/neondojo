@@ -1,0 +1,1933 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User guide, feature reference, and development documentation for NeonDojo.">
+      
+      
+      
+      
+      
+      
+        <link rel="prev" href="../analysis/">
+      
+      
+        <link rel="next" href="../study/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/neondojo-logo.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Match Library, Positions & Players - NeonDojo</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script>
+    (() => {
+      // The manuals share an origin. Keep Material's other preferences scoped to each site.
+      const paletteKey = "__palette";
+      const sharedScope = new URL("/neon-manuals/", location);
+      const get = window.__md_get;
+      const set = window.__md_set;
+
+      window.__md_get = (key, storage, scope) => {
+        if (key !== paletteKey) return get(key, storage, scope);
+
+        // Use the current manual's saved palette on the first visit after the change.
+        return get(key, storage, sharedScope) ?? get(key, storage, scope);
+      };
+
+      window.__md_set = (key, value, storage, scope) =>
+        set(key, value, storage, key === paletteKey ? sharedScope : scope);
+    })();
+  </script>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="NeonDojo" class="md-header__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NeonDojo
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Match Library, Positions & Players
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="pink"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="NeonDojo" class="md-nav__button md-logo" aria-label="NeonDojo" data-md-component="logo">
+      
+  <img src="../../assets/neondojo-logo.svg" alt="NeonDojo">
+
+    </a>
+    NeonDojo
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/HendrikReh/neondojo" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HendrikReh/neondojo
+    
+      <ul class="md-source__facts">
+        <li class="md-source__fact md-source__fact--version">v2.7.0</li>
+      </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Players (User Guide)
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Players (User Guide)
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview & Quick Start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  1. Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  2. Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  3. Study & Flashcards
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  4. Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/settings-and-extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  5. Extras, Profiles & Settings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/reference-and-help/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  6. Learning Paths, Shortcuts & Help
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Feature Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Feature Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Playing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Match Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Match Library, Positions & Players
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#match-databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Match databases
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Match databases">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#filtering-and-navigating-matches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filtering and navigating matches
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#duplicate-match-finder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Duplicate match finder
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#table-and-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Table and metadata
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bulk-actions-and-exports" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bulk actions and exports
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#manage-tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Manage tags
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#import-formats" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Import formats
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Import formats">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#recoverable-irregularities-import-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recoverable irregularities (Import notes)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#saved-positions-and-searches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Saved positions and searches
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Saved positions and searches">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saved-positions-bookmarked-collection" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Saved positions (bookmarked collection)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#position-editor" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Position editor
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#all-analyzed-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        All analyzed decisions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#similar-positions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Similar positions
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Similar positions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#practice-similar-positions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Practice similar positions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#player-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Player database
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Player database">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#virtual-player-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Virtual player profiles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../study/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Study & Anki
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Settings, Engines & Profiles
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extras & Backup
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hedgehog-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HedgeHog Comparison
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Testers & QA
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Testers & QA
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tester & QA Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Automated Verification & Tests
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../import-corpus-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import Corpus Results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  For Developers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  For Developers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture & Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Backend Facade & API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../neongammon-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Engine
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../engine-duel-cpu-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Engine Duel CPU Budget
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ui-navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  UI Navigation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../typography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Typography
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/action-icons-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Action Icons
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://hendrikreh.github.io/neongammon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  NeonGammon Manual
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#match-databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Match databases
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Match databases">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#filtering-and-navigating-matches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filtering and navigating matches
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#duplicate-match-finder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Duplicate match finder
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#table-and-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Table and metadata
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bulk-actions-and-exports" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bulk actions and exports
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#manage-tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Manage tags
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#import-formats" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Import formats
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Import formats">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#recoverable-irregularities-import-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recoverable irregularities (Import notes)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#saved-positions-and-searches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Saved positions and searches
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Saved positions and searches">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saved-positions-bookmarked-collection" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Saved positions (bookmarked collection)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#position-editor" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Position editor
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#all-analyzed-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        All analyzed decisions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#similar-positions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Similar positions
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Similar positions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#practice-similar-positions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Practice similar positions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#player-database" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Player database
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Player database">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#virtual-player-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Virtual player profiles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="match-library-positions-and-players">Match library, positions and players</h1>
+<p>Detailed behavior for match collections, duplicate detection, import formats, saved positions, analyzed-decision search, similar-position practice, and player profiles. For a guided overview, see the <a href="../../user-guide/library/">Library, Positions &amp; Players user guide</a>.</p>
+<p>In every desktop table, click column headings to sort/reverse, drag header right edges to resize, and customize visible columns under <strong>Columns</strong> — NeonDojo persists column widths and sort orders locally on this Mac.</p>
+<p>Use <strong>Rows per page</strong> below the match table, Player Directory, player match list, Saved Positions, or analyzed-decision results to choose <strong>50</strong>, <strong>75</strong>, or <strong>100</strong>. Each table starts at <strong>50</strong> and remembers its own setting on this Mac. Changing the size returns to page 1 with the current filters and any checked rows still selected.</p>
+<hr />
+<h2 id="match-databases">Match databases</h2>
+<p><strong>Match database</strong> organizes named collections inside the active SQLite library (select a collection or <strong>All databases</strong>). The <strong>Into:</strong> destination selector beside <strong>Import match</strong> defaults to the active collection if importable, otherwise <strong>Unsorted</strong> (up to 4 collections show as radio buttons; 5+ use a searchable dropdown).</p>
+<ul>
+<li><strong>Single vs multi-file &amp; folder import:</strong></li>
+<li>Importing a single file opens the match directly in <strong>Analysis</strong> (importing a duplicate opens the existing match).</li>
+<li>Multi-file and <strong>Import folder</strong> (⌘⇧O, or dropping a folder on the Library or Analysis welcome panel) scan folders recursively in the background in natural path order, skipping hidden files (such as macOS <code>._*</code>) and unsupported extensions, validating each file individually, and showing live per-file counts (imported, duplicate, failed). <strong>Stop import</strong> finishes the current file and stops cleanly.</li>
+<li><strong>System databases (protected from deletion; editable descriptions):</strong></li>
+<li><strong>Unsorted</strong> — default import destination and Two Humans matches</li>
+<li><strong>Bot Matches</strong> — archived live matches played against an engine</li>
+<li><strong>Paused Matches</strong> — resumable paused play sessions</li>
+<li><strong>Engine Duels</strong> — archived completed engine-vs.-engine matches and cubeless money blocks</li>
+<li><strong>Custom databases &amp; Empty database:</strong> Create, describe, rename, and delete custom collections freely. <strong>Empty database</strong> (available for <em>Unsorted</em>, <em>Bot Matches</em>, and <em>Engine Duels</em>) requires confirmation, rejects if any match has an active analysis job, and preserves bookmarked positions, notes, flashcards, and review history.</li>
+<li><strong>Pre-upgrade library snapshots:</strong> When opening an older main library schema for the first time, NeonDojo writes a <code>NeonDojo-before-v…-to-v…-….neondojo-sqlite</code> snapshot beside the file before migrating (aborting if the snapshot cannot be written). Older builds cannot open an upgraded library; open a separate copy of the pre-upgrade snapshot if you need to run an older build.</li>
+</ul>
+<h3 id="filtering-and-navigating-matches">Filtering and navigating matches</h3>
+<ul>
+<li>Sorting applies across all matching rows before pagination. Names sort case-insensitively with Unicode folding. IDs, PR, scores, positions, games, and moves sort numerically. Missing values sort last.</li>
+<li>Quick search matches players, filenames, display names, events, rounds, tags, and comments. Expandable panels (<strong>Filters</strong>, <strong>Notes</strong>, <strong>Position ID</strong>, <strong>Duplicates</strong>) toggle cleanly while keeping inputs, and applied filters stay visible as removable chips.</li>
+<li><strong>Advanced filters</strong> include player, match name, event, location, round, played or imported dates, tag, comment, match type, result, and match-point range. Enter dates as <code>YYYY-MM-DD</code>, German <code>D.M.YYYY</code>, or English <code>M/D/YYYY</code> with a four-digit year. Invalid dates show an inline note and are excluded from the search. A match with only a year recorded appears in played-date ranges that overlap that year.</li>
+<li><strong>Exact Position ID search:</strong> Lists every occurrence as its own row with <strong>Database</strong>, <strong>Game</strong>, and <strong>Move</strong> columns (clicking the move number opens that exact occurrence; checkboxes still select the parent match once).</li>
+</ul>
+<h3 id="duplicate-match-finder">Duplicate match finder</h3>
+<p><strong>Duplicates</strong> groups matches with identical played records across the selected database or <strong>All databases</strong> (excluding <strong>Paused Matches</strong> and deleted-source position contexts):</p>
+<ul>
+<li><strong>Definition:</strong> Same match length and identical sequence of checker decisions (board, dice pair regardless of order, cube value/owner, Crawford, score from player-on-roll perspective) across every game — independent of format (MAT/SGF/XG), filename, player names, metadata, notes, or swapped White/Black labels.</li>
+<li><strong>Identical files</strong> vs <strong>Same moves:</strong> Distinguishes byte-identical source files (e.g. across two databases) from differing files encoding the same match.</li>
+<li><strong>Cleanup:</strong> Groups sort oldest-first by <strong>ID</strong> (50 groups per page, up to 50 matches per group). <strong>Select copies</strong> selects every match except the oldest in each listed group (up to 100) for toolbar actions (<strong>Delete</strong>, <strong>Move</strong>, <strong>Tags</strong>). Notes and analyses belong to their own match copy — inspect before deleting.</li>
+</ul>
+<h3 id="table-and-metadata">Table and metadata</h3>
+<ul>
+<li><strong>Columns &amp; layout.</strong> The grid shows match IDs, players, PR, play mode, scores, match length, dates, positions, analysis status, and tags. Enable <strong>Event</strong>, <strong>Location</strong>, or <strong>Comment</strong> in <strong>Columns</strong>. Adjust column widths with <code>+</code> and <code>−</code> or use <strong>Reset column widths</strong>. Hover over clipped cells to read the full text. Live job updates refresh visible rows automatically. IDs survive moves and renames, and copies get new IDs.</li>
+<li><strong>Analysis status.</strong> <strong>Completed</strong> uses the success color, <strong>Imported</strong> is blue, and <strong>Not analysed</strong> is orange. A failed batch job takes priority and displays in the error color.</li>
+<li><strong>Edit match details</strong> lets you change the match name, players, played date, event, round, location, result, scores, PR, comment, and tags. For <strong>Played on</strong>, enter a four-digit year such as <code>1998</code> or a full date in <code>YYYY-MM-DD</code> format. The tag editor uses the same searchable cloud as <strong>Edit position tags</strong>. Click tags to select or deselect them, type one tag per line, or use <strong>Clear tags</strong> to empty the field. <strong>Save</strong> checks the current versions of the match and its notes. Reopen the editor if either changed while you were editing. Finish live matches before editing their players or result. XG and BGF imports use the source event, played date, round, and location when supplied, and the score after the last completed game.</li>
+<li><strong>PR and Partial status.</strong> Match database calculates <strong>PR</strong> from a complete native GNUbg whole-match analysis (<code>500 × normalized equity loss / (unforced checker decisions + close or actual cube decisions)</code>). Game-only analyses, matches with skipped games or moves, and whole-match analyses with unevaluated decisions show <strong>Partial</strong> and have no calculated PR. For example, TachiAI and PureTD leave doubles with a dead cube unevaluated.</li>
+<li><strong>White PR override</strong> and <strong>Black PR override</strong> set the displayed PR on eligible matches. Hover over the value to identify an override. Clear it to display calculated PR again. Player statistics continue to use rated analysis.</li>
+</ul>
+<h3 id="bulk-actions-and-exports">Bulk actions and exports</h3>
+<p>Select matches with the checkboxes to open the action toolbar. Select one match for <strong>Open match</strong>, <strong>Resume match</strong>, or <strong>Edit match details</strong>. With several matches selected, choose <strong>Edit selected matches</strong> to edit them together. Choose <strong>Tags</strong> in the selection toolbar to edit tags on their own. With one match selected, the tag editor starts with its current tags. With several matches selected, use the separate <strong>Add tags</strong> and <strong>Remove tags</strong> clouds.</p>
+<ul>
+<li><strong>Edit selected matches</strong> applies the checked fields to every selected match. A blank checked field clears its value. Use the separate tag clouds for <strong>Add tags</strong> and <strong>Remove tags</strong>, or type one tag per line. <strong>Save</strong> applies the whole edit in one transaction.</li>
+<li>Most actions support up to 100 matches. Exports support up to 50 matches and 64 MiB of combined source data.</li>
+<li><strong>Analyze selected matches …:</strong> Submits one background job per eligible match at a chosen engine and depth; <strong>Bulk analysis</strong> tracks completion and failures across restarts. Keeping the dialog open for a single match jumps straight to <strong>Statistics</strong> on completion.</li>
+<li><strong>Copy, Move &amp; Delete behavior:</strong></li>
+<li><strong>Copy</strong> creates independent IDs and retains PR overrides, tags, comments, and completed analyses. Active jobs and review history stay with the original match. A Competition match that is still being played cannot be copied; finish it first.</li>
+<li><strong>Move</strong> preserves IDs and skips duplicate hashes already present in the target collection without losing either copy.</li>
+<li><strong>Delete</strong> requires confirmation, skips matches with active jobs, preserves bookmarked positions/flashcards, and closes the match cleanly in <strong>Analysis</strong> if open (moves and metadata edits update an open Analysis view in place).</li>
+<li><strong>Per-match outcomes:</strong> Copy, Move, Tags, and Delete commit per match; if an error interrupts a batch, completed items remain saved while failed and untouched items stay selected for retry.</li>
+<li><strong>Export (<code>Original files</code>, <code>SGF</code>, <code>XG</code>):</strong> Available from Library or <strong>File → Export Current Match…</strong> in Analysis (multiple matches bundle into a ZIP). <strong>XG</strong> exports XG2 v30 moves, rules, scores, and metadata without analyses or notes (marking edited starts/setups as XG does); for imported XG matches, <strong>Original files</strong> returns the original file with its XG analysis. Use <a href="../extras/#database-backup">Database backup</a> for complete library backups including notes and study history.</li>
+</ul>
+<h3 id="manage-tags">Manage tags</h3>
+<p>Open <strong>Manage Tags</strong> above the Match database or Saved Positions table. Both use the same tag catalog. It starts with backgammon terms such as <code>holding game</code>, <code>bearoff</code>, <code>cube</code>, <code>rollout</code>, and <code>study</code>. Create tags here or enter them when editing a match or position. NeonDojo saves tag names in lowercase.</p>
+<p>Search the tag cloud by name, sort by usage, or show unused tags. The number beside each tag counts the notes that use it. Click a tag to rename it or assign one of the eight colors. The color follows the tag across matches and positions and survives renames. <strong>Rename tag</strong> updates existing assignments. Right-click a tag in <strong>Manage Tags</strong> and choose <strong>Delete tag</strong>. The confirmation shows how many records use it. Confirm to remove the tag from the catalog and those records.</p>
+<hr />
+<h2 id="import-formats">Import formats</h2>
+<p>Each uploaded/imported file has a <strong>16 MiB</strong> size limit and is deduplicated within a database by SHA-256 hash. Original file, canonical SGF, resolved import warnings, and normalized positions commit atomically in one SQLite write transaction.</p>
+<table>
+<thead>
+<tr>
+<th>Format</th>
+<th>Support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.mat</code></td>
+<td>Converted to SGF via GNUbg; normalizes resignation lines and expands compound bear-off moves; replays and validates full history. Match date comes only from an <code>EventDate</code> header.</td>
+</tr>
+<tr>
+<td><code>.txt</code></td>
+<td>Plain-text MAT transcripts (optional leading title box supported); uses the <code>.mat</code> pipeline and stores as MAT. Non-MAT text files are rejected.</td>
+</tr>
+<tr>
+<td><code>.sgf</code></td>
+<td>Native Rust UTF-8 parser supporting multi-game files, setup positions, cube actions, Crawford/Jacoby, escapes, and move reconstruction (rejects ambiguous variation trees).</td>
+</tr>
+<tr>
+<td><code>.xg</code></td>
+<td>Native Rust XG2 decoder (versions 24–40) validating RichGame container, CRC, bounded Zlib decompression, compact notation, open money sessions, and full board replay. Retains source analyses and rollout streams.</td>
+</tr>
+<tr>
+<td><code>.bgf</code></td>
+<td>Native Rust BGBlitz BGF 1.0 decoder (JSON header + JSON/Smile payload, optional Gzip) preserving moves, forced passes, cube actions, capped cubes, cubeless games, and supported source analysis.</td>
+</tr>
+<tr>
+<td><code>.ogxm</code></td>
+<td>Native Rust HedgeHog OGXM v2 importer (validating CRC32/SHA-256 digests) preserving moves, metadata, and source evaluations (legacy zero placeholders show as <strong>Not evaluated</strong>).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="recoverable-irregularities-import-notes">Recoverable irregularities (Import notes)</h3>
+<ul>
+<li><strong>XG:</strong> Recovers from XG-marked illegal played moves (continuing from XG's stored post-move board without storing that move as a decision), games starting mid-game from a recorded setup position, and unfinished games followed by a new game header.</li>
+<li><strong>MAT / <code>.txt</code>:</strong> Recovers from illegal/unreadable moves (ending that game before the bad move via prefix validation while keeping earlier moves and subsequent games), header score mismatches (adopting the header score), and unfinished games. Rejects files with no legal checker moves, unreadable headers, &gt; 20 errored games, or unlocatable errors within 400 GNUbg validations / 60 s.</li>
+<li>All resolved issues save permanently as read-only <strong>Import notes</strong> on the match (visible in <strong>Analysis → Notes</strong>, counted in the header, and flagged beside PR in the Match database).</li>
+<li><strong>Strictly rejected:</strong> XG1, mid-game XG edits, automatic/unanswered doubles, beavers/raccoons/variants, OGXM v1 / <code>.ogxms</code> streams, and unsupported BGF variants or custom setups. <a href="https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md">Import fixtures and format references</a></li>
+</ul>
+<hr />
+<h2 id="saved-positions-and-searches">Saved positions and searches</h2>
+<h3 id="saved-positions-bookmarked-collection">Saved positions (bookmarked collection)</h3>
+<p>Bookmark checker decisions with <strong>Save position</strong> in Analysis. Bookmarked positions retain player, dice, score, cube, notes, and position analyses even if their source match or database is deleted (full match/game analysis and original-file export still require the source match).</p>
+<ul>
+<li><strong>Filters &amp; Saved searches:</strong> Filter by text, player on roll, database, exact GNUbg Position ID, roll (one die matches either die; pair matches either order), away score, Crawford, cube value, game plan, local analysis, tags/comments, and equity loss. <strong>Show played moves</strong> starts off so answers stay hidden while studying. Store filter + sort definitions under <strong>Saved searches</strong> (with <strong>Undo</strong> after delete).</li>
+<li><strong>Preview &amp; bulk transfer:</strong> Resizable right-hand preview displays board, loss, decks, tags, notes, and expandable source details. Choose <strong>Edit position tags</strong> to toggle tags in the searchable tag cloud or enter new tags for the selected position. Select up to 200 positions across pages to <strong>Add to deck</strong> (decks hold up to 1,000 cards; equivalent decisions share FSRS review history across decks) or <strong>Remove from collection</strong> (with <strong>Undo</strong>).</li>
+</ul>
+<h3 id="position-editor">Position editor</h3>
+<p>Use <strong>Positions → Saved Positions → New position</strong> to start with an empty board. Drag a checker to an empty point, a stack of the same color, its half of the bar, or its bear-off tray. Drag from the tray to put a checker back on the board. Choose White or Black to place checkers by clicking points or the corresponding half of the bar. Right-click or choose <strong>Remove</strong> to take a checker off. Use <strong>Starting position</strong> to load the standard setup or <strong>Undo</strong> to reverse board edits.</p>
+<p>Set the player on roll, dice, match length and scores, and cube rules for the position. Enter <code>0</code> for the match length for money play. Leave the dice field blank for a position before the roll. <strong>Save and open</strong> adds the result to <strong>Saved Positions</strong> and opens it in <strong>Analysis</strong>.</p>
+<p>To load a checker layout from a GNUbg Position ID, first choose the player <strong>On roll</strong>. Paste the 14-character code in <strong>GNUbg Position ID</strong> and select <strong>Load board</strong> or press <strong>Enter</strong>. This replaces the draft board using the selected player’s perspective. <strong>Undo</strong> restores the previous board.</p>
+<p>Choose <strong>Edit position</strong> in the saved-position preview or use the pencil button above the board in <strong>Analysis</strong> to start from an existing position. <strong>Save variant and open</strong> gives the edited setup its own saved entry. Notes and analyses stay with their original position.</p>
+<h3 id="all-analyzed-decisions">All analyzed decisions</h3>
+<p>Search every checker and cube decision of one player across displayed analyses without bookmarking them first:</p>
+<ul>
+<li>Preselects and auto-searches <strong>My player profile</strong> when configured; otherwise choose a player and combine database, decision type, error type, game plan, equity-loss range (minimum defaults to the <strong>Error</strong> threshold <code>0.020</code>; clear for no lower bound), away scores, cube value, and cube owner, then click <strong>Search decisions</strong>.</li>
+<li>Results read from the maintained decision index in loss order (snapshot-consistent page + total, up to offset 1,000,000). Click <strong>Loss</strong> to reverse order; customize and resize columns via <strong>Columns</strong>.</li>
+<li><strong>Actions:</strong> Preview any row, press <strong>Enter</strong> / double-click / <strong>Open in Analysis</strong> to jump straight to Checker or Cube, click <strong>Practice results</strong> to drill up to 20 errors from the current page, or use <strong>Add to deck</strong> / <strong>Add page to deck</strong> to turn checker and cube decisions into flashcards.</li>
+</ul>
+<hr />
+<h2 id="similar-positions">Similar positions</h2>
+<p>From any bookmarked checker decision in <strong>Positions</strong>, click <strong>Find similar positions</strong> (beside <strong>Open analysis</strong>) to locate the 50 nearest checker boards across your library (25 per page, nearest first).</p>
+<ul>
+<li><strong>Distance metric:</strong> Minimum checker-pip displacement needed to transform one board into the other (from the player-on-roll perspective, so color-reversed identical positions have distance <code>0</code>; bar and borne-off checkers count at full distance). Uses a pip-band index to return exact top-50 results without scanning the entire library.</li>
+<li><strong>Default exclusions:</strong> Excludes the source match, its copies, byte-identical imports, and all unfinished Competition matches.</li>
+<li><strong>Combinable filter toggles:</strong></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Same dice</strong></td>
+<td>Keeps occurrences with the same unordered dice pair.</td>
+</tr>
+<tr>
+<td><strong>Same match score</strong></td>
+<td>Keeps same match length, mover-perspective score, and Crawford state (becomes <strong>Money games only</strong> for money-game sources).</td>
+</tr>
+<tr>
+<td><strong>Same cube value and owner</strong></td>
+<td>Keeps same cube value and mover-relative cube ownership.</td>
+</tr>
+<tr>
+<td><strong>Include current match</strong></td>
+<td>Includes the source match and its copies.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="practice-similar-positions">Practice similar positions</h3>
+<p>Click <strong>Practice results</strong> to drill every decision from the current similar-positions search in list order:</p>
+<ul>
+<li>Play a complete legal checker move and click <strong>Check my move</strong>. NeonDojo grades it with the configured analysis engine from <strong>Settings → Analysis</strong>, capped at <strong>3-ply for GNUbg and PureTD</strong> or <strong>2-ply for NeonGammon and TachiAI</strong> (failing closed if that engine is unavailable; forced passes require no engine). Scoring leaves displayed match analyses unchanged.</li>
+<li><strong>Reveal answer</strong> displays the best play from the match's displayed analysis without scoring. After checking, switch <strong>Your move</strong> / <strong>Best play</strong> arrows on the board.</li>
+<li><strong>Next</strong> / <strong>Finish</strong> advances (becomes <strong>Skip position</strong> while a check is running). At round end, <strong>Retry missed moves</strong> re-drills every scored move that lost equity.</li>
+<li>Rounds with at least one scored move save a summary (timestamp, positions, scored moves, losses, total loss, retry flag) under <strong>Study → Practice history</strong> with a rolling-average chart (5 / 10 / 20 rounds, excluding retries). If saving is interrupted, <strong>Retry save</strong> stays enabled to resubmit safely.</li>
+</ul>
+<hr />
+<h2 id="player-database">Player database</h2>
+<p>Catalogues every player from imported matches and the human side of NeonDojo bot matches (platform <code>neondojo</code>; bot opponents have no profile).</p>
+<p>Each <strong>player profile</strong> has a display name and may have several <strong>aliases</strong>. An alias pairs a name with its source platform. Matches linked to any of the profile's aliases appear together, and the same handle can identify different players on different platforms.</p>
+<ul>
+<li><strong>Search, sort &amp; disambiguation:</strong> Search by display name or alias; sort by name, matches, or games (default: most matches first). Duplicate display names across platforms show their platform badges underneath.</li>
+<li><strong>Profile view:</strong> Displays known aliases, separate <strong>Overall / Checker / Cube PR</strong> per analysis profile (weighted by unforced checker plays and close cube decisions), opponent summary for the current match page, paginated match list filterable by database, and (from 2+ fully analyzed matches on) a <strong>PR trend chart</strong> with a rolling 10-match weighted average.</li>
+<li>In <strong>Edit profile</strong>, choose a country by name or three-letter code. The directory and profile display its flag. You can also save a year of birth, a manually entered <strong>Profile PR</strong>, a comment, and tags (one per line). The same dialog edits display names and adds platform-scoped aliases.</li>
+<li><strong>Merge player profiles</strong> moves the absorbed profile's aliases and match history to the retained profile and removes the absorbed entry. The retained profile fills missing country, birth year, <strong>Profile PR</strong>, and comment from the absorbed profile, and combines both sets of tags. The match files retain the original player names.</li>
+<li><strong>Analyze unrated matches …:</strong> Finds every PR-eligible match of the profile across the entire library that lacks both a PR and any queued/running/completed analysis, then opens the batch analysis dialog.</li>
+</ul>
+<h3 id="virtual-player-profiles">Virtual player profiles</h3>
+<p>A <strong>virtual player profile</strong> links one or more player profiles as members. Each member contributes all of its aliases. For example, a single member can already include your Galaxy, OpenGammon, and NeonDojo names.</p>
+<ul>
+<li>Each player profile belongs to at most one virtual profile. Members keep their own entries and display <strong>Part of</strong> links to the group. You can remove a member to exclude its matches from the combined view, or delete the virtual profile to remove the group and its membership links.</li>
+<li>The virtual profile shows a combined match list, PR per analysis profile, and PR trend chart. A match between two members appears once in the list and shows both sides.</li>
+<li><strong>Settings → General → My player profile</strong> designates your personal virtual profile. It opens first in <strong>Player database</strong> and preselects your player scope in <strong>Study</strong>, <strong>My recurring mistakes</strong>, and <strong>All analyzed decisions</strong>. This selection applies to every configuration profile in the current library. <a href="../settings/#configuration-profiles">Configuration profiles</a></li>
+<li><strong>Bot-match PR eligibility:</strong> Bot matches count toward PR (real or virtual) only when <strong>completed</strong> in <strong>Competition</strong> mode without hints or other learning aids. Assisted and running bot matches remain listed without contributing to PR or <strong>Analyze unrated matches …</strong>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":[],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>
