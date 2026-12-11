@@ -6,15 +6,15 @@ use super::state::{
     clone_database_match, database_display_name, format_library_analysis_status, format_match_date,
     format_play_mode, format_pr, format_utc_date, has_pr_warning, library_row_key, row_open_event,
 };
-use crate::theme::{NeonTheme, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::table_checkbox;
 use crate::ui::tags::{tag_badge, tag_color};
 use gpui_kit::component::Sizable;
 use gpui_kit::{
-    App, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt,
-    WeakEntity, Window,
+    App, AppContext, Context, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::{
         Disableable,
@@ -194,6 +194,27 @@ impl MatchColumn {
             Self::Data(Data::Tags) => item.tags.join(", "),
             Self::Data(Data::Comment) => item.comment.clone(),
         }
+    }
+}
+
+fn analysis_status_text_color<'a>(
+    p: &NeonPalette,
+    stored: Option<&str>,
+    batch_statuses: impl Iterator<Item = &'a str>,
+) -> Hsla {
+    let mut batch_statuses = batch_statuses.peekable();
+    let has_batch_job = batch_statuses.peek().is_some();
+    if batch_statuses.any(|status| status == "failed") {
+        return p.danger_text;
+    }
+    match stored {
+        Some("completed") => p.success_text,
+        Some("imported") => p.info_text,
+        Some("running" | "queued") => p.accent,
+        Some("partial") => p.warning_text,
+        Some("failed") => p.danger_text,
+        None if !has_batch_job => p.bad_text,
+        _ => p.muted,
     }
 }
 
@@ -691,20 +712,13 @@ impl TableDelegate for MatchGrid {
                 )))
                 .aria_label(label.clone())
                 .test_support()
-                .text_color(match item.analysis_status.as_deref() {
-                    _ if ws
-                        .bulk_tracker
+                .text_color(analysis_status_text_color(
+                    &p,
+                    item.analysis_status.as_deref(),
+                    ws.bulk_tracker
                         .jobs_for_match(item.id)
-                        .any(|j| j.status == "failed") =>
-                    {
-                        p.danger_text
-                    }
-                    Some("completed") => p.success_text,
-                    Some("running" | "queued") => p.accent,
-                    Some("partial") => p.warning_text,
-                    Some("failed") => p.danger_text,
-                    _ => p.muted,
-                })
+                        .map(|job| job.status.as_str()),
+                ))
                 .child(div().min_w_0().truncate().child(label.clone()))
                 .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                 .into_any_element();
@@ -800,5 +814,62 @@ impl TableDelegate for MatchGrid {
                 },
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{NeonPaletteId, ResolvedMode, RgbHex};
+    use gpui_kit::Rgba;
+
+    #[test]
+    fn analysis_status_colors_distinguish_results_on_match_rows() {
+        for &id in NeonPaletteId::ALL {
+            for &mode in ResolvedMode::ALL {
+                let p = NeonPalette::resolve(id, mode);
+                let completed =
+                    analysis_status_text_color(&p, Some("completed"), std::iter::empty());
+                let imported = analysis_status_text_color(&p, Some("imported"), std::iter::empty());
+                let not_analysed = analysis_status_text_color(&p, None, std::iter::empty());
+                assert_eq!(completed, p.success_text);
+                assert_ne!(
+                    imported, p.muted,
+                    "{id:?} {mode:?} Imported needs a distinct color"
+                );
+                assert_eq!(not_analysed, p.bad_text);
+                assert_eq!(
+                    analysis_status_text_color(&p, Some("missing"), std::iter::empty()),
+                    p.muted
+                );
+                assert_eq!(
+                    analysis_status_text_color(&p, None, ["running"].into_iter()),
+                    p.muted
+                );
+                for status in [None, Some("imported"), Some("completed")] {
+                    assert_eq!(
+                        analysis_status_text_color(&p, status, ["running", "failed"].into_iter()),
+                        p.danger_text,
+                    );
+                }
+
+                let imported_rgb = RgbHex(u32::from(Rgba::from(imported)) >> 8);
+                let (r, g, b) = imported_rgb.channels();
+                assert!(b > g && g > r, "{id:?} {mode:?} Imported must use blue");
+                let not_analysed_rgb = RgbHex(u32::from(Rgba::from(not_analysed)) >> 8);
+                for (status, color) in [
+                    ("Imported", imported_rgb),
+                    ("Not analysed", not_analysed_rgb),
+                ] {
+                    for background in [p.surface_hex, p.surface_alt_hex, p.selected_hex] {
+                        let ratio = color.contrast_ratio(background);
+                        assert!(
+                            ratio >= 4.5,
+                            "{id:?} {mode:?} {status} contrast {ratio:.2} < 4.5"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
