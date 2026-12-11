@@ -4,6 +4,7 @@ use super::{BackendFacade, FacadeFuture};
 use crate::player_directory::{
     self, MyPlayerProfile, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
     PlayerPage, PlayerProfileWrite, PlayerQuery, VirtualPlayerDetails, VirtualPlayerList,
+    VirtualPlayerMember,
 };
 use uuid::Uuid;
 
@@ -73,6 +74,16 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             player_directory::get_virtual_service(&self.state, id).await
+        })
+    }
+
+    pub fn list_virtual_profile_members(
+        &self,
+        id: Uuid,
+    ) -> FacadeFuture<'_, Vec<VirtualPlayerMember>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_directory::list_virtual_members_service(&self.state, id).await
         })
     }
 

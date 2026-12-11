@@ -99,7 +99,7 @@ Click the gear icon in the header (or press **⌘,**) to open Settings. Use **Up
 Choose the interface language (**English** or **Deutsch**) and set the two player fields under **General**.
 
 - **Player name** fills in your name when you start a new game. It belongs to the active configuration profile. For bot matches, the name you play under identifies your NeonDojo alias in the Player database.
-- **My player profile** selects the virtual player profile that represents you in the Player database, Study, and Positions. All configuration profiles in the library share this selection. [A worked example](library.md#a-worked-example) · [Set My player profile](library.md#set-my-player-profile)
+- **My player profile** selects the virtual player profile that represents you in the Player database, Study, and Positions. **Included player profiles** previews the players and their aliases for the current choice. All configuration profiles in the library share the selection you apply. [A worked example](library.md#a-worked-example) · [Set My player profile](library.md#set-my-player-profile)
 
 #### Appearance
 

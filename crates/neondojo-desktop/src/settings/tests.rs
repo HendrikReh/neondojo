@@ -110,6 +110,8 @@ async fn board_artwork_search_preserves_independent_draft_choices(cx: &mut TestA
 
 #[gpui_kit::test]
 fn my_profile_radios_apply_the_selected_library_id(cx: &mut TestAppContext) {
+    use neondojo::player_directory::PlayerAlias;
+
     let (window, settings) = open_settings(cx, SettingsCategory::General);
     cx.update_window(window, |_, window, cx| {
         let group = "settings-my-profile-group";
@@ -143,13 +145,51 @@ fn my_profile_radios_apply_the_selected_library_id(cx: &mut TestAppContext) {
             window.within(group).find_by_label("Sam").checked(),
             Some(true)
         );
+        assert_eq!(
+            window.find("settings-my-profile-members").label(),
+            Some("Included player profiles")
+        );
+        assert_eq!(
+            window.find("settings-my-profile-members-status").label(),
+            Some("No player profiles included.")
+        );
         window.within(group).click(1usize, cx);
         let draft = &settings.read(cx).draft;
         assert_eq!(draft.draft_my_player_profile, Some(alex));
         assert_eq!(draft.saved_my_player_profile, Some(sam));
+        settings.update(cx, |view, cx| {
+            view.my_profile_members = Some((
+                alex,
+                Ok(vec![VirtualPlayerMember {
+                    id: Uuid::new_v4(),
+                    display_name: "Alex Rivera".into(),
+                    aliases: vec![PlayerAlias {
+                        platform: "neondojo".into(),
+                        name: "Alex".into(),
+                    }],
+                    match_count: 0,
+                }]),
+            ));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            window
+                .within("settings-my-profile-members")
+                .find_by_label("Alex Rivera")
+                .visible()
+        );
+        assert!(
+            window
+                .within("settings-my-profile-members")
+                .find_by_label("Alex · NeonDojo")
+                .visible()
+        );
         window.click("settings-modal-apply", cx);
         assert_eq!(settings.read(cx).draft.saved_my_player_profile, Some(alex));
         window.within(group).click(0usize, cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-my-profile-members").is_none());
         window.click("settings-modal-apply", cx);
         assert_eq!(settings.read(cx).draft.saved_my_player_profile, None);
     })

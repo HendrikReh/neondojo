@@ -125,6 +125,8 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 A **player profile** is one entry in the player list. It can hold several **aliases**, each with a name and a platform. A **virtual player profile** groups whole player entries and shows their combined match history and performance rating (PR).
 
+The **Aliases** section of a player profile shows the name and platform for each alias. On a virtual profile, **Included player profiles** shows each member with its own aliases underneath.
+
 - Use **Edit profile → Add alias** to register a name and platform for that player. For bot matches, use the NeonDojo platform and the name you play under. If an alias already belongs to another player entry, merge the two entries or add both to a virtual profile.
 - Use **Edit profile → Merge player profiles** when two entries should become one. The profile you keep receives the other entry's aliases and matches.
 - Use **New virtual profile … → Add member …** to group player entries. Add a player profile once to include all its aliases. If your accounts have separate player entries, you can add each of them as a member. A member's **Part of** link opens its virtual profile.
@@ -163,7 +165,7 @@ Under **Alex**, new games start with `Alex` as the default human name. A bot mat
 
 ### Set My player profile
 
-Select your virtual profile under **Settings → General → My player profile** and click **Apply**. The Player database opens it first, and Study, **My recurring mistakes**, and **All analyzed decisions** start with your player selected.
+Select your virtual profile under **Settings → General → My player profile**. Its included players and aliases appear below the choices so you can check the group before clicking **Apply**. The Player database opens the saved virtual profile first, and Study, **My recurring mistakes**, and **All analyzed decisions** start with your player selected.
 
 Completed bot matches count toward PR when played in **Competition** mode without learning aids.
 

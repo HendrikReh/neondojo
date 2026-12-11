@@ -21,8 +21,9 @@ pub use virtual_profiles::{
 };
 pub(crate) use virtual_profiles::{
     add_virtual_member_service, create_virtual_service, delete_virtual_service,
-    get_my_profile_service, get_virtual_service, list_virtual_service,
-    remove_virtual_member_service, rename_virtual_service, set_my_profile_service,
+    get_my_profile_service, get_virtual_service, list_virtual_members_service,
+    list_virtual_service, remove_virtual_member_service, rename_virtual_service,
+    set_my_profile_service,
 };
 
 #[derive(Debug, Clone, Serialize)]

@@ -26,6 +26,7 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::{
     NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
 };
+use crate::ui::player_aliases::{alias_chips, alias_platform_label};
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
@@ -63,14 +64,6 @@ fn country_name(locale: Locale, country: Country) -> &'static str {
     match locale {
         Locale::En => country.name_en,
         Locale::De => country.name_de,
-    }
-}
-
-fn alias_platform_label(locale: Locale, platform: &str) -> &str {
-    match platform {
-        "" => I18n::t(locale, "player-directory", "local"),
-        "neondojo" => "NeonDojo",
-        source => source,
     }
 }
 
@@ -1278,66 +1271,76 @@ impl PlayersWorkspace {
             }
         };
 
-        // Aliases (real) or Members (virtual) strip
-        let identity_strip = match details {
+        let identity_section = match details {
             SelectedDetails::Real(d) => {
-                let mut strip = div().h_flex().items_center().gap(px(6.0)).flex_wrap();
+                let title = I18n::t(locale, "player-directory", "aliases");
+                let aliases = div()
+                    .id("player-profile-aliases")
+                    .test_support()
+                    .role(gpui_kit::Role::Group)
+                    .aria_label(title)
+                    .v_flex()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_panel()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(alias_chips(&d.aliases, locale, p));
+                let mut section = div().v_flex().gap(px(8.0)).child(aliases);
                 if let Some(vp) = &d.profile.virtual_profile {
                     let vp_id = vp.id;
                     let ent = entity.clone();
-                    strip = strip.child(
-                        gpui_kit::base::Button::new("player-part-of-vp")
-                            .h_flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(p.accent)
-                            .bg(p.selected)
-                            .cursor_pointer()
-                            .text_meta()
-                            .text_color(p.accent)
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |ws, cx| {
-                                    ws.select_entry(PlayerSelection::Virtual(vp_id), cx);
-                                });
-                            })
-                            .child(format!(
-                                "{}: {}",
-                                I18n::t(locale, "virtual-player", "partOf"),
-                                vp.name
-                            )),
+                    section = section.child(
+                        div().h_flex().child(
+                            gpui_kit::base::Button::new("player-part-of-vp")
+                                .h_flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(p.accent)
+                                .bg(p.selected)
+                                .cursor_pointer()
+                                .text_meta()
+                                .text_color(p.accent)
+                                .on_click(move |_, _, cx| {
+                                    ent.update(cx, |ws, cx| {
+                                        ws.select_entry(PlayerSelection::Virtual(vp_id), cx);
+                                    });
+                                })
+                                .child(format!(
+                                    "{}: {}",
+                                    I18n::t(locale, "virtual-player", "partOf"),
+                                    vp.name
+                                )),
+                        ),
                     );
                 }
-                for (idx, alias) in d.aliases.iter().enumerate() {
-                    strip = strip.child(
-                        div()
-                            .id(SharedString::from(format!("detail-alias-{idx}")))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(p.surface_alt)
-                            .text_meta()
-                            .text_color(p.text)
-                            .child(format!(
-                                "{} · {}",
-                                alias.name,
-                                alias_platform_label(locale, &alias.platform)
-                            )),
-                    );
-                }
-                strip.into_any_element()
+                section.into_any_element()
             }
             SelectedDetails::Virtual(v) => {
                 let vp_id = v.profile.id;
                 let vp_ver = v.profile.version;
-                let mut strip = div().h_flex().items_center().gap(px(6.0)).flex_wrap();
+                let title = I18n::t(locale, "virtual-player", "includedProfiles");
+                let mut section = div()
+                    .id("virtual-profile-members")
+                    .test_support()
+                    .role(gpui_kit::Role::Group)
+                    .aria_label(title)
+                    .v_flex()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_panel()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    );
                 if v.members.is_empty() {
-                    strip = strip.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                    section = section.child(div().text_meta().text_color(p.muted).child(I18n::t(
                         locale,
                         "virtual-player",
                         "noMembers",
@@ -1347,59 +1350,74 @@ impl PlayersWorkspace {
                         let mid = member.id;
                         let ent_open = entity.clone();
                         let ent_rem = entity.clone();
-                        strip = strip.child(
+                        section = section.child(
                             div()
                                 .id(SharedString::from(format!("vp-member-chip-{mid}")))
-                                .h_flex()
-                                .items_center()
+                                .test_support()
+                                .role(gpui_kit::Role::Group)
+                                .aria_label(member.display_name.clone())
+                                .v_flex()
                                 .gap(px(6.0))
                                 .px(px(8.0))
-                                .py(px(3.0))
+                                .py(px(6.0))
                                 .rounded(px(4.0))
                                 .border_1()
                                 .border_color(p.border)
-                                .bg(p.surface_alt)
                                 .child(
-                                    gpui_kit::base::Button::new(SharedString::from(format!(
-                                        "vp-member-open-{mid}"
-                                    )))
-                                    .cursor_pointer()
-                                    .text_meta()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.accent)
-                                    .on_click(move |_, _, cx| {
-                                        ent_open.update(cx, |ws, cx| {
-                                            ws.select_entry(PlayerSelection::Real(mid), cx);
-                                        });
-                                    })
-                                    .child(format!(
-                                        "{} ({})",
-                                        member.display_name,
-                                        format_int(locale, member.match_count)
-                                    )),
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(6.0))
+                                        .child(
+                                            gpui_kit::base::Button::new(SharedString::from(
+                                                format!("vp-member-open-{mid}"),
+                                            ))
+                                            .cursor_pointer()
+                                            .text_meta()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.accent)
+                                            .on_click(move |_, _, cx| {
+                                                ent_open.update(cx, |ws, cx| {
+                                                    ws.select_entry(PlayerSelection::Real(mid), cx);
+                                                });
+                                            })
+                                            .child(
+                                                format!(
+                                                    "{} ({})",
+                                                    member.display_name,
+                                                    format_int(locale, member.match_count)
+                                                ),
+                                            ),
+                                        )
+                                        .child(
+                                            ActionButton::new(SharedString::from(format!(
+                                                "vp-member-remove-{mid}"
+                                            )))
+                                            .icon(ActionIconName::Close)
+                                            .tooltip(I18n::t(
+                                                locale,
+                                                "virtual-player",
+                                                "removeMember",
+                                            ))
+                                            .ghost()
+                                            .dense_nav()
+                                            .disabled(self.removing_member.is_some())
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                ent_rem.update(cx, |ws, cx| {
+                                                    ws.remove_virtual_member(
+                                                        vp_id, mid, vp_ver, cx,
+                                                    );
+                                                });
+                                            }),
+                                        ),
                                 )
-                                .child(
-                                    ActionButton::new(SharedString::from(format!(
-                                        "vp-member-remove-{mid}"
-                                    )))
-                                    .icon(ActionIconName::Close)
-                                    .tooltip(I18n::t(locale, "virtual-player", "removeMember"))
-                                    .ghost()
-                                    .dense_nav()
-                                    .disabled(self.removing_member.is_some())
-                                    .palette(p)
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            ent_rem.update(cx, |ws, cx| {
-                                                ws.remove_virtual_member(vp_id, mid, vp_ver, cx);
-                                            });
-                                        },
-                                    ),
-                                ),
+                                .child(alias_chips(&member.aliases, locale, p)),
                         );
                     }
                 }
-                strip.into_any_element()
+                section.into_any_element()
             }
         };
 
@@ -2020,7 +2038,7 @@ impl PlayersWorkspace {
                         },
                         |card, metadata| card.child(metadata),
                     )
-                    .child(identity_strip),
+                    .child(identity_section),
             )
             .child(pr_section)
             .when(!self.trend_views.is_empty(), |this| {
@@ -2303,10 +2321,20 @@ mod tests {
             comment: "Club player".into(),
             tags: vec!["tournament".into()],
             rateable_match_count: 12,
-            aliases: vec![PlayerAlias {
-                platform: "local".into(),
-                name: "Hendrik".into(),
-            }],
+            aliases: vec![
+                PlayerAlias {
+                    platform: "neondojo".into(),
+                    name: "Hendrik".into(),
+                },
+                PlayerAlias {
+                    platform: "opengammon.com".into(),
+                    name: "rivera24".into(),
+                },
+                PlayerAlias {
+                    platform: "backgammongalaxy.com".into(),
+                    name: "rivera24".into(),
+                },
+            ],
             ratings: vec![PlayerRating {
                 profile: "gnubg-2ply".into(),
                 value: 4.25,
@@ -2350,6 +2378,22 @@ mod tests {
                 assert_eq!(ws.trend_views.len(), 1);
             });
             window.render_frame(cx);
+            assert_eq!(
+                window.find("player-profile-aliases").label(),
+                Some("Aliases")
+            );
+            for alias in [
+                "Hendrik · NeonDojo",
+                "rivera24 · opengammon.com",
+                "rivera24 · backgammongalaxy.com",
+            ] {
+                assert!(
+                    window
+                        .within("player-profile-aliases")
+                        .find_by_label(alias)
+                        .visible()
+                );
+            }
             assert!(window.find("player-trend-0-gnubg-2ply").visible());
 
             workspace.update(cx, |ws, cx| {
@@ -2500,7 +2544,10 @@ mod tests {
             members: vec![VirtualPlayerMember {
                 id: member_id,
                 display_name: "Hendrik".into(),
-                aliases: Vec::new(),
+                aliases: vec![PlayerAlias {
+                    platform: "neondojo".into(),
+                    name: "Hendrik".into(),
+                }],
                 match_count: 13,
             }],
             ratings: Vec::new(),
@@ -2566,6 +2613,16 @@ mod tests {
             assert_eq!(
                 workspace.read(cx).current_selection(),
                 Some(PlayerSelection::Virtual(vp_id))
+            );
+            assert_eq!(
+                window.find("virtual-profile-members").label(),
+                Some("Included player profiles")
+            );
+            assert!(
+                window
+                    .within(SharedString::from(format!("vp-member-chip-{member_id}")))
+                    .find_by_label("Hendrik · NeonDojo")
+                    .visible()
             );
             assert!(
                 window

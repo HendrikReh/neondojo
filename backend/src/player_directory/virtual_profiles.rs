@@ -129,6 +129,16 @@ pub(crate) async fn get_virtual_service(
         .await
 }
 
+pub(crate) async fn list_virtual_members_service(
+    state: &AppState,
+    id: Uuid,
+) -> Result<Vec<VirtualPlayerMember>, DomainError> {
+    state
+        .library()
+        .read(move |db| sqlite::list_members(db, id))
+        .await
+}
+
 pub(crate) async fn rename_virtual_service(
     state: &AppState,
     id: Uuid,

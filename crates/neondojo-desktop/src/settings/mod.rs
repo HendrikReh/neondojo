@@ -72,7 +72,7 @@ use neondojo::configuration::{
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
 use neondojo::play::PlayMode;
-use neondojo::player_directory::VirtualPlayerProfile;
+use neondojo::player_directory::{VirtualPlayerMember, VirtualPlayerProfile};
 use neondojo::profiles::{
     ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
     ProfileSourceAction, RenameConfigurationProfile, SaveConfigurationProfile,
@@ -269,6 +269,8 @@ pub struct SettingsDialogView {
     draft: SettingsDraft,
     engines: Vec<EngineInfo>,
     virtual_profiles: Vec<VirtualPlayerProfile>,
+    my_profile_members: Option<(Uuid, Result<Vec<VirtualPlayerMember>, ()>)>,
+    _my_profile_members_task: Option<Task<()>>,
     profiles: Vec<ConfigurationProfile>,
     active_profile_id: Option<Uuid>,
     active_profile_name: SharedString,
@@ -626,6 +628,8 @@ impl SettingsDialogView {
             draft,
             engines: Vec::new(),
             virtual_profiles: Vec::new(),
+            my_profile_members: None,
+            _my_profile_members_task: None,
             profiles: Vec::new(),
             active_profile_id: None,
             active_profile_name: SharedString::from("Standard"),
@@ -815,6 +819,7 @@ impl SettingsDialogView {
                             my_id,
                         );
                         view.sync_inputs_from_draft(window, cx);
+                        view.load_my_profile_members(cx);
                     }
                     (Err(err), _) | (_, Err(err)) => {
                         let locale = current_locale(cx);
@@ -822,6 +827,29 @@ impl SettingsDialogView {
                     }
                 }
                 cx.notify();
+            });
+        }));
+    }
+
+    fn load_my_profile_members(&mut self, cx: &mut Context<Self>) {
+        self._my_profile_members_task = None;
+        self.my_profile_members = None;
+        let (Some(id), Some(facade)) = (self.draft.draft_my_player_profile, self.facade.clone())
+        else {
+            return;
+        };
+        let task =
+            TokioBridge::spawn_read(
+                cx,
+                async move { facade.list_virtual_profile_members(id).await },
+            );
+        self._my_profile_members_task = Some(cx.spawn(async move |this, cx| {
+            let members = task.await.ok().and_then(Result::ok).ok_or(());
+            let _ = this.update(cx, |view, cx| {
+                if view.draft.draft_my_player_profile == Some(id) {
+                    view.my_profile_members = Some((id, members));
+                    cx.notify();
+                }
             });
         }));
     }
@@ -862,6 +890,7 @@ impl SettingsDialogView {
                 ent_discard.update(cx, |view, cx| {
                     view.draft.discard();
                     view.sync_inputs_from_draft(window, cx);
+                    view.load_my_profile_members(cx);
                     view.continue_to(destination, window, cx);
                 });
             }),
@@ -1569,6 +1598,10 @@ impl Render for SettingsDialogView {
                 apply_label,
                 &self.player_name_input,
                 &self.virtual_profiles,
+                self.my_profile_members
+                    .as_ref()
+                    .filter(|(id, _)| Some(*id) == self.draft.draft_my_player_profile)
+                    .map(|(_, members)| members),
                 disabled,
                 p,
                 Rc::new({
@@ -1587,6 +1620,7 @@ impl Render for SettingsDialogView {
                         ent.update(cx, |v, cx| {
                             v.draft.draft_my_player_profile = id;
                             v.save_error = None;
+                            v.load_my_profile_members(cx);
                             cx.notify();
                         });
                     }

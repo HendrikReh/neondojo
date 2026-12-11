@@ -68,7 +68,35 @@ pub(super) fn details(db: &Connection, id: Uuid) -> Result<VirtualPlayerDetails,
         )
         .optional()?
         .ok_or_else(ApiError::missing)?;
-    let members = db
+    let members = members(db, id)?;
+    let (ratings, rating_history) = ratings(db, id, true)?;
+    Ok(VirtualPlayerDetails {
+        profile,
+        members,
+        ratings,
+        rating_history,
+    })
+}
+
+pub(super) fn list_members(
+    db: &Connection,
+    id: Uuid,
+) -> Result<Vec<VirtualPlayerMember>, DomainError> {
+    let members = members(db, id)?;
+    if members.is_empty()
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM virtual_player_profiles WHERE id = ?1)",
+            [Id(id)],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Err(ApiError::missing().into());
+    }
+    Ok(members)
+}
+
+fn members(db: &Connection, id: Uuid) -> Result<Vec<VirtualPlayerMember>, DomainError> {
+    Ok(db
         .prepare(&format!(
             "SELECT p.id, {DISPLAY_NAME},
                  (SELECT json_group_array(json_object('platform', a.platform, 'name', a.name)
@@ -87,14 +115,7 @@ pub(super) fn details(db: &Connection, id: Uuid) -> Result<VirtualPlayerDetails,
                 match_count: row.get(3)?,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
-    let (ratings, rating_history) = ratings(db, id, true)?;
-    Ok(VirtualPlayerDetails {
-        profile,
-        members,
-        ratings,
-        rating_history,
-    })
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// A name another virtual profile has without regard to case is taken, as

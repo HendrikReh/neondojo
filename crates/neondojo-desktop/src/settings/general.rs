@@ -7,8 +7,9 @@
 use crate::i18n::current_locale;
 use crate::settings::draft_guard::{SettingsDraft, config_locale_to_locale};
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::ui::player_aliases::alias_chips;
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
@@ -17,7 +18,7 @@ use gpui_kit::{
     },
     div, px,
 };
-use neondojo::player_directory::VirtualPlayerProfile;
+use neondojo::player_directory::{VirtualPlayerMember, VirtualPlayerProfile};
 use neondojo_i18n::{I18n, Locale, Param};
 use std::rc::Rc;
 use uuid::Uuid;
@@ -32,6 +33,7 @@ pub fn render_general_section(
     apply_label: &str,
     player_name_input: &Entity<InputState>,
     virtual_profiles: &[VirtualPlayerProfile],
+    my_profile_members: Option<&Result<Vec<VirtualPlayerMember>, ()>>,
     disabled: bool,
     palette: NeonPalette,
     on_locale: SelectLocaleHandler,
@@ -71,6 +73,10 @@ pub fn render_general_section(
                 .disabled(disabled)
                 .on_change(move |&index, window, cx| on_my_profile(profile_ids[index], window, cx)),
         );
+    let included_profiles = virtual_profiles
+        .iter()
+        .find(|profile| Some(profile.id) == draft.draft_my_player_profile)
+        .map(|profile| render_included_players(profile, my_profile_members, palette, locale));
 
     div()
         .id("settings-section-general")
@@ -134,10 +140,82 @@ pub fn render_general_section(
                         .child(profile_label),
                 )
                 .child(my_profile_row)
+                .children(included_profiles)
                 .child(div().text_meta().text_color(palette.muted).child(I18n::t(
                     locale,
                     "virtual-player",
                     "myProfileHelp",
                 ))),
         )
+}
+
+fn render_included_players(
+    profile: &VirtualPlayerProfile,
+    members: Option<&Result<Vec<VirtualPlayerMember>, ()>>,
+    palette: NeonPalette,
+    locale: Locale,
+) -> impl IntoElement + use<> {
+    let title = I18n::t(locale, "virtual-player", "includedProfiles");
+    let section = div()
+        .id("settings-my-profile-members")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(title)
+        .v_flex()
+        .gap(px(6.0))
+        .py(px(6.0))
+        .child(
+            div()
+                .text_panel()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        );
+
+    if let Some(Ok(members)) = members
+        && !members.is_empty()
+    {
+        return section.children(members.iter().map(|member| {
+            let name = SharedString::from(member.display_name.clone());
+            div()
+                .id(SharedString::from(format!(
+                    "settings-my-profile-member-{}",
+                    member.id
+                )))
+                .test_support()
+                .role(Role::Group)
+                .aria_label(name.clone())
+                .v_flex()
+                .gap(px(4.0))
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(palette.border)
+                .child(
+                    div()
+                        .text_meta()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(alias_chips(&member.aliases, locale, palette))
+        }));
+    }
+
+    let key = match members {
+        Some(Ok(_)) => "emptyMembers",
+        Some(Err(())) => "membersUnavailable",
+        None if profile.member_count == 0 => "emptyMembers",
+        None => "membersLoading",
+    };
+    let status = I18n::t(locale, "virtual-player", key);
+    section.child(
+        div()
+            .id("settings-my-profile-members-status")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(status)
+            .text_meta()
+            .text_color(palette.muted)
+            .child(status),
+    )
 }

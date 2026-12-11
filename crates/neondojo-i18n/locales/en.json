@@ -1514,6 +1514,7 @@
     "save": "Save",
     "saved": "Profile saved.",
     "aliases": "Aliases",
+    "noAliases": "No aliases saved.",
     "alias": "Imported player name",
     "source": "Source",
     "local": "Other sources",
@@ -2282,6 +2283,10 @@
     "me": "My profile",
     "matchCount": "{count, plural, one {# match} other {# matches}}",
     "memberCount": "{count, plural, one {# member} other {# members}}",
+    "includedProfiles": "Included player profiles",
+    "emptyMembers": "No player profiles included.",
+    "membersLoading": "Loading included player profiles…",
+    "membersUnavailable": "Couldn’t load included player profiles.",
     "noMembers": "No members yet. Add the real profiles that belong to this person.",
     "addMember": "Add member …",
     "addMemberTitle": "Add member",
@@ -2300,7 +2305,7 @@
     "partOf": "Part of",
     "myProfile": "My player profile",
     "myProfileNone": "None",
-    "myProfileHelp": "Study, My recurring mistakes, All analyzed decisions and the player database start with this virtual profile. Add your NeonDojo player as a member so your games against the bot count towards it.",
+    "myProfileHelp": "Study, My recurring mistakes, All analyzed decisions and the player database use this virtual profile by default. This choice applies to all configuration profiles in the library.",
     "applyMyProfile": "My player profile is saved with the player database."
   },
   "domain-error": {

@@ -16,6 +16,7 @@ pub(crate) mod match_length;
 pub mod modal;
 pub mod pagination;
 pub(crate) mod play_mode;
+pub(crate) mod player_aliases;
 pub(crate) mod radio_navigation;
 pub(crate) mod searchable_select;
 pub mod splitter;

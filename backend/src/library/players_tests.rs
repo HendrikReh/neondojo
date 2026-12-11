@@ -387,6 +387,77 @@ async fn merging_players_carries_over_missing_fields_and_tags() -> anyhow::Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn virtual_profile_member_list_keeps_aliases_with_their_players() -> anyhow::Result<()> {
+    use crate::{domain_error::ErrorKind, sqlite_store::codec::Id};
+    use rusqlite::params;
+
+    let dir = tempfile::tempdir()?;
+    let library = super::Library::open(dir.path().join("players.sqlite3")).await?;
+    let alex = Uuid::new_v4();
+    let sam = Uuid::new_v4();
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            for (id, name) in [(alex, "Alex Rivera"), (sam, "Sam Rivera")] {
+                tx.execute(
+                    "INSERT INTO player_profiles (id, source_name) VALUES (?1, ?2)",
+                    params![Id(id), name],
+                )?;
+            }
+            for (id, platform, name) in [
+                (alex, "opengammon.com", "rivera24"),
+                (alex, "backgammongalaxy.com", "rivera24"),
+                (sam, "neondojo", "Sam"),
+            ] {
+                tx.execute(
+                    "INSERT INTO player_aliases (id, profile_id, platform, name)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![Id(Uuid::new_v4()), Id(id), platform, name],
+                )?;
+            }
+            Ok(())
+        })
+        .await?;
+    let facade = player_facade(library).await?;
+    let group = facade.create_virtual_profile("My profiles".into()).await?;
+    let id = group.profile.id;
+    assert!(facade.list_virtual_profile_members(id).await?.is_empty());
+
+    let group = facade
+        .add_virtual_member(id, sam, group.profile.version)
+        .await?;
+    facade
+        .add_virtual_member(id, alex, group.profile.version)
+        .await?;
+    let members = facade.list_virtual_profile_members(id).await?;
+    assert_eq!(
+        members.iter().map(|member| member.id).collect::<Vec<_>>(),
+        [alex, sam]
+    );
+    assert_eq!(members[0].display_name, "Alex Rivera");
+    assert_eq!(members[0].aliases.len(), 2);
+    assert_eq!(members[0].aliases[0].platform, "backgammongalaxy.com");
+    assert_eq!(members[0].aliases[1].platform, "opengammon.com");
+    assert!(
+        members[0]
+            .aliases
+            .iter()
+            .all(|alias| alias.name == "rivera24")
+    );
+    assert_eq!(members[1].aliases.len(), 1);
+    assert_eq!(members[1].aliases[0].name, "Sam");
+    assert_eq!(
+        facade
+            .list_virtual_profile_members(Uuid::new_v4())
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    Ok(())
+}
+
 async fn player_facade(library: super::Library) -> anyhow::Result<BackendFacade> {
     Ok(BackendFacade::new(
         crate::api::AppState::on_library(
