@@ -326,6 +326,7 @@ pub struct NeonPalette {
 
     // Mode-scoped semantic tokens (stable across palettes)
     pub accent_text: Hsla,
+    pub info_text: Hsla,
     pub success_text: Hsla,
     pub success_bg: Hsla,
     pub warning_text: Hsla,
@@ -487,6 +488,7 @@ impl NeonPalette {
         };
 
         let (
+            info_text_hex,
             success_text_hex,
             success_bg_hex,
             warning_text_hex,
@@ -499,6 +501,7 @@ impl NeonPalette {
             shadow,
         ) = match mode {
             ResolvedMode::Light => (
+                RgbHex(0x2e58c4),
                 RgbHex(0x25633c),
                 RgbHex(0xe3f2e7),
                 RgbHex(0x805d13),
@@ -511,6 +514,7 @@ impl NeonPalette {
                 rgba(0x1018201c).into(),
             ),
             ResolvedMode::Dark => (
+                RgbHex(0x90b2ff),
                 RgbHex(0x99d9ac),
                 RgbHex(0x20392a),
                 RgbHex(0xedcc7a),
@@ -584,6 +588,7 @@ impl NeonPalette {
             accent: accent_hex.to_hsla(),
             selected: selected_hex.to_hsla(),
             accent_text: accent_text_hex.to_hsla(),
+            info_text: info_text_hex.to_hsla(),
             success_text: success_text_hex.to_hsla(),
             success_bg: success_bg_hex.to_hsla(),
             warning_text: warning_text_hex.to_hsla(),
