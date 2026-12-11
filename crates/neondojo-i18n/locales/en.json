@@ -2116,7 +2116,7 @@
     "themeInUse": "Choose other artwork for the board, checkers, cube, and dice that use this theme, then click Apply.",
     "themeRemoved": "Theme moved to the Trash.",
     "removeThemeFailed": "Could not remove the theme. {error}",
-    "importThemes": "Import BGBlitz ZIPs…",
+    "importThemes": "Import theme ZIPs…",
     "themesImported": "Themes imported:",
     "themePickerFailed": "Could not open the file picker.",
     "themeScanWarnings": "{count, plural, one {# custom theme archive was skipped: {files}} other {# custom theme archives were skipped: {files}}}",
