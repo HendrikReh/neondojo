@@ -35,7 +35,8 @@
     "ion",
     "pelagic",
     "carbon",
-    "leonie"
+    "leonie",
+    "miami"
   ],
   "position_rollouts": {
     "checker": { "default_trials": 1296, "max_trials": 20736, "truncation_plies": null, "decision_plies": 2, "bearoff_db": true },

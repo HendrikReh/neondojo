@@ -114,7 +114,7 @@ The header shows the active configuration profile and flags it **modified** when
 
 ### Board artwork
 
-NeonDojo ships with ten built-in boards: **Forest**, **Walnut**, **Slate**, **Moonstone**, **Viridian**, **Terra Rossa**, **Ion**, **Pelagic**, **Carbon**, and **Leonie**. Leonie has a pink playing field with a faint unicorn silhouette.
+NeonDojo ships with eleven built-in boards: **Forest**, **Walnut**, **Slate**, **Moonstone**, **Viridian**, **Terra Rossa**, **Ion**, **Pelagic**, **Carbon**, **Leonie**, and **Miami**. Leonie has a pink playing field with a faint unicorn silhouette; Miami pairs a turquoise wood cabinet with coral-pink Alcantara, butter-yellow and seafoam points, and ivory/cobalt marble checkers.
 
 - **Independent slots & custom themes:** Under **Settings → Board**, select **Playing surface**, **Checker set**, **Doubling cube**, and **Dice** independently (with searchable dropdowns). **Match board** follows the selected board; **Match checkers** follows the checker set. Click **Save theme…** to store a combination locally in `ui-state.json` with a miniature gallery preview (updatable, renameable, and deletable).
 - **Hover move-preview arrows:** Configure **Move preview arrows** color preset (default **Orange**) and **Arrow opacity** (`20%`–`100%`, default `100%`) for live Playing and checker practice; Analysis and review arrows stay green.

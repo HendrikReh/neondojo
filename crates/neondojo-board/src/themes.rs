@@ -1,4 +1,4 @@
-//! Built-in board themes (10 full 3D WebP boards across our Material Families,
+//! Built-in board themes (11 full 3D WebP boards across our Material Families,
 //! 6 checker variants per side, 6 cube faces, and 6×2 dice faces), direct Rust
 //! BGBlitz ZIP theme loader with full `prepare_themes.py`
 //! security parity, Rec.709 luminance light/dark assignment, and GPUI
@@ -212,6 +212,7 @@ const ASSETS_ION: BuiltInThemeAssets = builtin_theme_assets!("ion");
 const ASSETS_PELAGIC: BuiltInThemeAssets = builtin_theme_assets!("pelagic");
 const ASSETS_CARBON: BuiltInThemeAssets = builtin_theme_assets!("carbon");
 const ASSETS_LEONIE: BuiltInThemeAssets = builtin_theme_assets!("leonie");
+const ASSETS_MIAMI: BuiltInThemeAssets = builtin_theme_assets!("miami");
 
 /// Canonical identifiers for the built-in board themes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -226,10 +227,11 @@ pub enum BuiltInThemeId {
     Pelagic,
     Carbon,
     Leonie,
+    Miami,
 }
 
 impl BuiltInThemeId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Forest,
         Self::Walnut,
         Self::Slate,
@@ -240,6 +242,7 @@ impl BuiltInThemeId {
         Self::Pelagic,
         Self::Carbon,
         Self::Leonie,
+        Self::Miami,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -254,6 +257,7 @@ impl BuiltInThemeId {
             Self::Pelagic => "pelagic",
             Self::Carbon => "carbon",
             Self::Leonie => "leonie",
+            Self::Miami => "miami",
         }
     }
 
@@ -269,6 +273,7 @@ impl BuiltInThemeId {
             Self::Pelagic => "Pelagic",
             Self::Carbon => "Carbon",
             Self::Leonie => "Leonie",
+            Self::Miami => "Miami",
         }
     }
 
@@ -284,6 +289,7 @@ impl BuiltInThemeId {
             "pelagic" => Some(Self::Pelagic),
             "carbon" => Some(Self::Carbon),
             "leonie" => Some(Self::Leonie),
+            "miami" => Some(Self::Miami),
             _ => None,
         }
     }
@@ -300,6 +306,7 @@ impl BuiltInThemeId {
             Self::Pelagic => &ASSETS_PELAGIC,
             Self::Carbon => &ASSETS_CARBON,
             Self::Leonie => &ASSETS_LEONIE,
+            Self::Miami => &ASSETS_MIAMI,
         }
     }
 
@@ -496,6 +503,20 @@ impl BuiltInThemeId {
                 cube_numeral: 0x4e213e,
                 die_light: 0xffedf5,
                 die_dark: 0x632e54,
+            },
+            Self::Miami => BuiltInBoardPalette {
+                frame: 0x52c2d8,
+                felt: 0xf29ca0,
+                bar: 0x52c2d8,
+                point_light: 0xf2db86,
+                point_dark: 0xbde0db,
+                white_checker: 0xf0eee7,
+                black_checker: 0x1e4ad8,
+                inlay: None,
+                point_number: 0x0b3140,
+                cube_numeral: 0x1d130d,
+                die_light: 0xf4f6fa,
+                die_dark: 0x1d4ad6,
             },
         }
     }
@@ -2459,6 +2480,13 @@ mod tests {
             ..cfg
         };
         assert_eq!(explicit.resolved_dice_id(), "forest");
+    }
+
+    #[test]
+    fn builtin_board_themes_match_shared_options() {
+        let shared = neondojo_rules::options::board_themes();
+        let enum_ids: Vec<&str> = BuiltInThemeId::ALL.iter().map(|t| t.as_str()).collect();
+        assert_eq!(enum_ids, shared);
     }
 
     #[test]

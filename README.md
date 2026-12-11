@@ -87,7 +87,7 @@ After launching:
 
 ### Board artwork and appearance
 
-Nine built-in boards (**Forest**, **Walnut**, **Slate**, **Moonstone**, **Viridian**, **Terra Rossa**, **Ion**, **Pelagic**, **Carbon**) and three interface themes (**Graphite**, **Club**, **Paper** in Light, Dark, or System mode). In **Settings → Board**, mix surfaces, checkers, cubes, and dice independently, customize hover move-preview arrows, save custom combinations with **Save theme…**, or import BGBlitz archives via **Import BGBlitz ZIPs…** ([Board artwork](docs/reference/settings.md#board-artwork)).
+Eleven built-in boards (**Forest**, **Walnut**, **Slate**, **Moonstone**, **Viridian**, **Terra Rossa**, **Ion**, **Pelagic**, **Carbon**, **Leonie**, **Miami**) and five interface themes (**Graphite**, **Club**, **Paper**, **Ocean**, **Leonie** in Light, Dark, or System mode). In **Settings → Board**, mix surfaces, checkers, cubes, and dice independently, customize hover move-preview arrows, save custom combinations with **Save theme…**, or import BGBlitz archives via **Import theme ZIPs…** ([Board artwork](docs/reference/settings.md#board-artwork)).
 
 ### Optional AI assessments
 

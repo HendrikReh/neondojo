@@ -1723,8 +1723,15 @@ fn paint_board(
             // Live GPUI point numbers stay crisp and upright under every orientation.
             let mut number_color: Hsla = rgb(pal.point_number).into();
             number_color.a = 0.88;
-            let mut number_shadow: Hsla = rgb(0x000000).into();
-            number_shadow.a = 0.44;
+            let number_shadow: Hsla = if number_color.l < 0.45 {
+                let mut hi: Hsla = rgb(0xffffff).into();
+                hi.a = 0.32;
+                hi
+            } else {
+                let mut sh: Hsla = rgb(0x000000).into();
+                sh.a = 0.44;
+                sh
+            };
             let shadow_offset = transform.scale_len(0.8);
             let font_size = transform.scale_len(11.5);
             for i in 0..12usize {

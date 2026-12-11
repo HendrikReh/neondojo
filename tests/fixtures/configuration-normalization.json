@@ -171,6 +171,16 @@
       "expected_paths": ["appearance.board_theme", "appearance.ui_theme"]
     },
     {
+      "name": "miami_board_theme_is_a_profile_setting",
+      "changes": [
+        {
+          "path": "appearance.board_theme",
+          "value": "miami"
+        }
+      ],
+      "expected_paths": ["appearance.board_theme"]
+    },
+    {
       "name": "optional_null_is_absent",
       "changes": [
         {

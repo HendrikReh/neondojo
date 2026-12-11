@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Reproducible 2.5D PBR top-down asset generator for NeonDojo's 10 built-in board themes.
+Reproducible 2.5D PBR top-down asset generator for NeonDojo's 11 built-in board themes.
 
 Generates all embedded WebP textures under `crates/neondojo-board/assets/`:
   - `boards/<theme>.webp`                   (1360x940, 2x Retina of 680x470 NATIVE_WIDTH x NATIVE_HEIGHT)
@@ -8,7 +8,7 @@ Generates all embedded WebP textures under `crates/neondojo-board/assets/`:
   - `cubes/<theme>-{2,4,8,16,32,64}.webp`   (160x160 RGBA with baked resting drop shadow; cube body = 74%)
   - `dice/<theme>-{white,black}-{1..6}.webp` (128x128 RGBA upright with baked resting shadow; die body = 74%)
 
-All 10 themes share a single overhead top-left studio lighting rig so mixing and
+All 11 themes share a single overhead top-left studio lighting rig so mixing and
 matching board, checker, cube, and dice themes stays physically coherent.
 
 Requires: numpy, ImageMagick (`magick`), and `cwebp`.
@@ -513,10 +513,13 @@ def render_board_rgba(cfg: dict) -> np.ndarray:
     if cfg["stitched_points"]:
         field_albedo = np.clip(field_albedo + 0.15 * stitch_mask[:, :, None], 0.0, 1.0)
 
-    # Felt-lined recessed tray bed (lifted so 7 briefcase bays & bear-off divider remain clearly legible)
-    tray_felt_tint = np.clip(felt_base[None, None, :] * 0.44, 0.04, 0.42)
-    tray_wood_bed = frame_albedo * (0.64 if cfg["frame_type"] != "monolith" else 0.72)
-    tray_floor = 0.56 * tray_wood_bed + 0.44 * tray_felt_tint
+    # Recessed tray bed (wood-lined when requested, otherwise felt-tinted so trays stay legible)
+    if cfg.get("wood_trays", False):
+        tray_floor = frame_albedo * 0.84
+    else:
+        tray_felt_tint = np.clip(felt_base[None, None, :] * 0.44, 0.04, 0.42)
+        tray_wood_bed = frame_albedo * (0.64 if cfg["frame_type"] != "monolith" else 0.72)
+        tray_floor = 0.56 * tray_wood_bed + 0.44 * tray_felt_tint
     tray_albedo = tray_floor * (1.0 - slot_mask[:, :, None]) + (frame_albedo * 0.88) * slot_mask[:, :, None]
 
     base_albedo = frame_albedo.copy()
@@ -1325,6 +1328,46 @@ THEMES: list[dict] = [
         "die_light_pip": 0x4e213e,
         "die_dark": 0x632e54,
         "die_dark_pip": 0xffeff7,
+    },
+    # --- Boutique Tournament Briefcase: Miami (Turquoise Wood, Coral Alcantara & Cobalt Marble) ---
+    {
+        "id": "miami",
+        "seed": 137,
+        "grade_temp": "neutral",
+        "tip_fade": 0.04,
+        "frame_type": "wood",
+        "frame_base": 0x82dfec,
+        "frame_grain": 0x22a8c8,
+        "wood_trays": True,
+        "slotted_trays": True,
+        "briefcase_seam": True,
+        "hinges": 0xdcb968,
+        "inlay_hex": None,
+        "surface_style": "alcantara",
+        "felt": 0xf29ca0,
+        "felt_top": 0xf6a6aa,
+        "felt_bottom": 0xee9297,
+        "point_light": 0xf2db86,
+        "point_dark": 0xbde0db,
+        "stitched_points": False,
+        "checker_style": "veined_marble",
+        "white_base": 0xf0eee7,
+        "white_vein": 0xa8acaf,
+        "white_rim": 0xc2bfb5,
+        "black_base": 0x1e4ad8,
+        "black_vein": 0x86b0ff,
+        "black_rim": 0x3562dc,
+        "cube_style": "wood_25d",
+        "cube_body": 0x624330,
+        "cube_grain": 0x3b2518,
+        "cube_medallion": 0xf0eee8,
+        "cube_numeral": 0x1d130d,
+        "cube_font": FONT_GEORGIA_BOLD,
+        "dice_style": "pearlized_rounded",
+        "die_light": 0xf4f6fa,
+        "die_light_pip": 0x1b46ce,
+        "die_dark": 0x1d4ad6,
+        "die_dark_pip": 0xf5f8ff,
     },
 ]
 
