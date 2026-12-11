@@ -54,7 +54,7 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EngineHealth, EngineStatusDot, StatusBanner};
 use crate::ui::drop_zone::{DroppedMatchBatch, MatchDropZone};
 use crate::ui::icons::{ActionIconName, brand_logo};
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, has_busy_modal, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use crate::workspaces::analysis::AnalysisWorkspace;
 use crate::workspaces::extras::ExtrasWorkspace;
@@ -728,6 +728,7 @@ impl AppShell {
         }
         if self.settings_modal_busy.is_busy_cx(cx)
             || self.startup_profile_busy.is_busy_cx(cx)
+            || has_busy_modal(window, cx)
             || self.library_change_prompt.upgrade().is_some()
         {
             if intent == ExitIntent::Quit {
@@ -4191,6 +4192,71 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert!(cx.read(|cx| shell.read(cx).exit_confirmed));
+    }
+
+    #[gpui_kit::test]
+    fn exit_confirmation_waits_for_an_in_app_restore(cx: &mut gpui_kit::TestAppContext) {
+        use crate::keybindings::{CloseWindow, Quit};
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let busy = cx
+            .update_window(window, |_, window, cx| {
+                let busy = ModalBusyLock::new_entity(true, cx);
+                open_modal_dialog(
+                    window,
+                    cx,
+                    ModalConfig::new(crate::i18n::UiText::Literal("Restore Backup".into()))
+                        .busy_lock(busy.clone()),
+                    |_, _| div().into_any_element(),
+                    None::<fn(&mut Window, &mut App) -> AnyElement>,
+                    None,
+                );
+                busy
+            })
+            .unwrap();
+
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(
+                window.try_find("exit-confirm-accept").is_none(),
+                "quit must leave the busy restore dialog on top"
+            );
+        })
+        .unwrap();
+
+        cx.dispatch_action(window, CloseWindow);
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(
+                window.try_find("exit-confirm-accept").is_none(),
+                "close must leave the busy restore dialog on top"
+            );
+            busy.set_busy_cx(false, cx);
+            window.close_dialog(cx);
+            assert!(!window.has_active_dialog(cx));
+        })
+        .unwrap();
+
+        cx.dispatch_action(window, CloseWindow);
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("exit-confirm-accept").visible());
+        })
+        .unwrap();
     }
 
     /// Without a backend, saving fails, so the follow-up modal is covered too.

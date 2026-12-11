@@ -12,9 +12,9 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, CursorStyle, ElementId, Entity, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, TestSupportExt, Window,
+    AnyElement, AnyWindowHandle, App, AppContext, ClickEvent, CursorStyle, ElementId, Entity,
+    FontWeight, Global, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -22,7 +22,7 @@ use gpui_kit::{
     px,
 };
 use neondojo_i18n::I18n;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -69,6 +69,20 @@ impl ModalBusyLock {
             }
         });
     }
+}
+
+#[derive(Default)]
+struct BusyDialogs(Vec<(AnyWindowHandle, Weak<ModalBusyLock>)>);
+
+impl Global for BusyDialogs {}
+
+pub(crate) fn has_busy_modal(window: &Window, cx: &App) -> bool {
+    let handle = window.window_handle();
+    cx.try_global::<BusyDialogs>().is_some_and(|dialogs| {
+        dialogs.0.iter().any(|(window, busy)| {
+            *window == handle && busy.upgrade().is_some_and(|busy| busy.is_busy_cx(cx))
+        })
+    })
 }
 
 /// Standard modal width presets matching NeonDojo's CSS modal containers.
@@ -208,10 +222,23 @@ pub fn open_modal_dialog<B, F>(
 {
     let body = Rc::new(body);
     let footer = footer.map(Rc::new);
-    let modal_busy = config
-        .busy
-        .clone()
-        .unwrap_or_else(|| ModalBusyLock::new_entity(false, cx));
+    let modal_busy = Rc::new(
+        config
+            .busy
+            .clone()
+            .unwrap_or_else(|| ModalBusyLock::new_entity(false, cx)),
+    );
+    if config.busy.is_some() {
+        let handle = window.window_handle();
+        let open = cx.windows();
+        let dialogs = cx.default_global::<BusyDialogs>();
+        dialogs.0.retain(|(window, busy)| {
+            busy.strong_count() > 0 && (*window == handle || open.contains(window))
+        });
+        // Tie registration to the dialog's build closure, even when the caller
+        // keeps the underlying lock after the dialog is dismissed.
+        dialogs.0.push((handle, Rc::downgrade(&modal_busy)));
+    }
     let modal_seq = NEXT_MODAL_ID.fetch_add(1, Ordering::Relaxed);
     let modal_scope = Arc::new(ElementId::from(SharedString::from(format!(
         "modal-{modal_seq}"
@@ -224,7 +251,7 @@ pub fn open_modal_dialog<B, F>(
         // Reading the backing Entity<bool> registers this Root render closure
         // with gpui-fast's EntityAccessLog so set_busy_cx triggers a repaint.
         let is_busy = modal_busy.is_busy_cx(cx);
-        let busy = modal_busy.clone();
+        let busy = modal_busy.as_ref().clone();
         let request_close = config.on_request_close.clone();
         let allow_close = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
             if busy.is_busy_cx(cx) {
@@ -238,7 +265,7 @@ pub fn open_modal_dialog<B, F>(
         };
         let close_header = allow_close.clone();
         let on_confirm = config.on_confirm.clone();
-        let busy_for_confirm = modal_busy.clone();
+        let busy_for_confirm = modal_busy.as_ref().clone();
         let confirm = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
             if busy_for_confirm.is_busy_cx(cx) {
                 return false;
