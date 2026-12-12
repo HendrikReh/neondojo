@@ -9,9 +9,14 @@ use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::deck_picker::deck_picker;
+use crate::ui::engine_choices::{
+    EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
+};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
-    ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_section_card, open_modal_dialog,
+    ModalBusyLock, ModalConfig, ModalSize, dialog_card, dialog_footer_row, dialog_section_card,
+    open_modal_dialog,
 };
 use crate::ui::searchable_select::searchable_select;
 use crate::ui::tags::tag_lines;
@@ -19,7 +24,8 @@ use crate::workspaces::players::summary::merge_search_seed;
 use crate::workspaces::players::{PlayersWorkspace, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
     App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -31,13 +37,18 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::domain_error::{DomainError, ErrorKind};
+use neondojo::learning::{AddDecisionsResult, DecisionAddStatus, Deck};
 use neondojo::player_directory::{
     PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
     PlayerProfileWrite, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
-    VirtualPlayerDetails, countries, country_for_code,
+    VirtualPlayerDetails, VirtualPlayerProfile, countries, country_for_code,
 };
+use neondojo::recurring_mistakes::MistakeReference;
+use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Locale, Param, compare_locale_base, format_int};
+use std::rc::Rc;
 use std::sync::LazyLock;
 use uuid::Uuid;
 
@@ -2279,6 +2290,915 @@ pub fn open_delete_virtual_profile_dialog(
                 )
                 .into_any_element()
         }),
+        None,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Add Real Player to Virtual Profile Picker Dialog
+// ---------------------------------------------------------------------------
+
+struct AddPlayerToVirtualDialogView {
+    profile_id: Uuid,
+    profile_name: String,
+    virtuals: Vec<VirtualPlayerProfile>,
+    selected_vp_id: Option<Uuid>,
+    error: Option<SharedString>,
+    busy: ModalBusyLock,
+    parent: Entity<PlayersWorkspace>,
+    _task: Option<Task<()>>,
+}
+
+impl AddPlayerToVirtualDialogView {
+    fn new(
+        profile_id: Uuid,
+        profile_name: String,
+        virtuals: Vec<VirtualPlayerProfile>,
+        busy: ModalBusyLock,
+        parent: Entity<PlayersWorkspace>,
+    ) -> Self {
+        let selected_vp_id = virtuals
+            .iter()
+            .find(|vp| vp.is_me)
+            .or_else(|| virtuals.first())
+            .map(|vp| vp.id);
+        Self {
+            profile_id,
+            profile_name,
+            virtuals,
+            selected_vp_id,
+            error: None,
+            busy,
+            parent,
+            _task: None,
+        }
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_busy_cx(cx) {
+            return;
+        }
+        let Some(vp) = self
+            .selected_vp_id
+            .and_then(|id| self.virtuals.iter().find(|v| v.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let profile_id = self.profile_id;
+        let locale = current_locale(cx);
+        let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
+            facade
+                .add_virtual_member(vp.id, profile_id, vp.version)
+                .await
+        }) else {
+            return;
+        };
+        self.busy.set_busy_cx(true, cx);
+        self.error = None;
+        cx.notify();
+
+        let parent = self.parent.clone();
+        self._task = Some(cx.spawn_in(window, async move |this, cx| {
+            let res = write_task.await;
+            let _ = this.update_in(cx, |dlg, window, cx| {
+                dlg.busy.set_busy_cx(false, cx);
+                match res {
+                    Ok(Ok(_updated)) => {
+                        parent.update(cx, |ws, cx| {
+                            ws.on_member_added_to_virtual(profile_id, cx);
+                        });
+                        window.close_dialog(cx);
+                    }
+                    Ok(Err(err)) => {
+                        dlg.error = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(err) => {
+                        dlg.error = Some(err.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+}
+
+impl Render for AddPlayerToVirtualDialogView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = NeonTheme::current_palette(cx);
+        let locale = current_locale(cx);
+        let is_busy = self.busy.is_busy_cx(cx);
+        let ent = cx.entity();
+
+        let mut list = div().v_flex().gap(px(6.0));
+        for vp in &self.virtuals {
+            let vp_id = vp.id;
+            let selected = self.selected_vp_id == Some(vp_id);
+            let click_ent = ent.clone();
+            list = list.child(
+                gpui_kit::base::Button::new(SharedString::from(format!("add-to-vp-opt-{vp_id}")))
+                    .aria_selected(selected)
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.border })
+                    .bg(if selected { p.selected } else { p.surface_alt })
+                    .cursor_pointer()
+                    .when(!is_busy, |btn| {
+                        btn.on_click(move |_, _, cx| {
+                            click_ent.update(cx, |dlg, cx| {
+                                dlg.selected_vp_id = Some(vp_id);
+                                cx.notify();
+                            });
+                        })
+                    })
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(vp.name.clone()),
+                            )
+                            .when(vp.is_me, |row| {
+                                row.child(
+                                    div()
+                                        .text_micro()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(4.0))
+                                        .bg(p.accent)
+                                        .text_color(p.accent_text)
+                                        .child(I18n::t(
+                                            locale,
+                                            "player-directory",
+                                            "myProfileBadge",
+                                        )),
+                                )
+                            }),
+                    )
+                    .child(div().text_meta().tabular_nums().text_color(p.muted).child(
+                        I18n::format(
+                            locale,
+                            "virtual-player",
+                            "memberCount",
+                            &[("count", Param::from(vp.member_count))],
+                        ),
+                    )),
+            );
+        }
+
+        div()
+            .id("add-player-to-virtual-modal")
+            .test_support()
+            .v_flex()
+            .gap(px(10.0))
+            .child(
+                dialog_card(p)
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(self.profile_name.clone()),
+                    )
+                    .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "virtual-player",
+                        "addMemberHint",
+                    )))
+                    .child(list),
+            )
+            .when_some(self.error.clone(), |this, msg| {
+                this.child(StatusBanner::new("add-to-vp-error", BannerKind::Error, msg).palette(p))
+            })
+    }
+}
+
+pub fn open_add_to_virtual_profile_dialog(
+    profile_id: Uuid,
+    profile_name: String,
+    virtuals: Vec<VirtualPlayerProfile>,
+    parent: Entity<PlayersWorkspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if virtuals.is_empty() {
+        return;
+    }
+    let locale = current_locale(cx);
+    let busy = ModalBusyLock::new_entity(false, cx);
+    let dlg = cx.new(|_| {
+        AddPlayerToVirtualDialogView::new(profile_id, profile_name, virtuals, busy.clone(), parent)
+    });
+    let body_dlg = dlg.clone();
+    let footer_dlg = dlg;
+
+    open_modal_dialog(
+        window,
+        cx,
+        ModalConfig::new(I18n::t(locale, "player-directory", "addToVirtual"))
+            .size(ModalSize::Compact)
+            .busy_lock(busy),
+        move |_: &mut Window, _: &mut App| body_dlg.clone().into_any_element(),
+        Some(move |_: &mut Window, cx: &mut App| {
+            let p = NeonTheme::current_palette(cx);
+            let loc = current_locale(cx);
+            let is_busy = footer_dlg.read(cx).busy.is_busy_cx(cx);
+            let can_submit = !is_busy && footer_dlg.read(cx).selected_vp_id.is_some();
+            let submit_dlg = footer_dlg.clone();
+            div()
+                .h_flex()
+                .gap(px(8.0))
+                .child(
+                    ActionButton::new("add-to-vp-cancel")
+                        .icon(ActionIconName::Cancel)
+                        .label(I18n::t(loc, "library", "cancel"))
+                        .disabled(is_busy)
+                        .palette(p)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    ActionButton::new("add-to-vp-confirm")
+                        .icon(ActionIconName::Add)
+                        .label(I18n::t(loc, "virtual-player", "add"))
+                        .primary()
+                        .disabled(!can_submit)
+                        .palette(p)
+                        .on_click(move |_, window, cx| {
+                            submit_dlg.update(cx, |d, cx| d.submit(window, cx));
+                        }),
+                )
+                .into_any_element()
+        }),
+        None,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// In-Place Bulk Match Analysis Dialog (keeps user inside Players workspace)
+// ---------------------------------------------------------------------------
+
+struct PlayerBulkAnalysisDialogView {
+    match_ids: Vec<Uuid>,
+    engines: Vec<EngineInfo>,
+    selected_engine: MatchAnalysisEngine,
+    selected_plies: i32,
+    loading_engines: bool,
+    accepted_count: usize,
+    failures: Vec<(Uuid, String)>,
+    error: Option<SharedString>,
+    busy: ModalBusyLock,
+    parent: Entity<PlayersWorkspace>,
+    _load_task: Option<Task<()>>,
+    _submit_task: Option<Task<()>>,
+}
+
+impl PlayerBulkAnalysisDialogView {
+    fn new(
+        match_ids: Vec<Uuid>,
+        busy: ModalBusyLock,
+        parent: Entity<PlayersWorkspace>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            match_ids,
+            engines: Vec::new(),
+            selected_engine: MatchAnalysisEngine::Gnubg,
+            selected_plies: 3,
+            loading_engines: true,
+            accepted_count: 0,
+            failures: Vec::new(),
+            error: None,
+            busy,
+            parent,
+            _load_task: None,
+            _submit_task: None,
+        };
+        view.load_engine_defaults(cx);
+        view
+    }
+
+    fn load_engine_defaults(&mut self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let Some(task) = spawn_facade_read(cx, |facade| async move {
+            let engines = facade.list_engines().await?;
+            let config = facade.get_configuration().await.ok();
+            Ok::<_, DomainError>((engines, config))
+        }) else {
+            self.loading_engines = false;
+            return;
+        };
+        self._load_task = Some(cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading_engines = false;
+                match res {
+                    Ok(Ok((engines, cfg))) => {
+                        if let Some(cfg) = cfg {
+                            let defaults = &cfg.active_profile.configuration.analysis;
+                            view.selected_engine = analysis_engine(&defaults.engine);
+                            view.selected_plies = defaults.plies;
+                        }
+                        view.engines = engines;
+                        view.clamp_depth_for_engine();
+                    }
+                    Ok(Err(err)) => {
+                        view.error = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(err) => {
+                        view.error = Some(err.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn clamp_depth_for_engine(&mut self) {
+        let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
+        if let Some(depth) = supported_depth_or_first(&depths, self.selected_plies) {
+            self.selected_plies = depth;
+        }
+    }
+
+    fn submit_targets(&mut self, targets: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_busy_cx(cx) || targets.is_empty() || self.loading_engines {
+            return;
+        }
+        let locale = current_locale(cx);
+        if !EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine) {
+            self.error = Some(I18n::t(locale, "library", "analysisEngineUnavailable").into());
+            cx.notify();
+            return;
+        }
+        if !EnginePurpose::Analysis
+            .supported_depths(&self.engines, self.selected_engine)
+            .contains(&self.selected_plies)
+        {
+            return;
+        }
+        let engine = self.selected_engine;
+        let plies = self.selected_plies;
+        let Some(task) = spawn_facade_write(cx, move |facade| async move {
+            let mut accepted = 0usize;
+            let mut failed = Vec::new();
+            for match_id in targets {
+                let req = MatchAnalysisRequest {
+                    game_no: None,
+                    engine_id: Some(engine),
+                    plies: Some(plies),
+                };
+                match facade.create_match_analysis(match_id, req).await {
+                    Ok(_) => accepted += 1,
+                    Err(err) => failed.push((match_id, format_domain_error(locale, &err))),
+                }
+            }
+            (accepted, failed)
+        }) else {
+            return;
+        };
+
+        self.busy.set_busy_cx(true, cx);
+        self.error = None;
+        self.failures.clear();
+        cx.notify();
+
+        let parent = self.parent.clone();
+        self._submit_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.busy.set_busy_cx(false, cx);
+                match res {
+                    Ok((accepted, failed)) => {
+                        view.accepted_count += accepted;
+                        view.failures = failed;
+                        if accepted > 0 {
+                            let total_accepted = view.accepted_count;
+                            parent.update(cx, |ws, cx| {
+                                ws.on_bulk_analysis_submitted(total_accepted, cx);
+                            });
+                        }
+                        if view.failures.is_empty() {
+                            window.close_dialog(cx);
+                        }
+                    }
+                    Err(err) => {
+                        view.error = Some(err.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+}
+
+impl Render for PlayerBulkAnalysisDialogView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = NeonTheme::current_palette(cx);
+        let locale = current_locale(cx);
+        let busy = self.busy.is_busy_cx(cx);
+        let ent = cx.entity();
+        let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
+        let can_submit = !busy
+            && !self.loading_engines
+            && EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine)
+            && depths.contains(&self.selected_plies);
+
+        let engine_group = engine_radios(
+            "players-bulk-engine-group",
+            EnginePurpose::Analysis,
+            &self.engines,
+            self.selected_engine,
+            locale,
+            cx.listener(|view, &engine, _, cx| {
+                view.selected_engine = engine;
+                view.clamp_depth_for_engine();
+                cx.notify();
+            }),
+        )
+        .disabled(busy || self.loading_engines);
+
+        let depth_group = depth_radios(
+            "players-bulk-depth-group",
+            locale,
+            depths,
+            self.selected_plies,
+            cx.listener(|view, &depth, _, cx| {
+                view.selected_plies = depth;
+                cx.notify();
+            }),
+        )
+        .disabled(busy || self.loading_engines);
+
+        let matches_heading = I18n::format(
+            locale,
+            "library",
+            "matchesToAnalyze",
+            &[("count", Param::from(self.match_ids.len() as i64))],
+        );
+
+        div()
+            .id("players-bulk-analysis-modal")
+            .test_support()
+            .v_flex()
+            .gap(px(12.0))
+            .when_some(self.error.clone(), |el, err| {
+                el.child(StatusBanner::new("players-bulk-error", BannerKind::Error, err).palette(p))
+            })
+            .child(
+                dialog_card(p)
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(matches_heading),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .text_color(p.muted)
+                                    .child(I18n::t(locale, "profile", "engine")),
+                            )
+                            .child(engine_group),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap(px(4.0))
+                            .child(div().text_label().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "app",
+                                "matchAnalysis.depth",
+                            )))
+                            .child(depth_group),
+                    ),
+            )
+            .when(self.accepted_count > 0, |el| {
+                el.child(
+                    StatusBanner::new(
+                        "players-bulk-accepted",
+                        BannerKind::Success,
+                        I18n::format(
+                            locale,
+                            "library",
+                            "analysisAccepted",
+                            &[("count", Param::from(self.accepted_count as i64))],
+                        ),
+                    )
+                    .palette(p),
+                )
+            })
+            .when(!self.failures.is_empty(), |el| {
+                let mut fail_box = div()
+                    .v_flex()
+                    .gap(px(3.0))
+                    .p(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(p.danger_bg)
+                    .border_1()
+                    .border_color(p.danger_border);
+                for (_, err) in self.failures.iter().take(6) {
+                    fail_box = fail_box.child(
+                        div()
+                            .text_meta()
+                            .text_color(p.danger_text)
+                            .truncate()
+                            .child(err.clone()),
+                    );
+                }
+                el.child(fail_box)
+            })
+            .child(
+                dialog_footer_row(p)
+                    .child(
+                        ActionButton::new("players-bulk-cancel")
+                            .label(I18n::t(locale, "library", "close"))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .when(!self.failures.is_empty(), |el| {
+                        let ent_retry = ent.clone();
+                        let failed_ids: Vec<Uuid> =
+                            self.failures.iter().map(|(id, _)| *id).collect();
+                        el.child(
+                            ActionButton::new("players-bulk-retry")
+                                .icon(ActionIconName::Refresh)
+                                .label(I18n::t(locale, "library", "retryAnalysis"))
+                                .primary()
+                                .disabled(!can_submit)
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    let ids = failed_ids.clone();
+                                    ent_retry.update(cx, |v, cx| v.submit_targets(ids, window, cx));
+                                }),
+                        )
+                    })
+                    .when(self.failures.is_empty(), |el| {
+                        let ent_start = ent.clone();
+                        let all_ids = self.match_ids.clone();
+                        el.child(
+                            ActionButton::new("players-bulk-start")
+                                .icon(ActionIconName::Analysis)
+                                .label(if busy {
+                                    I18n::t(locale, "app", "matchAnalysis.submitting")
+                                } else {
+                                    I18n::t(locale, "library", "analyzeSelection")
+                                })
+                                .primary()
+                                .disabled(!can_submit || all_ids.is_empty())
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    let ids = all_ids.clone();
+                                    ent_start.update(cx, |v, cx| v.submit_targets(ids, window, cx));
+                                }),
+                        )
+                    }),
+            )
+    }
+}
+
+pub fn open_bulk_analysis_dialog(
+    match_ids: Vec<Uuid>,
+    parent: Entity<PlayersWorkspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if match_ids.is_empty() {
+        return;
+    }
+    let locale = current_locale(cx);
+    let busy = ModalBusyLock::new_entity(false, cx);
+    let view = cx.new(|cx| PlayerBulkAnalysisDialogView::new(match_ids, busy.clone(), parent, cx));
+
+    open_modal_dialog(
+        window,
+        cx,
+        ModalConfig::new(I18n::t(locale, "library", "analyzeSelection"))
+            .size(ModalSize::Standard)
+            .busy_lock(busy),
+        move |_, _| view.clone().into_any_element(),
+        None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+        None,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Add Decision(s) to Study Deck Dialog (from Insights Inspector)
+// ---------------------------------------------------------------------------
+
+type DeckDoneCallback = Rc<dyn Fn(SharedString, &mut App) + 'static>;
+
+struct InsightDecisionDeckDialogView {
+    references: Vec<MistakeReference>,
+    busy: ModalBusyLock,
+    on_done: DeckDoneCallback,
+    decks: Vec<Deck>,
+    selected_deck_id: Option<Uuid>,
+    new_deck_input: Entity<InputState>,
+    submitting: bool,
+    creating: bool,
+    error: Option<SharedString>,
+    _load_task: Option<Task<()>>,
+    _action_task: Option<Task<()>>,
+}
+
+impl InsightDecisionDeckDialogView {
+    fn new(
+        references: Vec<MistakeReference>,
+        busy: ModalBusyLock,
+        on_done: DeckDoneCallback,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let locale = current_locale(cx);
+        let new_deck_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(I18n::t(locale, "position-browser", "deckName"))
+        });
+        let mut view = Self {
+            references,
+            busy,
+            on_done,
+            decks: Vec::new(),
+            selected_deck_id: None,
+            new_deck_input,
+            submitting: false,
+            creating: false,
+            error: None,
+            _load_task: None,
+            _action_task: None,
+        };
+        view.load_decks(cx);
+        view
+    }
+
+    fn load_decks(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = spawn_facade_read(cx, |facade| async move { facade.list_decks().await })
+        else {
+            return;
+        };
+        self._load_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(Ok(decks)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if view.selected_deck_id.is_none() {
+                    view.selected_deck_id = decks.first().map(|d| d.id);
+                }
+                view.decks = decks;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn create_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.new_deck_input.read(cx).value().trim().to_string();
+        if name.is_empty() || self.creating || self.submitting {
+            return;
+        }
+        let Some(task) =
+            spawn_facade_write(
+                cx,
+                move |facade| async move { facade.create_deck(name).await },
+            )
+        else {
+            return;
+        };
+        self.creating = true;
+        self.busy.set_busy_cx(true, cx);
+        self.error = None;
+        cx.notify();
+
+        self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let Ok(res) = task.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.creating = false;
+                view.busy.set_busy_cx(false, cx);
+                match res {
+                    Ok(deck) => {
+                        view.selected_deck_id = Some(deck.id);
+                        view.decks.push(deck);
+                        view.new_deck_input
+                            .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    }
+                    Err(err) => {
+                        view.error = Some(format_domain_error(current_locale(cx), &err).into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(deck_id) = self.selected_deck_id else {
+            return;
+        };
+        if self.submitting || self.creating {
+            return;
+        }
+        let refs = self.references.clone();
+        let Some(task) = spawn_facade_write(cx, move |facade| async move {
+            facade.add_decisions_to_deck(deck_id, refs).await
+        }) else {
+            window.close_dialog(cx);
+            return;
+        };
+        self.submitting = true;
+        self.busy.set_busy_cx(true, cx);
+        self.error = None;
+        cx.notify();
+
+        self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let Ok(res) = task.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.submitting = false;
+                view.busy.set_busy_cx(false, cx);
+                let locale = current_locale(cx);
+                match res {
+                    Ok(outcome) => {
+                        let summary = format_deck_outcome(locale, &outcome);
+                        let cb = Rc::clone(&view.on_done);
+                        cb(summary.into(), cx);
+                        window.close_dialog(cx);
+                    }
+                    Err(err) => {
+                        view.error = Some(format_domain_error(locale, &err).into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+}
+
+fn format_deck_outcome(locale: Locale, outcome: &AddDecisionsResult) -> String {
+    let duplicate = outcome
+        .items
+        .iter()
+        .filter(|i| i.status == DecisionAddStatus::Duplicate)
+        .count() as i64;
+    let unavailable = outcome
+        .items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.status,
+                DecisionAddStatus::Unavailable | DecisionAddStatus::NotFound
+            )
+        })
+        .count() as i64;
+    I18n::format(
+        locale,
+        "decision-search",
+        "deckOutcome",
+        &[
+            ("added", Param::from(outcome.added)),
+            ("updated", Param::from(outcome.updated)),
+            ("duplicate", Param::from(duplicate)),
+            ("unavailable", Param::from(unavailable)),
+        ],
+    )
+}
+
+impl Render for InsightDecisionDeckDialogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
+        let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
+        let ds = |k: &'static str| I18n::t(locale, "decision-search", k);
+        let disabled = self.submitting || self.creating;
+        let ent = cx.entity();
+
+        let decks_row = deck_picker(
+            "insight-deck-picker",
+            &self.decks,
+            self.selected_deck_id,
+            disabled,
+            |view, id, _, _| view.selected_deck_id = Some(id),
+            window,
+            cx,
+        );
+
+        let add_lbl = if self.submitting {
+            ds("addingDecisions").to_string()
+        } else {
+            I18n::format(
+                locale,
+                "decision-search",
+                "addDecisions",
+                &[("count", Param::from(self.references.len() as i64))],
+            )
+        };
+
+        div()
+            .id("insight-decision-deck-modal")
+            .test_support()
+            .v_flex()
+            .gap(px(12.0))
+            .child(dialog_card(p).child(decks_row))
+            .child(
+                dialog_section_card(pb("createDeck"), None, p).child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.new_deck_input)
+                                    .id("insight-new-deck-in")
+                                    .disabled(disabled),
+                            ),
+                        )
+                        .child({
+                            let ent_c = ent.clone();
+                            ActionButton::new("insight-create-deck-btn")
+                                .icon(ActionIconName::Add)
+                                .label(pb("createDeck"))
+                                .disabled(
+                                    disabled
+                                        || self.new_deck_input.read(cx).value().trim().is_empty(),
+                                )
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    ent_c.update(cx, |v, cx| v.create_deck(window, cx));
+                                })
+                        }),
+                ),
+            )
+            .when_some(self.error.clone(), |this, err| {
+                this.child(StatusBanner::new("insight-deck-err", BannerKind::Error, err).palette(p))
+            })
+            .child(
+                dialog_footer_row(p)
+                    .child(
+                        ActionButton::new("insight-deck-cancel")
+                            .label(I18n::t(locale, "library", "cancel"))
+                            .disabled(disabled)
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child({
+                        let ent_s = ent.clone();
+                        ActionButton::new("insight-deck-submit")
+                            .icon(ActionIconName::Add)
+                            .label(add_lbl)
+                            .primary()
+                            .disabled(disabled || self.selected_deck_id.is_none())
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent_s.update(cx, |v, cx| v.submit(window, cx));
+                            })
+                    }),
+            )
+    }
+}
+
+pub(super) fn open_add_decision_to_deck_dialog(
+    references: Vec<MistakeReference>,
+    on_done: DeckDoneCallback,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if references.is_empty() {
+        return;
+    }
+    let locale = current_locale(cx);
+    let busy = ModalBusyLock::new_entity(false, cx);
+    let view = cx.new(|cx| {
+        InsightDecisionDeckDialogView::new(references, busy.clone(), on_done, window, cx)
+    });
+
+    open_modal_dialog(
+        window,
+        cx,
+        ModalConfig::new(I18n::t(locale, "player-insights", "addToDeck"))
+            .size(ModalSize::Standard)
+            .busy_lock(busy),
+        move |_, _| view.clone().into_any_element(),
+        None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
         None,
     );
 }

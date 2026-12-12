@@ -1,58 +1,87 @@
 //! Insights tab of a player profile.
 //!
-//! Compares the player's equity loss with their opponents' in the same
-//! matches: by game plan and cube side on a radar, ranked as strengths and
-//! weaknesses, by checker theme, by coach's note and by cube tendency. A
-//! focused group lists its largest errors on mini boards with a Practice
-//! round, and another profile can be overlaid for comparison.
+//! Desktop analytics workbench layout:
+//! - Single-row unified filter bar with full-directory async `Compare with` in `extra_slot`
+//! - Stretched equal-width KPI strip (`Loss rate`, `Checker play`, `Cube`, `Blunders / 100`,
+//!   `Win rate`, `Net luck` with inline `Calculate luck`, and `Analyzed` with inline `Analyze unrated…`)
+//! - Desktop split layout: scrollable Main Analytics (~65%) + sticky Right-Hand Error Inspector
+//!   (~35%, `min_w(340px)`, stacking cleanly on narrow panes):
+//!   - Row 1: Hero Radar (~42%, `Capped | True` scale toggle) + Game Plans & Cube Ranking (~58%,
+//!     all 8 categories, `By loss rate` vs `By impact`, `n < 30` dimming, trend `Δ`, compare overlay)
+//!   - Row 2: Checker Themes (incl. Bearoff, thresholded `/100` + PR cost + `n` + `Δ`) +
+//!     Coach's Notes (advice inside clickable row, normalized `/100` + PR cost + `Δ`, overlap footnote)
+//!   - Row 3: Match Score Situations (`Money`, `DMP`, `Gammon-Go`, `Gammon-Save`, `Trailing`, `Even`, `Leading`)
+//!   - Row 4: Cube Decisions (equity-loss Cube Quadrant + 4-row error table + Cube Stages breakdown)
+//!   - Sticky Inspector: live `Largest errors: {group}` board preview with pip counts, match score,
+//!     Crawford badge, cube, game plan, engine/depth, severity loss badge, `Played / Best` arrow toggle,
+//!     `Practice N`, `+ Deck`, `Explore in Positions`, `Open match`, and scrollable `#1–#20` hit list.
 
+use super::dialogs::open_add_decision_to_deck_dialog;
 use super::insight_charts::{
     CubeQuadrantConfig, QuadrantPoint, RadarConfig, RadarSeries, cube_quadrant, radar,
 };
 use super::insight_common::{
-    FilterBarOptions, PlayerDetailEvent, StatsFilter, card, category_label, cube_kind_label,
-    figure, filter_bar, impact_text, note, note_advice, note_label, rate_text, t, theme_label,
+    DualFigureDelta, FilterBarOptions, PlayerDetailEvent, PlayersPrefUpdate, RankingMode,
+    StatsFilter, card_with_header, category_label, cube_kind_label, dual_figure, figure,
+    figure_with_subtext, filter_bar, impact_text, info_icon_tooltip, insight_player, legend_dot,
+    note, note_advice, note_label, rate_text, score_situation_label, t, theme_label,
 };
+use super::summary::PlayerSelection;
 use crate::app_context::{DesktopAppContext, themed_board};
+use crate::events::DecisionSearchPreset;
 use crate::i18n::{current_locale, format_domain_error};
+use crate::local_state::LocalUiState;
+use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::spawn_facade_read;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::icons::ActionIconName;
+use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::ModalBusyLock;
 use crate::ui::searchable_select::searchable_select;
 use crate::workspaces::positions::decision_dialogs::DecisionPracticeDialogView;
 use crate::workspaces::positions::decision_search::DecisionHitRow;
+use crate::workspaces::positions::game_plan_label;
 use crate::workspaces::positions::practice_board::position_to_board_position;
 use crate::workspaces::study::common::preview_for_notation;
 use gpui_kit::{
-    AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt,
-    Window, base::StyledExt, component::searchable_list::SearchableListItem, div,
-    prelude::FluentBuilder, px,
+    AppContext, Context, Div, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task,
+    TestSupportExt, Window,
+    base::StyledExt,
+    component::{radio::RadioGroup, searchable_list::SearchableListItem, tooltip::Tooltip},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
+use neondojo::databases::Database;
+use neondojo::model::MoveSeverity;
+use neondojo::player_directory::{PlayerQuery, PlayerSort, PlayerSortDirection};
 use neondojo::player_insights::{
-    CubeErrorCount, CubeTendency, InsightCategory, InsightFocus, InsightPlayer,
-    MAX_INSIGHT_DECISIONS, PlayerInsights, Rate,
+    CategoryInsight, CubeErrorCount, CubeStageCount, CubeTendency, InsightCategory, InsightFocus,
+    InsightPlayer, MAX_INSIGHT_DECISIONS, PlayerInsights, RATE_SCALE, Rate,
 };
-use neondojo::recurring_mistakes::MistakeKind;
+use neondojo::recurring_mistakes::{DecisionKind, MistakeKind};
 use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{
     I18n, Locale, Param, format_decimal, format_equity, format_int, format_percent,
-    localize_decision,
+    format_signed_decimal, localize_decision,
 };
+use std::rc::Rc;
 
-/// Errors shown on mini boards.
-const MINI_BOARDS: usize = 3;
-/// Strengths and weaknesses listed on each side.
-const RANKED: usize = 4;
 const CUBE_KINDS: [MistakeKind; 4] = [
     MistakeKind::MissedDouble,
     MistakeKind::PrematureDouble,
     MistakeKind::WrongTake,
     MistakeKind::WrongPass,
 ];
+
+/// Sample-size threshold below which decision counts are dimmed with a caution tooltip.
+const SMALL_SAMPLE_THRESHOLD: usize = 30;
+/// Viewport width above which the sticky right-hand inspector docks side-by-side.
+const WIDE_SPLIT_MIN_WIDTH: f32 = 1120.0;
+/// Maximum directory pages fetched asynchronously for full-directory comparison search.
+const MAX_DIRECTORY_COMPARE_PAGES: usize = 20;
 
 /// A profile to overlay in Insights.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -75,70 +104,123 @@ impl SearchableListItem for CompareChoice {
 
 pub struct PlayerInsightsView {
     player: InsightPlayer,
+    player_name: Option<String>,
     filter: StatsFilter,
+    databases: Vec<Database>,
     insights: Option<PlayerInsights>,
     loading: bool,
     error: Option<SharedString>,
+    deck_notice: Option<SharedString>,
+    luck_calculating: bool,
+    // Persisted view prefs
+    ranking_mode: RankingMode,
+    radar_capped: bool,
+    // Full-directory comparison state
     compare_choices: Vec<CompareChoice>,
+    directory_compare_choices: Vec<CompareChoice>,
+    directory_compare_loading: bool,
     compare: Option<CompareChoice>,
     compare_insights: Option<PlayerInsights>,
+    compare_loading: bool,
+    // Sticky Error Inspector state
     focus: InsightFocus,
     hits: Vec<DecisionHitRow>,
     hits_loading: bool,
-    boards: Vec<Entity<BoardView>>,
+    selected_hit_index: usize,
+    show_best_arrow: bool,
+    board: Entity<BoardView>,
+    // Background tasks
     _load_task: Option<Task<()>>,
     _compare_task: Option<Task<()>>,
+    _compare_name_task: Option<Task<()>>,
+    _directory_choices_task: Option<Task<()>>,
     _hits_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PlayerDetailEvent> for PlayerInsightsView {}
 
-/// Widths of the value columns of the group, theme, note and cube rows.
-const ROW_WIDTHS: [Option<f32>; 4] = [None, Some(96.0), Some(96.0), Some(76.0)];
-
 impl PlayerInsightsView {
     pub fn new(
         player: InsightPlayer,
+        player_name: Option<String>,
         filter: StatsFilter,
+        databases: Vec<Database>,
         compare_choices: Vec<CompareChoice>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let boards = (0..MINI_BOARDS)
-            .map(|index| {
-                cx.new(|cx| {
-                    let mut board = themed_board(
-                        ["insight-board-0", "insight-board-1", "insight-board-2"][index],
-                        cx,
-                    );
-                    board.set_show_pip_counts(false, cx);
-                    board.set_show_player_bars(false, cx);
-                    board
-                })
-            })
-            .collect();
+        let (ranking_mode, radar_capped) =
+            cx.try_global::<LocalUiState>()
+                .map_or((RankingMode::Absolute, true), |state| {
+                    (
+                        RankingMode::from_pref_str(&state.players.ranking_mode),
+                        state.players.radar_capped,
+                    )
+                });
+
+        let board = cx.new(|cx| {
+            let mut b = themed_board("insight-inspector-board", cx);
+            b.set_show_pip_counts(true, cx);
+            b.set_show_player_bars(false, cx);
+            b
+        });
+
         let mut view = Self {
             player,
+            player_name,
             filter,
+            databases,
             insights: None,
             loading: false,
             error: None,
+            deck_notice: None,
+            luck_calculating: false,
+            ranking_mode,
+            radar_capped,
             compare_choices,
+            directory_compare_choices: Vec::new(),
+            directory_compare_loading: false,
             compare: None,
             compare_insights: None,
+            compare_loading: false,
             focus: InsightFocus::All,
             hits: Vec::new(),
             hits_loading: false,
-            boards,
+            selected_hit_index: 0,
+            show_best_arrow: false,
+            board,
             _load_task: None,
             _compare_task: None,
+            _compare_name_task: None,
+            _directory_choices_task: None,
             _hits_task: None,
         };
         view.load(cx);
+        view.load_directory_compare_choices(cx);
         view
     }
 
     pub fn player(&self) -> InsightPlayer {
         self.player
+    }
+
+    pub fn set_player_name(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        if self.player_name != name {
+            self.player_name = name;
+            cx.notify();
+        }
+    }
+
+    pub fn set_databases(&mut self, databases: Vec<Database>, cx: &mut Context<Self>) {
+        let changed = self.databases.len() != databases.len()
+            || self
+                .databases
+                .iter()
+                .zip(&databases)
+                .any(|(a, b)| a.id != b.id || a.name != b.name);
+        if changed {
+            self.databases = databases;
+            cx.notify();
+        }
     }
 
     pub fn set_compare_choices(&mut self, choices: Vec<CompareChoice>, cx: &mut Context<Self>) {
@@ -148,14 +230,178 @@ impl PlayerInsightsView {
         }
     }
 
-    fn set_filter(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
+    /// Updates filters in place without re-emitting [`PlayerDetailEvent::FilterChanged`].
+    pub fn set_filter(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
         }
         self.filter = filter;
         self.load(cx);
         self.load_compare(cx);
+    }
+
+    /// Reloads insights, comparison, and directory choices in place.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(cx);
+        self.load_compare(cx);
+        self.load_directory_compare_choices(cx);
+    }
+
+    pub fn set_luck_calculating(&mut self, calculating: bool, cx: &mut Context<Self>) {
+        if self.luck_calculating != calculating {
+            self.luck_calculating = calculating;
+            cx.notify();
+        }
+    }
+
+    /// Selects a comparison target (from Rivals `Compare ⇄` or another workspace),
+    /// resolving its display name from local choices or the backend if needed.
+    pub fn set_compare_target(
+        &mut self,
+        selection: PlayerSelection,
+        known_name: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = insight_player(selection);
+        if target == self.player {
+            return;
+        }
+        let resolved_name = known_name.or_else(|| {
+            self.merged_compare_choices()
+                .into_iter()
+                .find(|c| c.player == target)
+                .map(|c| c.name)
+        });
+        let placeholder: SharedString = resolved_name
+            .clone()
+            .unwrap_or_else(|| I18n::t(current_locale(cx), "player-directory", "loading").into());
+        self.compare = Some(CompareChoice {
+            player: target,
+            name: placeholder,
+        });
+        self.compare_insights = None;
+        self.load_compare(cx);
+        if resolved_name.is_none() {
+            self.resolve_compare_name(selection, cx);
+        }
+        cx.notify();
+    }
+
+    fn resolve_compare_name(&mut self, selection: PlayerSelection, cx: &mut Context<Self>) {
+        let target = insight_player(selection);
+        let Some(task) = spawn_facade_read(cx, move |facade| async move {
+            match selection {
+                PlayerSelection::Real(id) => facade
+                    .get_player_summary(id)
+                    .await
+                    .map(|d| d.profile.display_name),
+                PlayerSelection::Virtual(id) => {
+                    facade.get_virtual_profile(id).await.map(|v| v.profile.name)
+                }
+            }
+        }) else {
+            return;
+        };
+        self._compare_name_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(Ok(name)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if let Some(cmp) = &mut view.compare
+                    && cmp.player == target
+                {
+                    cmp.name = name.into();
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn on_user_filter_change(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
+        self.set_filter(filter, cx);
         cx.emit(PlayerDetailEvent::FilterChanged(filter));
+    }
+
+    /// Merges virtual/recent compare choices with full-directory async results,
+    /// deduped by `InsightPlayer` and excluding the active player.
+    fn merged_compare_choices(&self) -> Vec<CompareChoice> {
+        let mut out: Vec<CompareChoice> = Vec::new();
+        let mut push_unique = |choice: CompareChoice| {
+            if choice.player != self.player && !out.iter().any(|c| c.player == choice.player) {
+                out.push(choice);
+            }
+        };
+        if let Some(active) = &self.compare {
+            push_unique(active.clone());
+        }
+        for choice in &self.compare_choices {
+            push_unique(choice.clone());
+        }
+        for choice in &self.directory_compare_choices {
+            push_unique(choice.clone());
+        }
+        out
+    }
+
+    fn load_directory_compare_choices(&mut self, cx: &mut Context<Self>) {
+        let exclude_id = match self.player {
+            InsightPlayer::Profile(id) => Some(id),
+            InsightPlayer::Virtual(_) => None,
+        };
+        let Some(task) = spawn_facade_read(cx, move |facade| async move {
+            let mut collected: Vec<(i64, CompareChoice)> = Vec::new();
+            let mut cursor = None;
+            for _ in 0..MAX_DIRECTORY_COMPARE_PAGES {
+                let page = facade
+                    .list_players(PlayerQuery {
+                        q: None,
+                        after: cursor,
+                        sort: PlayerSort::Name,
+                        direction: Some(PlayerSortDirection::Asc),
+                        exclude_id,
+                        page: None,
+                        limit: Some(100),
+                    })
+                    .await?;
+                for hit in page.items {
+                    collected.push((
+                        hit.profile.match_count,
+                        CompareChoice {
+                            player: InsightPlayer::Profile(hit.profile.id),
+                            name: hit.profile.display_name.into(),
+                        },
+                    ));
+                }
+                match page.next_cursor {
+                    Some(next) => cursor = Some(next),
+                    None => break,
+                }
+            }
+            // Show most-played profiles first for fast discovery while keeping all searchable.
+            collected.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+            Ok::<_, neondojo::domain_error::DomainError>(
+                collected.into_iter().map(|(_, c)| c).collect::<Vec<_>>(),
+            )
+        }) else {
+            return;
+        };
+        self.directory_compare_loading = true;
+        cx.notify();
+        self._directory_choices_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(res) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.directory_compare_loading = false;
+                if let Ok(choices) = res {
+                    view.directory_compare_choices = choices;
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -188,12 +434,9 @@ impl PlayerInsightsView {
     }
 
     fn set_compare(&mut self, player: Option<InsightPlayer>, cx: &mut Context<Self>) {
-        self.compare = player.and_then(|player| {
-            self.compare_choices
-                .iter()
-                .find(|choice| choice.player == player)
-                .cloned()
-        });
+        let choices = self.merged_compare_choices();
+        self.compare =
+            player.and_then(|player| choices.into_iter().find(|choice| choice.player == player));
         self.compare_insights = None;
         self.load_compare(cx);
         cx.notify();
@@ -201,6 +444,7 @@ impl PlayerInsightsView {
 
     fn load_compare(&mut self, cx: &mut Context<Self>) {
         let Some(compare) = &self.compare else {
+            self.compare_loading = false;
             self._compare_task = None;
             return;
         };
@@ -211,11 +455,14 @@ impl PlayerInsightsView {
         }) else {
             return;
         };
+        self.compare_loading = true;
+        cx.notify();
         self._compare_task = Some(cx.spawn(async move |this, cx| {
             let Ok(result) = task.await else {
                 return;
             };
             let _ = this.update(cx, |view, cx| {
+                view.compare_loading = false;
                 match result {
                     Ok(insights) => view.compare_insights = Some(insights),
                     Err(error) => view.error = Some(format_domain_error(locale, &error).into()),
@@ -232,7 +479,36 @@ impl PlayerInsightsView {
         } else {
             focus
         };
+        self.selected_hit_index = 0;
+        self.show_best_arrow = false;
+        self.deck_notice = None;
         self.load_hits(cx);
+        cx.notify();
+    }
+
+    fn clear_focus(&mut self, cx: &mut Context<Self>) {
+        if self.focus != InsightFocus::All {
+            self.focus = InsightFocus::All;
+            self.selected_hit_index = 0;
+            self.show_best_arrow = false;
+            self.deck_notice = None;
+            self.load_hits(cx);
+            cx.notify();
+        }
+    }
+
+    fn select_hit(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.hits.len() {
+            self.selected_hit_index = index;
+            self.show_best_arrow = false;
+            self.sync_board(cx);
+            cx.notify();
+        }
+    }
+
+    fn toggle_played_best(&mut self, cx: &mut Context<Self>) {
+        self.show_best_arrow = !self.show_best_arrow;
+        self.sync_board(cx);
         cx.notify();
     }
 
@@ -248,6 +524,7 @@ impl PlayerInsightsView {
             return;
         };
         self.hits_loading = true;
+        cx.notify();
         self._hits_task = Some(cx.spawn(async move |this, cx| {
             let Ok(result) = task.await else {
                 return;
@@ -260,7 +537,10 @@ impl PlayerInsightsView {
                             .into_iter()
                             .filter_map(|value| serde_json::from_value(value).ok())
                             .collect();
-                        view.sync_boards(cx);
+                        if view.selected_hit_index >= view.hits.len() {
+                            view.selected_hit_index = 0;
+                        }
+                        view.sync_board(cx);
                     }
                     Err(error) => view.error = Some(format_domain_error(locale, &error).into()),
                 }
@@ -269,21 +549,28 @@ impl PlayerInsightsView {
         }));
     }
 
-    fn sync_boards(&mut self, cx: &mut Context<Self>) {
-        for (board, hit) in self.boards.iter().zip(&self.hits) {
-            let position = position_to_board_position(&hit.position, false);
-            let preview = (hit.kind == "checker")
-                .then(|| preview_for_notation(&hit.position, &hit.played))
-                .flatten();
-            let players = hit.players.clone();
-            let pending_cube = hit.kind == "cube_response";
-            board.update(cx, |board, cx| {
-                board.set_position(position, cx);
-                board.set_players(players[0].clone(), players[1].clone(), cx);
-                board.set_cube_offer_pending(pending_cube, cx);
-                board.set_preview(preview, BoardViewMode::Arrows, cx);
-            });
-        }
+    fn sync_board(&mut self, cx: &mut Context<Self>) {
+        let Some(hit) = self.hits.get(self.selected_hit_index) else {
+            return;
+        };
+        let position = position_to_board_position(&hit.position, false);
+        let notation = if self.show_best_arrow {
+            &hit.best
+        } else {
+            &hit.played
+        };
+        let preview = (hit.kind == "checker")
+            .then(|| preview_for_notation(&hit.position, notation))
+            .flatten();
+        let players = hit.players.clone();
+        let pending_cube = hit.kind == "cube_response";
+        self.board.update(cx, |board, cx| {
+            board.set_show_pip_counts(true, cx);
+            board.set_position(position, cx);
+            board.set_players(players[0].clone(), players[1].clone(), cx);
+            board.set_cube_offer_pending(pending_cube, cx);
+            board.set_preview(preview, BoardViewMode::Arrows, cx);
+        });
     }
 
     fn practice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,46 +592,103 @@ impl PlayerInsightsView {
         DecisionPracticeDialogView::open_modal(dialog, busy, window, cx);
     }
 
+    fn add_active_hit_to_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hit) = self.hits.get(self.selected_hit_index) else {
+            return;
+        };
+        let refs = vec![hit.reference.clone()];
+        let entity = cx.entity().downgrade();
+        open_add_decision_to_deck_dialog(
+            refs,
+            Rc::new(move |summary, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.deck_notice = Some(summary);
+                    cx.notify();
+                });
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn build_search_preset(&self) -> DecisionSearchPreset {
+        let mut preset = DecisionSearchPreset {
+            player_name: self.player_name.clone(),
+            database_id: self.filter.database_id,
+            independent_only: self.filter.independent_only.then_some(true),
+            period: self.filter.period.map(|p| p.as_pref_str().to_owned()),
+            ..Default::default()
+        };
+        match self.focus {
+            InsightFocus::All => {}
+            InsightFocus::Category(cat) => {
+                if let Some(plan) = cat.game_plan() {
+                    preset.game_plan = Some(plan);
+                    preset.kind = Some(DecisionKind::Checker);
+                } else if cat == InsightCategory::Doubling {
+                    preset.kind = Some(DecisionKind::CubeOffer);
+                } else if cat == InsightCategory::Taking {
+                    preset.kind = Some(DecisionKind::CubeResponse);
+                }
+            }
+            InsightFocus::Theme(theme) => {
+                preset.checker_theme = Some(theme);
+                preset.kind = Some(DecisionKind::Checker);
+            }
+            InsightFocus::Note(coach_note) => {
+                preset.coach_note = Some(coach_note);
+                preset.kind = Some(DecisionKind::Checker);
+            }
+            InsightFocus::Cube(kind) => {
+                preset.cube_error = Some(kind);
+            }
+        }
+        preset
+    }
+
     fn focus_label(&self, locale: Locale) -> String {
         match self.focus {
             InsightFocus::All => t(locale, "allErrors").to_owned(),
             InsightFocus::Category(category) => category_label(locale, category).to_owned(),
             InsightFocus::Theme(theme) => theme_label(locale, theme).to_owned(),
-            InsightFocus::Note(note) => note_label(locale, note).to_owned(),
+            InsightFocus::Note(coach_note) => note_label(locale, coach_note).to_owned(),
             InsightFocus::Cube(kind) => cube_kind_label(locale, kind).to_owned(),
         }
     }
 
-    fn render_compare_bar(
+    fn compare_slot(
         &self,
         locale: Locale,
         p: NeonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui_kit::AnyElement {
+        let choices = self.merged_compare_choices();
         let select = searchable_select(
             "player-insights-compare",
-            self.compare_choices.clone(),
+            choices,
             self.compare.as_ref().map(|choice| choice.player),
             |view: &mut Self, player, _, cx| view.set_compare(Some(player), cx),
             window,
             cx,
         )
-        .placeholder(t(locale, "compareNone"));
+        .accessibility_label(t(locale, "compareWith"))
+        .placeholder(t(locale, "compareNone"))
+        .search_placeholder(I18n::t(locale, "player-directory", "searchHint"));
+
         let entity = cx.entity().downgrade();
         div()
             .h_flex()
-            .flex_wrap()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(6.0))
+            .flex_none()
             .child(
                 div()
-                    .text_label()
+                    .text_meta()
                     .text_color(p.muted)
                     .child(t(locale, "compareWith")),
             )
-            // The select fills its parent, so the box sets its width.
-            .child(div().w(px(260.0)).flex_none().child(select))
+            .child(div().w(px(195.0)).flex_none().child(select))
             .when(self.compare.is_some(), |this| {
                 this.child(
                     ActionButton::new("player-insights-compare-clear")
@@ -358,7 +702,11 @@ impl PlayerInsightsView {
                         }),
                 )
             })
-            .child(note(t(locale, "compareHint"), p))
+            .when(
+                self.compare_loading || self.directory_compare_loading,
+                |this| this.child(action_icon(ActionIconName::Loading, 12.0, p.muted)),
+            )
+            .into_any_element()
     }
 
     fn render_summary(
@@ -366,67 +714,236 @@ impl PlayerInsightsView {
         insights: &PlayerInsights,
         locale: Locale,
         p: NeonPalette,
-    ) -> impl IntoElement {
-        let versus = |own: Rate, opponent: Rate| {
-            format!(
-                "{} · {}",
-                rate_text(locale, own.value()),
-                rate_text(locale, opponent.value())
-            )
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let cmp = self.compare_insights.as_ref();
+        let cmp_name = self.compare.as_ref().map(|c| c.name.clone());
+
+        let build_dual_rate =
+            |label: &'static str, own: Rate, opp: Rate, cmp_rate: Option<Rate>| {
+                let own_val = own.value();
+                let opp_val = opp.value();
+                let delta = match (own_val, opp_val) {
+                    (Some(o), Some(t_val)) => {
+                        let diff = o - t_val;
+                        Some(DualFigureDelta {
+                            text: format_signed_decimal(locale, diff, 2, 2).into(),
+                            favorable: diff <= 0.0,
+                        })
+                    }
+                    _ => None,
+                };
+                let mut tile = dual_figure(
+                    label,
+                    rate_text(locale, own_val),
+                    opp_val.map(|v| rate_text(locale, Some(v)).into()),
+                    delta,
+                    p,
+                );
+                if let (Some(c_rate), Some(name)) = (cmp_rate, cmp_name.as_ref()) {
+                    tile = tile.child(
+                        div()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.warning_text)
+                            .truncate()
+                            .child(format!("{name}: {}", rate_text(locale, c_rate.value()))),
+                    );
+                }
+                tile
+            };
+
+        let blunder_val = insights
+            .blunder_rate
+            .map_or_else(|| "—".to_owned(), |r| format_decimal(locale, r, 1, 1));
+        let blunder_sub = insights.blunder_loss_share.map(|share| {
+            SharedString::from(format!(
+                "{} {}",
+                format_percent(locale, share, 0),
+                t(locale, "blunderShare").to_lowercase()
+            ))
+        });
+        let mut blunder_tile = figure_with_subtext(
+            t(locale, "blunderRate"),
+            blunder_val,
+            blunder_sub,
+            if insights.blunder_rate.is_some_and(|r| r >= 3.0) {
+                p.bad_text
+            } else {
+                p.text
+            },
+            p,
+        );
+        if let (Some(other), Some(name)) = (cmp, cmp_name.as_ref()) {
+            blunder_tile = blunder_tile.child(
+                div()
+                    .text_meta()
+                    .tabular_nums()
+                    .text_color(p.warning_text)
+                    .truncate()
+                    .child(format!(
+                        "{name}: {}",
+                        other
+                            .blunder_rate
+                            .map_or_else(|| "—".to_owned(), |r| format_decimal(locale, r, 1, 1))
+                    )),
+            );
+        }
+
+        let win_val = insights
+            .record
+            .win_rate()
+            .map_or_else(|| "—".to_owned(), |rate| format_percent(locale, rate, 0));
+        let win_sub = Some(SharedString::from(format!(
+            "{}–{}",
+            format_int(locale, insights.record.wins as i64),
+            format_int(locale, insights.record.losses as i64),
+        )));
+        let mut win_tile = figure_with_subtext(t(locale, "winRate"), win_val, win_sub, p.text, p);
+        if let (Some(other), Some(name)) = (cmp, cmp_name.as_ref()) {
+            win_tile = win_tile.child(
+                div()
+                    .text_meta()
+                    .tabular_nums()
+                    .text_color(p.warning_text)
+                    .truncate()
+                    .child(format!(
+                        "{name}: {}",
+                        other
+                            .record
+                            .win_rate()
+                            .map_or_else(|| "—".to_owned(), |r| format_percent(locale, r, 0))
+                    )),
+            );
+        }
+
+        // Net luck tile with inline Calculate luck button when missing
+        let luck_color = match insights.luck_per_match {
+            Some(v) if v > 0.005 => p.success_text,
+            Some(v) if v < -0.005 => p.bad_text,
+            _ => p.text,
         };
+        let luck_entity = cx.entity().downgrade();
+        let mut luck_tile = figure(
+            t(locale, "netLuck"),
+            insights
+                .luck_per_match
+                .map_or_else(|| "—".to_owned(), |luck| format_equity(locale, luck)),
+            luck_color,
+            p,
+        );
+        if insights.luck_per_match.is_none() {
+            if self.luck_calculating {
+                luck_tile = luck_tile.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(action_icon(ActionIconName::Loading, 11.0, p.muted))
+                        .child(I18n::t(locale, "player-directory", "loading")),
+                );
+            } else if insights.matches > 0 {
+                luck_tile = luck_tile.child(
+                    div().pt(px(2.0)).child(
+                        ActionButton::new("player-insights-start-luck")
+                            .icon(ActionIconName::Dice)
+                            .label(t(locale, "startLuckCalc"))
+                            .ghost()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                let _ = luck_entity.update(cx, |_, cx| {
+                                    cx.emit(PlayerDetailEvent::StartLuckCalculation);
+                                });
+                            }),
+                    ),
+                );
+            }
+        } else if let (Some(other), Some(name)) = (cmp, cmp_name.as_ref()) {
+            luck_tile = luck_tile.child(
+                div()
+                    .text_meta()
+                    .tabular_nums()
+                    .text_color(p.warning_text)
+                    .truncate()
+                    .child(format!(
+                        "{name}: {}",
+                        other
+                            .luck_per_match
+                            .map_or_else(|| "—".to_owned(), |l| format_equity(locale, l))
+                    )),
+            );
+        }
+
+        // Analyzed matches tile with inline Analyze unrated… when partial or empty
+        let unrated = insights.matches.saturating_sub(insights.analysed_matches);
+        let analyze_entity = cx.entity().downgrade();
+        let mut analysed_tile = figure(
+            t(locale, "analysedMatches"),
+            I18n::format(
+                locale,
+                "player-insights",
+                "analysedOf",
+                &[
+                    ("analysed", Param::from(insights.analysed_matches as i64)),
+                    ("total", Param::from(insights.matches as i64)),
+                ],
+            ),
+            p.text,
+            p,
+        );
+        if unrated > 0 {
+            analysed_tile = analysed_tile.child(
+                div().pt(px(2.0)).child(
+                    ActionButton::new("player-insights-analyze-unrated")
+                        .icon(ActionIconName::Analysis)
+                        .label(I18n::format(
+                            locale,
+                            "player-directory",
+                            "analyzeRest",
+                            &[("count", Param::from(unrated as i64))],
+                        ))
+                        .ghost()
+                        .palette(p)
+                        .on_click(move |_, _, cx| {
+                            let _ = analyze_entity.update(cx, |_, cx| {
+                                cx.emit(PlayerDetailEvent::AnalyzeUnrated);
+                            });
+                        }),
+                ),
+            );
+        }
+
         div()
+            .id("player-insights-kpi-strip")
+            .test_support()
             .h_flex()
             .flex_wrap()
+            .items_stretch()
             .gap(px(8.0))
-            .child(figure(
-                t(locale, "lossRateVersus"),
-                versus(insights.own, insights.opponent),
-                p.accent,
-                p,
+            .child(build_dual_rate(
+                t(locale, "lossRate"),
+                insights.own,
+                insights.opponent,
+                cmp.map(|c| c.own),
             ))
-            .child(figure(
-                t(locale, "checkerVersus"),
-                versus(insights.own_checker, insights.opponent_checker),
-                p.text,
-                p,
+            .child(build_dual_rate(
+                t(locale, "checkerRate"),
+                insights.own_checker,
+                insights.opponent_checker,
+                cmp.map(|c| c.own_checker),
             ))
-            .child(figure(
-                t(locale, "cubeVersus"),
-                versus(insights.own_cube, insights.opponent_cube),
-                p.text,
-                p,
+            .child(build_dual_rate(
+                t(locale, "cubeRate"),
+                insights.own_cube,
+                insights.opponent_cube,
+                cmp.map(|c| c.own_cube),
             ))
-            .child(figure(
-                t(locale, "winRate"),
-                insights
-                    .record
-                    .win_rate()
-                    .map_or_else(|| "—".to_owned(), |rate| format_percent(locale, rate, 0)),
-                p.text,
-                p,
-            ))
-            .child(figure(
-                t(locale, "netLuck"),
-                insights
-                    .luck_per_match
-                    .map_or_else(|| "—".to_owned(), |luck| format_equity(locale, luck)),
-                p.text,
-                p,
-            ))
-            .child(figure(
-                t(locale, "analysedMatches"),
-                I18n::format(
-                    locale,
-                    "player-insights",
-                    "analysedOf",
-                    &[
-                        ("analysed", Param::from(insights.analysed_matches as i64)),
-                        ("total", Param::from(insights.matches as i64)),
-                    ],
-                ),
-                p.text,
-                p,
-            ))
+            .child(blunder_tile)
+            .child(win_tile)
+            .child(luck_tile)
+            .child(analysed_tile)
     }
 
     fn render_radar(
@@ -436,7 +953,7 @@ impl PlayerInsightsView {
         p: NeonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let labels: Vec<String> = insights
             .categories
             .iter()
@@ -453,17 +970,52 @@ impl PlayerInsightsView {
             .map(|entry| entry.opponent.value())
             .collect();
         let compare: Option<Vec<_>> = self.compare_insights.as_ref().map(|other| {
-            InsightCategory::ALL
+            insights
+                .categories
                 .iter()
-                .map(|category| {
+                .map(|entry| {
                     other
                         .categories
                         .iter()
-                        .find(|entry| entry.category == *category)
-                        .and_then(|entry| entry.own.value())
+                        .find(|o| o.category == entry.category)
+                        .and_then(|o| o.own.value())
                 })
                 .collect()
         });
+        let compare_name = self.compare.as_ref().map(|choice| choice.name.clone());
+
+        let tooltips: Vec<SharedString> = insights
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                let mut parts = vec![format!(
+                    "{} {}",
+                    t(locale, "legendOwn"),
+                    rate_text(locale, entry.own.value())
+                )];
+                parts.push(format!(
+                    "{} {}",
+                    t(locale, "legendOpponents"),
+                    rate_text(locale, entry.opponent.value())
+                ));
+                if let (Some(cmp_vals), Some(name)) = (&compare, &compare_name)
+                    && let Some(Some(cv)) = cmp_vals.get(idx)
+                {
+                    parts.push(format!("{name} {}", rate_text(locale, Some(*cv))));
+                }
+                parts.push(format!(
+                    "n={}",
+                    format_int(locale, entry.own.decisions as i64)
+                ));
+                SharedString::from(format!(
+                    "{}: {}",
+                    category_label(locale, entry.category),
+                    parts.join(" · ")
+                ))
+            })
+            .collect();
+
         let mut series = vec![
             RadarSeries {
                 name: t(locale, "legendOpponents").into(),
@@ -478,7 +1030,6 @@ impl PlayerInsightsView {
                 filled: true,
             },
         ];
-        let compare_name = self.compare.as_ref().map(|choice| choice.name.clone());
         if let (Some(values), Some(name)) = (compare, compare_name.clone()) {
             series.push(RadarSeries {
                 name,
@@ -495,9 +1046,37 @@ impl PlayerInsightsView {
             _ => None,
         };
         let categories: Vec<_> = insights.categories.iter().map(|e| e.category).collect();
-        let entity = cx.entity().downgrade();
-        card(t(locale, "radar"), p)
-            .child(note(t(locale, "radarHint"), p))
+        let select_entity = cx.entity().downgrade();
+        let scale_entity = cx.entity().downgrade();
+
+        let scale_toggle = div()
+            .h_flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                RadioGroup::horizontal("player-insights-radar-scale")
+                    .selected_index(Some(if self.radar_capped { 0 } else { 1 }))
+                    .children([t(locale, "radarScaleCapped"), t(locale, "radarScaleTrue")])
+                    .on_change(move |&idx, _, cx| {
+                        let capped = idx == 0;
+                        let _ = scale_entity.update(cx, |view, cx| {
+                            if view.radar_capped != capped {
+                                view.radar_capped = capped;
+                                cx.emit(PlayerDetailEvent::PrefChanged(
+                                    PlayersPrefUpdate::RadarCapped(capped),
+                                ));
+                                cx.notify();
+                            }
+                        });
+                    }),
+            )
+            .child(info_icon_tooltip(
+                "player-insights-radar-info",
+                t(locale, "radarHint"),
+                p,
+            ));
+
+        card_with_header(t(locale, "radar"), scale_toggle, p)
             .child(
                 div()
                     .id("player-insights-radar")
@@ -508,14 +1087,14 @@ impl PlayerInsightsView {
                         RadarConfig {
                             id: "player-insights-radar-chart".into(),
                             labels,
-                            tooltips: Vec::new(),
+                            tooltips,
                             series,
-                            capped: true,
+                            capped: self.radar_capped,
                             selected_index,
                             locale,
-                            on_select: Some(std::rc::Rc::new(move |idx, _, cx| {
+                            on_select: Some(Rc::new(move |idx, _, cx| {
                                 if let Some(&category) = categories.get(idx) {
-                                    let _ = entity.update(cx, |view, cx| {
+                                    let _ = select_entity.update(cx, |view, cx| {
                                         view.set_focus(InsightFocus::Category(category), cx);
                                     });
                                 }
@@ -530,63 +1109,108 @@ impl PlayerInsightsView {
                 div()
                     .h_flex()
                     .flex_wrap()
-                    .gap(px(14.0))
-                    .child(legend(t(locale, "legendOwn").into(), p.accent, p))
-                    .child(legend(t(locale, "legendOpponents").into(), p.muted, p))
+                    .gap(px(12.0))
+                    .child(legend_dot(t(locale, "legendOwn"), p.accent, p))
+                    .child(legend_dot(t(locale, "legendOpponents"), p.muted, p))
                     .when_some(compare_name, |this, name| {
-                        this.child(legend(name, p.warning_text, p))
+                        this.child(legend_dot(name, p.warning_text, p))
                     }),
             )
     }
 
-    fn focus_row(
+    /// Clickable row that highlights selection with `bg(p.selected)` + left accent bar,
+    /// preserves selection background on hover, and renders a keyboard focus ring.
+    #[allow(clippy::too_many_arguments)]
+    fn focus_row_with_subtitle(
         &self,
         id: SharedString,
         focus: InsightFocus,
-        cells: Vec<(String, Hsla)>,
+        cells: Vec<(String, Hsla, Option<f32>, bool)>,
+        subtitle: Option<SharedString>,
+        tooltip_hint: Option<SharedString>,
         p: NeonPalette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity().downgrade();
         let selected = self.focus == focus;
-        let widths = ROW_WIDTHS;
-        gpui_kit::base::Button::new(id)
-            .aria_selected(selected)
+        let hover_bg = if selected { p.selected } else { p.surface_alt };
+
+        let row_line = div()
             .h_flex()
+            .w_full()
             .items_center()
-            .gap(px(8.0))
-            .px(px(8.0))
-            .py(px(5.0))
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .when(selected, |this| this.bg(p.selected))
-            .hover(move |style| style.bg(p.surface_alt))
-            .on_click(move |_, _, cx| {
-                let _ = entity.update(cx, |view, cx| view.set_focus(focus, cx));
-            })
-            .children(cells.into_iter().enumerate().map(|(index, (text, color))| {
-                let cell = div().text_label().tabular_nums().text_color(color);
-                match widths.get(index).copied().flatten() {
-                    Some(width) => cell.w(px(width)).flex_none().text_right(),
+            .gap(px(6.0))
+            .children(cells.into_iter().map(|(text, color, width, right_align)| {
+                let mut cell = div().text_label().tabular_nums().text_color(color);
+                if right_align {
+                    cell = cell.text_right();
+                }
+                match width {
+                    Some(w) => cell.w(px(w)).flex_none().truncate(),
                     None => cell.flex_1().min_w(px(0.0)).truncate(),
                 }
                 .child(text)
-            }))
+            }));
+
+        gpui_kit::base::Button::new(id)
+            .items_stretch()
+            .aria_selected(selected)
+            .v_flex()
+            .w_full()
+            .gap(px(2.0))
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(4.0))
+            .border_l_2()
+            .border_color(if selected {
+                p.accent
+            } else {
+                gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
+            })
+            .when(selected, |this| this.bg(p.selected))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .focus_visible(move |style| style.border_1().border_color(p.accent))
+            .when_some(tooltip_hint, |this, tip| {
+                this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
+            .on_click(move |_, _, cx| {
+                let _ = entity.update(cx, |view, cx| view.set_focus(focus, cx));
+            })
+            .child(row_line)
+            .when_some(subtitle, |this, sub| {
+                this.child(
+                    div()
+                        .w_full()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .when(!selected, |d| d.truncate())
+                        .when(selected, |d| d.whitespace_normal())
+                        .child(sub),
+                )
+            })
     }
 
-    fn header_row(labels: [&'static str; 4], p: NeonPalette) -> impl IntoElement {
-        let widths = ROW_WIDTHS;
+    fn table_header(columns: &[(&str, Option<f32>, bool)], p: NeonPalette) -> Div {
         div()
             .h_flex()
-            .gap(px(8.0))
+            .w_full()
+            .items_center()
+            .gap(px(6.0))
             .px(px(8.0))
-            .children(labels.into_iter().zip(widths).map(|(label, width)| {
-                let cell = div().text_micro().text_color(p.muted);
-                match width {
-                    Some(width) => cell.w(px(width)).flex_none().text_right(),
-                    None => cell.flex_1(),
+            .pb(px(4.0))
+            .border_b_1()
+            .border_color(p.border)
+            .children(columns.iter().map(|&(label, width, right_align)| {
+                let mut cell = div().text_table_heading().text_color(p.muted);
+                if right_align {
+                    cell = cell.text_right();
                 }
-                .child(label)
+                match width {
+                    Some(w) => cell.w(px(w)).flex_none().truncate(),
+                    None => cell.flex_1().min_w(px(0.0)).truncate(),
+                }
+                .child(label.to_owned())
             }))
     }
 
@@ -598,187 +1222,277 @@ impl PlayerInsightsView {
         }
     }
 
+    fn trend_text_and_color(delta: Option<f64>, locale: Locale, p: NeonPalette) -> (String, Hsla) {
+        match delta {
+            Some(d) => {
+                let col = if d < -0.05 {
+                    p.success_text
+                } else if d > 0.05 {
+                    p.bad_text
+                } else {
+                    p.muted
+                };
+                (format_signed_decimal(locale, d, 1, 1), col)
+            }
+            None => ("—".to_owned(), p.muted),
+        }
+    }
+
+    fn pr_cost_of(loss: f64, total_decisions: usize) -> Option<f64> {
+        (total_decisions > 0).then(|| RATE_SCALE * loss / total_decisions as f64)
+    }
+
     fn render_ranking(
         &self,
         insights: &PlayerInsights,
         locale: Locale,
         p: NeonPalette,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let mut ranked: Vec<_> = insights
-            .categories
-            .iter()
-            .filter_map(|entry| entry.impact.map(|impact| (entry, impact)))
-            .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let weaknesses: Vec<_> = ranked
-            .iter()
-            .filter(|(_, impact)| *impact > 0.0)
-            .take(RANKED)
-            .collect();
-        let strengths: Vec<_> = ranked
-            .iter()
-            .rev()
-            .filter(|(_, impact)| *impact < 0.0)
-            .take(RANKED)
-            .collect();
-        let headers = [
-            t(locale, "group"),
-            t(locale, "ownRate"),
-            t(locale, "theirRate"),
-            t(locale, "impact"),
-        ];
-        let column = |title: &'static str,
-                      entries: Vec<&(&neondojo::player_insights::CategoryInsight, f64)>,
-                      color: Hsla| {
-            let mut list = div()
-                .v_flex()
-                .flex_1()
-                .min_w(px(280.0))
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_label()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color)
-                        .child(title),
-                )
-                .child(Self::header_row(headers, p));
-            if entries.is_empty() {
-                list = list.child(note(t(locale, "noneYet"), p));
-            }
-            for (entry, impact) in entries {
-                list = list.child(self.focus_row(
-                    SharedString::from(format!("insight-category-{:?}", entry.category)),
-                    InsightFocus::Category(entry.category),
-                    vec![
-                        (category_label(locale, entry.category).to_owned(), p.text),
-                        (rate_text(locale, entry.own.value()), p.accent),
-                        (rate_text(locale, entry.opponent.value()), p.muted),
-                        (
-                            impact_text(locale, Some(*impact)),
-                            Self::impact_color(Some(*impact), p),
-                        ),
-                    ],
-                    p,
-                    cx,
-                ));
-            }
-            list
-        };
-        card(t(locale, "strengthsWeaknesses"), p)
-            .child(note(t(locale, "impactHint"), p))
+    ) -> impl IntoElement + use<> {
+        let mode_entity = cx.entity().downgrade();
+        let controls = div()
+            .h_flex()
+            .items_center()
+            .gap(px(6.0))
             .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(16.0))
-                    .child(column(t(locale, "weaknesses"), weaknesses, p.bad_text))
-                    .child(column(t(locale, "strengths"), strengths, p.success_text)),
-            )
-    }
-
-    fn render_focus(&self, locale: Locale, p: NeonPalette, cx: &Context<Self>) -> impl IntoElement {
-        let practicable = self.hits.iter().filter(|hit| hit.practicable).count();
-        let entity = cx.entity().downgrade();
-        let title = I18n::format(
-            locale,
-            "player-insights",
-            "biggestMistakes",
-            &[("group", Param::from(self.focus_label(locale)))],
-        );
-        let boards = self
-            .hits
-            .iter()
-            .zip(&self.boards)
-            .enumerate()
-            .map(|(index, (hit, board))| {
-                let event = hit.to_open_analysis_event();
-                let entity = entity.clone();
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .w(px(260.0))
-                    .child(div().w(px(260.0)).h(px(180.0)).child(board.clone()))
-                    .child(
-                        div()
-                            .text_meta()
-                            .tabular_nums()
-                            .text_color(p.bad_text)
-                            .child(format!(
-                                "{}: {}",
-                                t(locale, "loss"),
-                                format_decimal(locale, hit.equity_loss, 3, 3)
-                            )),
+                RadioGroup::horizontal("player-insights-ranking-mode")
+                    .selected_index(
+                        RankingMode::ALL
+                            .iter()
+                            .position(|&m| m == self.ranking_mode),
                     )
-                    .child(div().text_meta().text_color(p.text).child(format!(
-                        "{}: {}",
-                        I18n::t(locale, "recurring-mistakes", "played"),
-                        localize_decision(locale, &hit.played)
-                    )))
-                    .child(div().text_meta().text_color(p.success_text).child(format!(
-                        "{}: {}",
-                        I18n::t(locale, "recurring-mistakes", "best"),
-                        localize_decision(locale, &hit.best)
-                    )))
-                    .when_some(event, |this, event| {
-                        this.child(
-                            ActionButton::new(SharedString::from(format!(
-                                "player-insights-open-{index}"
-                            )))
-                            .icon(ActionIconName::Analysis)
-                            .label(I18n::t(locale, "player-directory", "openMatch"))
-                            .ghost()
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                let event = event.clone();
-                                let _ = entity.update(cx, |_, cx| {
-                                    cx.emit(PlayerDetailEvent::Workspace(Box::new(event)));
-                                });
-                            }),
-                        )
-                    })
-            });
-        let practice_entity = cx.entity().downgrade();
-        card(title, p)
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(note(t(locale, "focusHint"), p))
-                    .when(practicable > 0, |this| {
-                        this.child(
-                            ActionButton::new("player-insights-practice")
-                                .icon(ActionIconName::Cards)
-                                .label(I18n::format(
-                                    locale,
-                                    "player-insights",
-                                    "practice",
-                                    &[("count", Param::from(practicable as i64))],
-                                ))
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    let _ = practice_entity
-                                        .update(cx, |view, cx| view.practice(window, cx));
-                                }),
-                        )
+                    .children(RankingMode::ALL.iter().map(|m| m.label(locale)))
+                    .on_change(move |&idx, _, cx| {
+                        let next = RankingMode::ALL[idx];
+                        let _ = mode_entity.update(cx, |view, cx| {
+                            if view.ranking_mode != next {
+                                view.ranking_mode = next;
+                                cx.emit(PlayerDetailEvent::PrefChanged(
+                                    PlayersPrefUpdate::RankingMode(next.as_pref_str().to_owned()),
+                                ));
+                                cx.notify();
+                            }
+                        });
                     }),
             )
-            .when(self.hits.is_empty() && !self.hits_loading, |this| {
-                this.child(note(t(locale, "noErrors"), p))
+            .child(info_icon_tooltip(
+                "player-insights-ranking-info",
+                t(locale, "impactHint"),
+                p,
+            ));
+
+        let cmp_lookup = |cat: InsightCategory| -> Option<f64> {
+            self.compare_insights.as_ref().and_then(|other| {
+                other
+                    .categories
+                    .iter()
+                    .find(|c| c.category == cat)
+                    .and_then(|c| c.own.value())
             })
-            .child(
+        };
+        let has_compare = self.compare_insights.is_some();
+        let total_decisions = insights.own.decisions;
+
+        let build_category_row = |entry: &CategoryInsight| {
+            let small = entry.own.decisions < SMALL_SAMPLE_THRESHOLD;
+            let n_text = format_int(locale, entry.own.decisions as i64);
+            let n_col = if small {
+                p.muted.opacity(0.65)
+            } else {
+                p.muted
+            };
+            let pr_cost = Self::pr_cost_of(entry.own.loss, total_decisions);
+            let (trend_txt, trend_col) = Self::trend_text_and_color(entry.trend_delta, locale, p);
+            let small_tip = small.then(|| {
+                SharedString::from(format!(
+                    "{} · {}",
+                    I18n::format(
+                        locale,
+                        "player-insights",
+                        "decisionsCount",
+                        &[("count", Param::from(entry.own.decisions as i64))],
+                    ),
+                    t(locale, "smallSampleHint")
+                ))
+            });
+
+            let mut cells = vec![
+                (
+                    category_label(locale, entry.category).to_owned(),
+                    if small { p.muted } else { p.text },
+                    None,
+                    false,
+                ),
+                (
+                    rate_text(locale, entry.own.value()),
+                    if small {
+                        p.accent.opacity(0.75)
+                    } else {
+                        p.accent
+                    },
+                    Some(58.0),
+                    true,
+                ),
+            ];
+            if has_compare {
+                cells.push((
+                    rate_text(locale, cmp_lookup(entry.category)),
+                    p.warning_text,
+                    Some(58.0),
+                    true,
+                ));
+            } else {
+                cells.push((
+                    rate_text(locale, entry.opponent.value()),
+                    p.muted,
+                    Some(58.0),
+                    true,
+                ));
+            }
+            match self.ranking_mode {
+                RankingMode::Absolute => {
+                    cells.push((
+                        pr_cost.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
+                        p.text,
+                        Some(60.0),
+                        true,
+                    ));
+                }
+                RankingMode::Impact => {
+                    cells.push((
+                        impact_text(locale, entry.impact),
+                        Self::impact_color(entry.impact, p),
+                        Some(60.0),
+                        true,
+                    ));
+                }
+            }
+            cells.push((n_text, n_col, Some(42.0), true));
+            cells.push((trend_txt, trend_col, Some(48.0), true));
+
+            self.focus_row_with_subtitle(
+                SharedString::from(format!("insight-category-{:?}", entry.category)),
+                InsightFocus::Category(entry.category),
+                cells,
+                None,
+                small_tip,
+                p,
+                cx,
+            )
+        };
+
+        let cmp_col_label: String = self
+            .compare
+            .as_ref()
+            .filter(|_| has_compare)
+            .map(|c| c.name.to_string())
+            .unwrap_or_else(|| t(locale, "theirRate").to_owned());
+
+        let body = match self.ranking_mode {
+            RankingMode::Absolute => {
+                // Show ALL 8 categories sorted by PR cost descending (fallback to own rate).
+                let mut all: Vec<&CategoryInsight> = insights.categories.iter().collect();
+                all.sort_by(|a, b| {
+                    b.own.loss.total_cmp(&a.own.loss).then_with(|| {
+                        b.own
+                            .value()
+                            .unwrap_or(-1.0)
+                            .total_cmp(&a.own.value().unwrap_or(-1.0))
+                    })
+                });
+                let mut tbl = div()
+                    .id("player-insights-ranking-absolute")
+                    .test_support()
+                    .v_flex()
+                    .gap(px(2.0))
+                    .child(Self::table_header(
+                        &[
+                            (t(locale, "group"), None, false),
+                            (t(locale, "ownRate"), Some(58.0), true),
+                            (&cmp_col_label, Some(58.0), true),
+                            (t(locale, "prCostColumn"), Some(60.0), true),
+                            ("n", Some(42.0), true),
+                            (t(locale, "trendDeltaColumn"), Some(48.0), true),
+                        ],
+                        p,
+                    ));
+                for entry in all {
+                    tbl = tbl.child(build_category_row(entry));
+                }
+                tbl.into_any_element()
+            }
+            RankingMode::Impact => {
+                // Show ALL 8 categories split into Weaknesses (impact > 0) and Strengths (impact <= 0 or None),
+                // separated by a crisp 1px vertical divider.
+                let mut weaknesses: Vec<&CategoryInsight> = insights
+                    .categories
+                    .iter()
+                    .filter(|e| e.impact.is_some_and(|v| v > 0.0))
+                    .collect();
+                weaknesses
+                    .sort_by(|a, b| b.impact.unwrap_or(0.0).total_cmp(&a.impact.unwrap_or(0.0)));
+                let mut strengths: Vec<&CategoryInsight> = insights
+                    .categories
+                    .iter()
+                    .filter(|e| e.impact.is_none_or(|v| v <= 0.0))
+                    .collect();
+                strengths
+                    .sort_by(|a, b| a.impact.unwrap_or(0.0).total_cmp(&b.impact.unwrap_or(0.0)));
+
+                let build_side =
+                    |title: &'static str, entries: Vec<&CategoryInsight>, title_col: Hsla| {
+                        let mut col = div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w(px(240.0))
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(title_col)
+                                    .pb(px(2.0))
+                                    .child(title),
+                            )
+                            .child(Self::table_header(
+                                &[
+                                    (t(locale, "group"), None, false),
+                                    (t(locale, "ownRate"), Some(58.0), true),
+                                    (&cmp_col_label, Some(58.0), true),
+                                    (t(locale, "impact"), Some(60.0), true),
+                                    ("n", Some(42.0), true),
+                                    (t(locale, "trendDeltaColumn"), Some(48.0), true),
+                                ],
+                                p,
+                            ));
+                        if entries.is_empty() {
+                            col = col.child(div().py(px(6.0)).child(note(t(locale, "noneYet"), p)));
+                        }
+                        for entry in entries {
+                            col = col.child(build_category_row(entry));
+                        }
+                        col
+                    };
+
                 div()
-                    .id("player-insights-mini-boards")
+                    .id("player-insights-ranking-impact")
                     .test_support()
                     .h_flex()
                     .flex_wrap()
-                    .gap(px(14.0))
-                    .children(boards),
-            )
+                    .items_stretch()
+                    .gap(px(12.0))
+                    .child(build_side(t(locale, "weaknesses"), weaknesses, p.bad_text))
+                    .child(div().w(px(1.0)).bg(p.border).flex_none())
+                    .child(build_side(
+                        t(locale, "strengths"),
+                        strengths,
+                        p.success_text,
+                    ))
+                    .into_any_element()
+            }
+        };
+
+        card_with_header(t(locale, "strengthsWeaknesses"), controls, p).child(body)
     }
 
     fn render_themes(
@@ -787,49 +1501,131 @@ impl PlayerInsightsView {
         locale: Locale,
         p: NeonPalette,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let per_hundred = |rate: Rate, base: Rate| {
-            (base.decisions > 0).then(|| 100.0 * rate.decisions as f64 / base.decisions as f64)
+    ) -> impl IntoElement + use<> {
+        let per_100 = |errors: u64, base: Rate| {
+            (base.decisions > 0).then(|| 100.0 * errors as f64 / base.decisions as f64)
         };
-        let count = |value: Option<f64>| {
-            value.map_or_else(
-                || "—".to_owned(),
-                |value| format_decimal(locale, value, 1, 1),
-            )
+        let fmt_opt = |value: Option<f64>| {
+            value.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 1, 1))
         };
-        let mut list = card(t(locale, "themes"), p)
-            .child(note(t(locale, "themesHint"), p))
-            .child(Self::header_row(
-                [
-                    t(locale, "theme"),
-                    t(locale, "ownPer100"),
-                    t(locale, "theirPer100"),
-                    t(locale, "impact"),
-                ],
-                p,
-            ));
-        for entry in &insights.themes {
-            if entry.own.decisions == 0 && entry.opponent.decisions == 0 {
-                continue;
+
+        let mut entries: Vec<_> = insights
+            .themes
+            .iter()
+            .filter(|e| e.errors_ge_error > 0 || e.own.decisions > 0 || e.opponent.decisions > 0)
+            .collect();
+        match self.ranking_mode {
+            RankingMode::Absolute => {
+                entries.sort_by(|a, b| b.own.loss.total_cmp(&a.own.loss));
             }
-            list = list.child(self.focus_row(
+            RankingMode::Impact => {
+                entries.sort_by(|a, b| {
+                    b.impact
+                        .unwrap_or(f64::MIN)
+                        .total_cmp(&a.impact.unwrap_or(f64::MIN))
+                });
+            }
+        }
+
+        let has_compare = self.compare_insights.is_some();
+        let cmp_label: String = self
+            .compare
+            .as_ref()
+            .filter(|_| has_compare)
+            .map(|c| c.name.to_string())
+            .unwrap_or_else(|| t(locale, "theirPer100").to_owned());
+
+        let mut list = card_with_header(
+            t(locale, "themes"),
+            info_icon_tooltip("player-insights-themes-info", t(locale, "themesHint"), p),
+            p,
+        )
+        .flex_1()
+        .min_w(px(300.0));
+
+        if entries.is_empty() {
+            return list.child(
+                div()
+                    .id("player-insights-themes-empty")
+                    .test_support()
+                    .py(px(8.0))
+                    .child(note(t(locale, "themesEmpty"), p)),
+            );
+        }
+
+        list = list.child(Self::table_header(
+            &[
+                (t(locale, "theme"), None, false),
+                (t(locale, "ownPer100"), Some(64.0), true),
+                (&cmp_label, Some(64.0), true),
+                (t(locale, "prCostColumn"), Some(58.0), true),
+                ("n", Some(38.0), true),
+                (t(locale, "trendDeltaColumn"), Some(46.0), true),
+            ],
+            p,
+        ));
+
+        let total_decisions = insights.own.decisions;
+        for entry in entries {
+            let own_count = if entry.errors_ge_error > 0 {
+                entry.errors_ge_error
+            } else {
+                entry.own.decisions as u64
+            };
+            let own_rate = per_100(own_count, insights.own_checker);
+            let second_val = if let Some(other) = &self.compare_insights {
+                let c_entry = other.themes.iter().find(|t| t.theme == entry.theme);
+                let c_rate = c_entry.and_then(|ce| {
+                    let c_cnt = if ce.errors_ge_error > 0 {
+                        ce.errors_ge_error
+                    } else {
+                        ce.own.decisions as u64
+                    };
+                    per_100(c_cnt, other.own_checker)
+                });
+                (fmt_opt(c_rate), p.warning_text)
+            } else {
+                let opp_rate = per_100(entry.opponent.decisions as u64, insights.opponent_checker);
+                (fmt_opt(opp_rate), p.muted)
+            };
+
+            let pr_cost = Self::pr_cost_of(entry.own.loss, total_decisions);
+            let small = (own_count as usize) < SMALL_SAMPLE_THRESHOLD;
+            let (trend_txt, trend_col) = Self::trend_text_and_color(entry.trend_delta, locale, p);
+            let tip = small.then(|| SharedString::from(t(locale, "smallSampleHint")));
+
+            list = list.child(self.focus_row_with_subtitle(
                 SharedString::from(format!("insight-theme-{}", entry.theme.label())),
                 InsightFocus::Theme(entry.theme),
                 vec![
-                    (theme_label(locale, entry.theme).to_owned(), p.text),
                     (
-                        count(per_hundred(entry.own, insights.own_checker)),
-                        p.accent,
+                        theme_label(locale, entry.theme).to_owned(),
+                        p.text,
+                        None,
+                        false,
+                    ),
+                    (fmt_opt(own_rate), p.accent, Some(64.0), true),
+                    (second_val.0, second_val.1, Some(64.0), true),
+                    (
+                        pr_cost.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
+                        p.text,
+                        Some(58.0),
+                        true,
                     ),
                     (
-                        count(per_hundred(entry.opponent, insights.opponent_checker)),
-                        p.muted,
+                        format_int(locale, own_count as i64),
+                        if small {
+                            p.muted.opacity(0.65)
+                        } else {
+                            p.muted
+                        },
+                        Some(38.0),
+                        true,
                     ),
-                    (
-                        impact_text(locale, entry.impact),
-                        Self::impact_color(entry.impact, p),
-                    ),
+                    (trend_txt, trend_col, Some(46.0), true),
                 ],
+                None,
+                tip,
                 p,
                 cx,
             ));
@@ -843,57 +1639,291 @@ impl PlayerInsightsView {
         locale: Locale,
         p: NeonPalette,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
+        let per_100 = |errors: u64, base: Rate| {
+            (base.decisions > 0).then(|| 100.0 * errors as f64 / base.decisions as f64)
+        };
+        let fmt_opt = |value: Option<f64>| {
+            value.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 1, 1))
+        };
+
         let mut notes: Vec<_> = insights
             .notes
             .iter()
-            .filter(|entry| entry.own.decisions > 0)
+            .filter(|entry| entry.errors_ge_error > 0 || entry.own.decisions > 0)
             .collect();
-        notes.sort_by(|a, b| {
-            b.impact
-                .unwrap_or(f64::MIN)
-                .total_cmp(&a.impact.unwrap_or(f64::MIN))
-        });
-        let mut list = card(t(locale, "coachNotes"), p).child(note(t(locale, "coachNotesHint"), p));
-        if notes.is_empty() {
-            return list.child(note(t(locale, "noneYet"), p));
+        match self.ranking_mode {
+            RankingMode::Absolute => {
+                notes.sort_by(|a, b| b.own.loss.total_cmp(&a.own.loss));
+            }
+            RankingMode::Impact => {
+                notes.sort_by(|a, b| {
+                    b.impact
+                        .unwrap_or(f64::MIN)
+                        .total_cmp(&a.impact.unwrap_or(f64::MIN))
+                });
+            }
         }
-        list = list.child(Self::header_row(
-            [
-                t(locale, "note"),
-                t(locale, "ownErrors"),
-                t(locale, "theirErrors"),
-                t(locale, "impact"),
+
+        let has_compare = self.compare_insights.is_some();
+        let cmp_label: String = self
+            .compare
+            .as_ref()
+            .filter(|_| has_compare)
+            .map(|c| c.name.to_string())
+            .unwrap_or_else(|| t(locale, "theirPer100").to_owned());
+
+        let mut list = card_with_header(
+            t(locale, "coachNotes"),
+            info_icon_tooltip("player-insights-notes-info", t(locale, "coachNotesHint"), p),
+            p,
+        )
+        .flex_1()
+        .min_w(px(300.0));
+
+        if notes.is_empty() {
+            return list.child(div().py(px(8.0)).child(note(t(locale, "noneYet"), p)));
+        }
+
+        list = list.child(Self::table_header(
+            &[
+                (t(locale, "note"), None, false),
+                (t(locale, "ownPer100"), Some(64.0), true),
+                (&cmp_label, Some(64.0), true),
+                (t(locale, "prCostColumn"), Some(58.0), true),
+                (t(locale, "trendDeltaColumn"), Some(46.0), true),
             ],
             p,
         ));
+
+        let total_decisions = insights.own.decisions;
         for entry in notes {
-            list = list
-                .child(self.focus_row(
-                    SharedString::from(format!("insight-note-{}", entry.note.bit())),
-                    InsightFocus::Note(entry.note),
-                    vec![
-                        (note_label(locale, entry.note).to_owned(), p.text),
-                        (format_int(locale, entry.own.decisions as i64), p.accent),
-                        (format_int(locale, entry.opponent.decisions as i64), p.muted),
-                        (
-                            impact_text(locale, entry.impact),
-                            Self::impact_color(entry.impact, p),
-                        ),
-                    ],
-                    p,
-                    cx,
-                ))
+            let own_count = if entry.errors_ge_error > 0 {
+                entry.errors_ge_error
+            } else {
+                entry.own.decisions as u64
+            };
+            let own_rate = per_100(own_count, insights.own_checker);
+            let second_val = if let Some(other) = &self.compare_insights {
+                let c_entry = other.notes.iter().find(|n| n.note == entry.note);
+                let c_rate = c_entry.and_then(|ce| {
+                    let c_cnt = if ce.errors_ge_error > 0 {
+                        ce.errors_ge_error
+                    } else {
+                        ce.own.decisions as u64
+                    };
+                    per_100(c_cnt, other.own_checker)
+                });
+                (fmt_opt(c_rate), p.warning_text)
+            } else {
+                let opp_rate = per_100(entry.opponent.decisions as u64, insights.opponent_checker);
+                (fmt_opt(opp_rate), p.muted)
+            };
+            let pr_cost = Self::pr_cost_of(entry.own.loss, total_decisions);
+            let (trend_txt, trend_col) = Self::trend_text_and_color(entry.trend_delta, locale, p);
+            let advice: SharedString = note_advice(locale, entry.note).into();
+
+            list = list.child(self.focus_row_with_subtitle(
+                SharedString::from(format!("insight-note-{}", entry.note.bit())),
+                InsightFocus::Note(entry.note),
+                vec![
+                    (
+                        note_label(locale, entry.note).to_owned(),
+                        p.text,
+                        None,
+                        false,
+                    ),
+                    (fmt_opt(own_rate), p.accent, Some(64.0), true),
+                    (second_val.0, second_val.1, Some(64.0), true),
+                    (
+                        pr_cost.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
+                        p.text,
+                        Some(58.0),
+                        true,
+                    ),
+                    (trend_txt, trend_col, Some(46.0), true),
+                ],
+                Some(advice.clone()),
+                Some(advice),
+                p,
+                cx,
+            ));
+        }
+
+        list.child(
+            div()
+                .pt(px(4.0))
+                .child(note(t(locale, "notesOverlapHint"), p)),
+        )
+    }
+
+    fn render_score_situations(
+        &self,
+        insights: &PlayerInsights,
+        locale: Locale,
+        p: NeonPalette,
+    ) -> Option<gpui_kit::AnyElement> {
+        let rows: Vec<_> = insights
+            .score_situations
+            .iter()
+            .filter(|s| s.own.decisions > 0)
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let total_decisions = insights.own.decisions;
+        let last_col_label = match self.ranking_mode {
+            RankingMode::Absolute => t(locale, "prCostColumn"),
+            RankingMode::Impact => t(locale, "impact"),
+        };
+
+        let mut tbl = card_with_header(
+            t(locale, "scoreSituationsTitle"),
+            div()
+                .text_meta()
+                .tabular_nums()
+                .text_color(p.muted)
+                .child(I18n::format(
+                    locale,
+                    "player-insights",
+                    "decisionsCount",
+                    &[("count", Param::from(insights.own.decisions as i64))],
+                )),
+            p,
+        )
+        .id("player-insights-score-situations")
+        .test_support()
+        .child(Self::table_header(
+            &[
+                (t(locale, "group"), None, false),
+                ("n", Some(52.0), true),
+                (t(locale, "checkerRate"), Some(72.0), true),
+                (t(locale, "cubeRate"), Some(72.0), true),
+                (t(locale, "lossRate"), Some(72.0), true),
+                (last_col_label, Some(66.0), true),
+                (t(locale, "blunderRate"), Some(64.0), true),
+            ],
+            p,
+        ));
+
+        for entry in rows {
+            let small = entry.own.decisions < SMALL_SAMPLE_THRESHOLD;
+            let (metric_txt, metric_col) = match self.ranking_mode {
+                RankingMode::Absolute => (
+                    Self::pr_cost_of(entry.own.loss, total_decisions)
+                        .map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
+                    p.text,
+                ),
+                RankingMode::Impact => (
+                    impact_text(locale, entry.impact),
+                    Self::impact_color(entry.impact, p),
+                ),
+            };
+            let blunder_cell = format_int(locale, entry.blunders as i64);
+
+            let row_div = div()
+                .id(SharedString::from(format!(
+                    "insight-score-{}",
+                    entry.situation.label()
+                )))
+                .test_support()
+                .h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .py(px(5.0))
+                .border_b_1()
+                .border_color(p.border.opacity(0.45))
+                .when(small, |el| {
+                    let tip: SharedString = t(locale, "smallSampleHint").into();
+                    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
                 .child(
                     div()
-                        .px(px(8.0))
-                        .pb(px(4.0))
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(note_advice(locale, entry.note)),
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_label()
+                        .text_color(if small { p.muted } else { p.text })
+                        .child(score_situation_label(locale, entry.situation)),
+                )
+                .child(
+                    div()
+                        .w(px(52.0))
+                        .flex_none()
+                        .text_right()
+                        .text_label()
+                        .tabular_nums()
+                        .text_color(if small {
+                            p.muted.opacity(0.65)
+                        } else {
+                            p.muted
+                        })
+                        .child(format_int(locale, entry.own.decisions as i64)),
+                )
+                .child(
+                    div()
+                        .w(px(72.0))
+                        .flex_none()
+                        .text_right()
+                        .text_label()
+                        .tabular_nums()
+                        .text_color(p.text)
+                        .child(rate_text(locale, entry.own_checker.value())),
+                )
+                .child(
+                    div()
+                        .w(px(72.0))
+                        .flex_none()
+                        .text_right()
+                        .text_label()
+                        .tabular_nums()
+                        .text_color(p.text)
+                        .child(rate_text(locale, entry.own_cube.value())),
+                )
+                .child(
+                    div()
+                        .w(px(72.0))
+                        .flex_none()
+                        .text_right()
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .tabular_nums()
+                        .text_color(if small {
+                            p.accent.opacity(0.75)
+                        } else {
+                            p.accent
+                        })
+                        .child(rate_text(locale, entry.own.value())),
+                )
+                .child(
+                    div()
+                        .w(px(66.0))
+                        .flex_none()
+                        .text_right()
+                        .text_label()
+                        .tabular_nums()
+                        .text_color(metric_col)
+                        .child(metric_txt),
+                )
+                .child(
+                    div()
+                        .w(px(64.0))
+                        .flex_none()
+                        .text_right()
+                        .text_label()
+                        .tabular_nums()
+                        .text_color(if entry.blunders > 0 {
+                            p.bad_text
+                        } else {
+                            p.muted
+                        })
+                        .child(blunder_cell),
                 );
+            tbl = tbl.child(row_div);
         }
-        list
+        Some(tbl.into_any_element())
     }
 
     fn render_cube(
@@ -903,43 +1933,75 @@ impl PlayerInsightsView {
         p: NeonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let point = |tendency: &CubeTendency, color: Hsla, label: String| {
+    ) -> impl IntoElement + use<> {
+        let make_point = |tendency: &CubeTendency, color: Hsla, label: String| {
             let doubling = tendency.doubling();
             let taking = tendency.taking();
-            (doubling.is_some() || taking.is_some()).then_some(QuadrantPoint {
-                doubling,
-                taking,
-                color,
-                label,
-                tooltip: None,
+            (doubling.is_some() || taking.is_some()).then(|| {
+                let d_str = doubling.map_or_else(
+                    || "—".to_owned(),
+                    |v| format_signed_decimal(locale, v, 2, 2),
+                );
+                let t_str = taking.map_or_else(
+                    || "—".to_owned(),
+                    |v| format_signed_decimal(locale, v, 2, 2),
+                );
+                let tip = format!(
+                    "{label}: {}",
+                    I18n::format(
+                        locale,
+                        "player-insights",
+                        "cubeQuadrantTooltip",
+                        &[
+                            ("doubling", Param::from(d_str)),
+                            ("taking", Param::from(t_str)),
+                        ],
+                    )
+                );
+                QuadrantPoint {
+                    doubling,
+                    taking,
+                    color,
+                    label,
+                    tooltip: Some(tip.into()),
+                }
             })
         };
+
         let mut points: Vec<_> = [
-            point(
+            make_point(
                 &insights.opponent_cube_tendency,
                 p.muted,
                 t(locale, "legendOpponents").to_owned(),
             ),
-            point(&insights.cube, p.accent, t(locale, "legendOwn").to_owned()),
+            make_point(&insights.cube, p.accent, t(locale, "legendOwn").to_owned()),
         ]
         .into_iter()
         .flatten()
         .collect();
         if let (Some(other), Some(choice)) = (&self.compare_insights, &self.compare) {
-            points.extend(point(&other.cube, p.warning_text, choice.name.to_string()));
+            points.extend(make_point(
+                &other.cube,
+                p.warning_text,
+                choice.name.to_string(),
+            ));
         }
-        let share = |count: &CubeErrorCount| {
-            count.share().map_or_else(
-                || "—".to_owned(),
-                |share| {
-                    format!(
-                        "{} ({}/{})",
-                        format_percent(locale, share, 0),
-                        count.errors,
-                        count.opportunities
-                    )
-                },
+
+        let fmt_share = |count: &CubeErrorCount| {
+            if count.opportunities == 0 {
+                return "—".to_owned();
+            }
+            let errs = if count.errors_ge_error > 0 || count.errors == 0 {
+                count.errors_ge_error as usize
+            } else {
+                count.errors
+            };
+            let share = errs as f64 / count.opportunities as f64;
+            format!(
+                "{} ({}/{})",
+                format_percent(locale, share, 0),
+                errs,
+                count.opportunities
             )
         };
         let kind_count = |tendency: &CubeTendency, kind: MistakeKind| match kind {
@@ -948,85 +2010,616 @@ impl PlayerInsightsView {
             MistakeKind::WrongTake => tendency.wrong_takes,
             _ => tendency.wrong_passes,
         };
+
+        let has_compare = self.compare_insights.is_some();
+        let cmp_col_label: String = self
+            .compare
+            .as_ref()
+            .filter(|_| has_compare)
+            .map(|c| c.name.to_string())
+            .unwrap_or_else(|| t(locale, "theirShare").to_owned());
+
         let mut table =
             div()
                 .v_flex()
                 .flex_1()
-                .min_w(px(320.0))
+                .min_w(px(340.0))
                 .gap(px(2.0))
-                .child(Self::header_row(
-                    [
-                        t(locale, "cubeError"),
-                        t(locale, "ownShare"),
-                        t(locale, "theirShare"),
-                        t(locale, "loss"),
+                .child(Self::table_header(
+                    &[
+                        (t(locale, "cubeError"), None, false),
+                        (t(locale, "ownShare"), Some(112.0), true),
+                        (&cmp_col_label, Some(112.0), true),
+                        (t(locale, "prCostColumn"), Some(64.0), true),
+                        (t(locale, "trendDeltaColumn"), Some(48.0), true),
                     ],
                     p,
                 ));
+
+        let total_decisions = insights.own.decisions;
         for kind in CUBE_KINDS {
             let own = kind_count(&insights.cube, kind);
-            let opponent = kind_count(&insights.opponent_cube_tendency, kind);
-            table = table.child(self.focus_row(
+            let second_cell = if let Some(other) = &self.compare_insights {
+                (fmt_share(&kind_count(&other.cube, kind)), p.warning_text)
+            } else {
+                (
+                    fmt_share(&kind_count(&insights.opponent_cube_tendency, kind)),
+                    p.muted,
+                )
+            };
+            let pr_cost = Self::pr_cost_of(own.loss, total_decisions);
+            let (trend_txt, trend_col) = Self::trend_text_and_color(own.trend_delta, locale, p);
+
+            table = table.child(self.focus_row_with_subtitle(
                 SharedString::from(format!("insight-cube-{}", kind_key(kind))),
                 InsightFocus::Cube(kind),
                 vec![
-                    (cube_kind_label(locale, kind).to_owned(), p.text),
-                    (share(&own), p.accent),
-                    (share(&opponent), p.muted),
-                    (format_decimal(locale, own.loss, 2, 2), p.bad_text),
+                    (
+                        cube_kind_label(locale, kind).to_owned(),
+                        p.text,
+                        None,
+                        false,
+                    ),
+                    (fmt_share(&own), p.accent, Some(112.0), true),
+                    (second_cell.0, second_cell.1, Some(112.0), true),
+                    (
+                        pr_cost.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
+                        if own.loss > 0.001 {
+                            p.bad_text
+                        } else {
+                            p.muted
+                        },
+                        Some(64.0),
+                        true,
+                    ),
+                    (trend_txt, trend_col, Some(48.0), true),
                 ],
+                None,
+                None,
                 p,
                 cx,
             ));
         }
-        table = table.child(div().pt(px(6.0)).child(figure(
-            t(locale, "cubeVersus"),
-            format!(
-                "{} · {}",
-                rate_text(locale, insights.own_cube.value()),
-                rate_text(locale, insights.opponent_cube.value())
+
+        // Compact Cube Stages breakdown strip (`initial_double`, `redouble`, `initial_take`, `recube_take`)
+        let stages = [
+            (
+                "initial-double",
+                t(locale, "cubeInitialDouble"),
+                insights.cube_stages.initial_double,
             ),
-            p.accent,
+            (
+                "redouble",
+                t(locale, "cubeRedouble"),
+                insights.cube_stages.redouble,
+            ),
+            (
+                "initial-take",
+                t(locale, "cubeInitialTake"),
+                insights.cube_stages.initial_take,
+            ),
+            (
+                "recube-take",
+                t(locale, "cubeRecubeTake"),
+                insights.cube_stages.recube_take,
+            ),
+        ];
+        let has_stages = stages.iter().any(|(_, _, s)| s.opportunities > 0);
+        let stage_tile = |id_suffix: &str, label: &'static str, s: CubeStageCount| {
+            let sub = if s.opportunities > 0 {
+                let err_pct = s
+                    .error_rate()
+                    .map(|r| format_percent(locale, r, 0))
+                    .unwrap_or_else(|| "0%".to_owned());
+                Some(SharedString::from(format!(
+                    "{err_pct} · {}/{} (n={})",
+                    s.errors_ge_error,
+                    s.opportunities,
+                    format_int(locale, s.opportunities as i64)
+                )))
+            } else {
+                None
+            };
+            figure_with_subtext(
+                label,
+                rate_text(locale, s.rate()),
+                sub,
+                if s.opportunities > 0 { p.text } else { p.muted },
+                p,
+            )
+            .id(SharedString::from(format!(
+                "insight-cube-stage-{id_suffix}"
+            )))
+            .test_support()
+        };
+
+        card_with_header(
+            t(locale, "cube"),
+            info_icon_tooltip("player-insights-cube-info", t(locale, "cubeHint"), p),
             p,
-        )));
-        card(t(locale, "cube"), p)
-            .child(note(t(locale, "cubeHint"), p))
+        )
+        .child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .id("player-insights-cube-quadrant")
+                        .test_support()
+                        .role(gpui_kit::Role::Group)
+                        .aria_label(t(locale, "cube"))
+                        .child(if points.is_empty() {
+                            note(t(locale, "noCube"), p).into_any_element()
+                        } else {
+                            cube_quadrant(
+                                CubeQuadrantConfig {
+                                    id: "player-insights-cube-quadrant-chart".into(),
+                                    points,
+                                    axis_labels: [
+                                        t(locale, "doublesLate").to_owned(),
+                                        t(locale, "doublesEarly").to_owned(),
+                                        t(locale, "takesTooMuch").to_owned(),
+                                        t(locale, "passesTooMuch").to_owned(),
+                                    ],
+                                    locale,
+                                },
+                                p,
+                                window,
+                                cx,
+                            )
+                            .into_any_element()
+                        }),
+                )
+                .child(table),
+        )
+        .when(has_stages, |card_el| {
+            card_el.child(
+                div()
+                    .id("player-insights-cube-stages")
+                    .test_support()
+                    .v_flex()
+                    .gap(px(6.0))
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.muted)
+                            .child(t(locale, "cubeStagesTitle")),
+                    )
+                    .child(
+                        div().h_flex().flex_wrap().gap(px(8.0)).children(
+                            stages
+                                .into_iter()
+                                .map(|(suffix, label, s)| stage_tile(suffix, label, s)),
+                        ),
+                    ),
+            )
+        })
+    }
+
+    fn render_inspector(
+        &self,
+        locale: Locale,
+        p: NeonPalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let practicable = self.hits.iter().filter(|hit| hit.practicable).count();
+        let title = I18n::format(
+            locale,
+            "player-insights",
+            "biggestMistakes",
+            &[("group", Param::from(self.focus_label(locale)))],
+        );
+        let clear_ent = cx.entity().downgrade();
+        let practice_ent = cx.entity().downgrade();
+        let deck_ent = cx.entity().downgrade();
+        let explore_ent = cx.entity().downgrade();
+        let toggle_ent = cx.entity().downgrade();
+        let open_ent = cx.entity().downgrade();
+
+        let active_hit = self.hits.get(self.selected_hit_index);
+        let has_focus = self.focus != InsightFocus::All;
+
+        let header = div()
+            .v_flex()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_panel()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(title),
+                    )
+                    .when(has_focus, |row| {
+                        row.child(
+                            gpui_kit::base::Button::new("player-insights-clear-focus")
+                                .h_flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(p.accent)
+                                .bg(p.selected)
+                                .text_meta()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.accent)
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    let _ = clear_ent.update(cx, |v, cx| v.clear_focus(cx));
+                                })
+                                .child(I18n::t(locale, "player-directory", "clearFocus"))
+                                .child("×"),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .h_flex()
                     .flex_wrap()
-                    .items_start()
-                    .gap(px(16.0))
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(practicable > 0, |row| {
+                        row.child(
+                            ActionButton::new("player-insights-practice")
+                                .icon(ActionIconName::Cards)
+                                .label(I18n::format(
+                                    locale,
+                                    "player-insights",
+                                    "practice",
+                                    &[("count", Param::from(practicable as i64))],
+                                ))
+                                .primary()
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    let _ = practice_ent.update(cx, |v, cx| v.practice(window, cx));
+                                }),
+                        )
+                    })
+                    .when(active_hit.is_some(), |row| {
+                        row.child(
+                            ActionButton::new("player-insights-add-deck")
+                                .icon(ActionIconName::Deck)
+                                .label(t(locale, "addToDeck"))
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    let _ = deck_ent
+                                        .update(cx, |v, cx| v.add_active_hit_to_deck(window, cx));
+                                }),
+                        )
+                    })
+                    .child(
+                        ActionButton::new("player-insights-explore-positions")
+                            .icon(ActionIconName::Open)
+                            .label(t(locale, "exploreInPositions"))
+                            .ghost()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                let _ = explore_ent.update(cx, |v, cx| {
+                                    let preset = v.build_search_preset();
+                                    cx.emit(PlayerDetailEvent::SearchDecisions(preset));
+                                });
+                            }),
+                    ),
+            );
+
+        let active_preview = active_hit.map(|hit| {
+            let score_pill = if hit.match_length == 0 {
+                t(locale, "scoreMoney").to_owned()
+            } else if let Some([a, b]) = hit.away {
+                format!("{a}a–{b}a")
+            } else {
+                I18n::match_length(locale, hit.match_length)
+            };
+            let engine_pill = hit
+                .depth
+                .clone()
+                .filter(|d| !d.trim().is_empty())
+                .map(|d| format!("{} · {d}", hit.engine))
+                .or_else(|| {
+                    hit.plies
+                        .map(|plies| format!("{} · {plies}-ply", hit.engine))
+                })
+                .unwrap_or_else(|| hit.engine.clone());
+
+            let sev = severity_for_loss(hit.equity_loss);
+            let sev_style = SeverityStyle::resolve(sev, &p);
+            let is_checker = hit.kind == "checker";
+            let open_event = hit.to_open_analysis_event();
+
+            let chip = |text: String, fg: Hsla, bg: Hsla, border: Hsla| {
+                div()
+                    .px(px(6.0))
+                    .py(px(1.5))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(border)
+                    .bg(bg)
+                    .text_micro()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(fg)
+                    .child(text)
+            };
+
+            div()
+                .id("player-insights-active-hit")
+                .test_support()
+                .v_flex()
+                .gap(px(8.0))
+                .p(px(10.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surface_alt)
+                // Metadata strip: score, Crawford, cube, game plan, engine/depth
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(chip(score_pill, p.text, p.surface, p.border))
+                        .when(hit.crawford, |row| {
+                            row.child(chip(
+                                "Crawford".to_owned(),
+                                p.warning_text,
+                                p.warning_bg,
+                                p.warning_border,
+                            ))
+                        })
+                        .child(chip(
+                            format!("{}×", hit.cube_value.max(1)),
+                            p.muted,
+                            p.surface,
+                            p.border,
+                        ))
+                        .child(chip(
+                            game_plan_label(locale, hit.game_plan).to_owned(),
+                            p.muted,
+                            p.surface,
+                            p.border,
+                        ))
+                        .child(chip(engine_pill, p.muted, p.surface, p.border)),
+                )
+                // Board canvas with pip counts
+                .child(
+                    div()
+                        .id("player-insights-mini-boards")
+                        .test_support()
+                        .w_full()
+                        .h(px(216.0))
+                        .child(self.board.clone()),
+                )
+                // Loss badge + Played/Best arrow toggle + Open match
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(sev_style.border)
+                                .bg(sev_style.bg)
+                                .text_meta()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .tabular_nums()
+                                .text_color(sev_style.fg)
+                                .child(format!(
+                                    "−{} {}",
+                                    format_decimal(locale, hit.equity_loss, 3, 3),
+                                    sev_style.symbol
+                                )),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .when(is_checker, |row| {
+                                    row.child(
+                                        ActionButton::new("player-insights-toggle-played-best")
+                                            .icon(ActionIconName::View)
+                                            .label(if self.show_best_arrow {
+                                                t(locale, "showingBest")
+                                            } else {
+                                                t(locale, "showingPlayed")
+                                            })
+                                            .tooltip(t(locale, "togglePlayedBest"))
+                                            .active(self.show_best_arrow)
+                                            .ghost()
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = toggle_ent
+                                                    .update(cx, |v, cx| v.toggle_played_best(cx));
+                                            }),
+                                    )
+                                })
+                                .when_some(open_event, |row, event| {
+                                    let ent = open_ent.clone();
+                                    row.child(
+                                        ActionButton::new("player-insights-open-active")
+                                            .icon(ActionIconName::Analysis)
+                                            .label(I18n::t(locale, "player-directory", "openMatch"))
+                                            .ghost()
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                let ev = event.clone();
+                                                let _ = ent.update(cx, |_, cx| {
+                                                    cx.emit(PlayerDetailEvent::Workspace(
+                                                        Box::new(ev),
+                                                    ));
+                                                });
+                                            }),
+                                    )
+                                }),
+                        ),
+                )
+                // Played & Best decision lines
+                .child(
+                    div()
+                        .v_flex()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_meta()
+                                .text_color(p.text)
+                                .truncate()
+                                .child(format!(
+                                    "{}: {}",
+                                    I18n::t(locale, "recurring-mistakes", "played"),
+                                    localize_decision(locale, &hit.played)
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_meta()
+                                .text_color(p.success_text)
+                                .truncate()
+                                .child(format!(
+                                    "{}: {}",
+                                    I18n::t(locale, "recurring-mistakes", "best"),
+                                    localize_decision(locale, &hit.best)
+                                )),
+                        ),
+                )
+        });
+
+        let list_ent = cx.entity().downgrade();
+        let mut hit_list = div()
+            .id("player-insights-hit-list")
+            .test_support()
+            .v_flex()
+            .flex_1()
+            .min_h(px(120.0))
+            .overflow_y_scroll()
+            .gap(px(2.0));
+
+        for (index, hit) in self.hits.iter().enumerate() {
+            let selected = index == self.selected_hit_index;
+            let hover_bg = if selected { p.selected } else { p.surface_alt };
+            let click_ent = list_ent.clone();
+            let sev = SeverityStyle::resolve(severity_for_loss(hit.equity_loss), &p);
+            hit_list = hit_list.child(
+                gpui_kit::base::Button::new(SharedString::from(format!("insight-hit-row-{index}")))
+                    .items_stretch()
+                    .aria_selected(selected)
+                    .h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_l_2()
+                    .border_color(if selected {
+                        p.accent
+                    } else {
+                        gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
+                    })
+                    .when(selected, |b| b.bg(p.selected))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(move |_, _, cx| {
+                        let _ = click_ent.update(cx, |v, cx| v.select_hit(index, cx));
+                    })
                     .child(
                         div()
-                            .id("player-insights-cube-quadrant")
-                            .test_support()
-                            .role(gpui_kit::Role::Group)
-                            .aria_label(t(locale, "cube"))
-                            .child(if points.is_empty() {
-                                note(t(locale, "noCube"), p).into_any_element()
-                            } else {
-                                cube_quadrant(
-                                    CubeQuadrantConfig {
-                                        id: "player-insights-cube-quadrant-chart".into(),
-                                        points,
-                                        axis_labels: [
-                                            t(locale, "doublesLate").to_owned(),
-                                            t(locale, "doublesEarly").to_owned(),
-                                            t(locale, "takesTooMuch").to_owned(),
-                                            t(locale, "passesTooMuch").to_owned(),
-                                        ],
-                                        locale,
-                                    },
-                                    p,
-                                    window,
-                                    cx,
-                                )
-                                .into_any_element()
-                            }),
+                            .w(px(24.0))
+                            .flex_none()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(format!("#{}", index + 1)),
                     )
-                    .child(table),
-            )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_label()
+                            .text_color(p.text)
+                            .child(localize_decision(locale, &hit.played)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_meta()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .tabular_nums()
+                            .text_color(sev.fg)
+                            .child(format!(
+                                "−{}",
+                                format_decimal(locale, hit.equity_loss, 3, 3)
+                            )),
+                    ),
+            );
+        }
+
+        div()
+            .id("player-insights-inspector")
+            .test_support()
+            .v_flex()
+            .gap(px(10.0))
+            .p(px(14.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .shadow(p.card_shadow())
+            .min_w(px(0.0))
+            .child(header)
+            .when_some(self.deck_notice.clone(), |this, notice| {
+                this.child(
+                    StatusBanner::new("player-insights-deck-notice", BannerKind::Success, notice)
+                        .palette(p),
+                )
+            })
+            .when(self.hits_loading && self.hits.is_empty(), |this| {
+                this.child(note(I18n::t(locale, "player-directory", "loading"), p))
+            })
+            .when(self.hits.is_empty() && !self.hits_loading, |this| {
+                this.child(note(t(locale, "noErrors"), p))
+            })
+            .when_some(active_preview, |this, preview| this.child(preview))
+            .when(!self.hits.is_empty(), |this| this.child(hit_list))
+    }
+}
+
+fn severity_for_loss(loss: f64) -> MoveSeverity {
+    if loss >= 0.160 {
+        MoveSeverity::VeryBad
+    } else if loss >= 0.080 {
+        MoveSeverity::Blunder
+    } else if loss >= 0.040 {
+        MoveSeverity::Bad
+    } else if loss >= 0.020 {
+        MoveSeverity::Doubtful
+    } else {
+        MoveSeverity::None
     }
 }
 
@@ -1041,51 +2634,45 @@ fn kind_key(kind: MistakeKind) -> &'static str {
     }
 }
 
-fn legend(label: SharedString, color: Hsla, p: NeonPalette) -> impl IntoElement {
-    div()
-        .h_flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(div().w(px(14.0)).h(px(3.0)).rounded(px(1.0)).bg(color))
-        .child(div().text_meta().text_color(p.muted).child(label))
-}
-
 impl Render for PlayerInsightsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let entity = cx.entity().downgrade();
         let analysis_sources = self.insights.as_ref().map(|i| i.analysis_sources);
+        let compare_slot = self.compare_slot(locale, p, window, cx);
         let filters = filter_bar(
             FilterBarOptions {
                 id: "player-insights-period",
                 filter: self.filter,
-                databases: &[],
+                databases: &self.databases,
                 analysis_sources,
-                loading: self.loading,
-                extra_slot: None,
+                loading: self.loading || self.compare_loading || self.hits_loading,
+                extra_slot: Some(compare_slot),
             },
             locale,
             p,
             window,
             cx,
             move |filter, _, cx| {
-                let _ = entity.update(cx, |view, cx| view.set_filter(filter, cx));
+                let _ = entity.update(cx, |view, cx| view.on_user_filter_change(filter, cx));
             },
         );
-        let compare_bar = self.render_compare_bar(locale, p, window, cx);
+
         let root = div()
             .id("player-insights")
             .test_support()
             .v_flex()
-            .gap(px(14.0))
+            .size_full()
+            .min_h(px(0.0))
+            .gap(px(12.0))
             .child(filters)
-            .child(compare_bar)
             .when_some(self.error.clone(), |this, error| {
                 this.child(
                     StatusBanner::new("player-insights-error", BannerKind::Error, error).palette(p),
                 )
             });
+
         let Some(insights) = self.insights.clone() else {
             return root.child(note(
                 if self.loading {
@@ -1096,18 +2683,103 @@ impl Render for PlayerInsightsView {
                 p,
             ));
         };
+
         if insights.own.decisions == 0 {
             return root
-                .child(self.render_summary(&insights, locale, p))
+                .child(self.render_summary(&insights, locale, p, cx))
                 .child(note(t(locale, "noAnalysis"), p));
         }
-        root.child(self.render_summary(&insights, locale, p))
-            .child(self.render_radar(&insights, locale, p, window, cx))
-            .child(self.render_ranking(&insights, locale, p, cx))
-            .child(self.render_focus(locale, p, cx))
+
+        let summary = self.render_summary(&insights, locale, p, cx);
+        let wide_split = f32::from(window.viewport_size().width) >= WIDE_SPLIT_MIN_WIDTH;
+
+        // Row 1: Hero Radar (~42%) + Ranking (~58%) side-by-side
+        let hero_row = div()
+            .h_flex()
+            .flex_wrap()
+            .items_stretch()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .flex_grow(42.0)
+                    .flex_basis(px(320.0))
+                    .min_w(px(300.0))
+                    .child(self.render_radar(&insights, locale, p, window, cx)),
+            )
+            .child(
+                div()
+                    .flex_grow(58.0)
+                    .flex_basis(px(420.0))
+                    .min_w(px(340.0))
+                    .child(self.render_ranking(&insights, locale, p, cx)),
+            );
+
+        // Row 2: Checker Themes + Coach's Notes side-by-side
+        let themes_notes_row = div()
+            .h_flex()
+            .flex_wrap()
+            .items_stretch()
+            .gap(px(14.0))
             .child(self.render_themes(&insights, locale, p, cx))
-            .child(self.render_notes(&insights, locale, p, cx))
-            .child(self.render_cube(&insights, locale, p, window, cx))
+            .child(self.render_notes(&insights, locale, p, cx));
+
+        let score_situations = self.render_score_situations(&insights, locale, p);
+        let cube_card = self.render_cube(&insights, locale, p, window, cx);
+        let inspector = self.render_inspector(locale, p, cx);
+
+        if wide_split {
+            let main_analytics = div()
+                .id("player-insights-main-scroll")
+                .v_flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .gap(px(14.0))
+                .pr(px(4.0))
+                .child(hero_row)
+                .child(themes_notes_row)
+                .when_some(score_situations, |this, card| this.child(card))
+                .child(cube_card);
+
+            root.child(summary).child(
+                div()
+                    .h_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .items_stretch()
+                    .gap(px(14.0))
+                    .child(main_analytics)
+                    .child(
+                        div()
+                            .w(px(390.0))
+                            .min_w(px(340.0))
+                            .max_w(px(440.0))
+                            .h_full()
+                            .min_h(px(0.0))
+                            .flex_none()
+                            .v_flex()
+                            .child(inspector),
+                    ),
+            )
+        } else {
+            root.child(
+                div()
+                    .id("player-insights-narrow-scroll")
+                    .v_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .gap(px(14.0))
+                    .child(summary)
+                    .child(hero_row)
+                    .child(inspector)
+                    .child(themes_notes_row)
+                    .when_some(score_situations, |this, card| this.child(card))
+                    .child(cube_card),
+            )
+        }
     }
 }
 
@@ -1118,7 +2790,14 @@ mod tests {
     use crate::local_state::LocalUiState;
     use gpui_kit::{WindowOptions, test::TestWindowExt};
     use neondojo::checker_themes::{CheckerTheme, CoachNote};
-    use neondojo::player_insights::{CategoryInsight, MatchRecord, NoteInsight, ThemeInsight};
+    use neondojo::game_plan::GamePlan;
+    use neondojo::model::Position;
+    use neondojo::player_insights::{
+        AnalysisSourceMix, CategoryInsight, CubeStageBreakdown, MatchRecord, NoteInsight,
+        ScoreSituation, ScoreSituationInsight, ThemeInsight,
+    };
+    use neondojo::recurring_mistakes::MistakeReference;
+    use std::sync::{Arc, Mutex};
     use uuid::Uuid;
 
     fn rate(decisions: usize, loss: f64) -> Rate {
@@ -1126,7 +2805,6 @@ mod tests {
     }
 
     fn sample_insights() -> PlayerInsights {
-        use neondojo::player_insights::{AnalysisSourceMix, CubeStageBreakdown};
         let count = |errors, opportunities| CubeErrorCount {
             errors,
             errors_ge_error: errors as u64,
@@ -1134,7 +2812,7 @@ mod tests {
             blunder_loss: 0.0,
             loss: 0.1 * errors as f64,
             opportunities,
-            trend_delta: None,
+            trend_delta: Some(-0.2),
         };
         let tendency = CubeTendency {
             missed_doubles: count(2, 20),
@@ -1162,7 +2840,7 @@ mod tests {
             blunder_loss: 1.0,
             blunder_rate: Some(1.25),
             blunder_loss_share: Some(0.25),
-            luck_per_match: Some(0.12),
+            luck_per_match: None,
             categories: InsightCategory::ALL
                 .iter()
                 .enumerate()
@@ -1174,7 +2852,7 @@ mod tests {
                     errors_ge_error: 3,
                     blunders: 1,
                     blunder_loss: 0.15,
-                    trend_delta: None,
+                    trend_delta: Some(if index % 2 == 0 { -0.4 } else { 0.3 }),
                 })
                 .collect(),
             themes: CheckerTheme::ALL
@@ -1187,7 +2865,7 @@ mod tests {
                     errors_ge_error: 2,
                     blunders: 0,
                     blunder_loss: 0.0,
-                    trend_delta: None,
+                    trend_delta: Some(-0.1),
                 })
                 .collect(),
             notes: CoachNote::ALL
@@ -1205,61 +2883,247 @@ mod tests {
                 .collect(),
             cube: tendency,
             opponent_cube_tendency: CubeTendency::default(),
-            score_situations: Vec::new(),
-            cube_stages: CubeStageBreakdown::default(),
+            score_situations: vec![
+                ScoreSituationInsight {
+                    situation: ScoreSituation::Money,
+                    own: rate(80, 0.8),
+                    opponent: rate(80, 0.9),
+                    own_checker: rate(60, 0.6),
+                    own_cube: rate(20, 0.2),
+                    impact: Some(-0.12),
+                    errors_ge_error: 4,
+                    blunders: 1,
+                    blunder_loss: 0.12,
+                },
+                ScoreSituationInsight {
+                    situation: ScoreSituation::Dmp,
+                    own: rate(12, 0.3),
+                    opponent: rate(12, 0.2),
+                    own_checker: rate(12, 0.3),
+                    own_cube: rate(0, 0.0),
+                    impact: Some(0.15),
+                    errors_ge_error: 2,
+                    blunders: 1,
+                    blunder_loss: 0.11,
+                },
+            ],
+            cube_stages: CubeStageBreakdown {
+                initial_double: CubeStageCount {
+                    opportunities: 15,
+                    errors: 2,
+                    errors_ge_error: 2,
+                    blunders: 0,
+                    blunder_loss: 0.0,
+                    loss: 0.18,
+                },
+                redouble: CubeStageCount {
+                    opportunities: 5,
+                    errors: 1,
+                    errors_ge_error: 1,
+                    blunders: 0,
+                    blunder_loss: 0.0,
+                    loss: 0.09,
+                },
+                initial_take: CubeStageCount {
+                    opportunities: 10,
+                    errors: 2,
+                    errors_ge_error: 2,
+                    blunders: 1,
+                    blunder_loss: 0.12,
+                    loss: 0.22,
+                },
+                recube_take: CubeStageCount::default(),
+            },
+        }
+    }
+
+    fn sample_hit(played: &str, best: &str, loss: f64) -> DecisionHitRow {
+        let mut board = vec![0; 26];
+        board[1] = -2;
+        board[6] = 5;
+        board[8] = 3;
+        board[12] = -5;
+        board[13] = 5;
+        board[17] = -3;
+        board[19] = -5;
+        board[24] = 2;
+        let position = Position {
+            cube_enabled: Some(true),
+            id: Uuid::new_v4(),
+            match_uuid: Uuid::new_v4(),
+            ordinal: 5,
+            game_no: 1,
+            ply: 5,
+            player: 0,
+            dice: vec![6, 1],
+            board,
+            position_id: "4HPwATDgc/ABMA".into(),
+            gnubg_match_id: "cAkAAAAAAAAA".into(),
+            notation: played.into(),
+        };
+        DecisionHitRow {
+            reference: MistakeReference {
+                game_no: 1,
+                decision_no: 5,
+                job_id: Some(Uuid::new_v4()),
+                imported_analysis_id: None,
+            },
+            kind: "checker".into(),
+            position,
+            players: ["Alice".into(), "Bob".into()],
+            engine: "NeonGammon".into(),
+            plies: Some(3),
+            depth: Some("3-ply".into()),
+            method: None,
+            source: None,
+            game_plan: GamePlan::Attacking,
+            mistake_kind: Some(MistakeKind::Checker),
+            played: played.into(),
+            best: best.into(),
+            equity_loss: loss,
+            match_length: 7,
+            away: Some([3, 5]),
+            crawford: true,
+            cube_value: 2,
+            cube_owner: Some(0),
+            practicable: true,
         }
     }
 
     #[gpui_kit::test]
-    fn insights_render_every_section_and_focus_a_group(cx: &mut gpui_kit::TestAppContext) {
+    fn insights_render_all_eight_categories_dual_ranking_and_inspector_hits(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let prefs_log = Arc::new(Mutex::new(Vec::<PlayersPrefUpdate>::new()));
+        let search_log = Arc::new(Mutex::new(Vec::<DecisionSearchPreset>::new()));
+        let luck_calls = Arc::new(Mutex::new(0usize));
+        let prefs_slot = Arc::clone(&prefs_log);
+        let search_slot = Arc::clone(&search_log);
+        let luck_slot = Arc::clone(&luck_calls);
+
         let (window, view) = cx.update(|cx| {
             gpui_kit::init(cx);
             configure_app(LocalUiState::default(), false, cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
+                let v = cx.new(|cx| {
                     PlayerInsightsView::new(
                         InsightPlayer::Profile(Uuid::new_v4()),
+                        Some("Alice".into()),
                         StatsFilter::default(),
+                        Vec::new(),
                         vec![CompareChoice {
                             player: InsightPlayer::Virtual(Uuid::new_v4()),
                             name: "Me".into(),
                         }],
                         cx,
                     )
+                });
+                cx.subscribe(&v, move |_, event: &PlayerDetailEvent, _| match event {
+                    PlayerDetailEvent::PrefChanged(update) => {
+                        prefs_slot.lock().unwrap().push(update.clone());
+                    }
+                    PlayerDetailEvent::SearchDecisions(preset) => {
+                        search_slot.lock().unwrap().push(preset.clone());
+                    }
+                    PlayerDetailEvent::StartLuckCalculation => {
+                        *luck_slot.lock().unwrap() += 1;
+                    }
+                    _ => {}
                 })
+                .detach();
+                v
             })
             .unwrap()
         });
         cx.update(|cx| {
             view.update(cx, |view, cx| {
                 view.insights = Some(sample_insights());
+                view.hits = vec![
+                    sample_hit("13/7 8/7", "24/18 13/12", 0.142),
+                    sample_hit("8/5 6/5", "13/9", 0.088),
+                ];
+                view.sync_board(cx);
                 cx.notify();
             });
         });
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
+            // Every major section + all 8 categories + Bearoff theme + score situations + cube stages exist.
             for id in [
                 "player-insights-radar",
                 "player-insights-compare",
                 "player-insights-cube-quadrant",
+                "player-insights-score-situations",
+                "player-insights-cube-stages",
+                "player-insights-inspector",
                 "insight-theme-hitting",
+                "insight-theme-bearoff",
                 "insight-cube-wrong-pass",
+                "insight-score-money",
+                "insight-score-dmp",
+                "insight-cube-stage-initial-double",
             ] {
-                // Sections below the window are laid out but clipped.
-                assert!(window.try_find(id).is_some(), "{id}");
+                assert!(window.try_find(id).is_some(), "missing {id}");
             }
-            // The largest impact is the last category, Taking.
-            let row = "insight-category-Taking";
-            assert!(window.find(row).visible());
-            window.click(row, cx);
+            for cat in InsightCategory::ALL {
+                let id = format!("insight-category-{cat:?}");
+                assert!(window.try_find(id.clone()).is_some(), "missing {id}");
+            }
+
+            // Default ranking mode is Absolute; switch to Impact and verify pref event emitted.
+            assert_eq!(view.read(cx).ranking_mode, RankingMode::Absolute);
+            window
+                .within("player-insights-ranking-mode")
+                .click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).ranking_mode, RankingMode::Impact);
+            assert!(
+                window.try_find("player-insights-ranking-impact").is_some(),
+                "impact split should render"
+            );
+
+            // Toggle radar scale Capped -> True.
+            assert!(view.read(cx).radar_capped);
+            window
+                .within("player-insights-radar-scale")
+                .click(1usize, cx);
+            window.render_frame(cx);
+            assert!(!view.read(cx).radar_capped);
+
+            // Click a category to focus & test Clear focus pill.
+            window.click("insight-category-Taking", cx);
             window.render_frame(cx);
             assert_eq!(
                 view.read(cx).focus,
                 InsightFocus::Category(InsightCategory::Taking)
             );
-            window.click(row, cx);
+            window.click("player-insights-explore-positions", cx);
+            window.click("player-insights-clear-focus", cx);
+            window.render_frame(cx);
             assert_eq!(view.read(cx).focus, InsightFocus::All);
+
+            // Click second hit in inspector list & toggle Played / Best arrow.
+            assert_eq!(view.read(cx).selected_hit_index, 0);
+            window.click("insight-hit-row-1", cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).selected_hit_index, 1);
+            assert!(!view.read(cx).show_best_arrow);
+            window.click("player-insights-toggle-played-best", cx);
+            window.render_frame(cx);
+            assert!(view.read(cx).show_best_arrow);
+
+            // Inline Calculate luck button emits StartLuckCalculation.
+            window.click("player-insights-start-luck", cx);
         })
         .unwrap();
+
+        let prefs = prefs_log.lock().unwrap();
+        assert!(prefs.contains(&PlayersPrefUpdate::RankingMode("impact".into())));
+        assert!(prefs.contains(&PlayersPrefUpdate::RadarCapped(false)));
+        let presets = search_log.lock().unwrap();
+        assert_eq!(presets.len(), 1);
+        assert_eq!(presets[0].player_name.as_deref(), Some("Alice"));
+        assert_eq!(presets[0].kind, Some(DecisionKind::CubeResponse));
+        assert_eq!(*luck_calls.lock().unwrap(), 1);
     }
 }

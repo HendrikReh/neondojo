@@ -4,7 +4,7 @@
 
 use crate::events::{DecisionSearchPreset, WorkspaceEvent};
 use crate::local_state::PlayersUiPrefs;
-use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTypographyExt, ResolvedMode, RgbHex};
 use crate::ui::filter_radios;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::state::database_display_name;
@@ -43,7 +43,6 @@ type BoxedFilterFn = Box<dyn Fn(StatsFilter, &mut Window, &mut App) + 'static>;
 type FilterCallback = Rc<RefCell<BoxedFilterFn>>;
 
 /// Tab-local preference updates persisted into [`PlayersUiPrefs`].
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PlayersPrefUpdate {
     DicePhase(String),
@@ -53,7 +52,6 @@ pub(super) enum PlayersPrefUpdate {
 }
 
 /// What the Stats and Insights tabs ask of the Players workspace.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(super) enum PlayerDetailEvent {
     /// Select another player profile (real or virtual).
@@ -109,7 +107,6 @@ impl StatsPeriod {
         }
     }
 
-    #[allow(dead_code)]
     pub fn as_pref_str(self) -> &'static str {
         match self {
             Self::Year => "year",
@@ -118,7 +115,6 @@ impl StatsPeriod {
         }
     }
 
-    #[allow(dead_code)]
     pub fn from_pref_str(value: &str) -> Option<Self> {
         match value {
             "year" => Some(Self::Year),
@@ -224,6 +220,55 @@ impl LuckChartMode {
     }
 }
 
+/// Ranking mode in the Insights tab (`Absolute` PR cost vs `Impact` relative to opponents).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum RankingMode {
+    #[default]
+    Absolute,
+    Impact,
+}
+
+impl RankingMode {
+    pub const ALL: [Self; 2] = [Self::Absolute, Self::Impact];
+
+    pub fn as_pref_str(self) -> &'static str {
+        match self {
+            Self::Absolute => "absolute",
+            Self::Impact => "impact",
+        }
+    }
+
+    pub fn from_pref_str(value: &str) -> Self {
+        match value {
+            "impact" => Self::Impact,
+            _ => Self::Absolute,
+        }
+    }
+
+    pub fn label(self, locale: Locale) -> &'static str {
+        match self {
+            Self::Absolute => t(locale, "rankingAbsolute"),
+            Self::Impact => t(locale, "rankingImpact"),
+        }
+    }
+}
+
+/// Non-evaluative series color for Checker PR (matches `rating_trend.rs`).
+pub(super) fn checker_series_color(p: NeonPalette) -> Hsla {
+    match p.mode {
+        ResolvedMode::Light => RgbHex(0x0e7490).to_hsla(),
+        ResolvedMode::Dark => RgbHex(0x67e8f9).to_hsla(),
+    }
+}
+
+/// Non-evaluative series color for Cube PR (matches `rating_trend.rs`).
+pub(super) fn cube_series_color(p: NeonPalette) -> Hsla {
+    match p.mode {
+        ResolvedMode::Light => RgbHex(0x5b50a6).to_hsla(),
+        ResolvedMode::Dark => RgbHex(0xb8a8ff).to_hsla(),
+    }
+}
+
 /// The filters both Stats and Insights share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct StatsFilter {
@@ -251,7 +296,6 @@ impl StatsFilter {
         }
     }
 
-    #[allow(dead_code)]
     pub fn from_prefs(prefs: &PlayersUiPrefs) -> Self {
         let format = match prefs.format_filter.as_str() {
             "match" => MatchFormatFilter::MatchPlay,
@@ -270,7 +314,6 @@ impl StatsFilter {
         }
     }
 
-    #[allow(dead_code)]
     pub fn write_to_prefs(self, prefs: &mut PlayersUiPrefs) {
         prefs.period = self
             .period
@@ -596,27 +639,6 @@ pub(super) fn info_icon_tooltip(
         .child(action_icon(ActionIconName::Help, 13.0, p.muted))
 }
 
-/// A titled section card with unified elevation and typography tokens.
-pub(super) fn card(title: impl Into<SharedString>, p: NeonPalette) -> Div {
-    div()
-        .v_flex()
-        .gap(px(10.0))
-        .p(px(14.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(p.border)
-        .bg(p.surface)
-        .shadow(p.card_shadow())
-        .min_w(px(0.0))
-        .child(
-            div()
-                .text_panel()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(title.into()),
-        )
-}
-
 /// A titled section card with right-aligned controls in the title bar.
 pub(super) fn card_with_header(
     title: impl Into<SharedString>,
@@ -700,7 +722,6 @@ pub(super) fn figure_with_subtext(
 }
 
 /// Signed semantic delta pill shown inside [`dual_figure`].
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(super) struct DualFigureDelta {
     pub text: SharedString,
@@ -711,7 +732,6 @@ pub(super) struct DualFigureDelta {
 /// Stretched KPI tile comparing Player (`text_subject`, `p.text`) against
 /// muted `"vs Opp"` context (`text_meta`, `p.muted`) and an optional signed
 /// semantic delta pill.
-#[allow(dead_code)]
 pub(super) fn dual_figure(
     label: impl Into<SharedString>,
     player_value: impl Into<SharedString>,
@@ -879,7 +899,6 @@ pub(super) fn cube_kind_label(locale: Locale, kind: MistakeKind) -> &'static str
     crate::workspaces::positions::mistake_kind_label(locale, kind)
 }
 
-#[allow(dead_code)]
 pub(super) fn score_situation_label(locale: Locale, situation: ScoreSituation) -> &'static str {
     t(
         locale,

@@ -1,20 +1,22 @@
 //! Players workspace: Master-detail Player Directory & Virtual Profiles.
 //!
 //! Features:
-//! - `VirtualPlayerStrip` at top opening `is_me` ("My player profile") first by default
-//! - Search input + sortable player results (`Name`, `Matches`, `Games`) with numbered pagination
-//! - Shared detail view for both real players and virtual profiles, with Profile, Stats and
-//!   Insights sub-tabs under the header card:
-//!   - Profile: Overall / Checker / Cube PR breakdown + `Analyze unrated matches…`
-//!     (`StartBulkAnalysis`) and the database-filtered paginated Match List
-//!     (`OpenMatchInAnalysis` + clickable opponent)
-//!   - Stats (`stats::PlayerStatsView`): record, `PlayerRatingTrendView` charts, results by
-//!     match length, rivals (clicking one selects that profile), dice and luck
-//!   - Insights (`insights::PlayerInsightsView`): loss rates against the opponents by game
-//!     plan, cube side, checker theme and coach's note, the largest errors with Practice, and
-//!     another profile overlaid for comparison
-//! - Edit Player, Merge Players, and Virtual Profile CRUD dialogs with unsaved-discard
-//!   guards and 409 revision-conflict reload recovery.
+//! - Conditional `VirtualPlayerStrip` at top (hidden when no virtual profiles exist;
+//!   compact `+ Virtual` action in the sidebar header)
+//! - Resizable, dense desktop sidebar (`220–380px`, default `260px`, persisted) with
+//!   flat hairline rows, keyboard navigation, and numbered pagination
+//! - Sticky 2-row detail header pinned above scrolling content:
+//!   - Row 1: Back / Forward history, title, type / `My profile` badges, counts, and actions
+//!     (`Refresh`, `Edit`, `Merge…`, `Set as my profile`, `Add to virtual profile…`)
+//!   - Row 2: `TextNavBar` (`Profile | Stats | Insights`)
+//! - Shared detail sub-tabs:
+//!   - Profile: compact Identity/Metadata card (aliases / members / country / tags),
+//!     Overall / Checker / Cube PR breakdown (neutral series colors) + in-place bulk analysis,
+//!     and double-click / Enter-activatable Match List
+//!   - Stats (`stats::PlayerStatsView`): record, PR trend, match lengths, rivals, dice & luck
+//!   - Insights (`insights::PlayerInsightsView`): full-directory comparison, hero radar +
+//!     8-category ranking, themes, coach's notes, score situations, cube quadrant + stages,
+//!     and sticky right-hand error inspector.
 
 pub mod dialogs;
 mod insight_charts;
@@ -27,7 +29,13 @@ pub mod summary;
 use super::scope_picker::database_scope_choices;
 use crate::events::{PlayersTab, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error, localized_input};
-use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
+use crate::keybindings::{
+    CTX_PLAYERS, CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev, PlayersNavigateBack,
+    PlayersNavigateForward, PlayersRefresh, PlayersTabInsights, PlayersTabProfile, PlayersTabStats,
+    SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
+    SplitterShrinkFast,
+};
+use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
@@ -37,6 +45,7 @@ use crate::ui::pagination::{
     NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
 };
 use crate::ui::player_aliases::{alias_chips, alias_platform_label};
+use crate::ui::splitter::vertical_splitter;
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
@@ -44,30 +53,37 @@ use crate::ui::table::{
 use crate::ui::tags::tag_badge;
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
 use dialogs::{
-    is_revision_conflict, open_add_virtual_member_dialog, open_create_virtual_profile_dialog,
+    is_revision_conflict, open_add_to_virtual_profile_dialog, open_add_virtual_member_dialog,
+    open_bulk_analysis_dialog, open_create_virtual_profile_dialog,
     open_delete_virtual_profile_dialog, open_edit_player_dialog, open_merge_player_dialog,
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
     App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    TestSupportExt, Window,
+    FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
     prelude::FluentBuilder,
     px,
 };
-use insight_common::{PlayerDetailEvent, PlayersPrefUpdate, StatsFilter, insight_player};
+use insight_common::{
+    PlayerDetailEvent, PlayersPrefUpdate, StatsFilter, checker_series_color, cube_series_color,
+    insight_player,
+};
 use insights::{CompareChoice, PlayerInsightsView};
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
 use neondojo::player_directory::{
     Country, PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
     VirtualPlayerDetails, VirtualPlayerProfile, country_for_code,
 };
+use neondojo::player_insights::luck::LuckProgress;
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, format_pr};
+use rating_trend::RatingPointContext;
 use stats::PlayerStatsView;
+use std::collections::HashMap;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, resolve_match_perspective,
 };
@@ -83,6 +99,19 @@ fn country_name(locale: Locale, country: Country) -> &'static str {
 const DIRECTORY_TABLE_ID: &str = "player-directory";
 const MATCHES_TABLE_ID: &str = "player-matches-table";
 
+const MIN_SIDEBAR_WIDTH: f32 = 220.0;
+const MAX_SIDEBAR_WIDTH: f32 = 380.0;
+const DEFAULT_SIDEBAR_WIDTH: f32 = 260.0;
+const SIDEBAR_SPLITTER_WIDTH: f32 = 8.0;
+const LUCK_BATCH: usize = 10;
+
+fn clamp_sidebar_width(width: f32) -> f32 {
+    if !width.is_finite() {
+        return DEFAULT_SIDEBAR_WIDTH;
+    }
+    width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
+}
+
 #[derive(Clone)]
 enum SelectedDetails {
     Real(PlayerDetails),
@@ -94,6 +123,13 @@ impl SelectedDetails {
         match self {
             Self::Real(details) => &details.rating_history,
             Self::Virtual(details) => &details.rating_history,
+        }
+    }
+
+    fn display_name(&self) -> &str {
+        match self {
+            Self::Real(details) => &details.profile.display_name,
+            Self::Virtual(details) => &details.profile.name,
         }
     }
 
@@ -127,6 +163,14 @@ impl DetailTab {
             Self::Profile => "profile",
             Self::Stats => "stats",
             Self::Insights => "insights",
+        }
+    }
+
+    fn from_pref_str(value: &str) -> Self {
+        match value {
+            "stats" => Self::Stats,
+            "insights" => Self::Insights,
+            _ => Self::Profile,
         }
     }
 
@@ -172,6 +216,13 @@ pub struct PlayersWorkspace {
     initialized: bool,
     dirty: bool,
     focus_handle: FocusHandle,
+    // Sidebar resize state
+    sidebar_width: f32,
+    splitter_focus: FocusHandle,
+    dragging_splitter: bool,
+    drag_start_x: f32,
+    drag_start_width: f32,
+    drag_saved_width: f32,
     // Virtual profile strip
     virtuals: Vec<VirtualPlayerProfile>,
     virtuals_loading: bool,
@@ -185,6 +236,10 @@ pub struct PlayersWorkspace {
     players: Vec<PlayerSearchHit>,
     players_loading: bool,
     list_focus: FocusHandle,
+    list_scroll: ScrollHandle,
+    // Back / Forward navigation history
+    history: Vec<PlayerSelection>,
+    history_index: Option<usize>,
     // Selected detail state
     selection: Option<PlayerSelection>,
     details: Option<SelectedDetails>,
@@ -204,8 +259,10 @@ pub struct PlayersWorkspace {
     matches_total: i64,
     matches: Vec<DatabaseMatch>,
     matches_loading: bool,
-    // Bulk analyze & member remove actions
+    // In-place actions & banners
     analyzing_unrated: bool,
+    pending_bulk_analysis: Option<Vec<Uuid>>,
+    setting_my_profile: bool,
     removing_member: Option<Uuid>,
     status_notice: Option<SharedString>,
     error_message: Option<SharedString>,
@@ -218,6 +275,8 @@ pub struct PlayersWorkspace {
     _matches_task: Option<Task<()>>,
     _analyze_unrated_task: Option<Task<()>>,
     _remove_member_task: Option<Task<()>>,
+    _set_my_profile_task: Option<Task<()>>,
+    _luck_task: Option<Task<()>>,
 }
 
 impl PlayersWorkspace {
@@ -230,6 +289,24 @@ impl PlayersWorkspace {
                 this.load_players(cx);
             }
         });
+
+        let (detail_tab, insight_filter, sidebar_width) = cx.try_global::<LocalUiState>().map_or(
+            (
+                DetailTab::Profile,
+                StatsFilter::default(),
+                DEFAULT_SIDEBAR_WIDTH,
+            ),
+            |state| {
+                (
+                    DetailTab::from_pref_str(&state.players.detail_tab),
+                    StatsFilter::from_prefs(&state.players),
+                    state
+                        .players
+                        .sidebar_width
+                        .map_or(DEFAULT_SIDEBAR_WIDTH, clamp_sidebar_width),
+                )
+            },
+        );
 
         let (sort, direction) = table::Layout::new(DIRECTORY_TABLE_ID, cx).sort().map_or(
             (PlayerSort::Matches, PlayerSortDirection::Desc),
@@ -252,6 +329,12 @@ impl PlayersWorkspace {
             initialized: false,
             dirty: false,
             focus_handle: cx.focus_handle(),
+            sidebar_width,
+            splitter_focus: cx.focus_handle(),
+            dragging_splitter: false,
+            drag_start_x: 0.0,
+            drag_start_width: sidebar_width,
+            drag_saved_width: sidebar_width,
             virtuals: Vec::new(),
             virtuals_loading: false,
             search_input,
@@ -263,13 +346,16 @@ impl PlayersWorkspace {
             players: Vec::new(),
             players_loading: false,
             list_focus: cx.focus_handle(),
+            list_scroll: ScrollHandle::new(),
+            history: Vec::new(),
+            history_index: None,
             selection: None,
             details: None,
             details_loading: false,
             rated_matches: 0,
             detail_scroll: ScrollHandle::new(),
-            detail_tab: DetailTab::Profile,
-            insight_filter: StatsFilter::default(),
+            detail_tab,
+            insight_filter,
             stats_view: None,
             insights_view: None,
             recent_profiles: Vec::new(),
@@ -281,6 +367,8 @@ impl PlayersWorkspace {
             matches: Vec::new(),
             matches_loading: false,
             analyzing_unrated: false,
+            pending_bulk_analysis: None,
+            setting_my_profile: false,
             removing_member: None,
             status_notice: None,
             error_message: None,
@@ -292,9 +380,78 @@ impl PlayersWorkspace {
             _matches_task: None,
             _analyze_unrated_task: None,
             _remove_member_task: None,
+            _set_my_profile_task: None,
+            _luck_task: None,
         };
         ws.reload_directory(cx);
         ws
+    }
+
+    fn persist_players_prefs(&self, cx: &mut Context<Self>) {
+        if !cx.has_global::<LocalUiState>() {
+            return;
+        }
+        let tab = self.detail_tab.id().to_owned();
+        let width = clamp_sidebar_width(self.sidebar_width);
+        let filter = self.insight_filter;
+        cx.update_global::<LocalUiState, _>(|state, _| {
+            state.players.detail_tab = tab;
+            state.players.sidebar_width = Some(width);
+            filter.write_to_prefs(&mut state.players);
+            #[cfg(not(test))]
+            state.save_debounced(LocalUiState::default_path());
+        });
+    }
+
+    fn set_sidebar_width(&mut self, width: f32, persist: bool, cx: &mut Context<Self>) {
+        let clamped = clamp_sidebar_width(width);
+        if (self.sidebar_width - clamped).abs() >= 0.5 {
+            self.sidebar_width = clamped;
+            if persist {
+                self.persist_players_prefs(cx);
+            }
+            cx.notify();
+        } else if persist {
+            self.persist_players_prefs(cx);
+        }
+    }
+
+    fn on_splitter_shrink(&mut self, _: &SplitterShrink, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_width(self.sidebar_width - 16.0, true, cx);
+    }
+
+    fn on_splitter_grow(&mut self, _: &SplitterGrow, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_width(self.sidebar_width + 16.0, true, cx);
+    }
+
+    fn on_splitter_shrink_fast(
+        &mut self,
+        _: &SplitterShrinkFast,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_sidebar_width(self.sidebar_width - 48.0, true, cx);
+    }
+
+    fn on_splitter_grow_fast(
+        &mut self,
+        _: &SplitterGrowFast,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_sidebar_width(self.sidebar_width + 48.0, true, cx);
+    }
+
+    fn on_splitter_min(&mut self, _: &SplitterMin, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_width(MIN_SIDEBAR_WIDTH, true, cx);
+    }
+
+    fn on_splitter_max(&mut self, _: &SplitterMax, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_width(MAX_SIDEBAR_WIDTH, true, cx);
+    }
+
+    fn on_splitter_reset(&mut self, _: &SplitterReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_width(DEFAULT_SIDEBAR_WIDTH, true, cx);
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -306,15 +463,12 @@ impl PlayersWorkspace {
             let was_dirty = std::mem::take(&mut self.dirty);
             self.reload_directory(cx);
             if was_dirty && self.selection.is_some() {
-                self.load_selected_details(cx);
-                self.load_selected_matches(cx);
-                self.stats_view = None;
-                self.insights_view = None;
-                self.sync_tab_views(cx);
+                self.refresh_selected_in_place(cx);
             } else {
                 self.sync_stats_active(cx);
             }
         } else {
+            self.cancel_luck_task(cx);
             self.sync_stats_active(cx);
         }
         cx.notify();
@@ -327,19 +481,29 @@ impl PlayersWorkspace {
         }
     }
 
+    fn refresh_selected_in_place(&mut self, cx: &mut Context<Self>) {
+        if self.selection.is_none() {
+            return;
+        }
+        self.load_selected_details(cx);
+        self.load_selected_matches(cx);
+        self.sync_tab_views(cx);
+        if let Some((view, _)) = &self.stats_view {
+            view.update(cx, |view, cx| view.reload(cx));
+        }
+        if let Some((view, _)) = &self.insights_view {
+            view.update(cx, |view, cx| view.reload(cx));
+        }
+        self.sync_stats_active(cx);
+    }
+
     /// Refreshes the directory and selected player immediately when visible, or
     /// marks the workspace dirty so the next visit reloads fresh data.
     pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
         if self.visible {
             self.dirty = false;
             self.reload_directory(cx);
-            if self.selection.is_some() {
-                self.load_selected_details(cx);
-                self.load_selected_matches(cx);
-                self.stats_view = None;
-                self.insights_view = None;
-                self.sync_tab_views(cx);
-            }
+            self.refresh_selected_in_place(cx);
             cx.notify();
         } else {
             self.dirty = true;
@@ -360,11 +524,38 @@ impl PlayersWorkspace {
         }
     }
 
-    /// Navigates backward in the Players selection history (stub wired for AppShell).
-    pub fn navigate_back(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    pub fn can_go_back(&self) -> bool {
+        self.history_index.is_some_and(|idx| idx > 0)
+    }
 
-    /// Navigates forward in the Players selection history (stub wired for AppShell).
-    pub fn navigate_forward(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    pub fn can_go_forward(&self) -> bool {
+        self.history_index
+            .is_some_and(|idx| idx + 1 < self.history.len())
+    }
+
+    /// Navigates backward in the Players selection history.
+    pub fn navigate_back(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(idx) = self.history_index
+            && idx > 0
+        {
+            let next_idx = idx - 1;
+            self.history_index = Some(next_idx);
+            let target = self.history[next_idx];
+            self.apply_selection(target, cx);
+        }
+    }
+
+    /// Navigates forward in the Players selection history.
+    pub fn navigate_forward(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(idx) = self.history_index
+            && idx + 1 < self.history.len()
+        {
+            let next_idx = idx + 1;
+            self.history_index = Some(next_idx);
+            let target = self.history[next_idx];
+            self.apply_selection(target, cx);
+        }
+    }
 
     /// Focuses the primary player directory search input (`⌘F`).
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -385,45 +576,29 @@ impl PlayersWorkspace {
         if self.players.is_empty() {
             return;
         }
-        let current = match self.selection {
-            Some(PlayerSelection::Real(pid)) => self
-                .players
-                .iter()
-                .position(|hit| hit.profile.id == pid)
-                .unwrap_or(0),
-            _ => 0,
+        let current_pos = match self.selection {
+            Some(PlayerSelection::Real(pid)) => {
+                self.players.iter().position(|hit| hit.profile.id == pid)
+            }
+            _ => None,
         };
-        match event.keystroke.key.as_str() {
-            "up" => {
-                let next = current.saturating_sub(1);
-                let pid = self.players[next].profile.id;
-                self.select_entry(PlayerSelection::Real(pid), cx);
-                cx.stop_propagation();
-            }
-            "down" => {
-                let next = (current + 1).min(self.players.len() - 1);
-                let pid = self.players[next].profile.id;
-                self.select_entry(PlayerSelection::Real(pid), cx);
-                cx.stop_propagation();
-            }
-            "home" => {
-                let pid = self.players[0].profile.id;
-                self.select_entry(PlayerSelection::Real(pid), cx);
-                cx.stop_propagation();
-            }
-            "end" => {
-                let pid = self.players[self.players.len() - 1].profile.id;
-                self.select_entry(PlayerSelection::Real(pid), cx);
-                cx.stop_propagation();
-            }
-            "enter" => {
-                if let Some(hit) = self.players.get(current) {
-                    let pid = hit.profile.id;
-                    self.select_entry(PlayerSelection::Real(pid), cx);
-                    cx.stop_propagation();
-                }
-            }
-            _ => {}
+        let target_idx = match event.keystroke.key.as_str() {
+            "up" => Some(current_pos.map_or(0, |i| i.saturating_sub(1))),
+            // When a virtual or off-page profile is selected (`current_pos == None`),
+            // Down selects `players[0]` instead of skipping straight to `players[1]`.
+            "down" => Some(current_pos.map_or(0, |i| (i + 1).min(self.players.len() - 1))),
+            "home" => Some(0),
+            "end" => Some(self.players.len() - 1),
+            "enter" => Some(current_pos.unwrap_or(0)),
+            _ => None,
+        };
+        if let Some(next) = target_idx
+            && let Some(hit) = self.players.get(next)
+        {
+            let pid = hit.profile.id;
+            self.select_entry(PlayerSelection::Real(pid), cx);
+            self.list_scroll.scroll_to_item(next);
+            cx.stop_propagation();
         }
     }
 
@@ -453,6 +628,10 @@ impl PlayersWorkspace {
                 if let Ok(dbs) = dbs_res {
                     ws.databases = dbs;
                     if let Some((view, _)) = &ws.stats_view {
+                        let dbs_clone = ws.databases.clone();
+                        view.update(cx, |view, cx| view.set_databases(dbs_clone, cx));
+                    }
+                    if let Some((view, _)) = &ws.insights_view {
                         let dbs_clone = ws.databases.clone();
                         view.update(cx, |view, cx| view.set_databases(dbs_clone, cx));
                     }
@@ -513,7 +692,6 @@ impl PlayersWorkspace {
                     Ok(page) => {
                         ws.players_total = page.total.unwrap_or(page.items.len() as i64);
                         ws.players = page.items;
-                        // If no virtual profile was selected by default, pick the first real player.
                         if ws.selection.is_none()
                             && !ws.virtuals_loading
                             && let Some(first) = ws.players.first()
@@ -532,11 +710,27 @@ impl PlayersWorkspace {
     }
 
     pub fn select_entry(&mut self, selection: PlayerSelection, cx: &mut Context<Self>) {
+        let should_push = self
+            .history_index
+            .and_then(|idx| self.history.get(idx).copied())
+            != Some(selection);
+        if should_push {
+            if let Some(idx) = self.history_index {
+                self.history.truncate(idx + 1);
+            }
+            self.history.push(selection);
+            self.history_index = Some(self.history.len() - 1);
+        }
+        self.apply_selection(selection, cx);
+    }
+
+    fn apply_selection(&mut self, selection: PlayerSelection, cx: &mut Context<Self>) {
         if self.selection != Some(selection) {
             self.detail_scroll.set_offset(Default::default());
             self.details = None;
             self.matches.clear();
             self.matches_total = 0;
+            self.cancel_luck_task(cx);
         }
         self.selection = Some(selection);
         self.selected_database_id = None;
@@ -549,11 +743,12 @@ impl PlayersWorkspace {
         cx.notify();
     }
 
-    /// Shows one detail sub-tab, creating its view for the selected player.
+    /// Shows one detail sub-tab, creating its view for the selected player and persisting the tab.
     pub fn set_detail_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
         if self.detail_tab != tab {
             self.detail_tab = tab;
             self.detail_scroll.set_offset(Default::default());
+            self.persist_players_prefs(cx);
             self.sync_tab_views(cx);
             cx.notify();
         }
@@ -588,9 +783,51 @@ impl PlayersWorkspace {
         choices
     }
 
+    fn known_name_for(&self, selection: PlayerSelection) -> Option<SharedString> {
+        match selection {
+            PlayerSelection::Virtual(id) => self
+                .virtuals
+                .iter()
+                .find(|v| v.id == id)
+                .map(|v| v.name.clone().into()),
+            PlayerSelection::Real(id) => self
+                .players
+                .iter()
+                .find(|h| h.profile.id == id)
+                .map(|h| h.profile.display_name.clone().into())
+                .or_else(|| {
+                    self.recent_profiles
+                        .iter()
+                        .find(|c| c.player == insight_player(selection))
+                        .map(|c| c.name.clone())
+                }),
+        }
+    }
+
     fn reset_tab_views(&mut self) {
         self.stats_view = None;
         self.insights_view = None;
+    }
+
+    /// Builds opponent/score context metadata from currently loaded matches for the PR trend tooltip.
+    fn build_match_contexts(&self) -> HashMap<Uuid, RatingPointContext> {
+        self.matches
+            .iter()
+            .map(|m| {
+                let view = resolve_match_perspective(m);
+                let score_label = match (view.player_score, view.opponent_score) {
+                    (Some(ps), Some(os)) => Some(format!("{ps}–{os}")),
+                    _ => None,
+                };
+                (
+                    m.id,
+                    RatingPointContext {
+                        opponent_name: (!view.both_sides).then_some(view.opponent_name),
+                        score_label,
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Drops the Stats and Insights views of another player and creates the
@@ -624,14 +861,24 @@ impl PlayersWorkspace {
                     .map(|details| details.rating_history().to_vec())
                     .unwrap_or_default();
                 let databases = self.databases.clone();
-                let view =
-                    cx.new(|cx| PlayerStatsView::new(player, history, filter, databases, cx));
+                let contexts = self.build_match_contexts();
+                let view = cx.new(|cx| {
+                    let mut v = PlayerStatsView::new(player, history, filter, databases, cx);
+                    if !contexts.is_empty() {
+                        v.set_match_contexts(contexts, cx);
+                    }
+                    v
+                });
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
                 self.stats_view = Some((view, sub));
             }
             DetailTab::Insights if self.insights_view.is_none() => {
                 let choices = self.compare_choices();
-                let view = cx.new(|cx| PlayerInsightsView::new(player, filter, choices, cx));
+                let databases = self.databases.clone();
+                let player_name = self.details.as_ref().map(|d| d.display_name().to_owned());
+                let view = cx.new(|cx| {
+                    PlayerInsightsView::new(player, player_name, filter, databases, choices, cx)
+                });
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
                 self.insights_view = Some((view, sub));
             }
@@ -640,23 +887,109 @@ impl PlayersWorkspace {
         self.sync_stats_active(cx);
         if let Some((view, _)) = &self.insights_view {
             let choices = self.compare_choices();
-            view.update(cx, |view, cx| view.set_compare_choices(choices, cx));
+            let dbs = self.databases.clone();
+            let pname = self.details.as_ref().map(|d| d.display_name().to_owned());
+            view.update(cx, |view, cx| {
+                view.set_compare_choices(choices, cx);
+                view.set_databases(dbs, cx);
+                if pname.is_some() {
+                    view.set_player_name(pname, cx);
+                }
+            });
         }
+    }
+
+    fn cancel_luck_task(&mut self, cx: &mut Context<Self>) {
+        self._luck_task = None;
+        if let Some((view, _)) = &self.insights_view {
+            view.update(cx, |view, cx| view.set_luck_calculating(false, cx));
+        }
+    }
+
+    fn start_background_luck_calculation(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection else {
+            return;
+        };
+        // If Stats tab is currently active, delegate to stats_view directly.
+        if self.detail_tab == DetailTab::Stats
+            && let Some((view, _)) = &self.stats_view
+        {
+            view.update(cx, |view, cx| view.start_luck_calculation(cx));
+            return;
+        }
+        let player = insight_player(selection);
+        let query = self.insight_filter.query(player);
+        let locale = current_locale(cx);
+        if let Some((view, _)) = &self.insights_view {
+            view.update(cx, |view, cx| view.set_luck_calculating(true, cx));
+        }
+        self.run_luck_batch(query, locale, cx);
+    }
+
+    fn run_luck_batch(
+        &mut self,
+        query: neondojo::player_insights::PlayerStatsQuery,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = spawn_facade_write(cx, move |facade| async move {
+            facade.calculate_player_luck(query, LUCK_BATCH).await
+        }) else {
+            self.cancel_luck_task(cx);
+            return;
+        };
+        self._luck_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |ws, cx| match result {
+                Ok(Ok(LuckProgress {
+                    calculated,
+                    pending,
+                })) => {
+                    if calculated > 0 && pending > 0 && ws.visible {
+                        ws.run_luck_batch(query, locale, cx);
+                    } else {
+                        ws._luck_task = None;
+                        if let Some((view, _)) = &ws.insights_view {
+                            view.update(cx, |view, cx| {
+                                view.set_luck_calculating(false, cx);
+                                view.reload(cx);
+                            });
+                        }
+                        if let Some((view, _)) = &ws.stats_view {
+                            view.update(cx, |view, cx| view.reload(cx));
+                        }
+                        cx.notify();
+                    }
+                }
+                Ok(Err(err)) => {
+                    ws.cancel_luck_task(cx);
+                    ws.error_message = Some(format_domain_error(locale, &err).into());
+                    cx.notify();
+                }
+                Err(err) => {
+                    ws.cancel_luck_task(cx);
+                    ws.error_message = Some(err.to_string().into());
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn on_detail_event(&mut self, event: &PlayerDetailEvent, cx: &mut Context<Self>) {
         match event {
             PlayerDetailEvent::OpenPlayer(selection) => self.select_entry(*selection, cx),
             PlayerDetailEvent::OpenMatch(match_id) => {
-                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                    match_id: *match_id,
-                    game_no: None,
-                    position_id: None,
-                    decision_no: None,
-                });
+                self.open_match(*match_id, cx);
             }
-            PlayerDetailEvent::CompareWith(_) => {
+            PlayerDetailEvent::CompareWith(selection) => {
+                let known_name = self.known_name_for(*selection);
                 self.set_detail_tab(DetailTab::Insights, cx);
+                if let Some((view, _)) = &self.insights_view {
+                    let sel = *selection;
+                    view.update(cx, |view, cx| {
+                        view.set_compare_target(sel, known_name, cx);
+                    });
+                }
             }
             PlayerDetailEvent::AnalyzeUnrated => {
                 self.start_analyze_unrated(cx);
@@ -665,13 +998,11 @@ impl PlayersWorkspace {
                 cx.emit(WorkspaceEvent::SearchDecisions(preset.clone()));
             }
             PlayerDetailEvent::StartLuckCalculation => {
-                if let Some((view, _)) = &self.stats_view {
-                    view.update(cx, |view, cx| view.start_luck_calculation(cx));
-                }
+                self.start_background_luck_calculation(cx);
             }
             PlayerDetailEvent::PrefChanged(update) => {
-                if cx.has_global::<crate::local_state::LocalUiState>() {
-                    cx.update_global::<crate::local_state::LocalUiState, _>(|state, _| {
+                if cx.has_global::<LocalUiState>() {
+                    cx.update_global::<LocalUiState, _>(|state, _| {
                         match update {
                             PlayersPrefUpdate::DicePhase(v) => state.players.dice_phase = v.clone(),
                             PlayersPrefUpdate::LuckMode(v) => state.players.luck_mode = v.clone(),
@@ -681,21 +1012,33 @@ impl PlayersWorkspace {
                             PlayersPrefUpdate::RadarCapped(v) => state.players.radar_capped = *v,
                         }
                         #[cfg(not(test))]
-                        state.save_debounced(crate::local_state::LocalUiState::default_path());
+                        state.save_debounced(LocalUiState::default_path());
                     });
                 }
             }
             PlayerDetailEvent::Workspace(event) => cx.emit((**event).clone()),
             PlayerDetailEvent::FilterChanged(filter) => {
                 self.insight_filter = *filter;
+                self.persist_players_prefs(cx);
+                self.cancel_luck_task(cx);
+                // Keep BOTH sibling views alive and update them in place.
                 if let Some((view, _)) = &self.stats_view {
                     view.update(cx, |view, cx| view.set_filter(*filter, cx));
                 }
-                if self.detail_tab != DetailTab::Insights {
-                    self.insights_view = None;
+                if let Some((view, _)) = &self.insights_view {
+                    view.update(cx, |view, cx| view.set_filter(*filter, cx));
                 }
             }
         }
+    }
+
+    fn open_match(&self, match_id: Uuid, cx: &mut Context<Self>) {
+        cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+            match_id,
+            game_no: None,
+            position_id: None,
+            decision_no: None,
+        });
     }
 
     fn select_opponent(
@@ -806,6 +1149,14 @@ impl PlayersWorkspace {
             let history = history.to_vec();
             view.update(cx, |view, cx| view.set_history(history, cx));
         }
+        if let Some((view, _)) = &self.insights_view {
+            let pname = Some(details.display_name().to_owned());
+            let choices = self.compare_choices();
+            view.update(cx, |view, cx| {
+                view.set_player_name(pname, cx);
+                view.set_compare_choices(choices, cx);
+            });
+        }
     }
 
     fn load_selected_matches(&mut self, cx: &mut Context<Self>) {
@@ -859,6 +1210,10 @@ impl PlayersWorkspace {
                     Ok(page) => {
                         ws.matches_total = page.total.unwrap_or(page.items.len() as i64);
                         ws.matches = page.items;
+                        if let Some((view, _)) = &ws.stats_view {
+                            let contexts = ws.build_match_contexts();
+                            view.update(cx, |view, cx| view.set_match_contexts(contexts, cx));
+                        }
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
@@ -908,10 +1263,56 @@ impl PlayersWorkspace {
                             Some(I18n::t(locale, "player-directory", "nothingToAnalyze").into());
                     }
                     Ok(match_ids) => {
-                        cx.emit(WorkspaceEvent::StartBulkAnalysis { match_ids });
+                        // Queue the in-place Bulk Analysis modal so the user stays in Players.
+                        ws.pending_bulk_analysis = Some(match_ids);
                     }
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn set_my_player_profile(&mut self, vp_id: Uuid, cx: &mut Context<Self>) {
+        if self.setting_my_profile {
+            return;
+        }
+        let locale = current_locale(cx);
+        let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
+            facade.set_my_player_profile(Some(vp_id)).await
+        }) else {
+            return;
+        };
+        self.setting_my_profile = true;
+        self.error_message = None;
+        cx.notify();
+
+        self._set_my_profile_task = Some(cx.spawn(async move |this, cx| {
+            let res = write_task.await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.setting_my_profile = false;
+                match res {
+                    Ok(Ok(_)) => {
+                        for vp in &mut ws.virtuals {
+                            vp.is_me = vp.id == vp_id;
+                        }
+                        if let Some(SelectedDetails::Virtual(v)) = &mut ws.details
+                            && v.profile.id == vp_id
+                        {
+                            v.profile.is_me = true;
+                        }
+                        ws.status_notice =
+                            Some(I18n::t(locale, "virtual-player", "applyMyProfile").into());
+                        ws.load_virtuals_and_databases(cx);
+                        ws.load_selected_details(cx);
+                    }
+                    Ok(Err(err)) => {
+                        ws.error_message = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(err) => {
+                        ws.error_message = Some(err.to_string().into());
                     }
                 }
                 cx.notify();
@@ -970,6 +1371,17 @@ impl PlayersWorkspace {
     // Callbacks invoked by child modals on successful mutations
     pub(crate) fn on_player_updated(&mut self, details: PlayerDetails, cx: &mut Context<Self>) {
         let sel = PlayerSelection::Real(details.profile.id);
+        let should_push = self
+            .history_index
+            .and_then(|idx| self.history.get(idx).copied())
+            != Some(sel);
+        if should_push {
+            if let Some(idx) = self.history_index {
+                self.history.truncate(idx + 1);
+            }
+            self.history.push(sel);
+            self.history_index = Some(self.history.len() - 1);
+        }
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
         self.reset_tab_views();
@@ -988,12 +1400,57 @@ impl PlayersWorkspace {
         self.load_selected_matches(cx);
     }
 
+    pub(crate) fn on_member_added_to_virtual(&mut self, profile_id: Uuid, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        self.status_notice = Some(I18n::t(locale, "player-directory", "saved").into());
+        self.load_virtuals_and_databases(cx);
+        self.load_players(cx);
+        if self.selection == Some(PlayerSelection::Real(profile_id)) {
+            self.load_selected_details(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn on_bulk_analysis_submitted(
+        &mut self,
+        accepted_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = current_locale(cx);
+        self.status_notice = Some(
+            I18n::format(
+                locale,
+                "library",
+                "analysisAccepted",
+                &[("count", Param::from(accepted_count as i64))],
+            )
+            .into(),
+        );
+        cx.emit(WorkspaceEvent::AnalysisJobChanged {
+            match_id: None,
+            active_jobs: accepted_count,
+        });
+        cx.notify();
+    }
+
     pub(crate) fn on_virtual_profile_saved(
         &mut self,
         details: VirtualPlayerDetails,
         cx: &mut Context<Self>,
     ) {
-        self.selection = Some(PlayerSelection::Virtual(details.profile.id));
+        let sel = PlayerSelection::Virtual(details.profile.id);
+        let should_push = self
+            .history_index
+            .and_then(|idx| self.history.get(idx).copied())
+            != Some(sel);
+        if should_push {
+            if let Some(idx) = self.history_index {
+                self.history.truncate(idx + 1);
+            }
+            self.history.push(sel);
+            self.history_index = Some(self.history.len() - 1);
+        }
+        self.selection = Some(sel);
         let wrapped = SelectedDetails::Virtual(details);
         self.reset_tab_views();
         self.update_rating_views(&wrapped, cx);
@@ -1013,6 +1470,13 @@ impl PlayersWorkspace {
             self.matches.clear();
         }
         self.virtuals.retain(|v| v.id != deleted_id);
+        self.history
+            .retain(|entry| *entry != PlayerSelection::Virtual(deleted_id));
+        if self.history.is_empty() {
+            self.history_index = None;
+        } else if let Some(idx) = self.history_index {
+            self.history_index = Some(idx.min(self.history.len() - 1));
+        }
         if self.selection.is_none()
             && let Some(next) = choose_initial_selection(&self.virtuals)
         {
@@ -1023,129 +1487,128 @@ impl PlayersWorkspace {
         cx.notify();
     }
 
+    /// Renders the top Virtual Profiles strip ONLY when at least one virtual profile exists.
     fn render_virtual_strip(
         &self,
         p: NeonPalette,
         locale: Locale,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Option<gpui_kit::AnyElement> {
+        if self.virtuals.is_empty() {
+            return None;
+        }
         let entity = cx.entity().clone();
         let create_ent = entity.clone();
 
         let mut cards = div().h_flex().items_center().gap(px(8.0)).flex_wrap();
-        if self.virtuals.is_empty() {
-            cards = cards.child(div().text_meta().text_color(p.muted).child(I18n::t(
-                locale,
-                "virtual-player",
-                "empty",
-            )));
-        } else {
-            for vp in &self.virtuals {
-                let id = vp.id;
-                let selected = self.selection == Some(PlayerSelection::Virtual(id));
-                let ent = entity.clone();
-                cards = cards.child(
-                    gpui_kit::base::Button::new(SharedString::from(format!(
-                        "virtual-profile-pill-{id}"
-                    )))
-                    .aria_selected(selected)
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(if selected { p.accent } else { p.border })
-                    .bg(if selected { p.selected } else { p.surface_alt })
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |ws, cx| {
-                            ws.select_entry(PlayerSelection::Virtual(id), cx);
-                        });
-                    })
-                    .child(
+        for vp in &self.virtuals {
+            let id = vp.id;
+            let selected = self.selection == Some(PlayerSelection::Virtual(id));
+            let ent = entity.clone();
+            cards = cards.child(
+                gpui_kit::base::Button::new(SharedString::from(format!(
+                    "virtual-profile-pill-{id}"
+                )))
+                .aria_selected(selected)
+                .h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(if selected { p.accent } else { p.border })
+                .bg(if selected { p.selected } else { p.surface_alt })
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    ent.update(cx, |ws, cx| {
+                        ws.select_entry(PlayerSelection::Virtual(id), cx);
+                    });
+                })
+                .child(
+                    div()
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(vp.name.clone()),
+                )
+                .when(vp.is_me, |this| {
+                    this.child(
                         div()
-                            .text_label()
+                            .text_micro()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(vp.name.clone()),
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(p.accent)
+                            .text_color(p.accent_text)
+                            .child(I18n::t(locale, "player-directory", "myProfileBadge")),
                     )
-                    .when(vp.is_me, |this| {
-                        this.child(
-                            div()
-                                .text_micro()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded(px(4.0))
-                                .bg(p.accent)
-                                .text_color(p.accent_text)
-                                .child(I18n::t(locale, "virtual-player", "me")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_meta()
-                            .tabular_nums()
-                            .text_color(p.muted)
-                            .child(format!(
-                                "{} · {}",
-                                I18n::format(
-                                    locale,
-                                    "virtual-player",
-                                    "memberCount",
-                                    &[("count", Param::from(vp.member_count))],
-                                ),
-                                I18n::format(
-                                    locale,
-                                    "virtual-player",
-                                    "matchCount",
-                                    &[("count", Param::from(vp.match_count))],
-                                )
-                            )),
-                    ),
-                );
-            }
+                })
+                .child(
+                    div()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{} · {}",
+                            I18n::format(
+                                locale,
+                                "virtual-player",
+                                "memberCount",
+                                &[("count", Param::from(vp.member_count))],
+                            ),
+                            I18n::format(
+                                locale,
+                                "virtual-player",
+                                "matchCount",
+                                &[("count", Param::from(vp.match_count))],
+                            )
+                        )),
+                ),
+            );
         }
 
-        div()
-            .id("virtual-player-strip")
-            .test_support()
-            .h_flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .flex_wrap()
-            .px(px(16.0))
-            .py(px(10.0))
-            .border_b_1()
-            .border_color(p.border)
-            .bg(p.surface)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .flex_wrap()
-                    .child(
-                        div()
-                            .text_label()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "virtual-player", "title")),
-                    )
-                    .child(cards),
-            )
-            .child(
-                ActionButton::new("virtual-profile-create-btn")
-                    .icon(ActionIconName::Add)
-                    .label(I18n::t(locale, "virtual-player", "create"))
-                    .palette(p)
-                    .on_click(move |_, window, cx| {
-                        open_create_virtual_profile_dialog(create_ent.clone(), window, cx);
-                    }),
-            )
+        Some(
+            div()
+                .id("virtual-player-strip")
+                .test_support()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .flex_wrap()
+                .px(px(16.0))
+                .py(px(8.0))
+                .border_b_1()
+                .border_color(p.border)
+                .bg(p.surface)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_label()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "virtual-player", "title")),
+                        )
+                        .child(cards),
+                )
+                .child(
+                    ActionButton::new("virtual-profile-create-btn")
+                        .icon(ActionIconName::Add)
+                        .label(I18n::t(locale, "virtual-player", "create"))
+                        .palette(p)
+                        .on_click(move |_, window, cx| {
+                            open_create_virtual_profile_dialog(create_ent.clone(), window, cx);
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_master_list(
@@ -1155,6 +1618,7 @@ impl PlayersWorkspace {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity().clone();
+        let create_ent = entity.clone();
         let last_page = (self.players_total.max(0) as usize)
             .div_ceil(self.players_page_size)
             .max(1);
@@ -1189,8 +1653,8 @@ impl PlayersWorkspace {
             .role(gpui_kit::accesskit::Role::List)
             .aria_label(I18n::t(locale, "player-directory", "title"))
             .track_focus(&self.list_focus.clone().tab_stop(true))
+            .track_scroll(&self.list_scroll)
             .tab_index(0)
-            .rounded(px(6.0))
             .border_1()
             .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
             .focus_visible(move |s| s.border_2().border_color(p.accent))
@@ -1198,9 +1662,7 @@ impl PlayersWorkspace {
             .v_flex()
             .flex_1()
             .min_h(px(0.0))
-            .overflow_y_scroll()
-            .gap(px(4.0))
-            .p(px(8.0));
+            .overflow_y_scroll();
 
         if self.players_loading && self.players.is_empty() {
             rows = rows.child(
@@ -1222,6 +1684,7 @@ impl PlayersWorkspace {
             for hit in &self.players {
                 let pid = hit.profile.id;
                 let selected = self.selection == Some(PlayerSelection::Real(pid));
+                let hover_bg = if selected { p.selected } else { p.surface_alt };
                 let ent = entity.clone();
                 let sub_meta = if let Some(alias) = &hit.matching_alias {
                     Some(format!(
@@ -1250,11 +1713,16 @@ impl PlayersWorkspace {
                         .v_flex()
                         .gap(px(2.0))
                         .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.border })
+                        .py(px(6.0))
+                        .border_b_1()
+                        .border_l_2()
+                        .border_color(if selected {
+                            p.accent
+                        } else {
+                            p.border.opacity(0.45)
+                        })
                         .bg(if selected { p.selected } else { p.surface })
+                        .hover(move |s| s.bg(hover_bg))
                         .cursor_pointer()
                         .on_click(move |_, window, cx| {
                             ent.update(cx, |ws, cx| {
@@ -1270,24 +1738,35 @@ impl PlayersWorkspace {
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .text_label()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text)
-                                        .child(hit.profile.display_name.clone())
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child(hit.profile.display_name.clone()),
+                                        )
                                         .when_some(
                                             hit.profile
                                                 .country_code
                                                 .as_deref()
                                                 .and_then(country_for_code),
-                                            |name, country| {
-                                                name.h_flex().gap(px(6.0)).child(
-                                                    div().text_meta().text_color(p.muted).child(
-                                                        format!(
+                                            |row, country| {
+                                                row.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_micro()
+                                                        .text_color(p.muted)
+                                                        .child(format!(
                                                             "{} {}",
                                                             country.flag(),
                                                             country.alpha3
-                                                        ),
-                                                    ),
+                                                        )),
                                                 )
                                             },
                                         ),
@@ -1295,6 +1774,7 @@ impl PlayersWorkspace {
                                 .when_some(hit.profile.virtual_profile.as_ref(), |this, vp| {
                                     this.child(
                                         div()
+                                            .flex_none()
                                             .text_micro()
                                             .px(px(5.0))
                                             .py(px(1.0))
@@ -1324,7 +1804,13 @@ impl PlayersWorkspace {
                                 )),
                         )
                         .when_some(sub_meta, |this, meta| {
-                            this.child(div().text_micro().text_color(p.muted).child(meta))
+                            this.child(
+                                div()
+                                    .text_micro()
+                                    .text_color(p.muted)
+                                    .truncate()
+                                    .child(meta),
+                            )
                         }),
                 );
             }
@@ -1332,18 +1818,21 @@ impl PlayersWorkspace {
 
         let page_ent = entity.clone();
         div()
+            .id("players-sidebar")
+            .test_support()
             .v_flex()
-            .w(px(320.0))
+            .w(px(self.sidebar_width))
+            .min_w(px(MIN_SIDEBAR_WIDTH))
+            .max_w(px(MAX_SIDEBAR_WIDTH))
+            .flex_none()
             .h_full()
             .min_h(px(0.0))
-            .border_r_1()
-            .border_color(p.border)
             .bg(p.surface)
             .child(
                 div()
                     .v_flex()
                     .gap(px(8.0))
-                    .p(px(12.0))
+                    .p(px(10.0))
                     .border_b_1()
                     .border_color(p.border)
                     .child(
@@ -1351,19 +1840,48 @@ impl PlayersWorkspace {
                             .h_flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_panel().text_color(p.text).child(I18n::t(
-                                locale,
-                                "player-directory",
-                                "title",
-                            )))
-                            .child(div().text_meta().tabular_nums().text_color(p.muted).child(
-                                I18n::format(
-                                    locale,
-                                    "player-directory",
-                                    "playerCount",
-                                    &[("count", Param::from(self.players_total))],
-                                ),
-                            )),
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_baseline()
+                                    .gap(px(6.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        div()
+                                            .text_panel()
+                                            .text_color(p.text)
+                                            .truncate()
+                                            .child(I18n::t(locale, "player-directory", "title")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_meta()
+                                            .tabular_nums()
+                                            .text_color(p.muted)
+                                            .flex_none()
+                                            .child(I18n::format(
+                                                locale,
+                                                "player-directory",
+                                                "playerCount",
+                                                &[("count", Param::from(self.players_total))],
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                ActionButton::new("players-sidebar-new-virtual")
+                                    .icon(ActionIconName::Add)
+                                    .label(I18n::t(locale, "player-directory", "newVirtualShort"))
+                                    .ghost()
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        open_create_virtual_profile_dialog(
+                                            create_ent.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            ),
                     )
                     .child(Input::new(&self.search_input))
                     .child(
@@ -1419,6 +1937,62 @@ impl PlayersWorkspace {
                             }),
                         )
                     }),
+            )
+    }
+
+    fn render_sidebar_splitter(
+        &self,
+        p: NeonPalette,
+        locale: Locale,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Div {
+        let sidebar_width = self.sidebar_width;
+        div()
+            .w(px(SIDEBAR_SPLITTER_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .relative()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .bg(p.bg)
+            .child(
+                vertical_splitter(
+                    "players-sidebar-splitter",
+                    &self.splitter_focus,
+                    I18n::t(locale, "player-directory", "title"),
+                    SIDEBAR_SPLITTER_WIDTH,
+                    self.dragging_splitter,
+                    p,
+                )
+                .on_action(cx.listener(Self::on_splitter_shrink))
+                .on_action(cx.listener(Self::on_splitter_grow))
+                .on_action(cx.listener(Self::on_splitter_shrink_fast))
+                .on_action(cx.listener(Self::on_splitter_grow_fast))
+                .on_action(cx.listener(Self::on_splitter_min))
+                .on_action(cx.listener(Self::on_splitter_max))
+                .on_action(cx.listener(Self::on_splitter_reset))
+                .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" && ws.dragging_splitter {
+                        ws.dragging_splitter = false;
+                        ws.set_sidebar_width(ws.drag_saved_width, true, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                        ws.splitter_focus.focus(window, cx);
+                        if ev.click_count >= 2 {
+                            ws.on_splitter_reset(&SplitterReset, window, cx);
+                            return;
+                        }
+                        ws.drag_saved_width = sidebar_width;
+                        ws.dragging_splitter = true;
+                        ws.drag_start_x = f32::from(ev.position.x);
+                        ws.drag_start_width = sidebar_width;
+                        cx.notify();
+                    }),
+                ),
             )
     }
 
@@ -1482,17 +2056,54 @@ impl PlayersWorkspace {
             ),
         };
 
-        // Header action buttons
+        // Sticky Header Row 1 right-aligned actions
+        let refresh_ent = entity.clone();
+        let refresh_btn = ActionButton::new("players-action-refresh")
+            .icon(ActionIconName::Refresh)
+            .label(I18n::t(locale, "player-directory", "refresh"))
+            .ghost()
+            .palette(p)
+            .on_click(move |_, _, cx| {
+                refresh_ent.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+            });
+
         let header_actions = match details {
             SelectedDetails::Real(d) => {
                 let edit_det = d.clone();
                 let merge_det = d.clone();
                 let ent_edit = entity.clone();
                 let ent_merge = entity.clone();
+                let can_add_to_vp =
+                    d.profile.virtual_profile.is_none() && !self.virtuals.is_empty();
+                let pid = d.profile.id;
+                let pname = d.profile.display_name.clone();
+                let vps = self.virtuals.clone();
+                let ent_add_vp = entity.clone();
+
                 div()
                     .h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
+                    .child(refresh_btn)
+                    .when(can_add_to_vp, |row| {
+                        row.child(
+                            ActionButton::new("player-action-add-to-virtual")
+                                .icon(ActionIconName::Add)
+                                .label(I18n::t(locale, "player-directory", "addToVirtual"))
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    open_add_to_virtual_profile_dialog(
+                                        pid,
+                                        pname.clone(),
+                                        vps.clone(),
+                                        ent_add_vp.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        )
+                    })
                     .child(
                         ActionButton::new("player-action-edit")
                             .icon(ActionIconName::Edit)
@@ -1527,13 +2138,30 @@ impl PlayersWorkspace {
                 let add_det = v.clone();
                 let ren_det = v.clone();
                 let del_det = v.clone();
+                let vp_id = v.profile.id;
+                let show_set_me = !v.profile.is_me;
+                let ent_me = entity.clone();
                 let ent_add = entity.clone();
                 let ent_ren = entity.clone();
                 let ent_del = entity.clone();
                 div()
                     .h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
+                    .child(refresh_btn)
+                    .when(show_set_me, |row| {
+                        row.child(
+                            ActionButton::new("vp-action-set-my-profile")
+                                .icon(ActionIconName::Confirm)
+                                .label(I18n::t(locale, "player-directory", "setMyProfile"))
+                                .disabled(self.setting_my_profile)
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    ent_me.update(cx, |ws, cx| ws.set_my_player_profile(vp_id, cx));
+                                }),
+                        )
+                    })
                     .child(
                         ActionButton::new("vp-action-add-member")
                             .icon(ActionIconName::Add)
@@ -1581,538 +2209,7 @@ impl PlayersWorkspace {
             }
         };
 
-        let identity_section = match details {
-            SelectedDetails::Real(d) => {
-                let title = I18n::t(locale, "player-directory", "aliases");
-                let aliases = div()
-                    .id("player-profile-aliases")
-                    .test_support()
-                    .role(gpui_kit::Role::Group)
-                    .aria_label(title)
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_panel()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(alias_chips(&d.aliases, locale, p));
-                let mut section = div().v_flex().gap(px(8.0)).child(aliases);
-                if let Some(vp) = &d.profile.virtual_profile {
-                    let vp_id = vp.id;
-                    let ent = entity.clone();
-                    section = section.child(
-                        div().h_flex().child(
-                            gpui_kit::base::Button::new("player-part-of-vp")
-                                .h_flex()
-                                .items_center()
-                                .gap(px(4.0))
-                                .px(px(8.0))
-                                .py(px(3.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(p.accent)
-                                .bg(p.selected)
-                                .cursor_pointer()
-                                .text_meta()
-                                .text_color(p.accent)
-                                .on_click(move |_, _, cx| {
-                                    ent.update(cx, |ws, cx| {
-                                        ws.select_entry(PlayerSelection::Virtual(vp_id), cx);
-                                    });
-                                })
-                                .child(format!(
-                                    "{}: {}",
-                                    I18n::t(locale, "virtual-player", "partOf"),
-                                    vp.name
-                                )),
-                        ),
-                    );
-                }
-                section.into_any_element()
-            }
-            SelectedDetails::Virtual(v) => {
-                let vp_id = v.profile.id;
-                let vp_ver = v.profile.version;
-                let title = I18n::t(locale, "virtual-player", "includedProfiles");
-                let mut section = div()
-                    .id("virtual-profile-members")
-                    .test_support()
-                    .role(gpui_kit::Role::Group)
-                    .aria_label(title)
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_panel()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    );
-                if v.members.is_empty() {
-                    section = section.child(div().text_meta().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "virtual-player",
-                        "noMembers",
-                    )));
-                } else {
-                    for member in &v.members {
-                        let mid = member.id;
-                        let ent_open = entity.clone();
-                        let ent_rem = entity.clone();
-                        section = section.child(
-                            div()
-                                .id(SharedString::from(format!("vp-member-chip-{mid}")))
-                                .test_support()
-                                .role(gpui_kit::Role::Group)
-                                .aria_label(member.display_name.clone())
-                                .v_flex()
-                                .gap(px(6.0))
-                                .px(px(8.0))
-                                .py(px(6.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(p.border)
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(6.0))
-                                        .child(
-                                            gpui_kit::base::Button::new(SharedString::from(
-                                                format!("vp-member-open-{mid}"),
-                                            ))
-                                            .cursor_pointer()
-                                            .text_meta()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(p.accent)
-                                            .on_click(move |_, _, cx| {
-                                                ent_open.update(cx, |ws, cx| {
-                                                    ws.select_entry(PlayerSelection::Real(mid), cx);
-                                                });
-                                            })
-                                            .child(
-                                                format!(
-                                                    "{} ({})",
-                                                    member.display_name,
-                                                    format_int(locale, member.match_count)
-                                                ),
-                                            ),
-                                        )
-                                        .child(
-                                            ActionButton::new(SharedString::from(format!(
-                                                "vp-member-remove-{mid}"
-                                            )))
-                                            .icon(ActionIconName::Close)
-                                            .tooltip(I18n::t(
-                                                locale,
-                                                "virtual-player",
-                                                "removeMember",
-                                            ))
-                                            .ghost()
-                                            .dense_nav()
-                                            .disabled(self.removing_member.is_some())
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                ent_rem.update(cx, |ws, cx| {
-                                                    ws.remove_virtual_member(
-                                                        vp_id, mid, vp_ver, cx,
-                                                    );
-                                                });
-                                            }),
-                                        ),
-                                )
-                                .child(alias_chips(&member.aliases, locale, p)),
-                        );
-                    }
-                }
-                section.into_any_element()
-            }
-        };
-
-        // Count each rated match once across analysis profiles and both sides.
-        let unrated_remaining = (rateable_count - self.rated_matches as i64).max(0);
-        let analyze_ent = entity.clone();
-
-        let pr_card = |label: SharedString, value: Option<f64>, accent_color: Hsla| {
-            div()
-                .v_flex()
-                .gap(px(2.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface_alt)
-                .min_w(px(120.0))
-                .child(div().text_meta().text_color(p.muted).child(label))
-                .child(
-                    div()
-                        .text_subject()
-                        .tabular_nums()
-                        .text_color(if value.is_some() {
-                            accent_color
-                        } else {
-                            p.muted
-                        })
-                        .child(
-                            value
-                                .map(|v| format_pr(locale, v))
-                                .unwrap_or_else(|| "—".to_string()),
-                        ),
-                )
-        };
-
-        let profile_rows = ratings.iter().map(|rating| {
-            div()
-                .v_flex()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_label()
-                        .text_color(p.text)
-                        .child(rating.profile.clone()),
-                )
-                .child(div().text_meta().text_color(p.muted).child(I18n::format(
-                    locale,
-                    "player-directory",
-                    "coverage",
-                    &[
-                        ("rated", Param::from(rating.match_count)),
-                        ("total", Param::from(rateable_count)),
-                    ],
-                )))
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .child(pr_card(
-                            I18n::t(locale, "player-directory", "prTrendTotal").into(),
-                            Some(rating.value),
-                            p.accent,
-                        ))
-                        .child(pr_card(
-                            I18n::t(locale, "player-directory", "prTrendChecker").into(),
-                            rating.checker_value,
-                            p.success_text,
-                        ))
-                        .child(pr_card(
-                            I18n::t(locale, "player-directory", "prTrendCube").into(),
-                            rating.cube_value,
-                            p.bad_text,
-                        )),
-                )
-        });
-
-        let pr_section = div()
-            .v_flex()
-            .gap(px(10.0))
-            .p(px(14.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .flex_wrap()
-                    .child(div().text_panel().text_color(p.text).child(I18n::t(
-                        locale,
-                        "player-directory",
-                        "pr",
-                    )))
-                    .when(unrated_remaining > 0, |this| {
-                        this.child(
-                            ActionButton::new("player-analyze-unrated-btn")
-                                .icon(ActionIconName::Analysis)
-                                .label(I18n::format(
-                                    locale,
-                                    "player-directory",
-                                    "analyzeRest",
-                                    &[("count", Param::from(unrated_remaining))],
-                                ))
-                                .disabled(self.analyzing_unrated)
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    analyze_ent.update(cx, |ws, cx| ws.start_analyze_unrated(cx));
-                                }),
-                        )
-                    }),
-            )
-            .when(ratings.is_empty(), |section| {
-                section
-                    .child(div().text_body().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "player-directory",
-                        "noPr",
-                    )))
-                    .child(div().text_meta().text_color(p.muted).child(I18n::format(
-                        locale,
-                        "player-directory",
-                        "coverage",
-                        &[
-                            ("rated", Param::from(0_i64)),
-                            ("total", Param::from(rateable_count)),
-                        ],
-                    )))
-            })
-            .children(profile_rows);
-
-        // The match list is database-filtered and paginated.
-        let matches_last_page = (self.matches_total.max(0) as usize)
-            .div_ceil(self.matches_page_size)
-            .max(1);
-        let match_pagination = |id: &'static str| {
-            let ent = entity.clone();
-            NumberedSearchPagination::new(id, self.matches_page, matches_last_page)
-                .disabled(self.matches_loading)
-                .palette(p)
-                .on_select(move |page, _, cx| {
-                    ent.update(cx, |ws, cx| {
-                        ws.matches_page = page;
-                        ws.load_selected_matches(cx);
-                    });
-                })
-        };
-        // Match list with database filter + pagination
-        let db_bar = database_scope_choices(
-            "player-matches-database",
-            &self.databases,
-            self.selected_database_id,
-            |ws, database, cx| {
-                ws.selected_database_id = database;
-                ws.matches_page = 1;
-                ws.load_selected_matches(cx);
-                cx.notify();
-            },
-            window,
-            cx,
-        );
-
-        let mut match_section = div()
-            .v_flex()
-            .gap(px(4.0))
-            .p(px(14.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .flex_wrap()
-                    .child(div().text_panel().text_color(p.text).child(I18n::t(
-                        locale,
-                        "player-directory",
-                        "matches",
-                    )))
-                    .child(db_bar),
-            );
-
-        let layout = table::Layout::new(MATCHES_TABLE_ID, cx);
-        let columns = layout.columns([
-            (Fixed(96.), I18n::t(locale, "player-directory", "date")),
-            (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
-            (
-                Fixed(86.),
-                I18n::t(locale, "player-directory", "matchFormat"),
-            ),
-            (Fixed(80.), I18n::t(locale, "library", "result")),
-            (Fixed(64.), I18n::t(locale, "player-directory", "prColumn")),
-            (Fixed(90.), I18n::t(locale, "library", "actions")),
-        ]);
-        let cell = table::cells(&columns);
-        let mut match_table =
-            table::sized(
-                "player-matches-table",
-                p,
-                columns.map(|(width, _)| width),
-                6.,
-            )
-            .accessibility_label(I18n::t(locale, "player-directory", "matches"))
-            .column_count(columns.len())
-            .row_count(self.matches.len() + 1)
-            .child(table::header("player-matches-header", p).children(
-                columns.iter().enumerate().map(|(index, (width, label))| {
-                    width.apply(if index < 5 {
-                        let order = layout.sort().unwrap_or((0, true));
-                        let descending = (order.0 == index).then_some(order.1);
-                        let owner = entity.clone();
-                        let head = table::head(index + 1).child(table::sort_button(
-                            index,
-                            label,
-                            descending,
-                            p,
-                            move |_, cx| {
-                                table::update_preferences("player-matches-table", cx, |prefs| {
-                                    prefs.sort = Some(crate::local_state::TableSort::new(
-                                        index.to_string(),
-                                        descending == Some(false),
-                                    ));
-                                });
-                                owner.update(cx, |workspace, cx| {
-                                    workspace.matches_page = 1;
-                                    workspace.load_selected_matches(cx);
-                                });
-                            },
-                        ));
-                        layout.resize_head(head, index, p)
-                    } else {
-                        layout.head_end(index, label, p)
-                    })
-                }),
-            ));
-
-        if self.matches_loading && self.matches.is_empty() {
-            match_section = match_section
-                .child(table::scroll("player-matches-scroll", match_table))
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .text_body()
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "player-directory", "loading")),
-                );
-        } else if self.matches.is_empty() {
-            match_section = match_section
-                .child(table::scroll("player-matches-scroll", match_table))
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .text_body()
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "player-directory", "noMatches")),
-                );
-        } else {
-            for (idx, m) in self.matches.iter().enumerate() {
-                let view = resolve_match_perspective(m);
-                let mid = m.id;
-                let ent_open = entity.clone();
-                let ent_opp = entity.clone();
-                let opp_id = view.opponent_id;
-                let opp_name = view.opponent_name.clone();
-
-                let date_text = m
-                    .played_on
-                    .map(|d| crate::i18n::format_match_date_medium(locale, d))
-                    .unwrap_or_else(|| "—".to_string());
-                let format_text = I18n::match_length(locale, m.match_length);
-                let score_text = match (view.player_score, view.opponent_score) {
-                    (Some(ps), Some(os)) => format!("{ps}–{os}"),
-                    _ => "—".to_string(),
-                };
-                let score_color = match view.outcome {
-                    PlayerMatchOutcome::Win => p.success_text,
-                    PlayerMatchOutcome::Loss => p.danger_text,
-                    _ => p.text,
-                };
-                let opp_cell = if !view.both_sides {
-                    gpui_kit::base::Button::new(SharedString::from(format!("match-opp-{mid}")))
-                        .justify_start()
-                        .w_full()
-                        .cursor_pointer()
-                        .text_color(p.accent)
-                        .font_weight(FontWeight::MEDIUM)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            let name = opp_name.clone();
-                            ent_opp.update(cx, |ws, cx| {
-                                ws.select_opponent(opp_id, name, window, cx);
-                            });
-                        })
-                        .child(view.opponent_name)
-                        .into_any_element()
-                } else {
-                    div()
-                        .w_full()
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "player-directory", "bothSides"))
-                        .into_any_element()
-                };
-
-                match_table = match_table.child(
-                    table::row(
-                        SharedString::from(format!("player-match-row-{mid}")),
-                        idx + 2,
-                        p,
-                    )
-                    .child(cell(1).text_color(p.muted).child(date_text))
-                    .child(cell(2).child(opp_cell))
-                    .child(cell(3).text_color(p.text).child(format_text))
-                    .child(
-                        cell(4)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(score_color)
-                            .child(score_text),
-                    )
-                    .child(
-                        cell(5).text_color(p.text).child(
-                            view.player_pr
-                                .map(|v| format_pr(locale, v))
-                                .unwrap_or_else(|| "—".to_string()),
-                        ),
-                    )
-                    .child(
-                        cell(6).h_flex().justify_end().child(
-                            ActionButton::new(SharedString::from(format!(
-                                "player-open-match-{mid}"
-                            )))
-                            .icon(ActionIconName::Analysis)
-                            .label(I18n::t(locale, "player-directory", "openMatch"))
-                            .ghost()
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_open.update(cx, |_, cx| {
-                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                        match_id: mid,
-                                        game_no: None,
-                                        position_id: None,
-                                        decision_no: None,
-                                    });
-                                });
-                            }),
-                        ),
-                    ),
-                );
-            }
-            match_section =
-                match_section.child(table::scroll("player-matches-scroll", match_table));
-        }
-
-        match_section = match_section.child(
-            div()
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .pt(px(8.0))
-                .child(rows_per_page(
-                    "player-matches-page-size",
-                    self.matches_page_size,
-                    p,
-                    cx,
-                    cx.listener(|ws, &size, _, cx| {
-                        ws.matches_page_size = size;
-                        ws.matches_page = 1;
-                        save_page_size(MATCHES_TABLE_ID, size, cx);
-                        ws.load_selected_matches(cx);
-                        cx.notify();
-                    }),
-                ))
-                .when(matches_last_page > 1, |footer| {
-                    footer.child(match_pagination("player-matches-pagination"))
-                }),
-        );
-
+        // Sticky Header Row 2: TextNavBar (Profile | Stats | Insights)
         let tab_items: Vec<TextNavItem> = DetailTab::ALL
             .iter()
             .map(|tab| {
@@ -2137,8 +2234,6 @@ impl PlayersWorkspace {
             .on_action(cx.listener(|ws, _: &NavLast, _, cx| {
                 ws.step_detail_tab(RovingStep::Last, cx);
             }))
-            .border_b_1()
-            .border_color(p.border)
             .child(
                 TextNavBar::new("player-detail-tabs", tab_items)
                     .active(Some(self.detail_tab.id()))
@@ -2151,129 +2246,346 @@ impl PlayersWorkspace {
                     }),
             );
 
-        let reload_ent = entity;
-
-        div()
-            .id("players-detail-pane")
+        let back_ent = entity.clone();
+        let fwd_ent = entity.clone();
+        let sticky_header = div()
+            .id("players-sticky-header")
             .test_support()
-            .track_scroll(&self.detail_scroll)
             .v_flex()
-            .flex_1()
-            .h_full()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .gap(px(14.0))
-            .p(px(20.0))
-            .when_some(self.status_notice.clone(), |this, msg| {
-                this.child(
-                    StatusBanner::new("players-status-notice", BannerKind::Success, msg).palette(p),
-                )
-            })
-            .when_some(self.conflict_message.clone(), |this, msg| {
-                this.child(
-                    StatusBanner::new("players-conflict-banner", BannerKind::Warning, msg)
-                        .palette(p)
-                        .on_retry(
-                            I18n::t(locale, "player-directory", "reload"),
-                            move |_, _, cx| {
-                                reload_ent.update(cx, |ws, cx| {
-                                    ws.conflict_message = None;
-                                    ws.load_selected_details(cx);
-                                    ws.load_virtuals_and_databases(cx);
-                                });
-                            },
-                        ),
-                )
-            })
-            .children(error_banner)
-            // Header card
+            .flex_none()
+            .gap(px(6.0))
+            .px(px(20.0))
+            .pt(px(12.0))
+            .pb(px(0.0))
+            .border_b_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            // Row 1: Back/Forward + Title + Badges + Counts + Right-aligned Actions
             .child(
                 div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .child(
+                                        ActionButton::new("players-nav-back")
+                                            .icon(ActionIconName::Back)
+                                            .tooltip(I18n::t(locale, "player-directory", "back"))
+                                            .disabled(!self.can_go_back())
+                                            .ghost()
+                                            .dense_nav()
+                                            .palette(p)
+                                            .on_click(move |_, window, cx| {
+                                                back_ent.update(cx, |ws, cx| {
+                                                    ws.navigate_back(window, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        ActionButton::new("players-nav-forward")
+                                            .icon(ActionIconName::Next)
+                                            .tooltip(I18n::t(locale, "player-directory", "forward"))
+                                            .disabled(!self.can_go_forward())
+                                            .ghost()
+                                            .dense_nav()
+                                            .palette(p)
+                                            .on_click(move |_, window, cx| {
+                                                fwd_ent.update(cx, |ws, cx| {
+                                                    ws.navigate_forward(window, cx);
+                                                });
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "player-profile-title-{profile_id}"
+                                    )))
+                                    .test_support()
+                                    .text_page()
+                                    .text_color(p.text)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(p.surface_alt)
+                                    .text_color(p.muted)
+                                    .child(if is_virtual {
+                                        I18n::t(locale, "virtual-player", "kind")
+                                    } else {
+                                        I18n::t(locale, "player-directory", "profile")
+                                    }),
+                            )
+                            .when(is_me, |this| {
+                                this.child(
+                                    div()
+                                        .id("player-my-profile-badge")
+                                        .test_support()
+                                        .text_meta()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .bg(p.accent)
+                                        .text_color(p.accent_text)
+                                        .child(I18n::t(
+                                            locale,
+                                            "player-directory",
+                                            "myProfileBadge",
+                                        )),
+                                )
+                            })
+                            .child(div().text_meta().tabular_nums().text_color(p.muted).child(
+                                I18n::format(
+                                    locale,
+                                    "player-directory",
+                                    "counts",
+                                    &[
+                                        ("matches", Param::from(match_count)),
+                                        ("games", Param::from(game_count)),
+                                    ],
+                                ),
+                            )),
+                    )
+                    .child(header_actions),
+            )
+            // Row 2: TextNavBar
+            .child(tab_bar);
+
+        // Banners (shown below sticky header)
+        let reload_ent = entity.clone();
+        let has_banners = self.status_notice.is_some()
+            || self.conflict_message.is_some()
+            || error_banner.is_some();
+        let banners = has_banners.then(|| {
+            div()
+                .v_flex()
+                .flex_none()
+                .gap(px(6.0))
+                .px(px(20.0))
+                .pt(px(10.0))
+                .when_some(self.status_notice.clone(), |this, msg| {
+                    this.child(
+                        StatusBanner::new("players-status-notice", BannerKind::Success, msg)
+                            .palette(p),
+                    )
+                })
+                .when_some(self.conflict_message.clone(), |this, msg| {
+                    this.child(
+                        StatusBanner::new("players-conflict-banner", BannerKind::Warning, msg)
+                            .palette(p)
+                            .on_retry(
+                                I18n::t(locale, "player-directory", "reload"),
+                                move |_, _, cx| {
+                                    reload_ent.update(cx, |ws, cx| {
+                                        ws.conflict_message = None;
+                                        ws.load_selected_details(cx);
+                                        ws.load_virtuals_and_databases(cx);
+                                    });
+                                },
+                            ),
+                    )
+                })
+                .children(error_banner)
+        });
+
+        let tab_body = match self.detail_tab {
+            DetailTab::Profile => {
+                // Compact top Identity & Metadata card (Profile tab ONLY)
+                let identity_section = match details {
+                    SelectedDetails::Real(d) => {
+                        let aliases_title = I18n::t(locale, "player-directory", "aliases");
+                        let aliases = div()
+                            .id("player-profile-aliases")
+                            .test_support()
+                            .role(gpui_kit::Role::Group)
+                            .aria_label(aliases_title)
+                            .v_flex()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.muted)
+                                    .child(aliases_title),
+                            )
+                            .child(alias_chips(&d.aliases, locale, p));
+                        let mut section = div().v_flex().gap(px(8.0)).child(aliases);
+                        if let Some(vp) = &d.profile.virtual_profile {
+                            let vp_id = vp.id;
+                            let ent = entity.clone();
+                            section = section.child(
+                                div().h_flex().child(
+                                    gpui_kit::base::Button::new("player-part-of-vp")
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(p.accent)
+                                        .bg(p.selected)
+                                        .cursor_pointer()
+                                        .text_meta()
+                                        .text_color(p.accent)
+                                        .on_click(move |_, _, cx| {
+                                            ent.update(cx, |ws, cx| {
+                                                ws.select_entry(
+                                                    PlayerSelection::Virtual(vp_id),
+                                                    cx,
+                                                );
+                                            });
+                                        })
+                                        .child(format!(
+                                            "{}: {}",
+                                            I18n::t(locale, "virtual-player", "partOf"),
+                                            vp.name
+                                        )),
+                                ),
+                            );
+                        }
+                        section.into_any_element()
+                    }
+                    SelectedDetails::Virtual(v) => {
+                        let vp_id = v.profile.id;
+                        let vp_ver = v.profile.version;
+                        let group_name = v.profile.name.clone();
+                        let members_title = I18n::t(locale, "virtual-player", "includedProfiles");
+                        let mut section = div()
+                            .id("virtual-profile-members")
+                            .test_support()
+                            .role(gpui_kit::Role::Group)
+                            .aria_label(members_title)
+                            .v_flex()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.muted)
+                                    .child(members_title),
+                            );
+                        if v.members.is_empty() {
+                            section = section.child(
+                                div().text_meta().text_color(p.muted).child(I18n::t(
+                                    locale,
+                                    "virtual-player",
+                                    "noMembers",
+                                )),
+                            );
+                        } else {
+                            for member in &v.members {
+                                let mid = member.id;
+                                let ent_open = entity.clone();
+                                let ent_rem = entity.clone();
+                                // Properly interpolate `{name}` and `{group}` in removeMember tooltip!
+                                let remove_tip = I18n::format(
+                                    locale,
+                                    "virtual-player",
+                                    "removeMember",
+                                    &[
+                                        ("name", Param::from(member.display_name.clone())),
+                                        ("group", Param::from(group_name.clone())),
+                                    ],
+                                );
+                                section = section.child(
+                                    div()
+                                        .id(SharedString::from(format!("vp-member-chip-{mid}")))
+                                        .test_support()
+                                        .role(gpui_kit::Role::Group)
+                                        .aria_label(member.display_name.clone())
+                                        .v_flex()
+                                        .gap(px(6.0))
+                                        .px(px(8.0))
+                                        .py(px(6.0))
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    gpui_kit::base::Button::new(
+                                                        SharedString::from(format!(
+                                                            "vp-member-open-{mid}"
+                                                        )),
+                                                    )
+                                                    .cursor_pointer()
+                                                    .text_meta()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(p.accent)
+                                                    .on_click(move |_, _, cx| {
+                                                        ent_open.update(cx, |ws, cx| {
+                                                            ws.select_entry(
+                                                                PlayerSelection::Real(mid),
+                                                                cx,
+                                                            );
+                                                        });
+                                                    })
+                                                    .child(format!(
+                                                        "{} ({})",
+                                                        member.display_name,
+                                                        format_int(locale, member.match_count)
+                                                    )),
+                                                )
+                                                .child(
+                                                    ActionButton::new(SharedString::from(format!(
+                                                        "vp-member-remove-{mid}"
+                                                    )))
+                                                    .icon(ActionIconName::Close)
+                                                    .tooltip(remove_tip)
+                                                    .ghost()
+                                                    .dense_nav()
+                                                    .disabled(self.removing_member.is_some())
+                                                    .palette(p)
+                                                    .on_click(move |_, _, cx| {
+                                                        ent_rem.update(cx, |ws, cx| {
+                                                            ws.remove_virtual_member(
+                                                                vp_id, mid, vp_ver, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                ),
+                                        )
+                                        .child(alias_chips(&member.aliases, locale, p)),
+                                );
+                            }
+                        }
+                        section.into_any_element()
+                    }
+                };
+
+                let identity_card = div()
+                    .id("player-profile-identity-card")
+                    .test_support()
                     .v_flex()
                     .gap(px(10.0))
-                    .p(px(16.0))
+                    .p(px(14.0))
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(p.border)
                     .bg(p.surface)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_start()
-                            .justify_between()
-                            .gap(px(12.0))
-                            .flex_wrap()
-                            .child(
-                                div()
-                                    .v_flex()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .h_flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "player-profile-title-{profile_id}"
-                                                    )))
-                                                    .test_support()
-                                                    .text_page()
-                                                    .text_color(p.text)
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_meta()
-                                                    .px(px(6.0))
-                                                    .py(px(2.0))
-                                                    .rounded(px(4.0))
-                                                    .bg(p.surface_alt)
-                                                    .text_color(p.muted)
-                                                    .child(if is_virtual {
-                                                        I18n::t(locale, "virtual-player", "kind")
-                                                    } else {
-                                                        I18n::t(
-                                                            locale,
-                                                            "player-directory",
-                                                            "profile",
-                                                        )
-                                                    }),
-                                            )
-                                            .when(is_me, |this| {
-                                                this.child(
-                                                    div()
-                                                        .text_meta()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .px(px(6.0))
-                                                        .py(px(2.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(p.accent)
-                                                        .text_color(p.accent_text)
-                                                        .child(I18n::t(
-                                                            locale,
-                                                            "virtual-player",
-                                                            "me",
-                                                        )),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        div().text_meta().tabular_nums().text_color(p.muted).child(
-                                            I18n::format(
-                                                locale,
-                                                "player-directory",
-                                                "counts",
-                                                &[
-                                                    ("matches", Param::from(match_count)),
-                                                    ("games", Param::from(game_count)),
-                                                ],
-                                            ),
-                                        ),
-                                    ),
-                            )
-                            .child(header_actions),
-                    )
+                    .shadow(p.card_shadow())
                     .when_some(
                         match details {
                             SelectedDetails::Real(details) => {
@@ -2283,18 +2595,478 @@ impl PlayersWorkspace {
                         },
                         |card, metadata| card.child(metadata),
                     )
-                    .child(identity_section),
-            )
-            .child(tab_bar)
-            .map(|this| match self.detail_tab {
-                DetailTab::Profile => this.child(pr_section).child(match_section),
-                DetailTab::Stats => {
-                    this.children(self.stats_view.as_ref().map(|(view, _)| view.clone()))
+                    .child(identity_section);
+
+                // Count each rated match once across analysis profiles and both sides.
+                let unrated_remaining = (rateable_count - self.rated_matches as i64).max(0);
+                let analyze_ent = entity.clone();
+
+                let pr_card = |label: SharedString, value: Option<f64>, series_color: Hsla| {
+                    div()
+                        .v_flex()
+                        .flex_1()
+                        .gap(px(2.0))
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface_alt)
+                        .min_w(px(120.0))
+                        .child(div().text_meta().text_color(p.muted).child(label))
+                        .child(
+                            div()
+                                .text_subject()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .tabular_nums()
+                                .text_color(if value.is_some() {
+                                    series_color
+                                } else {
+                                    p.muted
+                                })
+                                .child(
+                                    value
+                                        .map(|v| format_pr(locale, v))
+                                        .unwrap_or_else(|| "—".to_string()),
+                                ),
+                        )
+                };
+
+                let checker_col = checker_series_color(p);
+                let cube_col = cube_series_color(p);
+                let profile_rows = ratings.iter().map(|rating| {
+                    div()
+                        .v_flex()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_label()
+                                .text_color(p.text)
+                                .child(rating.profile.clone()),
+                        )
+                        .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                            locale,
+                            "player-directory",
+                            "coverage",
+                            &[
+                                ("rated", Param::from(rating.match_count)),
+                                ("total", Param::from(rateable_count)),
+                            ],
+                        )))
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .child(pr_card(
+                                    I18n::t(locale, "player-directory", "prTrendTotal").into(),
+                                    Some(rating.value),
+                                    p.accent,
+                                ))
+                                .child(pr_card(
+                                    I18n::t(locale, "player-directory", "prTrendChecker").into(),
+                                    rating.checker_value,
+                                    checker_col,
+                                ))
+                                .child(pr_card(
+                                    I18n::t(locale, "player-directory", "prTrendCube").into(),
+                                    rating.cube_value,
+                                    cube_col,
+                                )),
+                        )
+                });
+
+                let pr_section = div()
+                    .v_flex()
+                    .gap(px(10.0))
+                    .p(px(14.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .shadow(p.card_shadow())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .flex_wrap()
+                            .child(div().text_panel().text_color(p.text).child(I18n::t(
+                                locale,
+                                "player-directory",
+                                "pr",
+                            )))
+                            .when(unrated_remaining > 0, |this| {
+                                this.child(
+                                    ActionButton::new("player-analyze-unrated-btn")
+                                        .icon(ActionIconName::Analysis)
+                                        .label(I18n::format(
+                                            locale,
+                                            "player-directory",
+                                            "analyzeRest",
+                                            &[("count", Param::from(unrated_remaining))],
+                                        ))
+                                        .disabled(self.analyzing_unrated)
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| {
+                                            analyze_ent
+                                                .update(cx, |ws, cx| ws.start_analyze_unrated(cx));
+                                        }),
+                                )
+                            }),
+                    )
+                    .when(ratings.is_empty(), |section| {
+                        section
+                            .child(div().text_body().text_color(p.muted).child(I18n::t(
+                                locale,
+                                "player-directory",
+                                "noPr",
+                            )))
+                            .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                                locale,
+                                "player-directory",
+                                "coverage",
+                                &[
+                                    ("rated", Param::from(0_i64)),
+                                    ("total", Param::from(rateable_count)),
+                                ],
+                            )))
+                    })
+                    .children(profile_rows);
+
+                // Database-filtered & paginated Match List
+                let matches_last_page = (self.matches_total.max(0) as usize)
+                    .div_ceil(self.matches_page_size)
+                    .max(1);
+                let match_pagination = |id: &'static str| {
+                    let ent = entity.clone();
+                    NumberedSearchPagination::new(id, self.matches_page, matches_last_page)
+                        .disabled(self.matches_loading)
+                        .palette(p)
+                        .on_select(move |page, _, cx| {
+                            ent.update(cx, |ws, cx| {
+                                ws.matches_page = page;
+                                ws.load_selected_matches(cx);
+                            });
+                        })
+                };
+                let db_bar = database_scope_choices(
+                    "player-matches-database",
+                    &self.databases,
+                    self.selected_database_id,
+                    |ws, database, cx| {
+                        ws.selected_database_id = database;
+                        ws.matches_page = 1;
+                        ws.load_selected_matches(cx);
+                        cx.notify();
+                    },
+                    window,
+                    cx,
+                );
+
+                let mut match_section = div()
+                    .v_flex()
+                    .gap(px(4.0))
+                    .p(px(14.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .shadow(p.card_shadow())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .flex_wrap()
+                            .child(div().text_panel().text_color(p.text).child(I18n::t(
+                                locale,
+                                "player-directory",
+                                "matches",
+                            )))
+                            .child(db_bar),
+                    );
+
+                let layout = table::Layout::new(MATCHES_TABLE_ID, cx);
+                let columns = layout.columns([
+                    (Fixed(96.), I18n::t(locale, "player-directory", "date")),
+                    (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
+                    (
+                        Fixed(86.),
+                        I18n::t(locale, "player-directory", "matchFormat"),
+                    ),
+                    (Fixed(80.), I18n::t(locale, "library", "result")),
+                    (Fixed(64.), I18n::t(locale, "player-directory", "prColumn")),
+                    (Fixed(90.), I18n::t(locale, "library", "actions")),
+                ]);
+                let cell = table::cells(&columns);
+                let mut match_table = table::sized(
+                    "player-matches-table",
+                    p,
+                    columns.map(|(width, _)| width),
+                    6.,
+                )
+                .accessibility_label(I18n::t(locale, "player-directory", "matches"))
+                .column_count(columns.len())
+                .row_count(self.matches.len() + 1)
+                .child(table::header("player-matches-header", p).children(
+                    columns.iter().enumerate().map(|(index, (width, label))| {
+                        let right_align = matches!(index, 3 | 4);
+                        width.apply(if index < 5 {
+                            let order = layout.sort().unwrap_or((0, true));
+                            let descending = (order.0 == index).then_some(order.1);
+                            let owner = entity.clone();
+                            let mut head = table::head(index + 1);
+                            if right_align {
+                                head = head.h_flex().justify_end();
+                            }
+                            let head = head.child(table::sort_button(
+                                index,
+                                label,
+                                descending,
+                                p,
+                                move |_, cx| {
+                                    table::update_preferences(
+                                        "player-matches-table",
+                                        cx,
+                                        |prefs| {
+                                            prefs.sort = Some(crate::local_state::TableSort::new(
+                                                index.to_string(),
+                                                descending == Some(false),
+                                            ));
+                                        },
+                                    );
+                                    owner.update(cx, |workspace, cx| {
+                                        workspace.matches_page = 1;
+                                        workspace.load_selected_matches(cx);
+                                    });
+                                },
+                            ));
+                            layout.resize_head(head, index, p)
+                        } else {
+                            layout.head_end(index, label, p)
+                        })
+                    }),
+                ));
+
+                if self.matches_loading && self.matches.is_empty() {
+                    match_section = match_section
+                        .child(table::scroll("player-matches-scroll", match_table))
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .text_body()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "player-directory", "loading")),
+                        );
+                } else if self.matches.is_empty() {
+                    match_section = match_section
+                        .child(table::scroll("player-matches-scroll", match_table))
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .text_body()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "player-directory", "noMatches")),
+                        );
+                } else {
+                    for (idx, m) in self.matches.iter().enumerate() {
+                        let view = resolve_match_perspective(m);
+                        let mid = m.id;
+                        let ent_open = entity.clone();
+                        let ent_row_dbl = entity.clone();
+                        let ent_row_key = entity.clone();
+                        let ent_opp = entity.clone();
+                        let opp_id = view.opponent_id;
+                        let opp_name = view.opponent_name.clone();
+
+                        let date_text = m
+                            .played_on
+                            .map(|d| crate::i18n::format_match_date_medium(locale, d))
+                            .unwrap_or_else(|| "—".to_string());
+                        let format_text = I18n::match_length(locale, m.match_length);
+                        let score_text = match (view.player_score, view.opponent_score) {
+                            (Some(ps), Some(os)) => format!("{ps}–{os}"),
+                            _ => "—".to_string(),
+                        };
+                        let score_color = match view.outcome {
+                            PlayerMatchOutcome::Win => p.success_text,
+                            PlayerMatchOutcome::Loss => p.danger_text,
+                            _ => p.text,
+                        };
+                        let opp_cell = if !view.both_sides {
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "match-opp-{mid}"
+                            )))
+                            .justify_start()
+                            .w_full()
+                            .cursor_pointer()
+                            .text_color(p.accent)
+                            .font_weight(FontWeight::MEDIUM)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                let name = opp_name.clone();
+                                ent_opp.update(cx, |ws, cx| {
+                                    ws.select_opponent(opp_id, name, window, cx);
+                                });
+                            })
+                            .child(view.opponent_name)
+                            .into_any_element()
+                        } else {
+                            div()
+                                .w_full()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "player-directory", "bothSides"))
+                                .into_any_element()
+                        };
+
+                        let row = table::activatable(
+                            table::row(
+                                SharedString::from(format!("player-match-row-{mid}")),
+                                idx + 2,
+                                p,
+                            ),
+                            p,
+                        )
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.surface_alt))
+                        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                            if ev.click_count >= 2 {
+                                ent_row_dbl.update(cx, |ws, cx| ws.open_match(mid, cx));
+                            }
+                        })
+                        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                ent_row_key.update(cx, |ws, cx| ws.open_match(mid, cx));
+                                cx.stop_propagation();
+                            }
+                        });
+
+                        match_table = match_table.child(
+                            row.child(cell(1).tabular_nums().text_color(p.muted).child(date_text))
+                                .child(cell(2).child(opp_cell))
+                                .child(cell(3).text_color(p.text).child(format_text))
+                                .child(
+                                    cell(4)
+                                        .text_right()
+                                        .tabular_nums()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(score_color)
+                                        .child(score_text),
+                                )
+                                .child(
+                                    cell(5)
+                                        .text_right()
+                                        .tabular_nums()
+                                        .text_color(p.text)
+                                        .child(
+                                            view.player_pr
+                                                .map(|v| format_pr(locale, v))
+                                                .unwrap_or_else(|| "—".to_string()),
+                                        ),
+                                )
+                                .child(
+                                    cell(6).h_flex().justify_end().child(
+                                        ActionButton::new(SharedString::from(format!(
+                                            "player-open-match-{mid}"
+                                        )))
+                                        .icon(ActionIconName::Analysis)
+                                        .label(I18n::t(locale, "player-directory", "openMatch"))
+                                        .ghost()
+                                        .palette(p)
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                ent_open
+                                                    .update(cx, |ws, cx| ws.open_match(mid, cx));
+                                            },
+                                        ),
+                                    ),
+                                ),
+                        );
+                    }
+                    match_section =
+                        match_section.child(table::scroll("player-matches-scroll", match_table));
                 }
-                DetailTab::Insights => {
-                    this.children(self.insights_view.as_ref().map(|(view, _)| view.clone()))
-                }
-            })
+
+                match_section = match_section.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .pt(px(8.0))
+                        .child(rows_per_page(
+                            "player-matches-page-size",
+                            self.matches_page_size,
+                            p,
+                            cx,
+                            cx.listener(|ws, &size, _, cx| {
+                                ws.matches_page_size = size;
+                                ws.matches_page = 1;
+                                save_page_size(MATCHES_TABLE_ID, size, cx);
+                                ws.load_selected_matches(cx);
+                                cx.notify();
+                            }),
+                        ))
+                        .when(matches_last_page > 1, |footer| {
+                            footer.child(match_pagination("player-matches-pagination"))
+                        }),
+                );
+
+                div()
+                    .id("players-detail-pane")
+                    .test_support()
+                    .track_scroll(&self.detail_scroll)
+                    .v_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .gap(px(14.0))
+                    .p(px(20.0))
+                    .child(identity_card)
+                    .child(pr_section)
+                    .child(match_section)
+                    .into_any_element()
+            }
+            DetailTab::Stats => div()
+                .id("players-detail-pane")
+                .test_support()
+                .track_scroll(&self.detail_scroll)
+                .v_flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .p(px(20.0))
+                .children(self.stats_view.as_ref().map(|(view, _)| view.clone()))
+                .into_any_element(),
+            DetailTab::Insights => div()
+                .id("players-detail-pane")
+                .test_support()
+                .v_flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .p(px(16.0))
+                .children(self.insights_view.as_ref().map(|(view, _)| view.clone()))
+                .into_any_element(),
+        };
+
+        div()
+            .v_flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .min_h(px(0.0))
+            .child(sticky_header)
+            .when_some(banners, |this, el| this.child(el))
+            .child(tab_body)
             .into_any_element()
     }
 }
@@ -2415,25 +3187,70 @@ impl Focusable for PlayersWorkspace {
 
 impl Render for PlayersWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(match_ids) = self.pending_bulk_analysis.take() {
+            let parent = cx.entity().clone();
+            window.defer(cx, move |window, cx| {
+                open_bulk_analysis_dialog(match_ids, parent, window, cx);
+            });
+        }
+
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
 
         div()
             .id("players-workspace")
             .test_support()
+            .key_context(CTX_PLAYERS)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|ws, _: &PlayersTabProfile, _, cx| {
+                ws.set_detail_tab(DetailTab::Profile, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &PlayersTabStats, _, cx| {
+                ws.set_detail_tab(DetailTab::Stats, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &PlayersTabInsights, _, cx| {
+                ws.set_detail_tab(DetailTab::Insights, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &PlayersNavigateBack, window, cx| {
+                ws.navigate_back(window, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &PlayersNavigateForward, window, cx| {
+                ws.navigate_forward(window, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &PlayersRefresh, _, cx| {
+                ws.mark_dirty_or_refresh(cx);
+            }))
+            .on_mouse_move(cx.listener(|ws, ev: &MouseMoveEvent, _, cx| {
+                if ws.dragging_splitter {
+                    let delta = f32::from(ev.position.x) - ws.drag_start_x;
+                    ws.set_sidebar_width(ws.drag_start_width + delta, false, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|ws, _: &MouseUpEvent, _, cx| {
+                    if ws.dragging_splitter {
+                        ws.dragging_splitter = false;
+                        ws.persist_players_prefs(cx);
+                        cx.notify();
+                    }
+                }),
+            )
             .v_flex()
             .size_full()
             .min_h(px(0.0))
             .bg(p.bg)
             .text_color(p.text)
-            .child(self.render_virtual_strip(p, locale, cx))
+            .when_some(self.render_virtual_strip(p, locale, cx), |this, strip| {
+                this.child(strip)
+            })
             .child(
                 div()
                     .h_flex()
                     .flex_1()
                     .min_h(px(0.0))
                     .child(self.render_master_list(p, locale, cx))
+                    .child(self.render_sidebar_splitter(p, locale, cx))
                     .child(self.render_detail_pane(p, locale, window, cx)),
             )
     }
@@ -2443,7 +3260,7 @@ impl Render for PlayersWorkspace {
 mod tests {
     use super::*;
     use crate::configure_app;
-    use crate::local_state::LocalUiState;
+    use crate::local_state::{LocalUiState, PlayersUiPrefs};
     use chrono::NaiveDate;
     use gpui_kit::{
         WindowOptions,
@@ -2451,7 +3268,32 @@ mod tests {
         test::{TestQueryExt, TestWindowExt},
     };
     use neondojo::player_directory::{PlayerAlias, PlayerProfile, PlayerRating, PlayerRatingPoint};
+    use neondojo::player_insights::MatchFormatFilter;
     use std::sync::{Arc, Mutex};
+
+    fn make_real_details(id: Uuid, name: &str) -> PlayerDetails {
+        PlayerDetails {
+            profile: PlayerProfile {
+                id,
+                display_name: name.into(),
+                first_name: name.into(),
+                last_name: String::new(),
+                match_count: 5,
+                game_count: 25,
+                version: 1,
+                country_code: None,
+                virtual_profile: None,
+            },
+            birth_year: None,
+            profile_pr: None,
+            comment: String::new(),
+            tags: Vec::new(),
+            aliases: Vec::new(),
+            ratings: Vec::new(),
+            rating_history: Vec::new(),
+            rateable_match_count: 5,
+        }
+    }
 
     #[gpui_kit::test]
     fn player_tables_remember_separate_page_sizes(cx: &mut gpui_kit::TestAppContext) {
@@ -2467,27 +3309,7 @@ mod tests {
         workspace.update(cx, |ws, cx| {
             let id = Uuid::new_v4();
             ws.selection = Some(PlayerSelection::Real(id));
-            ws.details = Some(SelectedDetails::Real(PlayerDetails {
-                profile: PlayerProfile {
-                    id,
-                    display_name: "Alice".into(),
-                    first_name: "Alice".into(),
-                    last_name: String::new(),
-                    match_count: 0,
-                    game_count: 0,
-                    version: 1,
-                    country_code: None,
-                    virtual_profile: None,
-                },
-                birth_year: None,
-                profile_pr: None,
-                comment: String::new(),
-                tags: Vec::new(),
-                aliases: Vec::new(),
-                ratings: Vec::new(),
-                rating_history: Vec::new(),
-                rateable_match_count: 0,
-            }));
+            ws.details = Some(SelectedDetails::Real(make_real_details(id, "Alice")));
             ws.players_total = 151;
             ws.players_page = 3;
             cx.notify();
@@ -2558,7 +3380,6 @@ mod tests {
             })
             .expect("open players window");
 
-        // Populate synthetic real player details + rating trend and draw full detail layout.
         let pid = Uuid::new_v4();
         let sample_details = PlayerDetails {
             profile: PlayerProfile {
@@ -2625,7 +3446,9 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("players-workspace").visible());
-            assert!(window.find("virtual-player-strip").visible());
+            // Virtual strip is hidden when no virtual profiles exist; sidebar "+ New virtual" button is visible.
+            assert!(window.try_find("virtual-player-strip").is_none());
+            assert!(window.find("players-sidebar-new-virtual").visible());
 
             workspace.update(cx, |ws, cx| {
                 ws.databases = vec![crate::workspaces::scope_picker::test_database("League")];
@@ -2634,6 +3457,9 @@ mod tests {
                 assert!(ws.stats_view.is_none());
             });
             window.render_frame(cx);
+            // Sticky header & Profile-only identity card are visible.
+            assert!(window.find("players-sticky-header").visible());
+            assert!(window.find("player-profile-identity-card").visible());
             assert_eq!(
                 window.find("player-profile-aliases").label(),
                 Some("Aliases")
@@ -2650,16 +3476,35 @@ mod tests {
                         .visible()
                 );
             }
-            // The PR charts moved to the Stats tab, which opens from the tab bar.
+            // Switching to Stats keeps sticky header and hides Profile identity card.
             assert!(window.find("player-detail-tab-profile").visible());
             window.click("player-detail-tab-stats", cx);
             window.render_frame(cx);
             assert_eq!(workspace.read(cx).detail_tab, DetailTab::Stats);
+            assert!(window.find("players-sticky-header").visible());
+            assert!(window.try_find("player-profile-identity-card").is_none());
             assert!(window.find("player-stats-trend").visible());
+
             window.click("player-detail-tab-insights", cx);
             window.render_frame(cx);
+            assert!(window.find("players-sticky-header").visible());
+            assert!(window.try_find("player-profile-identity-card").is_none());
             assert!(window.find("player-insights").visible());
             assert!(workspace.read(cx).stats_view.is_some());
+
+            // Filter change keeps BOTH sibling views alive in place.
+            workspace.update(cx, |ws, cx| {
+                ws.on_detail_event(
+                    &PlayerDetailEvent::FilterChanged(StatsFilter {
+                        format: MatchFormatFilter::Money,
+                        ..StatsFilter::default()
+                    }),
+                    cx,
+                );
+            });
+            assert!(workspace.read(cx).stats_view.is_some());
+            assert!(workspace.read(cx).insights_view.is_some());
+
             window.click("player-detail-tab-profile", cx);
             window.render_frame(cx);
 
@@ -2887,6 +3732,7 @@ mod tests {
                 workspace.read(cx).current_selection(),
                 Some(PlayerSelection::Virtual(vp_id))
             );
+            assert!(window.find("virtual-player-strip").visible());
             assert_eq!(
                 window.find("virtual-profile-members").label(),
                 Some("Included player profiles")
@@ -2926,5 +3772,112 @@ mod tests {
             assert_eq!(workspace.read(cx).detail_scroll.offset().y, px(0.));
         })
         .expect("update players window for opponent switch");
+    }
+
+    #[gpui_kit::test]
+    fn players_history_prefs_and_down_key_selection_work(cx: &mut gpui_kit::TestAppContext) {
+        let initial_state = LocalUiState {
+            players: PlayersUiPrefs {
+                detail_tab: "stats".into(),
+                sidebar_width: Some(310.0),
+                format_filter: "match".into(),
+                independent_only: true,
+                ..PlayersUiPrefs::default()
+            },
+            ..LocalUiState::default()
+        };
+
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(initial_state, false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| PlayersWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+
+        let vp_id = Uuid::new_v4();
+        let p1 = Uuid::new_v4();
+        let p2 = Uuid::new_v4();
+
+        cx.update_window(window, |_, window, cx| {
+            // Prefs restored on mount.
+            {
+                let ws = workspace.read(cx);
+                assert_eq!(ws.detail_tab, DetailTab::Stats);
+                assert_eq!(ws.sidebar_width, 310.0);
+                assert_eq!(ws.insight_filter.format, MatchFormatFilter::MatchPlay);
+                assert!(ws.insight_filter.independent_only);
+            }
+
+            // Populate two real players and select a virtual profile first.
+            workspace.update(cx, |ws, cx| {
+                ws.players = vec![
+                    PlayerSearchHit {
+                        profile: make_real_details(p1, "Alpha").profile,
+                        matching_alias: None,
+                        name_platforms: Vec::new(),
+                    },
+                    PlayerSearchHit {
+                        profile: make_real_details(p2, "Beta").profile,
+                        matching_alias: None,
+                        name_platforms: Vec::new(),
+                    },
+                ];
+                ws.select_entry(PlayerSelection::Virtual(vp_id), cx);
+                ws.list_focus.focus(window, cx);
+                cx.notify();
+            });
+            window.render_frame(cx);
+
+            // Pressing Down when a virtual profile is selected MUST select players[0] (Alpha), not Beta!
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).current_selection(),
+                Some(PlayerSelection::Real(p1))
+            );
+            assert!(workspace.read(cx).can_go_back());
+            assert!(!workspace.read(cx).can_go_forward());
+
+            // Pressing Down again moves to players[1] (Beta).
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).current_selection(),
+                Some(PlayerSelection::Real(p2))
+            );
+
+            // Back -> Alpha -> Back -> Virtual -> Forward -> Alpha.
+            workspace.update(cx, |ws, cx| ws.navigate_back(window, cx));
+            assert_eq!(
+                workspace.read(cx).current_selection(),
+                Some(PlayerSelection::Real(p1))
+            );
+            assert!(workspace.read(cx).can_go_forward());
+
+            workspace.update(cx, |ws, cx| ws.navigate_back(window, cx));
+            assert_eq!(
+                workspace.read(cx).current_selection(),
+                Some(PlayerSelection::Virtual(vp_id))
+            );
+            assert!(!workspace.read(cx).can_go_back());
+
+            workspace.update(cx, |ws, cx| ws.navigate_forward(window, cx));
+            assert_eq!(
+                workspace.read(cx).current_selection(),
+                Some(PlayerSelection::Real(p1))
+            );
+
+            // Changing detail tab & sidebar width persists to LocalUiState.
+            workspace.update(cx, |ws, cx| {
+                ws.set_detail_tab(DetailTab::Insights, cx);
+                ws.set_sidebar_width(290.0, true, cx);
+            });
+            let persisted = cx.global::<LocalUiState>().players.clone();
+            assert_eq!(persisted.detail_tab, "insights");
+            assert_eq!(persisted.sidebar_width, Some(290.0));
+        })
+        .unwrap();
     }
 }
