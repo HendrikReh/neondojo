@@ -49,7 +49,7 @@ Open **NeonDojo.app** in Finder. On first launch, NeonDojo creates your local li
 | 3 | **Study** | Review FSRS flashcards, exchange decks with Anki, read learning reports, and drill recurring mistakes. |
 | 4 | **Positions** | Browse bookmarked positions, search every analyzed decision of a player, and find similar boards. |
 | 5 | **Match database** | Import matches or folders, organize collections, filter, detect duplicates, export, and run bulk analyses. |
-| 6 | **Player database** | Track players, merge aliases, create virtual profiles across online platforms, and view PR trends. |
+| 6 | **Player database** | Track players, merge aliases, create virtual profiles across online platforms, and view PR trends, stats and insights. |
 | 7 | **Extras** | Run engine benchmarks and engine duels, and export or restore database backups. |
 | 8 | **Help** | Open the **NeonDojo manual** or **NeonGammon manual** in your browser. |
 | 9 | **Profile** | Switch configuration profiles and see whether your current settings differ from the saved profile. |

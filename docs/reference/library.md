@@ -152,16 +152,44 @@ Catalogues every player from imported matches and the human side of NeonDojo bot
 Each **player profile** has a display name and may have several **aliases**. An alias pairs a name with its source platform. Matches linked to any of the profile's aliases appear together, and the same handle can identify different players on different platforms.
 
 - **Search, sort & disambiguation:** Search by display name or alias; sort by name, matches, or games (default: most matches first). Duplicate display names across platforms show their platform badges underneath.
-- **Profile view:** Displays known aliases, separate **Overall / Checker / Cube PR** per analysis profile (weighted by unforced checker plays and close cube decisions), opponent summary for the current match page, paginated match list filterable by database, and (from 2+ fully analyzed matches on) a **PR trend chart** with a rolling 10-match weighted average.
+- **Profile view:** The header card shows the aliases or members; below it the **Profile**, **Stats** and **Insights** tabs (arrow keys, **Home** and **End** move between them). **Profile** displays separate **Overall / Checker / Cube PR** per analysis profile (weighted by unforced checker plays and close cube decisions) and the paginated match list, filterable by database. [Stats and Insights](#stats-and-insights)
 - In **Edit profile**, choose a country by name or three-letter code. The directory and profile display its flag. You can also save a year of birth, a manually entered **Profile PR**, a comment, and tags (one per line). The same dialog edits display names and adds platform-scoped aliases.
 - **Merge player profiles** moves the absorbed profile's aliases and match history to the retained profile and removes the absorbed entry. The retained profile fills missing country, birth year, **Profile PR**, and comment from the absorbed profile, and combines both sets of tags. The match files retain the original player names.
 - **Analyze unrated matches …:** Finds every PR-eligible match of the profile across the entire library that lacks both a PR and any queued/running/completed analysis, then opens the batch analysis dialog.
+
+### Stats and Insights
+
+Both tabs work for a player profile and a virtual profile. They count the matches of the selected **period** (**All time**, **12 months**, **90 days**, **30 days**) by the date played, or by the import date when the match records none. **Only matches played without learning aids** keeps the sides that can enter a PR. Changing the filters in one tab applies them to the other the next time it opens.
+
+A **loss rate** uses the PR scale: 500 × the average normalized equity loss per analyzed decision of the displayed analysis. Unlike PR it counts every analyzed decision, including forced-looking checker plays and trivial cube turns, and it reads imported analyses as well. It compares groups of decisions; it does not replace PR. A match in which both sides belong to the profile counts in the record but not against an opponent.
+
+**Stats**
+
+- Matches, won–lost, win rate (of decided matches) and the share of opening rolls won.
+- **PR over time**: the PR trend charts of the rated matches in the period, with a rolling 10-match weighted average.
+- **Results by match length**: record, win rate and the median per-match loss rate over all, checker and cube decisions for each length, money play first.
+- **Rivals**: the eight opponents with the most matches, with record, pooled loss rates of both sides and the latest five results. Selecting a rival with a player profile opens it.
+- **Luck**: per-match net luck as bars (oldest first) and the average. The luck of a roll is NeonGammon's 1-ply equity after the best play of the rolled dice minus the average over the 21 distinct rolls, doubles weighted once and other rolls twice; a blocked roll counts as a forced pass. An opening roll averages over the 15 non-doubles. Net luck is the player's summed luck minus the opponent's, in normalized equity. Luck is calculated once per match record (method `neongammon_5.0.0_1ply_v1`) and stored in the library; while the tab is open it calculates the matches that are still missing ten at a time, and **Stop** pauses that. Rolls at a score or rule NeonGammon does not support (such as more than 25 away) are left out and counted.
+- **Dice**: average pips per roll for the player and the opponents against the expected 8.17 (7 for an opening roll), and the share of each of the 21 rolls against its expected share, for **Opening rolls**, **Contact** and **Race**. A double counts its pips four times.
+
+**Insights**
+
+- The summary compares the loss rate, checker rate and cube rate with the opponents of the same matches and shows the win rate, net luck per match and analyzed matches.
+- **Loss rate by game plan and cube decision**: a radar over the six game plans of checker plays plus doubling and taking decisions, player against opponents. A smaller shape is better.
+- **Strengths and weaknesses** rank those groups by **impact**: the change in the player's overall loss rate if they played the group as well as their opponents, 500 × (own loss − opponent loss per opponent decision × own decisions) ÷ all own decisions. Positive values cost rating.
+- Selecting a group lists its **largest errors**: the three largest on mini boards with the played and best decision, **Open match**, and **Practice** for up to 20 practicable errors. Selecting the group again lists every decision.
+- **Checker themes** assign each checker error one theme from how the best play differs from the one played, checked in this order: no contact left (**Race**), a different number of hit checkers (**Hitting**), a different number of points or home points (**Making points**), a different number of back checkers on the opponent's side (**Back checkers**), at least four more or fewer hitting rolls for the opponent (**Safety and risk**), different stacking, buried checkers or prime length (**Flexibility and structure**), and **Other**. Counts are errors per 100 checker plays.
+- **Coach's notes** name recurring patterns, any number per error: missed hit, missed loose hit (the best play hits and leaves a blot in its home board), needless hit, missed point, too bold or too safe (at least four more hitting rolls left by the play made or the best play), ran too soon or stayed back (back checkers brought out), broke an anchor, stacking (at least two more stacked or buried checkers) and missed prime (the best play builds a longer prime of four or more points). Race errors carry no notes.
+- **Cube decisions** show the share of **Missed double**, **Premature double**, **Wrong take** and **Wrong pass** among the decisions where each was possible, and a quadrant of doubling (premature minus missed doubles, early to the right) against taking (wrong takes minus wrong passes, too many takes upwards).
+- **Compare with** overlays a virtual profile or a profile opened in this session on the radar and the cube quadrant.
+
+Themes and notes are derived with the decision index, which is rebuilt when its version changes. The library keeps luck in `match_luck`, one row per match, and calculates it again when the match record changes.
 
 ### Virtual player profiles
 
 A **virtual player profile** links one or more player profiles as members. Each member contributes all of its aliases. For example, a single member can already include your Galaxy, OpenGammon, and NeonDojo names.
 
 - Each player profile belongs to at most one virtual profile. Members keep their own entries and display **Part of** links to the group. You can remove a member to exclude its matches from the combined view, or delete the virtual profile to remove the group and its membership links.
-- The virtual profile shows a combined match list, PR per analysis profile, and PR trend chart. A match between two members appears once in the list and shows both sides.
+- The virtual profile shows a combined match list, PR per analysis profile, and the Stats and Insights of all members together. A match between two members appears once in the list and shows both sides.
 - **Settings → General → My player profile** designates your personal virtual profile. It opens first in **Player database** and preselects your player scope in **Study**, **My recurring mistakes**, and **All analyzed decisions**. This selection applies to every configuration profile in the current library. [Configuration profiles](settings.md#configuration-profiles)
 - **Bot-match PR eligibility:** Bot matches count toward PR (real or virtual) only when **completed** in **Competition** mode without hints or other learning aids. Assisted and running bot matches remain listed without contributing to PR or **Analyze unrated matches …**.

@@ -61,6 +61,11 @@ fn scope_sql(query: &PlayerStatsQuery) -> String {
 
 /// Matches against an opponent: one side in the scope, and two different
 /// names the decision index can tell apart.
+///
+/// Every query reads the decision index one scoped match at a time through
+/// its primary key. A unary `+` keeps `player_name` out of that lookup:
+/// otherwise SQLite may seek the player's decisions across the whole library
+/// once per match.
 const VERSUS: &str = "s.sides = 1 AND s.own_name <> s.opponent_name";
 
 fn base_params(query: &PlayerStatsQuery) -> (Id, Option<String>) {
@@ -129,10 +134,8 @@ struct MatchRow {
     opponent_name: String,
 }
 
-/// The scope's matches, latest first.
-fn match_rows(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<Vec<MatchRow>> {
-    let (id, since) = base_params(query);
-    db.prepare(&format!(
+fn match_rows_sql(query: &PlayerStatsQuery) -> String {
+    format!(
         "WITH {} SELECT s.id, s.sides, s.match_length,
              CASE WHEN s.sides <> 1 OR s.winner IS NULL THEN NULL ELSE s.winner = s.side END,
              a.profile_id,
@@ -143,22 +146,28 @@ fn match_rows(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<Vec
          LEFT JOIN player_aliases a ON a.id = mp.alias_id
          ORDER BY s.played DESC, s.created_at DESC, s.id",
         scope_sql(query)
-    ))?
-    .query_map(rusqlite::params![id, since], |row| {
-        Ok(MatchRow {
-            id: row.get::<_, Id>(0)?.0,
-            sides: row.get(1)?,
-            match_length: row.get(2)?,
-            outcome: match row.get::<_, Option<bool>>(3)? {
-                Some(true) => MatchOutcome::Win,
-                Some(false) => MatchOutcome::Loss,
-                None => MatchOutcome::Undecided,
-            },
-            opponent_profile: row.get::<_, Option<Id>>(4)?.map(|id| id.0),
-            opponent_name: row.get(5)?,
-        })
-    })?
-    .collect()
+    )
+}
+
+/// The scope's matches, latest first.
+fn match_rows(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<Vec<MatchRow>> {
+    let (id, since) = base_params(query);
+    db.prepare(&match_rows_sql(query))?
+        .query_map(rusqlite::params![id, since], |row| {
+            Ok(MatchRow {
+                id: row.get::<_, Id>(0)?.0,
+                sides: row.get(1)?,
+                match_length: row.get(2)?,
+                outcome: match row.get::<_, Option<bool>>(3)? {
+                    Some(true) => MatchOutcome::Win,
+                    Some(false) => MatchOutcome::Loss,
+                    None => MatchOutcome::Undecided,
+                },
+                opponent_profile: row.get::<_, Option<Id>>(4)?.map(|id| id.0),
+                opponent_name: row.get(5)?,
+            })
+        })?
+        .collect()
 }
 
 impl MatchRecord {
@@ -189,6 +198,17 @@ fn sum(rates: &[Rate; 2]) -> Rate {
     }
 }
 
+fn match_rates_sql(query: &PlayerStatsQuery) -> String {
+    format!(
+        "WITH {} SELECT s.id, d.player_name = s.own_name, d.question_kind = 'checker',
+             count(*), sum(d.equity_loss)
+         FROM scoped s JOIN decision_index d ON d.match_id = s.id
+         WHERE {VERSUS} AND d.player_name IN (s.own_name, s.opponent_name)
+         GROUP BY 1, 2, 3",
+        scope_sql(query)
+    )
+}
+
 /// Checker and cube totals per match of the scope, for both sides.
 fn match_rates(
     db: &Connection,
@@ -196,14 +216,7 @@ fn match_rates(
 ) -> rusqlite::Result<HashMap<Uuid, MatchRates>> {
     let (id, since) = base_params(query);
     let mut rates: HashMap<Uuid, MatchRates> = HashMap::new();
-    let mut statement = db.prepare(&format!(
-        "WITH {} SELECT s.id, d.player_name = s.own_name, d.question_kind = 'checker',
-             count(*), sum(d.equity_loss)
-         FROM scoped s JOIN decision_index d ON d.match_id = s.id
-         WHERE {VERSUS} AND d.player_name IN (s.own_name, s.opponent_name)
-         GROUP BY 1, 2, 3",
-        scope_sql(query)
-    ))?;
+    let mut statement = db.prepare(&match_rates_sql(query))?;
     let mut rows = statement.query(rusqlite::params![id, since])?;
     while let Some(row) = rows.next()? {
         let entry = rates.entry(row.get::<_, Id>(0)?.0).or_default();
@@ -327,6 +340,17 @@ fn rivals(matches: &[MatchRow], rates: &HashMap<Uuid, MatchRates>) -> Vec<RivalS
     rivals
 }
 
+fn dice_sql(query: &PlayerStatsQuery) -> String {
+    format!(
+        "WITH {} SELECT s.side, p.player, p.die1, p.die2, p.board,
+             p.ordinal = (SELECT min(f.ordinal) FROM positions f
+                 WHERE f.match_uuid = p.match_uuid AND f.game_no = p.game_no)
+         FROM scoped s JOIN positions p ON p.match_uuid = s.id
+         WHERE s.sides = 1",
+        scope_sql(query)
+    )
+}
+
 /// Roll counts per phase from the recorded plays of the scope's matches
 /// against an opponent.
 fn dice(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<DiceStats> {
@@ -338,14 +362,7 @@ fn dice(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<DiceStats
             opponent: RollCounts::default(),
         });
     let (mut won, mut lost) = (0, 0);
-    let mut statement = db.prepare(&format!(
-        "WITH {} SELECT s.side, p.player, p.die1, p.die2, p.board,
-             p.ordinal = (SELECT min(f.ordinal) FROM positions f
-                 WHERE f.match_uuid = p.match_uuid AND f.game_no = p.game_no)
-         FROM scoped s JOIN positions p ON p.match_uuid = s.id
-         WHERE s.sides = 1",
-        scope_sql(query)
-    ))?;
+    let mut statement = db.prepare(&dice_sql(query))?;
     let mut rows = statement.query(rusqlite::params![id, since])?;
     while let Some(row) = rows.next()? {
         let side: i32 = row.get(0)?;
@@ -383,10 +400,8 @@ fn dice(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<DiceStats
     })
 }
 
-/// The scope's matches against an opponent with their calculated luck.
-pub(super) fn luck_stats(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<LuckStats> {
-    let (id, since) = base_params(query);
-    let mut statement = db.prepare(&format!(
+fn luck_sql(query: &PlayerStatsQuery) -> String {
+    format!(
         "WITH {} SELECT s.id, s.side, s.played, s.match_length, l.white_luck, l.black_luck,
              l.skipped_rolls, json_array_length(l.games),
              EXISTS (SELECT 1 FROM positions p WHERE p.match_uuid = s.id)
@@ -396,7 +411,13 @@ pub(super) fn luck_stats(db: &Connection, query: &PlayerStatsQuery) -> rusqlite:
          WHERE s.sides = 1
          ORDER BY s.played, s.created_at, s.id",
         scope_sql(query)
-    ))?;
+    )
+}
+
+/// The scope's matches against an opponent with their calculated luck.
+pub(super) fn luck_stats(db: &Connection, query: &PlayerStatsQuery) -> rusqlite::Result<LuckStats> {
+    let (id, since) = base_params(query);
+    let mut statement = db.prepare(&luck_sql(query))?;
     let mut rows = statement.query(rusqlite::params![id, since, luck::METHOD])?;
     let mut stats = LuckStats {
         matches: 0,
@@ -466,23 +487,36 @@ struct DecisionGroup {
     loss: f64,
 }
 
+fn decision_groups_sql(query: &PlayerStatsQuery) -> String {
+    format!(
+        "WITH {} SELECT d.player_name = s.own_name, d.question_kind, d.game_plan,
+             d.opportunity, d.mistake_kind, d.theme, d.theme_notes,
+             count(*) FILTER (WHERE d.equity_loss > 0),
+             coalesce(sum(d.equity_loss) FILTER (WHERE d.equity_loss > 0), 0),
+             count(*), sum(d.equity_loss)
+         FROM scoped s JOIN decision_index d ON d.match_id = s.id
+         WHERE {VERSUS} AND d.player_name IN (s.own_name, s.opponent_name)
+         GROUP BY 1, 2, 3, 4, 5, 6, 7",
+        scope_sql(query)
+    )
+}
+
+fn analysed_sql(query: &PlayerStatsQuery) -> String {
+    format!(
+        "WITH {} SELECT count(*) FROM scoped s
+         WHERE {VERSUS} AND EXISTS (SELECT 1 FROM decision_index d
+             WHERE d.match_id = s.id AND +d.player_name = s.own_name)",
+        scope_sql(query)
+    )
+}
+
 fn decision_groups(
     db: &Connection,
     query: &PlayerStatsQuery,
 ) -> rusqlite::Result<(Vec<DecisionGroup>, usize)> {
     let (id, since) = base_params(query);
     let groups = db
-        .prepare(&format!(
-            "WITH {} SELECT d.player_name = s.own_name, d.question_kind, d.game_plan,
-                 d.opportunity, d.mistake_kind, d.theme, d.theme_notes,
-                 count(*) FILTER (WHERE d.equity_loss > 0),
-                 coalesce(sum(d.equity_loss) FILTER (WHERE d.equity_loss > 0), 0),
-                 count(*), sum(d.equity_loss)
-             FROM scoped s JOIN decision_index d ON d.match_id = s.id
-             WHERE {VERSUS} AND d.player_name IN (s.own_name, s.opponent_name)
-             GROUP BY 1, 2, 3, 4, 5, 6, 7",
-            scope_sql(query)
-        ))?
+        .prepare(&decision_groups_sql(query))?
         .query_map(rusqlite::params![id, since], |row| {
             Ok(DecisionGroup {
                 own: row.get(0)?,
@@ -499,16 +533,10 @@ fn decision_groups(
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let analysed: i64 = db.query_row(
-        &format!(
-            "WITH {} SELECT count(*) FROM scoped s
-             WHERE {VERSUS} AND EXISTS (SELECT 1 FROM decision_index d
-                 WHERE d.match_id = s.id AND d.player_name = s.own_name)",
-            scope_sql(query)
-        ),
-        rusqlite::params![id, since],
-        |row| row.get(0),
-    )?;
+    let analysed: i64 =
+        db.query_row(&analysed_sql(query), rusqlite::params![id, since], |row| {
+            row.get(0)
+        })?;
     Ok((groups, usize::try_from(analysed).unwrap_or(0)))
 }
 
@@ -670,7 +698,21 @@ pub(super) fn decisions(
 ) -> Result<Vec<serde_json::Value>, DomainError> {
     require_player(db, query.player)?;
     let (id, since) = base_params(&query);
-    let (filter, value): (&str, Box<dyn ToSql>) = match focus {
+    let (filter, value) = focus_filter(focus);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let values: [&dyn ToSql; 4] = [&id, &since, &limit, value.as_ref()];
+    let hits = db
+        .prepare(&decisions_sql(&query, filter))?
+        .query_map(params_from_iter(values), |row| {
+            Ok(row.get::<_, Json<serde_json::Value>>(0)?.0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(hits)
+}
+
+/// The condition of an insight on `decision_index d`, binding `?4`.
+fn focus_filter(focus: InsightFocus) -> (&'static str, Box<dyn ToSql>) {
+    match focus {
         InsightFocus::All => ("?4 IS NOT NULL", Box::new(true)),
         InsightFocus::Category(InsightCategory::Doubling) => {
             ("d.question_kind = ?4", Box::new("cube_offer"))
@@ -690,21 +732,28 @@ pub(super) fn decisions(
         InsightFocus::Theme(theme) => ("d.theme = ?4", Box::new(theme.label())),
         InsightFocus::Note(note) => ("(d.theme_notes & ?4) <> 0", Box::new(note.bit())),
         InsightFocus::Cube(kind) => ("d.mistake_kind = ?4", Box::new(kind.label())),
-    };
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let values: [&dyn ToSql; 4] = [&id, &since, &limit, value.as_ref()];
-    let hits = db
-        .prepare(&format!(
-            "WITH {} SELECT d.hit FROM scoped s JOIN decision_index d ON d.match_id = s.id
-             WHERE {VERSUS} AND d.player_name = s.own_name AND d.equity_loss > 0 AND {filter}
-             ORDER BY d.equity_loss DESC, s.played DESC, s.id, d.seq LIMIT ?3",
-            scope_sql(&query)
-        ))?
-        .query_map(params_from_iter(values), |row| {
-            Ok(row.get::<_, Json<serde_json::Value>>(0)?.0)
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(hits)
+    }
+}
+
+fn decisions_sql(query: &PlayerStatsQuery, filter: &str) -> String {
+    format!(
+        "WITH {} SELECT d.hit FROM scoped s JOIN decision_index d ON d.match_id = s.id
+         WHERE {VERSUS} AND +d.player_name = s.own_name AND d.equity_loss > 0 AND {filter}
+         ORDER BY d.equity_loss DESC, s.played DESC, s.id, d.seq LIMIT ?3",
+        scope_sql(query)
+    )
+}
+
+fn pending_luck_sql(query: &PlayerStatsQuery) -> String {
+    format!(
+        "WITH {} SELECT s.id FROM scoped s
+         WHERE s.sides = 1
+           AND EXISTS (SELECT 1 FROM positions p WHERE p.match_uuid = s.id)
+           AND NOT EXISTS (SELECT 1 FROM match_luck l WHERE l.match_id = s.id
+               AND l.source_revision = s.source_revision AND l.method = ?3)
+         ORDER BY s.played DESC, s.created_at DESC, s.id LIMIT ?4",
+        scope_sql(query)
+    )
 }
 
 /// Matches of the scope whose luck is still to be calculated, latest first.
@@ -716,15 +765,7 @@ pub(super) fn pending_luck(
     let (id, since) = base_params(query);
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     Ok(db
-        .prepare(&format!(
-            "WITH {} SELECT s.id FROM scoped s
-             WHERE s.sides = 1
-               AND EXISTS (SELECT 1 FROM positions p WHERE p.match_uuid = s.id)
-               AND NOT EXISTS (SELECT 1 FROM match_luck l WHERE l.match_id = s.id
-                   AND l.source_revision = s.source_revision AND l.method = ?3)
-             ORDER BY s.played DESC, s.created_at DESC, s.id LIMIT ?4",
-            scope_sql(query)
-        ))?
+        .prepare(&pending_luck_sql(query))?
         .query_map(rusqlite::params![id, since, luck::METHOD, limit], |row| {
             Ok(row.get::<_, Id>(0)?.0)
         })?
@@ -734,3 +775,7 @@ pub(super) fn pending_luck(
 pub(super) fn require(db: &Connection, player: InsightPlayer) -> Result<(), DomainError> {
     require_player(db, player)
 }
+
+#[cfg(test)]
+#[path = "measurements.rs"]
+mod measurements;

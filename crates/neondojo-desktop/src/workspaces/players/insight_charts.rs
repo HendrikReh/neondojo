@@ -104,7 +104,8 @@ pub(super) fn radar(
                 bounds.origin.x + bounds.size.width / 2.0,
                 bounds.origin.y + bounds.size.height / 2.0,
             );
-            let radius = (f32::from(bounds.size.height) / 2.0 - 26.0)
+            // The top axis label sits above the value of the outer ring.
+            let radius = (f32::from(bounds.size.height) / 2.0 - 36.0)
                 .min(f32::from(bounds.size.width) / 2.0 - 90.0)
                 .max(20.0);
             let at = |index: usize, fraction: f32| {
@@ -164,7 +165,9 @@ pub(super) fn radar(
                 };
                 let offset = point(
                     px(dx.signum() * if dx.abs() < 4.0 { 0.0 } else { 8.0 }),
-                    px(if dy < -4.0 {
+                    px(if dy < -4.0 && dx.abs() < 4.0 {
+                        -32.0
+                    } else if dy < -4.0 {
                         -20.0
                     } else if dy > 4.0 {
                         6.0
@@ -383,7 +386,7 @@ pub(super) struct QuadrantPoint {
 }
 
 /// The cube tendency: doubling along x, taking along y, centred on zero.
-/// `corners` name the quadrants clockwise from the top left.
+/// `axis_labels` name the ends of the axes: left, right, top and bottom.
 pub(super) fn cube_quadrant(
     points: Vec<QuadrantPoint>,
     axis_labels: [String; 4],
@@ -453,6 +456,9 @@ pub(super) fn cube_quadrant(
                 p.muted,
                 TextAlign::Center,
             );
+            // Each name goes right, left, above or below its dot, wherever it
+            // does not cover a name placed before it.
+            let mut placed: Vec<Bounds<Pixels>> = Vec::new();
             for pt in &points {
                 let center = at(pt.doubling, pt.taking);
                 paint_marker_dot(
@@ -462,14 +468,34 @@ pub(super) fn cube_quadrant(
                     pt.color,
                     Some((p.surface, px(1.5))),
                 );
-                label(
-                    window,
-                    cx,
-                    &pt.label,
-                    center + point(px(8.0), px(-7.0)),
-                    pt.color,
-                    TextAlign::Left,
-                );
+                let width = px(pt.label.chars().count() as f32 * LABEL_SIZE * 0.6);
+                let spots = [
+                    (point(px(8.0), px(-7.0)), TextAlign::Left),
+                    (point(px(-8.0), px(-7.0)), TextAlign::Right),
+                    (point(px(0.0), px(-22.0)), TextAlign::Center),
+                    (point(px(0.0), px(8.0)), TextAlign::Center),
+                ];
+                let area = |(offset, align): (Point<Pixels>, TextAlign)| {
+                    let anchor = center + offset;
+                    let left = match align {
+                        TextAlign::Left => anchor.x,
+                        TextAlign::Right => anchor.x - width,
+                        TextAlign::Center => anchor.x - width / 2.0,
+                    };
+                    Bounds {
+                        origin: point(left, anchor.y),
+                        size: size(width, px(LABEL_SIZE * 1.25)),
+                    }
+                };
+                let (offset, align) = spots
+                    .into_iter()
+                    .find(|&spot| {
+                        let area = area(spot);
+                        !placed.iter().any(|other| other.intersects(&area))
+                    })
+                    .unwrap_or(spots[0]);
+                placed.push(area((offset, align)));
+                label(window, cx, &pt.label, center + offset, pt.color, align);
             }
         },
     )

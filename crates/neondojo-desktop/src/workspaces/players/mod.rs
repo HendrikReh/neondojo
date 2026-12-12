@@ -132,7 +132,7 @@ impl DetailTab {
     fn label(self, locale: Locale) -> &'static str {
         I18n::t(
             locale,
-            insight_common::GROUP,
+            "player-insights",
             match self {
                 Self::Profile => "tabProfile",
                 Self::Stats => "tabStats",

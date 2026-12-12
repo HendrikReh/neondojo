@@ -30,11 +30,9 @@ pub(super) enum PlayerDetailEvent {
     FilterChanged(StatsFilter),
 }
 
-/// Catalog group of the Stats and Insights strings.
-pub(super) const GROUP: &str = "player-insights";
-
+/// A string of the Stats and Insights catalog group.
 pub(super) fn t(locale: Locale, key: &'static str) -> &'static str {
-    I18n::t(locale, GROUP, key)
+    I18n::t(locale, "player-insights", key)
 }
 
 /// The player a selection counts.

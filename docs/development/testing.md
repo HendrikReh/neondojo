@@ -153,6 +153,33 @@ A cursor page seeks the card primary key, or `(deck_id, card_id)` for a selected
 
 The overview counts each card once across shared memberships and applies native and imported budgets in SQL. In two interleaved comparisons on the same connection, the median overview time changed from 618 to 533 ms and from 742 to 538 ms. The selected-deck queue also counts waiting reviews in each affected card's original home deck, because those reviews can reduce its new-card allowance.
 
+#### Player stats and insights query plans
+
+Point the test at a copy of a library: opening it migrates the file and builds the decision index of the measured profile, so never use a library in use. It measures the virtual profile marked as yours, or else the player profile with the most matches that carry an imported checker analysis, over all time and over 12 months. It prints the library and scope sizes, each production query's `EXPLAIN QUERY PLAN`, the median of five warm executions after one warm-up, VM instructions and rows returned, and the median of the whole Stats and Insights reads. Decoding rows into Rust values is inside the whole-read timings only. The test fails when a query reads `decision_index` other than through the scoped match.
+
+```sh
+NEONDOJO_INSIGHTS_LIBRARY=/path/to/copy.sqlite3 \
+  cargo test --locked -p neondojo --lib insights_query_plans -- --ignored --nocapture
+```
+
+A local Apple M4 Pro run with the pinned SQLite and the debug Rust profile used a library of the private demo matches: 222 matches, 50,452 positions and 90 stored luck rows. The measured profile had 21 matches against an opponent, 9.5 % of the library, with 13,389 indexed decisions of both sides and 8,364 recorded rolls.
+
+| Operation | Median | VM instructions | Rows returned |
+|---|---:|---:|---:|
+| Matches of the scope | 0.13 ms | 3,380 | 21 |
+| Decision totals per match | 17.5 ms | 484,875 | 84 |
+| Dice | 9.75 ms | 261,092 | 8,364 |
+| Luck | 0.15 ms | 3,029 | 21 |
+| Decision groups | 33.0 ms | 646,407 | 520 |
+| Analyzed matches | 0.10 ms | 2,305 | 1 |
+| Largest errors, all | 6.98 ms | 109,187 | 20 |
+| Largest errors, one theme | 6.79 ms | 104,763 | 20 |
+| Matches without luck | 0.20 ms | 2,358 | 0 |
+| Whole Stats read | 40.9 ms | | |
+| Whole Insights read | 35.4 ms | | |
+
+Every query materializes the scoped matches from the profile's aliases and reads the decision index and positions of one match at a time through their primary keys, so its cost grows with the decisions and rolls of the scope, not of the library. A covering index for the decision groups cut that query to 22.4 ms on the same data and was left out for its size: it would hold one entry for every indexed decision of the library.
+
 ### NeonGammon checker rollout reference
 
 These historical measurements compare two checker plays against the published [NeonGammon #54 reference intervals](https://github.com/HendrikReh/neongammon/issues/54).

@@ -7,7 +7,7 @@
 
 use super::insight_charts::{nice_max, roll_shares, signed_bars};
 use super::insight_common::{
-    GROUP, PlayerDetailEvent, StatsFilter, card, figure, filter_bar, note, rate_text, t,
+    PlayerDetailEvent, StatsFilter, card, figure, filter_bar, note, rate_text, t,
 };
 use super::rating_trend::PlayerRatingTrendView;
 use super::summary::rating_histories_by_profile;
@@ -610,7 +610,7 @@ impl PlayerStatsView {
         let progress = (luck.pending > 0).then(|| {
             I18n::format(
                 locale,
-                GROUP,
+                "player-insights",
                 "luckProgress",
                 &[
                     ("done", Param::from(luck.points.len() as i64)),
@@ -685,7 +685,7 @@ impl PlayerStatsView {
                 this.child(note(
                     I18n::format(
                         locale,
-                        GROUP,
+                        "player-insights",
                         "skippedRolls",
                         &[("count", Param::from(skipped as i64))],
                     ),

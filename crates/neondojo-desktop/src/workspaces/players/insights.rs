@@ -91,6 +91,9 @@ pub struct PlayerInsightsView {
 
 impl EventEmitter<PlayerDetailEvent> for PlayerInsightsView {}
 
+/// Widths of the value columns of the group, theme, note and cube rows.
+const ROW_WIDTHS: [Option<f32>; 4] = [None, Some(96.0), Some(96.0), Some(76.0)];
+
 impl PlayerInsightsView {
     pub fn new(
         player: InsightPlayer,
@@ -325,8 +328,7 @@ impl PlayerInsightsView {
             window,
             cx,
         )
-        .placeholder(t(locale, "compareNone"))
-        .w(px(260.0));
+        .placeholder(t(locale, "compareNone"));
         let entity = cx.entity().downgrade();
         div()
             .h_flex()
@@ -339,7 +341,8 @@ impl PlayerInsightsView {
                     .text_color(p.muted)
                     .child(t(locale, "compareWith")),
             )
-            .child(select)
+            // The select fills its parent, so the box sets its width.
+            .child(div().w(px(260.0)).flex_none().child(select))
             .when(self.compare.is_some(), |this| {
                 this.child(
                     ActionButton::new("player-insights-compare-clear")
@@ -412,7 +415,7 @@ impl PlayerInsightsView {
                 t(locale, "analysedMatches"),
                 I18n::format(
                     locale,
-                    super::insight_common::GROUP,
+                    "player-insights",
                     "analysedOf",
                     &[
                         ("analysed", Param::from(insights.analysed_matches as i64)),
@@ -519,7 +522,7 @@ impl PlayerInsightsView {
     ) -> impl IntoElement {
         let entity = cx.entity().downgrade();
         let selected = self.focus == focus;
-        let widths = [None, Some(72.0), Some(72.0), Some(76.0)];
+        let widths = ROW_WIDTHS;
         gpui_kit::base::Button::new(id)
             .aria_selected(selected)
             .h_flex()
@@ -545,7 +548,7 @@ impl PlayerInsightsView {
     }
 
     fn header_row(labels: [&'static str; 4], p: NeonPalette) -> impl IntoElement {
-        let widths = [None, Some(72.0), Some(72.0), Some(76.0)];
+        let widths = ROW_WIDTHS;
         div()
             .h_flex()
             .gap(px(8.0))
@@ -654,7 +657,7 @@ impl PlayerInsightsView {
         let entity = cx.entity().downgrade();
         let title = I18n::format(
             locale,
-            super::insight_common::GROUP,
+            "player-insights",
             "biggestMistakes",
             &[("group", Param::from(self.focus_label(locale)))],
         );
@@ -725,7 +728,7 @@ impl PlayerInsightsView {
                                 .icon(ActionIconName::Cards)
                                 .label(I18n::format(
                                     locale,
-                                    super::insight_common::GROUP,
+                                    "player-insights",
                                     "practice",
                                     &[("count", Param::from(practicable as i64))],
                                 ))

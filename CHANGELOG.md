@@ -6,6 +6,14 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Added
+
+- **Player Stats and Insights.** A profile in **Player database** has **Profile**, **Stats** and **Insights** tabs. **Stats** shows the record, PR over time, results and loss rates by match length, rivals, dice and the luck of each match, calculated with NeonGammon and kept in the library. **Insights** compares the player's equity loss with their opponents' by game plan, cube decision, checker theme and coach's note, ranks strengths and weaknesses, and opens the largest errors of a group for practice. Another profile can be overlaid for comparison. [Stats and Insights](docs/reference/library.md#stats-and-insights)
+
+### Changed
+
+- **Player database.** The PR charts moved to **Stats**, and **Rivals** there replaces the opponent table of the current match page. Opening a library rebuilds its decision index once to add the checker themes.
+
 ## [2.8.0] - 2026-12-12
 
 ### Added

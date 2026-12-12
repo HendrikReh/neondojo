@@ -56,8 +56,13 @@ The player database uses the Positions layout with a result table on the left
 and the selected profile on the right. Click a row or use the arrow keys to
 change the profile. The column headings sort the result table by name, matches
 or games. The table starts sorted by most matches and shows the first profile.
-The profile header shows the PR, and the match list begins below it. Click a match row or press Enter on it to open the match; the
-opponent's name switches to that player's profile. The database filter and page
+The profile header card is followed by the **Profile**, **Stats** and
+**Insights** tabs, an inline text tab bar like Study's; arrow keys, **Home** and
+**End** move between them. **Profile** shows the PR, and the match list begins
+below it. Click a match row or press Enter on it to open the match; the
+opponent's name switches to that player's profile. In **Stats**, a rival with a
+profile opens that profile; in **Insights**, a group row lists its largest
+errors and a second click returns to all decisions. The database filter and page
 controls sit outside the scrollable table. Edit and merge actions open dialogs
 and return focus to their trigger when closed. The merge dialog focuses its
 search field. **Analyze unrated matches …** beside the PR opens the
@@ -128,7 +133,7 @@ buttons.
 
 Table rows that open or select something are tab stops: the reports and
 learning-review decisions in **Study → Reports**, the entries in **Study →
-History**, the hits in **Similar positions**, the opponents of a player in
+History**, the hits in **Similar positions**, the rivals of a player in
 **Player database** and the alternatives in Playing's move feedback. Tab
 reaches each row, **Enter** or **Space** opens or selects it, and the focused
 row shows an accent border.
