@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCREENSHOT_COUNT = 34
+SCREENSHOT_COUNT = 36
 
 
 class Page(HTMLParser):

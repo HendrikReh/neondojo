@@ -2,7 +2,7 @@
 
 Use NeonDojo on your Apple Silicon Mac to play against strong backgammon engines, analyze matches move by move, and drill decisions from your own games. Everything — matches, analyses, notes, and flashcard history — lives in a local SQLite library on your Mac. The only optional network feature is **AI assessment**, which sends the game and decision data for a requested point-match report to your configured provider ([AI assessment](../reference/study.md#ai-assessment)).
 
-The chapters follow the workspaces in the macOS app. Screenshots show the native app with the **Graphite** interface theme in **Dark** mode and the **BGBlitz X22** board. For exact rules, limits, and engine behavior, see the [Feature Reference](../index.md#feature-reference).
+The chapters follow the workspaces in the macOS app. Screenshots show the native app with the **Ocean** interface theme in **Dark** mode and the built-in **Pelagic** board. For exact rules, limits, and engine behavior, see the [Feature Reference](../index.md#feature-reference).
 
 ## Choose your starting point
 

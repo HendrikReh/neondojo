@@ -25,7 +25,7 @@ Drop one or more match files or a folder onto the panel, press **⌘O** to pick 
 | 1 | **Match header** | Players, match ID, length, result, date, event (plus round and venue when present), PR per player when a complete native GNUbg analysis exists, and **Import notes** count if the import recorded irregularities. |
 | 2 | **Displayed analysis** | Selects which saved analysis drives Checker, Cube, Statistics, move colors, and new flashcards. The trash icon deletes the selected analysis after confirmation. |
 | 3 | **Game selector** | Jump to any game or step with the arrows (including cube-only games). Shows starting score, move count, and Crawford status. |
-| 4 | **Analysis tabs** | **Checker**, **Statistics**, **Cube**, **Notes**, and **Study cards**. |
+| 4 | **Analysis tabs** | **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**. |
 | 5 | **Analyze / Analysis options** | Run a new calculation for a game or the entire match; running progress and remaining time appear in the header. |
 | 6 | **Move history** | Every checker move with notation, player marker, dice, and equity loss. Recorded doubles, takes, and passes appear between checker moves. |
 | 7 | **Board views** | **Initial**, **Arrows**, and **Final** show the position before, during, and after the selected move. |

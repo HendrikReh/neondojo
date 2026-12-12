@@ -131,5 +131,5 @@ For full automated Anki fidelity checks (source fields, templates, CSS, presets,
 | Uncommitted working-tree check | `tools/verify_local.sh --in-place` | [Local verification](../development/testing.md#local-verification) |
 | Full release verification & ZIP packaging | `tools/verify_local.sh --release` | [Release packaging](../development/testing.md#release-packaging-and-publication) |
 | Python helper & docs-checker unit tests | `python3 -m unittest discover -s tools -p 'test_*.py'` | [Verification](../development/testing.md#verification) |
-| Build & validate Zensical handbook + all 34 screenshots | `local-data/docs-venv/bin/zensical build --clean --strict && local-data/docs-venv/bin/python tools/check_docs_site.py` | [Documentation site](../development/testing.md#documentation-site) |
+| Build & validate Zensical handbook + all 36 screenshots | `local-data/docs-venv/bin/zensical build --clean --strict && local-data/docs-venv/bin/python tools/check_docs_site.py` | [Documentation site](../development/testing.md#documentation-site) |
 | Recapturing User Guide `.webp` screenshots | Capture from packaged app (**Graphite**, **Dark**, **BGBlitz X22**) and run `check_docs_site.py` | [User guide screenshots](../development/testing.md#user-guide-screenshots) |

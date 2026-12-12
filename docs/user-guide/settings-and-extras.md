@@ -62,7 +62,7 @@ Details: [Database backup](../reference/extras.md#database-backup)
 
 ### About NeonDojo (Versions)
 
-![Versions shows the NeonDojo build and the availability of GNUbg and NeonGammon](images/extras-versions.webp)
+![About NeonDojo shows the NeonDojo version and the availability of GNU Backgammon, NeonGammon, TachiAI and PureTD](images/extras-versions.webp)
 
 Open **NeonDojo → About NeonDojo** in the macOS menu bar to inspect the running version and build commit, license notice, and availability/versions of **NeonGammon**, **PureTD**, **GNU Backgammon**, and **TachiAI** (including BGBlitz version and weight set). Expand **Technical details** for full commit hashes and engine outputs, or click **Copy version information** when reporting a bug.
 

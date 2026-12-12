@@ -85,7 +85,7 @@ Details: [Flashcards and Anki](../reference/study.md#flashcards-and-anki)
 
 ## Reports
 
-![Reports archive showing two saved match reports](images/study-reports.webp)
+![Reports archive with a money-game session and its two saved game reports](images/study-reports.webp)
 
 A **learning review** archives your decisions from **Playing**. Money games generate a review automatically after each game; for point matches, create one via **Learning review** in the move history or **Create AI assessment** when the match finishes.
 

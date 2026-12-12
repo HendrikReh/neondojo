@@ -123,6 +123,10 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 ### Stats and Insights
 
+![Stats for one player with the record, PR over time, results by match length, rivals, luck and dice](images/players-stats.webp)
+
+![Insights with the radar of loss rates against opponents and the strengths and weaknesses list](images/players-insights.webp)
+
 Open a player or virtual profile and choose **Stats** or **Insights** under its name. Both tabs have the same filters: a period (**All time**, **12 months**, **90 days**, **30 days**) and **Only matches played without learning aids**.
 
 - **Stats** shows the record and win rate, the **PR over time** chart, results and median loss rates by match length, your most frequent opponents (**Rivals**; click one to open their profile), the **luck** of your rolls against your opponents' per match, and how your dice compare with the expected rolls in the opening, in contact and in the race. Luck is calculated in the background while the tab is open; **Stop** pauses it and the results are kept.
