@@ -68,10 +68,10 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 
 ![A match in progress in Coach mode with the match bar, move history, board and action panel](images/playing-match.webp)
 
-- **Match bar (top):** Score, match format, game number, engines, **Play mode**, **Sounds** mute toggle, **Resign game**, **Pause match**, and the **⋯** menu (**Forfeit match**, **New match**, **Paused Matches**). Hover over the bot engine badge to inspect its version, playing strength, and bear-off direction.
+- **Match bar (top):** **Play mode**, **Sounds** mute toggle, **Resign game**, **Pause match**, and the **⋯** menu (**Forfeit match**, **New match**, **Paused Matches**). Hover over the bot engine badge to inspect its version, playing strength, and bear-off direction.
 - **Move history (left):** Recorded moves with notation, dice, and severity colors. Click any past move to inspect it (**Initial**, **Arrows**, **Final**) — an accent frame and **Return to game** show that you are viewing history. **Download SGF** exports the match at any time.
 - **Board (center):** Your checkers sit at the bottom. Hover a checker to preview its legal steps as curved arrows (color and opacity are configurable in **Settings → Board**).
-- **Info & action column (right):** Fixed width beside the board so the board never resizes mid-game. The opponent's card sits at the top and yours at the bottom (showing checker color, name, score, pip count, and borne-off count; pip counts hide in Competition). Turn controls (**Roll dice**, **Confirm turn**, **Pass**, **Double**, **Hint**, **Undo step**) or Coach feedback sit centered between the cards.
+- **Info & action column (right):** Fixed width beside the board so the board never resizes mid-game. The opponent's card sits at the top and yours at the bottom (showing checker color, name, pip count, and borne-off count; pip counts hide in Competition). Between them, the scoreboard shows your score on the left and the opponent's on the right, with the match length in the middle (**Match to**). Under each score, **needs** tells how many points that player still lacks to win the match. The game number and a **Crawford game** or **Post-Crawford** badge appear underneath. In a money game the middle reads **Money game** and the tiles count points won. Turn controls (**Roll dice**, **Confirm turn**, **Pass**, **Double**, **Hint**, **Undo step**) or Coach feedback sit centered between the cards.
 
 ### Moving checkers
 

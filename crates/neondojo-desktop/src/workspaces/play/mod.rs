@@ -29,6 +29,7 @@ pub mod board_stage;
 pub mod dialogs;
 pub mod history;
 pub mod interruption;
+pub mod scoreboard;
 pub mod session;
 pub mod setup_dialog;
 pub mod turn;

@@ -27,6 +27,8 @@ pub const FONT_SIZE_TABLE: f32 = 12.0;
 pub const FONT_SIZE_TABLE_HEADING: f32 = 11.0;
 pub const FONT_SIZE_META: f32 = 11.0;
 pub const FONT_SIZE_MICRO: f32 = 10.0;
+/// Score numerals on the Play scoreboard's flip tiles.
+pub const FONT_SIZE_SCOREBOARD: f32 = 34.0;
 
 /// Minimum hit target for compact icon buttons (`docs/design/action-icons-proposal.md`).
 pub const COMPACT_ICON_BUTTON_SIZE: f32 = 44.0;
@@ -1082,6 +1084,14 @@ pub fn tabular_nums_features() -> FontFeatures {
 
 /// Fluent typography helpers matching `docs/typography.md`.
 pub trait NeonTypographyExt: Styled + Sized {
+    /// Large bold tabular numerals for the Play scoreboard.
+    fn text_scoreboard(self) -> Self {
+        self.text_size(px(FONT_SIZE_SCOREBOARD))
+            .font_weight(FontWeight::BOLD)
+            .line_height(px(FONT_SIZE_SCOREBOARD))
+            .tabular_nums()
+    }
+
     fn text_page(self) -> Self {
         self.text_size(px(FONT_SIZE_PAGE))
             .font_weight(FontWeight::SEMIBOLD)
@@ -1169,6 +1179,7 @@ impl<T: Styled + Sized> NeonTypographyExt for T {}
 /// Returns the logical pixel typography size for a named CSS role.
 pub const fn role_font_size(role: &str) -> Pixels {
     match role.as_bytes() {
+        b"scoreboard" => px(FONT_SIZE_SCOREBOARD),
         b"page" => px(FONT_SIZE_PAGE),
         b"dialog" => px(FONT_SIZE_DIALOG),
         b"question" => px(FONT_SIZE_QUESTION),

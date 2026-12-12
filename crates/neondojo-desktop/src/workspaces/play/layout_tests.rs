@@ -1120,12 +1120,29 @@ async fn side_column_shows_both_players_and_keeps_the_board_size_on_the_bot_turn
             window.render_frame(cx);
             assert_eq!(
                 window.find("play-player-card-human").label(),
-                Some("Alice, 1, 167 pips · 0 off")
+                Some("Alice, 167 pips · 0 off")
             );
             let opponent = window.find("play-player-card-opponent");
             let opponent = opponent.label().unwrap();
-            assert!(opponent.ends_with(", 2, 167 pips · 0 off, GNUbg · 1-ply"));
+            assert!(opponent.ends_with(", 167 pips · 0 off, GNUbg · 1-ply"));
             assert!(window.find("play-match-info").visible());
+
+            // The scoreboard shows your score left of the match length and
+            // the points each side still needs.
+            let scoreboard = window.find("play-scoreboard");
+            let label = scoreboard.label().unwrap();
+            assert!(
+                label.starts_with("Match to 5 points. Alice 1, needs 4. "),
+                "{label}"
+            );
+            assert!(label.ends_with(" 2, needs 3. Game 1"), "{label}");
+            let human_score = window.find("play-scoreboard-human").bounds();
+            let length = window.find("play-scoreboard-length").bounds();
+            let opponent_score = window.find("play-scoreboard-opponent").bounds();
+            assert!(human_score.right() <= length.left());
+            assert!(length.right() <= opponent_score.left());
+            let column = window.find("play-side-column").bounds();
+            assert!(scoreboard.bounds().right() <= column.right());
             assert!(window.find("play-board-toolbar").visible());
             let human = window.find("play-player-card-human").bounds();
             let opponent = window.find("play-player-card-opponent").bounds();

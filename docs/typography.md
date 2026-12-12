@@ -17,6 +17,7 @@ In the macOS app, use the helpers in `NeonTypographyExt` for workspace text, dia
 | Table heading         | 11 px | `--font-size-table-heading` | 600                   |
 | Secondary text        | 11 px | `--font-size-meta`          | 400                   |
 | Compact metadata      | 10 px | `--font-size-micro`         | 400                   |
+| Play scoreboard score | 34 px | none (native only)          | 700                   |
 
 The shared sans-serif stack `--font-ui` is `Inter, ui-sans-serif,
 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`. It uses an

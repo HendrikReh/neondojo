@@ -22,6 +22,7 @@ use crate::workspaces::play::interruption::{
     PlayActionKind, board_array, double_unavailable_reason_key, is_money_game_finished,
     play_feedback_state, position_to_board_position,
 };
+use crate::workspaces::play::scoreboard::{MatchScore, ScoreboardPlayer, render_scoreboard};
 use crate::workspaces::play::turn::PlayTurnEntity;
 use gpui_kit::{
     AnyElement, AnyView, AppContext, ClickEvent, Context, Entity, EventEmitter, FontWeight,
@@ -33,8 +34,8 @@ use neondojo::play::{PlayPhase, PlaySession};
 use neondojo_board::{
     ActiveVisual, BearoffDirection, BoardEvent, BoardLayoutChanged, BoardPosition,
     BoardThemeConfig, BoardView, BoardViewMode, BuiltInThemeId, DieUsage, MovePreview, PlayFrame,
-    PlayOrientation, ThemeAtlasCache, apply_absolute_steps, borne_off_counts, decode_match_context,
-    pip_counts, project_move,
+    PlayOrientation, ThemeAtlasCache, apply_absolute_steps, borne_off_counts, pip_counts,
+    project_move,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_ply};
 use neondojo_rules::backgammon::initial_board;
@@ -179,30 +180,6 @@ pub fn bot_engine_label(locale: Locale, session: &PlaySession) -> String {
     };
     let bot_name = crate::review::engine_display_name(&session.engine.id);
     format!("{bot_name} · {strength}")
-}
-
-/// Match format and game number, e.g. `5 points · Game 3 · Crawford`.
-pub fn match_format_label(locale: Locale, session: &PlaySession) -> String {
-    let format = if session.match_length > 0 {
-        I18n::format(
-            locale,
-            "app",
-            "board.points",
-            &[("count", Param::from(session.match_length))],
-        )
-    } else {
-        I18n::t(locale, "app", "common.moneyGame").to_string()
-    };
-    let mut line = format!(
-        "{format} · {} {}",
-        I18n::t(locale, "play", "game"),
-        format_int(locale, i64::from(session.game_no))
-    );
-    if session.match_length > 0 && decode_match_context(&session.position.gnubg_match_id).crawford {
-        line.push_str(" · ");
-        line.push_str(I18n::t(locale, "app", "board.crawford"));
-    }
-    line
 }
 
 /// Isolated GPUI view rendering the Live Play turn toolbar + GPU `BoardView`.
@@ -1012,8 +989,29 @@ impl PlayBoardStage {
 }
 
 impl PlayBoardStage {
-    /// Renders one player's card: checker color, name, score, pip and
-    /// borne-off counts, and for the bot its engine and strength.
+    /// The board theme's checker color for `player` (`0` White, `1` Black).
+    fn checker_color(&self, player: usize) -> u32 {
+        let palette = BuiltInThemeId::parse(self.snapshot.theme_config.resolved_checker_id())
+            .unwrap_or(BuiltInThemeId::Forest)
+            .palette();
+        if player == 0 {
+            palette.white_checker
+        } else {
+            palette.black_checker
+        }
+    }
+
+    fn player_name(&self, player: usize) -> String {
+        if player == 0 {
+            self.snapshot.white_name.clone()
+        } else {
+            self.snapshot.black_name.clone()
+        }
+    }
+
+    /// Renders one player's card: checker color, name, pip and borne-off
+    /// counts, and for the bot its engine and strength. The scores are on the
+    /// scoreboard between the cards.
     fn render_player_card(
         &self,
         session: &PlaySession,
@@ -1023,21 +1021,8 @@ impl PlayBoardStage {
         sprite: Option<Arc<RenderImage>>,
     ) -> AnyElement {
         let is_human = player == usize::try_from(session.human_player).unwrap_or(0).min(1);
-        let name = if player == 0 {
-            self.snapshot.white_name.clone()
-        } else {
-            self.snapshot.black_name.clone()
-        };
-        let checker_palette =
-            BuiltInThemeId::parse(self.snapshot.theme_config.resolved_checker_id())
-                .unwrap_or(BuiltInThemeId::Forest)
-                .palette();
-        let checker_color = if player == 0 {
-            checker_palette.white_checker
-        } else {
-            checker_palette.black_checker
-        };
-        let score = session.scores.get(player).copied().unwrap_or(0);
+        let name = self.player_name(player);
+        let checker_color = self.checker_color(player);
         let counts_line = self.side_counts.filter(|c| c.show_pips).map(|c| {
             format!(
                 "{} {} · {} {}",
@@ -1061,16 +1046,11 @@ impl PlayBoardStage {
         } else {
             "play-player-card-opponent"
         };
-        let summary = [
-            Some(name.clone()),
-            Some(format_int(locale, i64::from(score))),
-            counts_line.clone(),
-            engine_line.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ");
+        let summary = [Some(name.clone()), counts_line.clone(), engine_line.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
 
         div()
             .id(id)
@@ -1126,14 +1106,6 @@ impl PlayBoardStage {
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text)
                             .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_subject()
-                            .tabular_nums()
-                            .text_color(p.text)
-                            .child(format_int(locale, i64::from(score))),
                     ),
             )
             .when_some(counts_line, |this, line| {
@@ -1185,8 +1157,8 @@ impl PlayBoardStage {
     }
 
     /// Renders the fixed-width column beside the board: the opponent at the
-    /// top, match format and turn status, the turn toolbar or Coach panel, and
-    /// the human player at the bottom, matching their sides of the board.
+    /// top, the scoreboard and turn status, the turn toolbar or Coach panel,
+    /// and the human player at the bottom, matching their sides of the board.
     fn render_side_column(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.snapshot.session.as_ref()?;
         let locale = current_locale(cx);
@@ -1198,6 +1170,18 @@ impl PlayBoardStage {
         let opponent_card =
             self.render_player_card(session, 1 - human, p, locale, sprites[1 - human].clone());
         let human_card = self.render_player_card(session, human, p, locale, sprites[human].clone());
+        let scoreboard_player = |player: usize| ScoreboardPlayer {
+            name: self.player_name(player),
+            sprite: sprites[player].clone(),
+            checker_color: self.checker_color(player),
+        };
+        let scoreboard = render_scoreboard(
+            &MatchScore::from_session(session),
+            human,
+            [scoreboard_player(0), scoreboard_player(1)],
+            locale,
+            p,
+        );
         let actions = self
             .render_coach_feedback(session, p, cx)
             .or_else(|| self.render_turn_toolbar(p, cx));
@@ -1207,16 +1191,11 @@ impl PlayBoardStage {
             .v_flex()
             .w_full()
             .flex_shrink_0()
-            .gap(px(2.0))
-            .px(px(12.0))
-            .child(
-                div()
-                    .text_meta()
-                    .tabular_nums()
-                    .text_color(p.muted)
-                    .child(match_format_label(locale, session)),
-            )
-            .when_some(self.status_view.clone(), |this, status| this.child(status));
+            .gap(px(8.0))
+            .child(scoreboard)
+            .when_some(self.status_view.clone(), |this, status| {
+                this.child(div().px(px(12.0)).child(status))
+            });
 
         Some(
             div()
