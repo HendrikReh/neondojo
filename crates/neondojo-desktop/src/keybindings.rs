@@ -11,6 +11,7 @@ pub const CTX_APP: &str = "NeonApp";
 pub const CTX_PLAY: &str = "NeonPlay";
 pub const CTX_PLAY_SETUP: &str = "NeonPlaySetup";
 pub const CTX_ANALYSIS: &str = "NeonAnalysis";
+pub const CTX_PLAYERS: &str = "NeonPlayers";
 pub const CTX_STUDY_EXERCISE: &str = "NeonStudyExercise";
 pub const CTX_BOARD_REVIEW: &str = "NeonBoardReview";
 pub const CTX_MODAL: &str = "NeonModal";
@@ -93,6 +94,13 @@ actions!(
         RequestHint,
         UndoCheckerStep,
         ReturnToLiveGame,
+        // Players
+        PlayersTabProfile,
+        PlayersTabStats,
+        PlayersTabInsights,
+        PlayersNavigateBack,
+        PlayersNavigateForward,
+        PlayersRefresh,
         // Study & Practice
         CubeNoDouble,
         CubeDouble,
@@ -128,6 +136,7 @@ actions!(
 pub fn register_keybindings(cx: &mut App) {
     let play_ctx = Some("NeonPlay && !NeonPlaySetup && !Input && !NeonModal");
     let analysis_ctx = Some("NeonAnalysis && !Input && !NeonModal");
+    let players_ctx = Some("NeonPlayers && !Input && !NeonModal");
     let study_ctx = Some("NeonStudyExercise && !Input");
     let review_ctx = Some("NeonBoardReview && !Input && !NeonModal");
     let modal_ctx = Some(CTX_MODAL);
@@ -161,6 +170,14 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("right", NextPosition, analysis_ctx),
         KeyBinding::new("e", NextError, analysis_ctx),
         KeyBinding::new("shift-e", PrevError, analysis_ctx),
+        // Players shortcuts (outside text inputs and modals)
+        KeyBinding::new("1", PlayersTabProfile, players_ctx),
+        KeyBinding::new("2", PlayersTabStats, players_ctx),
+        KeyBinding::new("3", PlayersTabInsights, players_ctx),
+        KeyBinding::new("cmd-[", PlayersNavigateBack, players_ctx),
+        KeyBinding::new("cmd-]", PlayersNavigateForward, players_ctx),
+        KeyBinding::new("cmd-r", PlayersRefresh, players_ctx),
+        KeyBinding::new("r", PlayersRefresh, players_ctx),
         // Board review overrides Left/Right while previewing a move/roll
         KeyBinding::new("left", ShowInitialBoard, review_ctx),
         KeyBinding::new("right", ShowFinalBoard, review_ctx),
@@ -822,5 +839,90 @@ mod tests {
                 "{context}: Return without a focused button"
             );
         }
+    }
+
+    #[gpui_kit::test]
+    async fn players_shortcuts_dispatch_in_players_context_and_respect_input_guard(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+            Render, Styled, Window, WindowOptions, div, test::TestWindowExt,
+        };
+        use std::{cell::RefCell, rc::Rc};
+
+        struct PlayersHost {
+            focus: FocusHandle,
+            input_focus: FocusHandle,
+            log: Rc<RefCell<Vec<&'static str>>>,
+        }
+
+        impl Render for PlayersHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let l1 = self.log.clone();
+                let l2 = self.log.clone();
+                let l3 = self.log.clone();
+                let lb = self.log.clone();
+                let lf = self.log.clone();
+                let lr = self.log.clone();
+                div()
+                    .key_context(CTX_PLAYERS)
+                    .track_focus(&self.focus)
+                    .size_full()
+                    .on_action(move |_: &PlayersTabProfile, _, _| l1.borrow_mut().push("profile"))
+                    .on_action(move |_: &PlayersTabStats, _, _| l2.borrow_mut().push("stats"))
+                    .on_action(move |_: &PlayersTabInsights, _, _| l3.borrow_mut().push("insights"))
+                    .on_action(move |_: &PlayersNavigateBack, _, _| lb.borrow_mut().push("back"))
+                    .on_action(move |_: &PlayersNavigateForward, _, _| {
+                        lf.borrow_mut().push("forward")
+                    })
+                    .on_action(move |_: &PlayersRefresh, _, _| lr.borrow_mut().push("refresh"))
+                    .child(
+                        div()
+                            .key_context(CTX_TEXT_INPUT)
+                            .track_focus(&self.input_focus),
+                    )
+            }
+        }
+
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (window, host) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                let log = log.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|cx| PlayersHost {
+                        focus: cx.focus_handle(),
+                        input_focus: cx.focus_handle(),
+                        log,
+                    })
+                })
+            })
+            .expect("open players keybinding test window");
+
+        cx.update_window(window, |_, window, cx| {
+            let focus = host.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            window.render_frame(cx);
+            for key in ["1", "2", "3", "cmd-[", "cmd-]", "cmd-r", "r"] {
+                window.press(key, cx);
+            }
+            // Inside Input context, players shortcuts must not fire.
+            let input_focus = host.read(cx).input_focus.clone();
+            window.focus(&input_focus, cx);
+            window.render_frame(cx);
+            for key in ["1", "2", "3", "r"] {
+                window.press(key, cx);
+            }
+        })
+        .unwrap();
+
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                "profile", "stats", "insights", "back", "forward", "refresh", "refresh"
+            ]
+        );
     }
 }

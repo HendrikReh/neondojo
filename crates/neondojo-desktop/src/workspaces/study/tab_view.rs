@@ -1274,6 +1274,14 @@ impl Render for StudyTabView {
                             })
                         }
                     }),
+                    on_open_player: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |name, _, cx| {
+                            ws.update(cx, |_, cx| {
+                                crate::events::open_player_by_name(name, None, true, cx);
+                            })
+                        }
+                    }),
                     on_analyze_matches: Rc::new({
                         let ws = ws_entity.clone();
                         move |match_ids, _, cx| {

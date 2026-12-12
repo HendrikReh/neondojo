@@ -54,6 +54,7 @@ pub struct HeaderCallbacks {
     pub on_start_analysis: ActionCb<bool>,
     pub on_cancel_job: ActionCb<Uuid>,
     pub on_open_study_report: ActionCb<Uuid>,
+    pub on_open_player: ActionCb<String>,
     pub on_open_welcome_drop: ClickCb,
 }
 
@@ -154,6 +155,59 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     let on_study = props.callbacks.on_open_study_report.clone();
     let on_welcome = props.callbacks.on_open_welcome_drop.clone();
 
+    let title_el: AnyElement = match props.match_summary {
+        Some(m) if !m.manual_position => {
+            let white = m.white.clone();
+            let black = m.black.clone();
+            let on_white = props.callbacks.on_open_player.clone();
+            let on_black = props.callbacks.on_open_player.clone();
+            let tip = I18n::t(locale, "player-directory", "openPlayerProfile");
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.0))
+                .text_panel()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(
+                    gpui_kit::base::Button::new("analysis-header-white-player")
+                        .p_0()
+                        .text_panel()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(p.accent))
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
+                        })
+                        .on_click(move |_, window, cx| on_white(white.clone(), window, cx))
+                        .child(m.white.clone()),
+                )
+                .child(div().text_color(p.muted).child("–"))
+                .child(
+                    gpui_kit::base::Button::new("analysis-header-black-player")
+                        .p_0()
+                        .text_panel()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(p.accent))
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
+                        })
+                        .on_click(move |_, window, cx| on_black(black.clone(), window, cx))
+                        .child(m.black.clone()),
+                )
+                .into_any_element()
+        }
+        _ => div()
+            .text_panel()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .child(title_text)
+            .into_any_element(),
+    };
+
     let match_header_row = div()
         .id("analysis-match-header")
         .test_support()
@@ -171,13 +225,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .items_center()
                 .gap(px(10.0))
                 .min_w(px(0.0))
-                .child(
-                    div()
-                        .text_panel()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(title_text),
-                )
+                .child(title_el)
                 .when(
                     !source_available && !props.match_summary.is_some_and(|m| m.manual_position),
                     |el| {

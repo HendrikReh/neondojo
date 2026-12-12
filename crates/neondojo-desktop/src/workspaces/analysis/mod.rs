@@ -3902,6 +3902,14 @@ impl Render for AnalysisWorkspace {
                     })
                 })
             },
+            on_open_player: {
+                let e = ent.clone();
+                Rc::new(move |name, _, cx| {
+                    e.update(cx, |_ws, cx| {
+                        crate::events::open_player_by_name(name, None, false, cx);
+                    })
+                })
+            },
             on_open_welcome_drop: {
                 let e = ent.clone();
                 Rc::new(move |_, _, cx| e.update(cx, |ws, cx| ws.open_welcome_drop(cx)))

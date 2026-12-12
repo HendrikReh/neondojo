@@ -140,6 +140,7 @@ pub struct MistakesCallbacks {
     pub on_practice_group: UiCallback2<GamePlan, MistakeKind>,
     pub on_toggle_unanalyzed: UiAction,
     pub on_open_match: UiCallback<Uuid>,
+    pub on_open_player: UiCallback<String>,
     pub on_analyze_matches: UiCallback<Vec<Uuid>>,
 }
 
@@ -165,6 +166,8 @@ pub fn render_recurring_mistakes(
     );
 
     let on_ref = cb.on_refresh.clone();
+    let on_open_player = cb.on_open_player.clone();
+    let selected_player_owned = selected_player.trim().to_string();
     let mut chips = Vec::new();
     if let Some(db_id) = state.database_id
         && let Some(db) = state.databases.iter().find(|d| d.id == db_id)
@@ -225,12 +228,30 @@ pub fn render_recurring_mistakes(
                         ))),
                 )
                 .child(
-                    ActionButton::new("mistakes-refresh-btn")
-                        .icon(ActionIconName::Refresh)
-                        .label(I18n::t(locale, "recurring-mistakes", "refresh"))
-                        .disabled(state.loading)
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_ref(window, cx)),
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .when(!selected_player_owned.is_empty(), |row| {
+                            let player_name = selected_player_owned.clone();
+                            row.child(
+                                ActionButton::new("mistakes-open-player-btn")
+                                    .icon(ActionIconName::View)
+                                    .label(I18n::t(locale, "player-directory", "openPlayerProfile"))
+                                    .palette(palette)
+                                    .on_click(move |_, window, cx| {
+                                        on_open_player(player_name.clone(), window, cx)
+                                    }),
+                            )
+                        })
+                        .child(
+                            ActionButton::new("mistakes-refresh-btn")
+                                .icon(ActionIconName::Refresh)
+                                .label(I18n::t(locale, "recurring-mistakes", "refresh"))
+                                .disabled(state.loading)
+                                .palette(palette)
+                                .on_click(move |_, window, cx| on_ref(window, cx)),
+                        ),
                 ),
         )
         .child(scope_pickers)
