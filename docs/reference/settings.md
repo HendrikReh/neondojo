@@ -69,7 +69,7 @@ NeonDojo computes BGBlitz's default match equity table internally (no `.met` fil
 
 **PureTD** (`puretd`, version `0.1.2`) is an embedded Apple Silicon self-play reinforcement-learning engine (`puretd-search` / `puretd-nn`). It reads three binary files:
 
-- `cubeful_money_512_512_256_256.bin` (BGNV v2 cubeful money network)
+- `cubeful_money_768_768_512_256_256.bin` (BGNV v2 5L-Wide cubeful money network)
 - `cubeless_prob5_512_512_256_256.bin` (BGNV v2 5-outcome cubeless network)
 - `bg_bearoff_c.bin` (BGBO v1 one-sided and two-sided bearoff tables)
 

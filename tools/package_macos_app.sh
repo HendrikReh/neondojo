@@ -131,7 +131,7 @@ fi
 # ships with the files: LICENSE in the directory itself, or the one of the
 # PureTD checkout whose local-exports these are.
 puretd_files=(
-    "cubeful_money_512_512_256_256.bin"
+    "cubeful_money_768_768_512_256_256.bin"
     "cubeless_prob5_512_512_256_256.bin"
     "bg_bearoff_c.bin"
 )

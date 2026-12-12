@@ -14,7 +14,7 @@ BUILD_SCRIPT = ROOT / "tools" / "build_local_desktop.sh"
 BUNDLE_CHECK_SCRIPT = ROOT / "tools" / "check_release_bundle.sh"
 VERIFY_SCRIPT = ROOT / "tools" / "verify_local.sh"
 PURETD_FILES = (
-    "cubeful_money_512_512_256_256.bin",
+    "cubeful_money_768_768_512_256_256.bin",
     "cubeless_prob5_512_512_256_256.bin",
     "bg_bearoff_c.bin",
 )
