@@ -671,14 +671,15 @@ pub(super) fn decisions(
     require_player(db, query.player)?;
     let (id, since) = base_params(&query);
     let (filter, value): (&str, Box<dyn ToSql>) = match focus {
+        InsightFocus::All => ("?4 IS NOT NULL", Box::new(true)),
         InsightFocus::Category(InsightCategory::Doubling) => {
-            ("d.question_kind = ?3", Box::new("cube_offer"))
+            ("d.question_kind = ?4", Box::new("cube_offer"))
         }
         InsightFocus::Category(InsightCategory::Taking) => {
-            ("d.question_kind = ?3", Box::new("cube_response"))
+            ("d.question_kind = ?4", Box::new("cube_response"))
         }
         InsightFocus::Category(category) => (
-            "d.question_kind = 'checker' AND d.game_plan = ?3",
+            "d.question_kind = 'checker' AND d.game_plan = ?4",
             Box::new(
                 category
                     .game_plan()
@@ -686,17 +687,17 @@ pub(super) fn decisions(
                     .unwrap_or_default(),
             ),
         ),
-        InsightFocus::Theme(theme) => ("d.theme = ?3", Box::new(theme.label())),
-        InsightFocus::Note(note) => ("(d.theme_notes & ?3) <> 0", Box::new(note.bit())),
-        InsightFocus::Cube(kind) => ("d.mistake_kind = ?3", Box::new(kind.label())),
+        InsightFocus::Theme(theme) => ("d.theme = ?4", Box::new(theme.label())),
+        InsightFocus::Note(note) => ("(d.theme_notes & ?4) <> 0", Box::new(note.bit())),
+        InsightFocus::Cube(kind) => ("d.mistake_kind = ?4", Box::new(kind.label())),
     };
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let values: [&dyn ToSql; 4] = [&id, &since, value.as_ref(), &limit];
+    let values: [&dyn ToSql; 4] = [&id, &since, &limit, value.as_ref()];
     let hits = db
         .prepare(&format!(
             "WITH {} SELECT d.hit FROM scoped s JOIN decision_index d ON d.match_id = s.id
              WHERE {VERSUS} AND d.player_name = s.own_name AND d.equity_loss > 0 AND {filter}
-             ORDER BY d.equity_loss DESC, s.played DESC, s.id, d.seq LIMIT ?4",
+             ORDER BY d.equity_loss DESC, s.played DESC, s.id, d.seq LIMIT ?3",
             scope_sql(&query)
         ))?
         .query_map(params_from_iter(values), |row| {

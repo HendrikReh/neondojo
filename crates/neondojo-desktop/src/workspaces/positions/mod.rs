@@ -23,7 +23,7 @@
 //!   and keyboard (`Left`/`Right`/`Home`/`End`) point selection.
 
 pub mod columns;
-mod decision_dialogs;
+pub(crate) mod decision_dialogs;
 mod decision_grid;
 pub mod decision_search;
 pub mod practice_board;

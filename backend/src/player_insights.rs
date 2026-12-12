@@ -428,6 +428,8 @@ pub struct PlayerInsights {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum InsightFocus {
+    /// Every error of the player.
+    All,
     Category(InsightCategory),
     Theme(CheckerTheme),
     Note(CoachNote),

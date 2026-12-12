@@ -3,21 +3,31 @@
 //! Features:
 //! - `VirtualPlayerStrip` at top opening `is_me` ("My player profile") first by default
 //! - Search input + sortable player results (`Name`, `Matches`, `Games`) with numbered pagination
-//! - Shared detail view for both real players and virtual profiles:
-//!   - Overall / Checker / Cube PR breakdown + `Analyze unrated matches…` (`StartBulkAnalysis`)
-//!   - Custom GPUI `canvas()` `PlayerRatingTrendView` chart per profile (`>= 2` rated matches)
-//!   - Opponent Breakdown table (clicking an opponent switches selection to that opponent)
-//!   - Database-filtered paginated Match List (`OpenMatchInAnalysis` + clickable opponent)
+//! - Shared detail view for both real players and virtual profiles, with Profile, Stats and
+//!   Insights sub-tabs under the header card:
+//!   - Profile: Overall / Checker / Cube PR breakdown + `Analyze unrated matches…`
+//!     (`StartBulkAnalysis`) and the database-filtered paginated Match List
+//!     (`OpenMatchInAnalysis` + clickable opponent)
+//!   - Stats (`stats::PlayerStatsView`): record, `PlayerRatingTrendView` charts, results by
+//!     match length, rivals (clicking one selects that profile), dice and luck
+//!   - Insights (`insights::PlayerInsightsView`): loss rates against the opponents by game
+//!     plan, cube side, checker theme and coach's note, the largest errors with Practice, and
+//!     another profile overlaid for comparison
 //! - Edit Player, Merge Players, and Virtual Profile CRUD dialogs with unsaved-discard
 //!   guards and 409 revision-conflict reload recovery.
 
 pub mod dialogs;
+mod insight_charts;
+mod insight_common;
+mod insights;
 pub mod rating_trend;
+mod stats;
 pub mod summary;
 
 use super::scope_picker::database_scope_choices;
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error, localized_input};
+use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
@@ -32,6 +42,7 @@ use crate::ui::table::{
     ColumnWidth::{Fill, Fixed},
 };
 use crate::ui::tags::tag_badge;
+use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
 use dialogs::{
     is_revision_conflict, open_add_virtual_member_dialog, open_create_virtual_profile_dialog,
     open_delete_virtual_profile_dialog, open_edit_player_dialog, open_merge_player_dialog,
@@ -47,16 +58,17 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use insight_common::{PlayerDetailEvent, StatsFilter, insight_player};
+use insights::{CompareChoice, PlayerInsightsView};
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
 use neondojo::player_directory::{
     Country, PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
     VirtualPlayerDetails, VirtualPlayerProfile, country_for_code,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, format_pr};
-use rating_trend::PlayerRatingTrendView;
+use stats::PlayerStatsView;
 use summary::{
-    PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
-    rating_histories_by_profile, resolve_match_perspective,
+    PlayerMatchOutcome, PlayerSelection, choose_initial_selection, resolve_match_perspective,
 };
 use uuid::Uuid;
 
@@ -75,6 +87,63 @@ enum SelectedDetails {
     Real(PlayerDetails),
     Virtual(VirtualPlayerDetails),
 }
+
+impl SelectedDetails {
+    fn rating_history(&self) -> &[neondojo::player_directory::PlayerRatingPoint] {
+        match self {
+            Self::Real(details) => &details.rating_history,
+            Self::Virtual(details) => &details.rating_history,
+        }
+    }
+
+    fn compare_choice(&self) -> CompareChoice {
+        match self {
+            Self::Real(details) => CompareChoice {
+                player: insight_player(PlayerSelection::Real(details.profile.id)),
+                name: details.profile.display_name.clone().into(),
+            },
+            Self::Virtual(details) => CompareChoice {
+                player: insight_player(PlayerSelection::Virtual(details.profile.id)),
+                name: details.profile.name.clone().into(),
+            },
+        }
+    }
+}
+
+/// Sub-tabs of the player detail pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailTab {
+    Profile,
+    Stats,
+    Insights,
+}
+
+impl DetailTab {
+    const ALL: [Self; 3] = [Self::Profile, Self::Stats, Self::Insights];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Profile => "profile",
+            Self::Stats => "stats",
+            Self::Insights => "insights",
+        }
+    }
+
+    fn label(self, locale: Locale) -> &'static str {
+        I18n::t(
+            locale,
+            insight_common::GROUP,
+            match self {
+                Self::Profile => "tabProfile",
+                Self::Stats => "tabStats",
+                Self::Insights => "tabInsights",
+            },
+        )
+    }
+}
+
+/// Profiles opened in this session, offered for comparison in Insights.
+const RECENT_PROFILES: usize = 12;
 
 /// Master-detail Players workspace.
 pub struct PlayersWorkspace {
@@ -99,7 +168,11 @@ pub struct PlayersWorkspace {
     details_loading: bool,
     rated_matches: usize,
     detail_scroll: ScrollHandle,
-    trend_views: Vec<Entity<PlayerRatingTrendView>>,
+    detail_tab: DetailTab,
+    insight_filter: StatsFilter,
+    stats_view: Option<(Entity<PlayerStatsView>, Subscription)>,
+    insights_view: Option<(Entity<PlayerInsightsView>, Subscription)>,
+    recent_profiles: Vec<CompareChoice>,
     // Matches & Opponent Breakdown
     databases: Vec<Database>,
     selected_database_id: Option<Uuid>,
@@ -170,7 +243,11 @@ impl PlayersWorkspace {
             details_loading: false,
             rated_matches: 0,
             detail_scroll: ScrollHandle::new(),
-            trend_views: Vec::new(),
+            detail_tab: DetailTab::Profile,
+            insight_filter: StatsFilter::default(),
+            stats_view: None,
+            insights_view: None,
+            recent_profiles: Vec::new(),
             databases: Vec::new(),
             selected_database_id: None,
             matches_page: 1,
@@ -296,6 +373,7 @@ impl PlayersWorkspace {
                 match vps_res {
                     Ok(list) => {
                         ws.virtuals = list.items;
+                        ws.sync_tab_views(cx);
                         if !ws.initialized {
                             ws.initialized = true;
                             if ws.selection.is_none()
@@ -380,7 +458,116 @@ impl PlayersWorkspace {
         self.conflict_message = None;
         self.load_selected_details(cx);
         self.load_selected_matches(cx);
+        self.sync_tab_views(cx);
         cx.notify();
+    }
+
+    /// Shows one detail sub-tab, creating its view for the selected player.
+    pub fn set_detail_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
+        if self.detail_tab != tab {
+            self.detail_tab = tab;
+            self.detail_scroll.set_offset(Default::default());
+            self.sync_tab_views(cx);
+            cx.notify();
+        }
+    }
+
+    fn step_detail_tab(&mut self, step: RovingStep, cx: &mut Context<Self>) {
+        let index = DetailTab::ALL
+            .iter()
+            .position(|&tab| tab == self.detail_tab)
+            .unwrap_or(0);
+        if let Some(next) = next_roving_index(&[false; 3], index, step) {
+            self.set_detail_tab(DetailTab::ALL[next], cx);
+        }
+    }
+
+    /// Virtual profiles and the profiles opened in this session, without
+    /// the selected one.
+    fn compare_choices(&self) -> Vec<CompareChoice> {
+        let current = self.selection.map(insight_player);
+        let virtuals = self.virtuals.iter().map(|profile| CompareChoice {
+            player: insight_player(PlayerSelection::Virtual(profile.id)),
+            name: profile.name.clone().into(),
+        });
+        let mut choices: Vec<CompareChoice> = Vec::new();
+        for choice in virtuals.chain(self.recent_profiles.iter().cloned()) {
+            if Some(choice.player) != current
+                && !choices.iter().any(|other| other.player == choice.player)
+            {
+                choices.push(choice);
+            }
+        }
+        choices
+    }
+
+    fn reset_tab_views(&mut self) {
+        self.stats_view = None;
+        self.insights_view = None;
+    }
+
+    /// Drops the Stats and Insights views of another player and creates the
+    /// open tab's view for the selected one.
+    fn sync_tab_views(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection else {
+            self.reset_tab_views();
+            return;
+        };
+        let player = insight_player(selection);
+        if self
+            .stats_view
+            .as_ref()
+            .is_some_and(|(view, _)| view.read(cx).player() != player)
+        {
+            self.stats_view = None;
+        }
+        if self
+            .insights_view
+            .as_ref()
+            .is_some_and(|(view, _)| view.read(cx).player() != player)
+        {
+            self.insights_view = None;
+        }
+        let filter = self.insight_filter;
+        match self.detail_tab {
+            DetailTab::Stats if self.stats_view.is_none() => {
+                let history = self
+                    .details
+                    .as_ref()
+                    .map(|details| details.rating_history().to_vec())
+                    .unwrap_or_default();
+                let view = cx.new(|cx| PlayerStatsView::new(player, history, filter, cx));
+                let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
+                self.stats_view = Some((view, sub));
+            }
+            DetailTab::Insights if self.insights_view.is_none() => {
+                let choices = self.compare_choices();
+                let view = cx.new(|cx| PlayerInsightsView::new(player, filter, choices, cx));
+                let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
+                self.insights_view = Some((view, sub));
+            }
+            _ => {}
+        }
+        if let Some((view, _)) = &self.insights_view {
+            let choices = self.compare_choices();
+            view.update(cx, |view, cx| view.set_compare_choices(choices, cx));
+        }
+    }
+
+    fn on_detail_event(&mut self, event: &PlayerDetailEvent, cx: &mut Context<Self>) {
+        match event {
+            PlayerDetailEvent::OpenPlayer(id) => self.select_entry(PlayerSelection::Real(*id), cx),
+            PlayerDetailEvent::Workspace(event) => cx.emit((**event).clone()),
+            PlayerDetailEvent::FilterChanged(filter) => {
+                // The other tab opens again with the same filters.
+                self.insight_filter = *filter;
+                match self.detail_tab {
+                    DetailTab::Stats => self.insights_view = None,
+                    DetailTab::Insights => self.stats_view = None,
+                    DetailTab::Profile => {}
+                }
+            }
+        }
     }
 
     fn select_opponent(
@@ -433,7 +620,7 @@ impl PlayersWorkspace {
     fn load_selected_details(&mut self, cx: &mut Context<Self>) {
         let Some(selection) = self.selection else {
             self.details = None;
-            self.trend_views.clear();
+            self.reset_tab_views();
             return;
         };
         let locale = current_locale(cx);
@@ -476,30 +663,21 @@ impl PlayersWorkspace {
     }
 
     fn update_rating_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
-        let history = match details {
-            SelectedDetails::Real(d) => &d.rating_history,
-            SelectedDetails::Virtual(v) => &v.rating_history,
-        };
+        let history = details.rating_history();
         self.rated_matches = history
             .iter()
             .map(|point| point.match_id)
             .collect::<std::collections::HashSet<_>>()
             .len();
-        let grouped = rating_histories_by_profile(history);
-        self.trend_views = grouped
-            .into_iter()
-            .enumerate()
-            .map(|(idx, (profile, pts))| {
-                cx.new(|cx| {
-                    PlayerRatingTrendView::new(
-                        format!("player-trend-{idx}-{profile}"),
-                        profile,
-                        pts,
-                        cx,
-                    )
-                })
-            })
-            .collect();
+        let choice = details.compare_choice();
+        self.recent_profiles
+            .retain(|other| other.player != choice.player);
+        self.recent_profiles.insert(0, choice);
+        self.recent_profiles.truncate(RECENT_PROFILES);
+        if let Some((view, _)) = &self.stats_view {
+            let history = history.to_vec();
+            view.update(cx, |view, cx| view.set_history(history, cx));
+        }
     }
 
     fn load_selected_matches(&mut self, cx: &mut Context<Self>) {
@@ -666,8 +844,10 @@ impl PlayersWorkspace {
         let sel = PlayerSelection::Real(details.profile.id);
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
+        self.reset_tab_views();
         self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
+        self.sync_tab_views(cx);
         self.load_players(cx);
         self.load_virtuals_and_databases(cx);
         cx.notify();
@@ -687,8 +867,10 @@ impl PlayersWorkspace {
     ) {
         self.selection = Some(PlayerSelection::Virtual(details.profile.id));
         let wrapped = SelectedDetails::Virtual(details);
+        self.reset_tab_views();
         self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
+        self.sync_tab_views(cx);
         self.load_virtuals_and_databases(cx);
         self.load_players(cx);
         self.load_selected_matches(cx);
@@ -699,7 +881,7 @@ impl PlayersWorkspace {
         if self.selection == Some(PlayerSelection::Virtual(deleted_id)) {
             self.selection = None;
             self.details = None;
-            self.trend_views.clear();
+            self.reset_tab_views();
             self.matches.clear();
         }
         self.virtuals.retain(|v| v.id != deleted_id);
@@ -1553,13 +1735,7 @@ impl PlayersWorkspace {
             })
             .children(profile_rows);
 
-        // Rating Trend charts
-        let mut trends_section = div().v_flex().gap(px(10.0));
-        for trend in &self.trend_views {
-            trends_section = trends_section.child(trend.clone());
-        }
-
-        // The opponent breakdown and match list share one database-filtered page.
+        // The match list is database-filtered and paginated.
         let matches_last_page = (self.matches_total.max(0) as usize)
             .div_ceil(self.matches_page_size)
             .max(1);
@@ -1575,103 +1751,6 @@ impl PlayersWorkspace {
                     });
                 })
         };
-        let opponents = compute_opponent_breakdown(&self.matches);
-        let opponent_section = (!opponents.is_empty() || matches_last_page > 1).then(|| {
-            let section = div()
-                .v_flex()
-                .gap(px(4.0))
-                .p(px(14.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .flex_wrap()
-                        .child(div().text_panel().text_color(p.text).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "opponentsOnMatchPage",
-                        )))
-                        .when(matches_last_page > 1, |header| {
-                            header.child(match_pagination("player-opponents-pagination"))
-                        }),
-                );
-
-            let layout = table::Layout::new("opponents-table", cx);
-            let columns = layout.columns([
-                (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
-                (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
-                (Fixed(90.), I18n::t(locale, "library", "result")),
-                (Fixed(76.), I18n::t(locale, "player-directory", "prColumn")),
-            ]);
-            let cell = table::cells(&columns);
-            let mut tbl = table::sized("opponents-table", p, columns.map(|(width, _)| width), 6.)
-                .accessibility_label(I18n::t(locale, "player-directory", "opponentsOnMatchPage"))
-                .column_count(columns.len())
-                .row_count(opponents.len() + 1)
-                .child(layout.text_header("opponents-header", p, &columns));
-
-            let opponents = layout.sorted(opponents, |opponent, col| match col {
-                0 => table::SortKey::text(&opponent.name),
-                1 => table::SortKey::number(opponent.matches as f64),
-                2 => table::SortKey::Pair(opponent.wins as i32, opponent.losses as i32),
-                3 => table::SortKey::optional(opponent.avg_pr),
-                _ => table::SortKey::Missing,
-            });
-            for (idx, opp) in opponents.into_iter().enumerate() {
-                let opp_id = opp.opponent_id;
-                let row_id = match opp_id {
-                    Some(id) => format!("opponent-breakdown-row-{id}"),
-                    None => format!(
-                        "opponent-breakdown-name-{}",
-                        opp.name.trim().to_ascii_lowercase()
-                    ),
-                };
-                let opp_name = opp.name.clone();
-                let ent = entity.clone();
-                let record = if opp.draws > 0 {
-                    format!("{}–{}–{}", opp.wins, opp.losses, opp.draws)
-                } else {
-                    format!("{}–{}", opp.wins, opp.losses)
-                };
-                tbl = tbl.child(
-                    table::activatable(table::row(SharedString::from(row_id), idx + 2, p), p)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.surface_alt))
-                        .on_click(move |_, window, cx| {
-                            let name = opp_name.clone();
-                            ent.update(cx, |ws, cx| {
-                                ws.select_opponent(opp_id, name, window, cx);
-                            });
-                        })
-                        .child(
-                            cell(1)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.accent)
-                                .child(opp.name),
-                        )
-                        .child(
-                            cell(2)
-                                .text_color(p.text)
-                                .child(format_int(locale, opp.matches as i64)),
-                        )
-                        .child(cell(3).text_color(p.text).child(record))
-                        .child(
-                            cell(4).text_color(p.text).child(
-                                opp.avg_pr
-                                    .map(|v| format_pr(locale, v))
-                                    .unwrap_or_else(|| "—".to_string()),
-                            ),
-                        ),
-                );
-            }
-            section.child(table::scroll("opponents-scroll", tbl))
-        });
-
         // Match list with database filter + pagination
         let db_bar = database_scope_choices(
             "player-matches-database",
@@ -1906,6 +1985,44 @@ impl PlayersWorkspace {
                 }),
         );
 
+        let tab_items: Vec<TextNavItem> = DetailTab::ALL
+            .iter()
+            .map(|tab| {
+                TextNavItem::new(tab.id(), tab.label(locale))
+                    .element_id(format!("player-detail-tab-{}", tab.id()))
+            })
+            .collect();
+        let tab_ent = entity.clone();
+        let tab_bar = div()
+            .id("player-detail-tabs-container")
+            .test_support()
+            .key_context(CTX_TEXT_NAV)
+            .on_action(cx.listener(|ws, _: &NavPrev, _, cx| {
+                ws.step_detail_tab(RovingStep::Prev, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &NavNext, _, cx| {
+                ws.step_detail_tab(RovingStep::Next, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &NavFirst, _, cx| {
+                ws.step_detail_tab(RovingStep::First, cx);
+            }))
+            .on_action(cx.listener(|ws, _: &NavLast, _, cx| {
+                ws.step_detail_tab(RovingStep::Last, cx);
+            }))
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                TextNavBar::new("player-detail-tabs", tab_items)
+                    .active(Some(self.detail_tab.id()))
+                    .density(TextNavDensity::Inline)
+                    .palette(p)
+                    .on_select(move |id, _, cx| {
+                        if let Some(tab) = DetailTab::ALL.into_iter().find(|tab| tab.id() == id) {
+                            tab_ent.update(cx, |ws, cx| ws.set_detail_tab(tab, cx));
+                        }
+                    }),
+            );
+
         let reload_ent = entity;
 
         div()
@@ -2040,12 +2157,16 @@ impl PlayersWorkspace {
                     )
                     .child(identity_section),
             )
-            .child(pr_section)
-            .when(!self.trend_views.is_empty(), |this| {
-                this.child(trends_section)
+            .child(tab_bar)
+            .map(|this| match self.detail_tab {
+                DetailTab::Profile => this.child(pr_section).child(match_section),
+                DetailTab::Stats => {
+                    this.children(self.stats_view.as_ref().map(|(view, _)| view.clone()))
+                }
+                DetailTab::Insights => {
+                    this.children(self.insights_view.as_ref().map(|(view, _)| view.clone()))
+                }
             })
-            .when_some(opponent_section, |this, opp| this.child(opp))
-            .child(match_section)
             .into_any_element()
     }
 }
@@ -2375,7 +2496,7 @@ mod tests {
                 ws.databases = vec![crate::workspaces::scope_picker::test_database("League")];
                 ws.on_player_updated(sample_details, cx);
                 assert_eq!(ws.current_selection(), Some(PlayerSelection::Real(pid)));
-                assert_eq!(ws.trend_views.len(), 1);
+                assert!(ws.stats_view.is_none());
             });
             window.render_frame(cx);
             assert_eq!(
@@ -2394,7 +2515,18 @@ mod tests {
                         .visible()
                 );
             }
-            assert!(window.find("player-trend-0-gnubg-2ply").visible());
+            // The PR charts moved to the Stats tab, which opens from the tab bar.
+            assert!(window.find("player-detail-tab-profile").visible());
+            window.click("player-detail-tab-stats", cx);
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).detail_tab, DetailTab::Stats);
+            assert!(window.find("player-stats-trend-0-gnubg-2ply").visible());
+            window.click("player-detail-tab-insights", cx);
+            window.render_frame(cx);
+            assert!(window.find("player-insights").visible());
+            assert!(workspace.read(cx).stats_view.is_some());
+            window.click("player-detail-tab-profile", cx);
+            window.render_frame(cx);
 
             workspace.update(cx, |ws, cx| {
                 ws.matches_page = 2;
@@ -2508,7 +2640,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    async fn thirteenth_opponent_on_a_match_page_opens_their_real_profile(
+    async fn an_opponent_in_the_match_list_opens_their_real_profile(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use chrono::Utc;
@@ -2600,6 +2732,12 @@ mod tests {
                 version: 1,
             })
             .collect::<Vec<_>>();
+        let opp_id = Uuid::from_u128(13);
+        let opp_match = matches
+            .iter()
+            .find(|row| row.opponent_player_id == Some(opp_id))
+            .map(|row| row.id)
+            .unwrap();
 
         cx.update_window(window, |_, window, cx| {
             workspace.update(cx, |ws, cx| {
@@ -2630,8 +2768,7 @@ mod tests {
                     .visible()
             );
 
-            let opp_id = Uuid::from_u128(13);
-            let row = SharedString::from(format!("opponent-breakdown-row-{opp_id}"));
+            let row = SharedString::from(format!("match-opp-{opp_match}"));
             for _ in 0..20 {
                 let viewport = window.find("players-detail-pane").bounds();
                 if window.try_find(row.clone()).is_some_and(|target| {

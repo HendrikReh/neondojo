@@ -351,7 +351,7 @@ struct RoundQuestion {
     reference: MistakeReference,
 }
 
-pub(super) struct DecisionPracticeDialogView {
+pub(crate) struct DecisionPracticeDialogView {
     facade: Option<BackendFacade>,
     questions: Vec<RoundQuestion>,
     index: usize,
@@ -370,7 +370,7 @@ pub(super) struct DecisionPracticeDialogView {
 }
 
 impl DecisionPracticeDialogView {
-    pub(super) fn open_modal(
+    pub(crate) fn open_modal(
         dialog: Entity<Self>,
         busy: ModalBusyLock,
         window: &mut Window,
@@ -400,7 +400,7 @@ impl DecisionPracticeDialogView {
         );
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         facade: Option<BackendFacade>,
         questions: Vec<DecisionHitRow>,
         busy: ModalBusyLock,

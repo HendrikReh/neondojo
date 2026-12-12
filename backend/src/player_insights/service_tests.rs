@@ -174,6 +174,19 @@ async fn insights_split_decisions_by_category_theme_and_side() {
     assert!(losses.windows(2).all(|pair| pair[0] >= pair[1]));
     assert!(losses.iter().all(|loss| *loss > 0.0));
     assert!(hits.iter().all(|hit| hit["kind"] == "checker"));
+
+    // Every error starts with the largest one of any kind.
+    let all = library
+        .facade
+        .list_player_insight_decisions(query(white), InsightFocus::All, 20)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 20);
+    assert!(all[0]["equity_loss"].as_f64().unwrap() >= losses[0]);
+    assert!(
+        all.windows(2)
+            .all(|pair| pair[0]["equity_loss"].as_f64() >= pair[1]["equity_loss"].as_f64())
+    );
     assert!(
         library
             .facade
