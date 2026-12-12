@@ -327,6 +327,9 @@ pub struct LocalUiState {
     pub extras_tool: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_session_id: Option<Uuid>,
+    /// Playing shows its move history as a slim rail instead of the full list.
+    #[serde(default)]
+    pub play_history_collapsed: bool,
     #[serde(default)]
     pub study: StudyUiPrefs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -356,6 +359,7 @@ impl Default for LocalUiState {
             study_board_width: None,
             extras_tool: default_extras_tool(),
             play_session_id: None,
+            play_history_collapsed: false,
             study: StudyUiPrefs::default(),
             window_bounds: None,
             saved_board_themes: Vec::new(),
@@ -723,6 +727,7 @@ mod tests {
             study_board_width: Some(860),
             extras_tool: "duels".into(),
             play_session_id: Some(play_id),
+            play_history_collapsed: true,
             study: StudyUiPrefs {
                 deck_id: "deck-1".into(),
                 practice_round_id: Some("round-9".into()),
@@ -750,6 +755,7 @@ mod tests {
         assert_eq!(loaded.card_preview_width, Some(500));
         assert_eq!(loaded.study_board_width, Some(860));
         assert_eq!(loaded.play_session_id, Some(play_id));
+        assert!(loaded.play_history_collapsed);
         assert!(loaded.study.independent_only);
         assert_eq!(loaded.study.pending_similar_practice.len(), 1);
         assert_eq!(loaded.study.pending_similar_practice[0].id, pending_id);
@@ -788,6 +794,7 @@ mod tests {
         assert_eq!(loaded.locale, "de");
         assert_eq!(loaded.board_theme, "walnut");
         assert_eq!(loaded.library.database_id, "db-1");
+        assert!(!loaded.play_history_collapsed);
     }
 
     #[test]

@@ -76,6 +76,7 @@ use crate::workspaces::play::setup_dialog::{
     PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
+use crate::workspaces::study::common::update_local_ui_state;
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyContext, ParentElement, Render, ScrollHandle, SharedString,
@@ -262,6 +263,8 @@ pub struct PlayWorkspace {
     review: PlayHistoryReviewState,
     history_scroll: ScrollHandle,
     pending_history_scroll_to_bottom: bool,
+    /// Move history shown as a slim rail; restored from `LocalUiState`.
+    history_collapsed: bool,
     _history_read: Option<ReadTask<()>>,
 
     // Automatic phase progression & money-game review de-duplication
@@ -504,6 +507,7 @@ impl PlayWorkspace {
             review: PlayHistoryReviewState::default(),
             history_scroll: ScrollHandle::new(),
             pending_history_scroll_to_bottom: false,
+            history_collapsed: local_state.play_history_collapsed,
             _history_read: None,
             auto_money_reviews: HashSet::new(),
             auto_opening_tokens: HashSet::new(),
@@ -1394,6 +1398,20 @@ impl PlayWorkspace {
             state.play_sounds = enabled;
             cx.set_global(state);
         }
+        cx.notify();
+    }
+
+    fn set_history_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        if self.history_collapsed == collapsed {
+            return;
+        }
+        self.history_collapsed = collapsed;
+        // Moves played while collapsed are not on screen yet: reopen at the
+        // newest one unless an older move is being reviewed.
+        if !collapsed && !self.review.is_active(self.session(cx)) {
+            self.pending_history_scroll_to_bottom = true;
+        }
+        update_local_ui_state(cx, |state| state.play_history_collapsed = collapsed);
         cx.notify();
     }
 
@@ -2367,6 +2385,7 @@ impl Render for PlayWorkspace {
                 show_review_actions,
                 s.paused,
                 narrow,
+                self.history_collapsed,
                 p,
                 PlayHistoryCallbacks {
                     on_select: {
@@ -2388,10 +2407,18 @@ impl Render for PlayWorkspace {
                         })
                     },
                     on_open_study_report: {
-                        let w = w;
+                        let w = w.clone();
                         Rc::new(move |mid, _win, cx| {
                             let _ = w.update(cx, |_ws, cx| {
                                 cx.emit(WorkspaceEvent::OpenStudyReport { match_id: mid });
+                            });
+                        })
+                    },
+                    on_toggle_collapsed: {
+                        let w = w;
+                        Rc::new(move |_win, cx| {
+                            let _ = w.update(cx, |ws, cx| {
+                                ws.set_history_collapsed(!ws.history_collapsed, cx);
                             });
                         })
                     },
@@ -4807,5 +4834,150 @@ pub(crate) mod tests {
             })
             .expect("verify non-move scroll preservation and exit_history_review autofocus");
         }
+    }
+
+    #[gpui_kit::test]
+    async fn move_history_collapses_to_a_rail_widens_the_board_and_remembers_the_choice(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::{Bounds, WindowBounds, point, size};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Graphite, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let open = |width: f32, cx: &mut TestAppContext| {
+            let opts = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(width), px(720.0)),
+                ))),
+                ..WindowOptions::default()
+            };
+            cx.update(|cx| {
+                gpui_kit::open_window(opts, cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play window")
+        };
+        let mut session = make_session(PlayPhase::Roll, PlayMode::Coach);
+        let session_id = session.id;
+        session.game_no = 1;
+        session.history = (0..24)
+            .map(|i| PlayHistory {
+                player: i % 2,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            })
+            .collect();
+        let show =
+            |play: &Entity<PlayWorkspace>, session: &PlaySession, cx: &mut TestAppContext| {
+                cx.update(|cx| {
+                    let se = play.read(cx).session_entity().clone();
+                    se.update(cx, |se, cx| {
+                        se.set_session_for_test(session.clone(), false, cx)
+                    });
+                });
+            };
+
+        let (window, play) = open(1280.0, cx);
+        show(&play, &session, cx);
+        let expanded_stage_width = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find("play-history-list").visible());
+                assert_eq!(
+                    window.find("play-history-toggle").label(),
+                    Some("Collapse move history")
+                );
+                window
+                    .find("play-table-stage-container")
+                    .bounds()
+                    .size
+                    .width
+            })
+            .expect("render expanded move history");
+
+        // 1. Collapsing leaves a slim rail with the move count; the board takes the width.
+        cx.update_window(window, |_, window, cx| {
+            window.click("play-history-toggle", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("play-history-list").is_none());
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
+            );
+            assert_eq!(window.find("play-history-count").label(), Some("24"));
+            assert_eq!(
+                window.find("play-history-toggle").label(),
+                Some("Expand move history")
+            );
+            let rail = window.find("play-history-panel").bounds();
+            assert!(rail.size.width < px(80.0), "rail width {:?}", rail.size);
+            let stage_width = window
+                .find("play-table-stage-container")
+                .bounds()
+                .size
+                .width;
+            assert!(
+                stage_width > expanded_stage_width + px(150.0),
+                "board stage should widen: {expanded_stage_width:?} -> {stage_width:?}"
+            );
+            assert!(cx.global::<LocalUiState>().play_history_collapsed);
+        })
+        .expect("collapse move history");
+
+        // 2. A new workspace restores the choice; below the board only the header row remains.
+        let (narrow_window, narrow_play) = open(860.0, cx);
+        show(&narrow_play, &session, cx);
+        cx.update_window(narrow_window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("play-history-list").is_none());
+            let panel = window.find("play-history-panel").bounds();
+            let stage = window.find("play-table-stage-container").bounds();
+            assert!(panel.top() >= stage.bottom(), "panel sits below the board");
+            assert!(panel.size.height < px(70.0), "header row only: {panel:?}");
+            assert_eq!(window.find("play-history-count").label(), Some("24"));
+            window.click("play-history-toggle", cx);
+            window.render_frame(cx);
+            assert!(window.find("play-history-list").visible());
+            assert!(!cx.global::<LocalUiState>().play_history_collapsed);
+        })
+        .expect("restore collapsed history below the board");
+
+        // 3. Expanding again scrolls to the newest move, including ones played while collapsed.
+        cx.update_window(window, |_, window, cx| {
+            play.update(cx, |ws, cx| ws.set_history_collapsed(true, cx));
+            window.render_frame(cx);
+        })
+        .expect("collapse again");
+        session.version += 1;
+        session.history.push(PlayHistory {
+            player: 0,
+            dice: vec![6, 5],
+            notation: "24/13".into(),
+        });
+        show(&play, &session, cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("play-history-toggle", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let list = window.find("play-history-list").bounds();
+            let last = window.find(format!("play-history-row-{session_id}-24"));
+            assert_eq!(last.selected(), Some(true));
+            assert!(
+                last.bounds().bottom() <= list.bottom() + px(1.0)
+                    && last.bounds().top() >= list.top() - px(1.0),
+                "newest row {:?} should be visible inside list {list:?}",
+                last.bounds()
+            );
+        })
+        .expect("expand move history at the newest move");
     }
 }
