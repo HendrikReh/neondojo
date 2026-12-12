@@ -2,32 +2,76 @@
 //!
 //! Draws:
 //! - Decision-weighted 10-match rolling total PR solid curve (`palette.accent`)
-//! - Dashed 10-match rolling checker PR mean (`palette.success_text`)
-//! - Dashed 10-match rolling cube PR mean (`palette.bad_text`)
-//! - Per-match PR scatter markers, gridlines, Y-axis tick labels, and active crosshair
-//! - Interactive hover (`on_mouse_move`), click (`on_mouse_down`), and keyboard
-//!   (`Left` / `Right` / `Home` / `End` / `Escape`) point selection with a
-//!   tabular-numeral tooltip card styled with [`NeonPalette`] tokens.
+//! - Long-dashed 10-match rolling checker PR mean (neutral cyan series color)
+//! - Short-dashed 10-match rolling cube PR mean (neutral indigo series color)
+//! - Per-match PR scatter markers, gridlines, 11px Y-axis tick labels, and active crosshair
+//! - Interactive hover (`on_mouse_move` + `on_hover` exit clear), click (`on_mouse_down` ->
+//!   [`RatingTrendEvent::OpenMatch`]), keyboard (`Left` / `Right` / `Home` / `End` / `Enter` /
+//!   `Escape`), multi-profile header selector, and a tabular-numeral tooltip bar with
+//!   optional opponent/score context and an **Open match** action.
 
 use crate::i18n::current_locale;
-use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, ResolvedMode, RgbHex};
+use crate::ui::action_button::ActionButton;
 use crate::ui::chart::{
     paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
 };
+use crate::ui::icons::ActionIconName;
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
-    App, Bounds, Context, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString, StrokeOptions,
-    Styled, TestSupportExt, TextAlign, Window, base::StyledExt, canvas, div, fill, point,
-    prelude::FluentBuilder, px, size,
+    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString,
+    StrokeOptions, Styled, TestSupportExt, TextAlign, Window,
+    base::StyledExt,
+    canvas,
+    component::{radio::RadioGroup, tooltip::Tooltip},
+    div, fill, point,
+    prelude::FluentBuilder,
+    px, size,
 };
 use neondojo::player_directory::PlayerRatingPoint;
-use neondojo_i18n::{I18n, Locale, Param, format_int, format_pr};
+use neondojo_i18n::{I18n, Locale, Param, format_pr};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 /// Rolling window size in matches for the rating trend average.
 pub const RATING_WINDOW: usize = 10;
+
+/// Events emitted by [`PlayerRatingTrendView`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RatingTrendEvent {
+    /// User clicked a match point, pressed Enter on a selected point, or clicked
+    /// the tooltip's "Open match" button.
+    OpenMatch(Uuid),
+}
+
+/// Optional per-match context (opponent name & formatted score) displayed in
+/// the rating trend tooltip when available.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RatingPointContext {
+    pub opponent_name: Option<String>,
+    pub score_label: Option<String>,
+}
+
+/// Non-evaluative series color for Checker PR (cool cyan/teal; keeps green/red
+/// strictly evaluative across all 10 NeonDojo palettes).
+fn checker_series_color(p: NeonPalette) -> Hsla {
+    match p.mode {
+        ResolvedMode::Light => RgbHex(0x0e7490).to_hsla(),
+        ResolvedMode::Dark => RgbHex(0x67e8f9).to_hsla(),
+    }
+}
+
+/// Non-evaluative series color for Cube PR (neutral indigo; paired with short
+/// dash pattern so Checker vs Cube stay distinct in grayscale as well).
+fn cube_series_color(p: NeonPalette) -> Hsla {
+    match p.mode {
+        ResolvedMode::Light => RgbHex(0x5b50a6).to_hsla(),
+        ResolvedMode::Dark => RgbHex(0xb8a8ff).to_hsla(),
+    }
+}
 
 /// Computes the decision-weighted rolling average PR over up to `window` recent matches.
 /// Falls back to an unweighted mean when total decisions in the window is `<= 0`.
@@ -234,21 +278,36 @@ pub fn step_selection_index(current: Option<usize>, count: usize, key: &str) -> 
     }
 }
 
+/// Picks the index of the profile with the most rated matches (ties broken by first appearance).
+fn default_profile_index(profiles: &[(String, Vec<PlayerRatingPoint>)]) -> usize {
+    profiles
+        .iter()
+        .enumerate()
+        .max_by_key(|(idx, (_, pts))| (pts.len(), std::cmp::Reverse(*idx)))
+        .map_or(0, |(idx, _)| idx)
+}
+
 /// Interactive GPUI `canvas()` chart showing rolling PR trend (total, checker, cube)
-/// with mouse hover and keyboard (`Left`/`Right`) point inspection.
+/// with mouse hover, click-to-open-match, keyboard navigation, and optional
+/// multi-profile selector in the chart header.
 pub struct PlayerRatingTrendView {
     id: SharedString,
+    profiles: Vec<(String, Vec<PlayerRatingPoint>)>,
+    active_profile_idx: usize,
     profile_label: String,
     points: Vec<PlayerRatingPoint>,
     averages: Vec<f64>,
     checker_averages: Vec<Option<f64>>,
     cube_averages: Vec<Option<f64>>,
     y_max: f64,
+    match_contexts: HashMap<Uuid, RatingPointContext>,
     selected_index: Option<usize>,
     hovered_index: Option<usize>,
     focus_handle: FocusHandle,
     last_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
 }
+
+impl EventEmitter<RatingTrendEvent> for PlayerRatingTrendView {}
 
 impl PlayerRatingTrendView {
     pub fn new(
@@ -257,31 +316,107 @@ impl PlayerRatingTrendView {
         points: Vec<PlayerRatingPoint>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let averages = rolling_ratings(&points, RATING_WINDOW);
-        let checker_raw: Vec<Option<f64>> = points.iter().map(|p| p.checker_value).collect();
-        let cube_raw: Vec<Option<f64>> = points.iter().map(|p| p.cube_value).collect();
-        let checker_averages = rolling_mean(&checker_raw, RATING_WINDOW);
-        let cube_averages = rolling_mean(&cube_raw, RATING_WINDOW);
-        let y_max = TrendChartGeometry::compute_y_max(
-            &points,
-            &averages,
-            &checker_averages,
-            &cube_averages,
-        );
+        Self::from_profiles(id, vec![(profile_label, points)], cx)
+    }
 
-        Self {
+    /// Creates a trend view supporting multiple analysis profiles, defaulting to
+    /// the profile with the most rated matches.
+    pub fn from_profiles(
+        id: impl Into<SharedString>,
+        profiles: Vec<(String, Vec<PlayerRatingPoint>)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let active_idx = default_profile_index(&profiles);
+        let mut view = Self {
             id: id.into(),
-            profile_label,
-            points,
-            averages,
-            checker_averages,
-            cube_averages,
-            y_max,
+            profiles,
+            active_profile_idx: active_idx,
+            profile_label: String::new(),
+            points: Vec::new(),
+            averages: Vec::new(),
+            checker_averages: Vec::new(),
+            cube_averages: Vec::new(),
+            y_max: 5.0,
+            match_contexts: HashMap::new(),
             selected_index: None,
             hovered_index: None,
             focus_handle: cx.focus_handle(),
             last_bounds: Arc::new(Mutex::new(None)),
+        };
+        view.recompute_active_series();
+        view
+    }
+
+    /// Replaces the available profile series in place, preserving the currently
+    /// chosen profile when it is still present, or otherwise selecting the one
+    /// with the most rated matches.
+    pub fn set_profiles(
+        &mut self,
+        profiles: Vec<(String, Vec<PlayerRatingPoint>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_label = self.profile_label.clone();
+        self.profiles = profiles;
+        self.active_profile_idx = self
+            .profiles
+            .iter()
+            .position(|(label, _)| label == &prev_label)
+            .unwrap_or_else(|| default_profile_index(&self.profiles));
+        self.selected_index = None;
+        self.hovered_index = None;
+        self.recompute_active_series();
+        cx.notify();
+    }
+
+    /// Updates optional per-match metadata (opponent name & score) shown in the tooltip.
+    pub fn set_match_contexts(
+        &mut self,
+        contexts: HashMap<Uuid, RatingPointContext>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.match_contexts != contexts {
+            self.match_contexts = contexts;
+            cx.notify();
         }
+    }
+
+    pub fn select_profile(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.profiles.len() && self.active_profile_idx != index {
+            self.active_profile_idx = index;
+            self.selected_index = None;
+            self.hovered_index = None;
+            self.recompute_active_series();
+            cx.notify();
+        }
+    }
+
+    pub fn selected_profile(&self) -> &str {
+        &self.profile_label
+    }
+
+    pub fn points(&self) -> &[PlayerRatingPoint] {
+        &self.points
+    }
+
+    fn recompute_active_series(&mut self) {
+        if let Some((label, pts)) = self.profiles.get(self.active_profile_idx) {
+            self.profile_label = label.clone();
+            self.points = pts.clone();
+        } else {
+            self.profile_label.clear();
+            self.points.clear();
+        }
+        self.averages = rolling_ratings(&self.points, RATING_WINDOW);
+        let checker_raw: Vec<Option<f64>> = self.points.iter().map(|p| p.checker_value).collect();
+        let cube_raw: Vec<Option<f64>> = self.points.iter().map(|p| p.cube_value).collect();
+        self.checker_averages = rolling_mean(&checker_raw, RATING_WINDOW);
+        self.cube_averages = rolling_mean(&cube_raw, RATING_WINDOW);
+        self.y_max = TrendChartGeometry::compute_y_max(
+            &self.points,
+            &self.averages,
+            &self.checker_averages,
+            &self.cube_averages,
+        );
     }
 
     pub fn active_index(&self) -> Option<usize> {
@@ -295,6 +430,18 @@ impl PlayerRatingTrendView {
 
     pub fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let normalized = key.to_ascii_lowercase();
+        match normalized.as_str() {
+            "enter" | "return" => {
+                if let Some(idx) = self.active_index()
+                    && let Some(pt) = self.points.get(idx)
+                {
+                    cx.emit(RatingTrendEvent::OpenMatch(pt.match_id));
+                    return true;
+                }
+                return false;
+            }
+            _ => {}
+        }
         let mapped = match normalized.as_str() {
             "left" | "arrowleft" => "left",
             "right" | "arrowright" => "right",
@@ -325,7 +472,12 @@ impl PlayerRatingTrendView {
         geom.nearest_point_index(local_x)
     }
 
-    fn render_tooltip(&self, p: NeonPalette, locale: Locale) -> impl IntoElement {
+    fn render_tooltip(
+        &self,
+        p: NeonPalette,
+        locale: Locale,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let active = self
             .active_index()
             .or_else(|| (!self.points.is_empty()).then_some(self.points.len() - 1));
@@ -337,14 +489,18 @@ impl PlayerRatingTrendView {
         let chk_avg = self.checker_averages[idx];
         let cube_avg = self.cube_averages[idx];
         let is_pinned = self.active_index().is_some();
+        let match_id = pt.match_id;
+        let ctx = self.match_contexts.get(&match_id);
+        let checker_color = checker_series_color(p);
+        let cube_color = cube_series_color(p);
 
         let metric_pill = |label: SharedString, value: String, color: Hsla| {
             div()
                 .h_flex()
                 .items_center()
                 .gap(px(5.0))
-                .px(px(8.0))
-                .py(px(3.0))
+                .px(px(7.0))
+                .py(px(2.0))
                 .rounded(px(4.0))
                 .bg(p.surface)
                 .border_1()
@@ -360,50 +516,57 @@ impl PlayerRatingTrendView {
                 )
         };
 
-        let mut row = div()
-            .id(SharedString::from(format!("{}-tooltip", self.id)))
-            .test_support()
+        let mut left_info = div()
             .h_flex()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
             .flex_wrap()
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(if is_pinned { p.accent } else { p.border })
-            .bg(p.surface_alt)
+            .items_center()
+            .gap(px(8.0))
             .child(
                 div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_label()
-                            .tabular_nums()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(format!(
-                                "#{} · {}",
-                                idx + 1,
-                                crate::i18n::format_match_date_medium(locale, pt.date)
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_meta()
-                            .tabular_nums()
-                            .text_color(p.muted)
-                            .child(format!("{} dec.", format_int(locale, pt.decisions))),
-                    ),
+                    .text_label()
+                    .tabular_nums()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(format!(
+                        "#{} · {}",
+                        idx + 1,
+                        crate::i18n::format_match_date_medium(locale, pt.date)
+                    )),
             );
+
+        if let Some(meta) = ctx {
+            if let Some(opp) = &meta.opponent_name {
+                left_info = left_info.child(
+                    div()
+                        .text_label()
+                        .text_color(p.text)
+                        .child(format!("vs {opp}")),
+                );
+            }
+            if let Some(score) = &meta.score_label {
+                left_info = left_info.child(
+                    div()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(score.clone()),
+                );
+            }
+        }
+
+        left_info = left_info.child(div().text_meta().tabular_nums().text_color(p.muted).child(
+            I18n::format(
+                locale,
+                "player-insights",
+                "decisionsCount",
+                &[("count", Param::from(pt.decisions))],
+            ),
+        ));
 
         let mut metrics = div().h_flex().items_center().gap(px(6.0)).flex_wrap();
         metrics = metrics
             .child(metric_pill(
-                I18n::t(locale, "player-directory", "pr").into(),
+                I18n::t(locale, "player-directory", "prColumn").into(),
                 format_pr(locale, pt.value),
                 p.text,
             ))
@@ -417,19 +580,48 @@ impl PlayerRatingTrendView {
             metrics = metrics.child(metric_pill(
                 I18n::t(locale, "player-directory", "prTrendChecker").into(),
                 format_pr(locale, c),
-                p.success_text,
+                checker_color,
             ));
         }
         if let Some(cu) = cube_avg.or(pt.cube_value) {
             metrics = metrics.child(metric_pill(
                 I18n::t(locale, "player-directory", "prTrendCube").into(),
                 format_pr(locale, cu),
-                p.bad_text,
+                cube_color,
             ));
         }
 
-        row = row.child(metrics);
-        row.into_any_element()
+        let open_ent = cx.entity().downgrade();
+        metrics = metrics.child(
+            ActionButton::new(SharedString::from(format!("{}-open-match", self.id)))
+                .icon(ActionIconName::Open)
+                .label(I18n::t(locale, "player-directory", "openMatch"))
+                .ghost()
+                .palette(p)
+                .on_click(move |_, _, cx| {
+                    let _ = open_ent.update(cx, |_, cx| {
+                        cx.emit(RatingTrendEvent::OpenMatch(match_id));
+                    });
+                }),
+        );
+
+        div()
+            .id(SharedString::from(format!("{}-tooltip", self.id)))
+            .test_support()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .flex_wrap()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if is_pinned { p.accent } else { p.border })
+            .bg(p.surface_alt)
+            .child(left_info)
+            .child(metrics)
+            .into_any_element()
     }
 }
 
@@ -451,12 +643,21 @@ struct ChartPaintState {
     locale: Locale,
 }
 
+#[derive(Clone, Copy)]
+enum LegendStroke {
+    Solid,
+    LongDash,
+    ShortDash,
+}
+
 impl Render for PlayerRatingTrendView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let has_checker = self.checker_averages.iter().any(|v| v.is_some());
         let has_cube = self.cube_averages.iter().any(|v| v.is_some());
+        let checker_color = checker_series_color(p);
+        let cube_color = cube_series_color(p);
 
         let paint_state = ChartPaintState {
             points: self.points.clone(),
@@ -485,26 +686,34 @@ impl Render for PlayerRatingTrendView {
 
         let entity = cx.entity().clone();
         let ent_move = entity.clone();
+        let ent_hover = entity.clone();
         let ent_down = entity.clone();
-        let ent_key = entity;
+        let ent_key = entity.clone();
         let focus = self.focus_handle.clone();
 
-        let legend_item = |label: SharedString, color: Hsla, dashed: bool| {
-            let swatch = if dashed {
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(div().w(px(5.0)).h(px(2.0)).bg(color))
-                    .child(div().w(px(5.0)).h(px(2.0)).bg(color))
-                    .into_any_element()
-            } else {
-                div()
+        let legend_item = |label: SharedString, color: Hsla, style: LegendStroke| {
+            let swatch = match style {
+                LegendStroke::Solid => div()
                     .w(px(14.0))
                     .h(px(2.5))
                     .rounded(px(1.0))
                     .bg(color)
-                    .into_any_element()
+                    .into_any_element(),
+                LegendStroke::LongDash => div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(2.5))
+                    .child(div().w(px(6.0)).h(px(2.0)).bg(color))
+                    .child(div().w(px(6.0)).h(px(2.0)).bg(color))
+                    .into_any_element(),
+                LegendStroke::ShortDash => div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(div().w(px(3.0)).h(px(2.0)).bg(color))
+                    .child(div().w(px(3.0)).h(px(2.0)).bg(color))
+                    .child(div().w(px(3.0)).h(px(2.0)).bg(color))
+                    .into_any_element(),
             };
             div()
                 .h_flex()
@@ -514,17 +723,51 @@ impl Render for PlayerRatingTrendView {
                 .child(div().text_meta().text_color(p.muted).child(label))
         };
 
+        let hint_text: SharedString = I18n::format(
+            locale,
+            "player-directory",
+            "prTrendHint",
+            &[("count", Param::from(RATING_WINDOW as i64))],
+        )
+        .into();
+
+        let profile_selector = (self.profiles.len() > 1).then(|| {
+            let sel_ent = entity.downgrade();
+            RadioGroup::horizontal(SharedString::from(format!("{}-profile-selector", self.id)))
+                .flex_none()
+                .selected_index(Some(self.active_profile_idx))
+                .children(
+                    self.profiles
+                        .iter()
+                        .map(|(label, pts)| format!("{label} ({})", pts.len())),
+                )
+                .on_change(move |&index, _, cx| {
+                    let _ = sel_ent.update(cx, |chart, cx| chart.select_profile(index, cx));
+                })
+        });
+
+        let title = if self.profiles.len() > 1 || self.profile_label.is_empty() {
+            I18n::t(locale, "player-directory", "prTrend").to_owned()
+        } else {
+            format!(
+                "{} · {}",
+                I18n::t(locale, "player-directory", "prTrend"),
+                self.profile_label
+            )
+        };
+
         div()
             .id(self.id.clone())
             .test_support()
             .v_flex()
-            .gap(px(8.0))
-            .p(px(12.0))
+            .gap(px(10.0))
+            .p(px(14.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            // Title + legend bar
+            .shadow(p.card_shadow())
+            // Title + profile selector + legend bar
             .child(
                 div()
                     .h_flex()
@@ -535,25 +778,32 @@ impl Render for PlayerRatingTrendView {
                     .child(
                         div()
                             .h_flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(
                                 div()
-                                    .text_label()
+                                    .text_panel()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
-                                    .child(format!(
-                                        "{} · {}",
-                                        I18n::t(locale, "player-directory", "prTrend"),
-                                        self.profile_label
-                                    )),
+                                    .child(title),
                             )
-                            .child(div().text_meta().text_color(p.muted).child(I18n::format(
-                                locale,
-                                "player-directory",
-                                "prTrendHint",
-                                &[("window", Param::from(RATING_WINDOW as i64))],
-                            ))),
+                            .when_some(profile_selector, |this, sel| this.child(sel))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("{}-hint", self.id)))
+                                    .text_meta()
+                                    .text_color(p.muted)
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(hint_text.clone()).build(window, cx)
+                                    })
+                                    .child(I18n::format(
+                                        locale,
+                                        "player-directory",
+                                        "prTrendHint",
+                                        &[("count", Param::from(RATING_WINDOW as i64))],
+                                    )),
+                            ),
                     )
                     .child(
                         div()
@@ -563,20 +813,20 @@ impl Render for PlayerRatingTrendView {
                             .child(legend_item(
                                 I18n::t(locale, "player-directory", "prTrendTotal").into(),
                                 p.accent,
-                                false,
+                                LegendStroke::Solid,
                             ))
                             .when(has_checker, |this| {
                                 this.child(legend_item(
                                     I18n::t(locale, "player-directory", "prTrendChecker").into(),
-                                    p.success_text,
-                                    true,
+                                    checker_color,
+                                    LegendStroke::LongDash,
                                 ))
                             })
                             .when(has_cube, |this| {
                                 this.child(legend_item(
                                     I18n::t(locale, "player-directory", "prTrendCube").into(),
-                                    p.bad_text,
-                                    true,
+                                    cube_color,
+                                    LegendStroke::ShortDash,
                                 ))
                             }),
                     ),
@@ -597,6 +847,15 @@ impl Render for PlayerRatingTrendView {
                     .bg(p.surface_alt)
                     .focus_visible(move |s| s.border_2().border_color(p.accent))
                     .cursor_pointer()
+                    .on_hover(move |&hovered, _window, cx| {
+                        if !hovered {
+                            ent_hover.update(cx, |chart, cx| {
+                                if chart.hovered_index.take().is_some() {
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
                     .on_mouse_move(move |event: &MouseMoveEvent, _window, cx| {
                         ent_move.update(cx, |chart, cx| {
                             let next = chart.resolve_mouse_index(event.position);
@@ -614,6 +873,9 @@ impl Render for PlayerRatingTrendView {
                                 if let Some(idx) = chart.resolve_mouse_index(event.position) {
                                     chart.selected_index = Some(idx);
                                     chart.hovered_index = Some(idx);
+                                    if let Some(pt) = chart.points.get(idx) {
+                                        cx.emit(RatingTrendEvent::OpenMatch(pt.match_id));
+                                    }
                                     cx.notify();
                                 }
                             });
@@ -630,7 +892,7 @@ impl Render for PlayerRatingTrendView {
                     .child(chart_canvas),
             )
             // Tabular-numeral tooltip card
-            .child(self.render_tooltip(p, locale))
+            .child(self.render_tooltip(p, locale, cx))
     }
 }
 
@@ -647,6 +909,8 @@ fn paint_rating_trend_canvas(
     }
     let geom = TrendChartGeometry::new(w, h, s.points.len(), s.y_max);
     let p = s.palette;
+    let checker_color = checker_series_color(p);
+    let cube_color = cube_series_color(p);
     let ox = f32::from(bounds.origin.x);
     let oy = f32::from(bounds.origin.y);
     let to_pt = |lx: f32, ly: f32| point(px(ox + lx), px(oy + ly));
@@ -656,9 +920,8 @@ fn paint_rating_trend_canvas(
         size: size(px(geom.plot_width()), px(geom.plot_height())),
     };
 
-    // Horizontal gridlines & Y-axis labels (0, y_max/2, y_max) via `plot::Grid`
-    let mut grid_color = p.border;
-    grid_color.a = 0.7;
+    // Horizontal gridlines & 11px Y-axis labels (0, y_max/2, y_max)
+    let grid_color = p.border.opacity(0.65);
     let y_offsets: Vec<Pixels> = [0.0_f64, 0.5, 1.0]
         .iter()
         .map(|&frac| px(geom.y_at(s.y_max * frac) - geom.pad_top))
@@ -673,25 +936,25 @@ fn paint_rating_trend_canvas(
             window,
             cx,
             &label,
-            to_pt(geom.pad_left - 6.0, ly - 5.0),
-            px(10.0),
+            to_pt(geom.pad_left - 6.0, ly - 6.0),
+            px(11.0),
             FontWeight::NORMAL,
             p.muted,
             TextAlign::Right,
         );
     }
 
-    // X-axis first/last date labels
+    // X-axis first/last date labels (11px)
     if let (Some(first), Some(last)) = (s.points.first(), s.points.last()) {
         let first_label = crate::i18n::format_match_date_medium(s.locale, first.date);
         let last_label = crate::i18n::format_match_date_medium(s.locale, last.date);
-        let label_y = geom.height - 14.0;
+        let label_y = geom.height - 15.0;
         paint_axis_label(
             window,
             cx,
             &first_label,
             to_pt(geom.pad_left, label_y),
-            px(10.0),
+            px(11.0),
             FontWeight::NORMAL,
             p.muted,
             TextAlign::Left,
@@ -701,7 +964,7 @@ fn paint_rating_trend_canvas(
             cx,
             &last_label,
             to_pt(geom.width - geom.pad_right, label_y),
-            px(10.0),
+            px(11.0),
             FontWeight::NORMAL,
             p.muted,
             TextAlign::Right,
@@ -716,20 +979,32 @@ fn paint_rating_trend_canvas(
         paint_marker_dot(window, cx_pt, px(2.6), dot_color, None);
     }
 
-    // Dashed checker PR rolling mean
+    // Long-dashed checker PR rolling mean
     paint_dashed_optional_series(
         window,
         &geom,
         ox,
         oy,
         &s.checker_averages,
-        p.success_text,
+        checker_color,
         1.75,
+        7.0,
+        4.0,
     );
-    // Dashed cube PR rolling mean
-    paint_dashed_optional_series(window, &geom, ox, oy, &s.cube_averages, p.bad_text, 1.75);
+    // Short-dashed cube PR rolling mean
+    paint_dashed_optional_series(
+        window,
+        &geom,
+        ox,
+        oy,
+        &s.cube_averages,
+        cube_color,
+        1.75,
+        2.5,
+        3.5,
+    );
 
-    // Solid decision-weighted 10-match rolling total PR curve via `plot::shape::Line`
+    // Solid decision-weighted 10-match rolling total PR curve
     if s.averages.len() >= 2 {
         let local_pts: Vec<(f32, f32)> = s
             .averages
@@ -768,7 +1043,7 @@ fn paint_rating_trend_canvas(
                 window,
                 to_pt(lx, geom.y_at(c)),
                 px(3.5),
-                p.success_text,
+                checker_color,
                 Some((p.surface, px(1.0))),
             );
         }
@@ -778,7 +1053,7 @@ fn paint_rating_trend_canvas(
                 window,
                 to_pt(lx, geom.y_at(cu)),
                 px(3.5),
-                p.bad_text,
+                cube_color,
                 Some((p.surface, px(1.0))),
             );
         }
@@ -797,6 +1072,7 @@ fn paint_rating_trend_canvas(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_dashed_optional_series(
     window: &mut Window,
     geom: &TrendChartGeometry,
@@ -805,11 +1081,13 @@ fn paint_dashed_optional_series(
     series: &[Option<f64>],
     color: Hsla,
     width: f32,
+    dash_len: f32,
+    gap_len: f32,
 ) {
     let mut run: Vec<(f32, f32)> = Vec::new();
     let flush = |window: &mut Window, run: &mut Vec<(f32, f32)>| {
         if run.len() >= 2 {
-            for ((x0, y0), (x1, y1)) in dashed_polyline_segments(run, 6.0, 4.0) {
+            for ((x0, y0), (x1, y1)) in dashed_polyline_segments(run, dash_len, gap_len) {
                 let mut builder =
                     PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
                         line_width: width,
@@ -871,20 +1149,14 @@ mod tests {
             pt(2, 6.0, 300, Some(5.5), None),
             pt(3, 10.0, 100, Some(9.0), Some(11.0)),
         ];
-        // Window of 2:
-        // idx 0: 2.0
-        // idx 1: (2*100 + 6*300)/400 = 5.0
-        // idx 2: (6*300 + 10*100)/400 = 7.0
         let avg2 = rolling_ratings(&pts, 2);
         assert!((avg2[0] - 2.0).abs() < 1e-6);
         assert!((avg2[1] - 5.0).abs() < 1e-6);
         assert!((avg2[2] - 7.0).abs() < 1e-6);
 
-        // Window of 10 covers all 3: (200 + 1800 + 1000) / 500 = 6.0
         let avg10 = rolling_ratings(&pts, RATING_WINDOW);
         assert!((avg10[2] - 6.0).abs() < 1e-6);
 
-        // Zero-decision fallback uses plain mean.
         let zero = vec![pt(1, 4.0, 0, None, None), pt(2, 8.0, 0, None, None)];
         let z_avg = rolling_ratings(&zero, 10);
         assert!((z_avg[1] - 6.0).abs() < 1e-6);
@@ -933,7 +1205,7 @@ mod tests {
         assert_eq!(geom.nearest_point_index(999.0), Some(2));
 
         let dashes = dashed_polyline_segments(&[(0.0, 0.0), (25.0, 0.0)], 6.0, 4.0);
-        assert_eq!(dashes.len(), 3); // [0..6], [10..16], [20..25]
+        assert_eq!(dashes.len(), 3);
         assert!((dashes[0].1.0 - 6.0).abs() < 1e-3);
         assert!((dashes[1].0.0 - 10.0).abs() < 1e-3);
         assert!((dashes[2].1.0 - 25.0).abs() < 1e-3);
@@ -952,34 +1224,55 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    async fn rating_trend_renders_and_updates_on_keyboard_navigation(
+    async fn rating_trend_renders_emits_open_match_and_defaults_to_largest_profile(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             configure_app(LocalUiState::default(), false, cx);
         });
-        let pts = vec![
+        let small = vec![pt(1, 5.0, 50, None, None), pt(2, 6.0, 50, None, None)];
+        let large = vec![
             pt(1, 4.5, 100, Some(3.8), Some(6.0)),
             pt(2, 6.2, 120, Some(5.5), Some(7.5)),
             pt(3, 3.9, 90, Some(3.4), Some(5.0)),
         ];
+        let expected_first = large[0].match_id;
+        let expected_last = large[2].match_id;
         let (window, view) = cx
             .update(|cx| {
                 gpui_kit::open_window(WindowOptions::default(), cx, move |_window, cx| {
-                    cx.new(|cx| PlayerRatingTrendView::new("test-trend", "2-ply".into(), pts, cx))
+                    cx.new(|cx| {
+                        PlayerRatingTrendView::from_profiles(
+                            "test-trend",
+                            vec![("1-ply".into(), small), ("2-ply".into(), large)],
+                            cx,
+                        )
+                    })
                 })
             })
             .expect("open trend window");
+
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        cx.update(|cx| {
+            let opened = Arc::clone(&opened);
+            cx.subscribe(&view, move |_, event: &RatingTrendEvent, _| {
+                let RatingTrendEvent::OpenMatch(id) = event;
+                opened.lock().unwrap().push(*id);
+            })
+            .detach();
+        });
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("test-trend").visible());
             assert!(window.find("test-trend-tooltip").visible());
+            assert_eq!(view.read(cx).selected_profile(), "2-ply");
 
             view.update(cx, |chart, cx| {
                 assert!(chart.handle_key("right", cx));
                 assert_eq!(chart.active_index(), Some(0));
+                assert!(chart.handle_key("enter", cx));
                 assert!(chart.handle_key("right", cx));
                 assert_eq!(chart.active_index(), Some(1));
                 assert!(chart.handle_key("left", cx));
@@ -990,7 +1283,11 @@ mod tests {
                 assert_eq!(chart.active_index(), None);
             });
             window.render_frame(cx);
+            // Clicking the tooltip Open match button emits for the latest match when unpinned.
+            window.click("test-trend-open-match", cx);
         })
         .expect("update trend window");
+
+        assert_eq!(*opened.lock().unwrap(), vec![expected_first, expected_last]);
     }
 }

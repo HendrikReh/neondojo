@@ -6,10 +6,12 @@
 //! focused group lists its largest errors on mini boards with a Practice
 //! round, and another profile can be overlaid for comparison.
 
-use super::insight_charts::{QuadrantPoint, RadarSeries, cube_quadrant, nice_max, radar};
+use super::insight_charts::{
+    CubeQuadrantConfig, QuadrantPoint, RadarConfig, RadarSeries, cube_quadrant, radar,
+};
 use super::insight_common::{
-    PlayerDetailEvent, StatsFilter, card, category_label, cube_kind_label, figure, filter_bar,
-    impact_text, note, note_advice, note_label, rate_text, t, theme_label,
+    FilterBarOptions, PlayerDetailEvent, StatsFilter, card, category_label, cube_kind_label,
+    figure, filter_bar, impact_text, note, note_advice, note_label, rate_text, t, theme_label,
 };
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{current_locale, format_domain_error};
@@ -432,6 +434,8 @@ impl PlayerInsightsView {
         insights: &PlayerInsights,
         locale: Locale,
         p: NeonPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let labels: Vec<String> = insights
             .categories
@@ -460,35 +464,38 @@ impl PlayerInsightsView {
                 })
                 .collect()
         });
-        let peak = own
-            .iter()
-            .chain(&opponent)
-            .chain(compare.iter().flatten())
-            .flatten()
-            .fold(0.0_f64, |peak, value| peak.max(*value));
-        let max = nice_max(peak);
-        let ring_labels =
-            [0.25, 0.5, 0.75, 1.0].map(|fraction| format_decimal(locale, max * fraction, 0, 1));
         let mut series = vec![
             RadarSeries {
+                name: t(locale, "legendOpponents").into(),
                 values: opponent,
                 color: p.muted,
                 filled: false,
             },
             RadarSeries {
+                name: t(locale, "legendOwn").into(),
                 values: own,
                 color: p.accent,
                 filled: true,
             },
         ];
         let compare_name = self.compare.as_ref().map(|choice| choice.name.clone());
-        if let Some(values) = compare {
+        if let (Some(values), Some(name)) = (compare, compare_name.clone()) {
             series.push(RadarSeries {
+                name,
                 values,
                 color: p.warning_text,
                 filled: false,
             });
         }
+        let selected_index = match self.focus {
+            InsightFocus::Category(cat) => insights
+                .categories
+                .iter()
+                .position(|entry| entry.category == cat),
+            _ => None,
+        };
+        let categories: Vec<_> = insights.categories.iter().map(|e| e.category).collect();
+        let entity = cx.entity().downgrade();
         card(t(locale, "radar"), p)
             .child(note(t(locale, "radarHint"), p))
             .child(
@@ -497,7 +504,27 @@ impl PlayerInsightsView {
                     .test_support()
                     .role(gpui_kit::Role::Group)
                     .aria_label(t(locale, "radar"))
-                    .child(radar(labels, series, max, ring_labels, p)),
+                    .child(radar(
+                        RadarConfig {
+                            id: "player-insights-radar-chart".into(),
+                            labels,
+                            tooltips: Vec::new(),
+                            series,
+                            capped: true,
+                            selected_index,
+                            locale,
+                            on_select: Some(std::rc::Rc::new(move |idx, _, cx| {
+                                if let Some(&category) = categories.get(idx) {
+                                    let _ = entity.update(cx, |view, cx| {
+                                        view.set_focus(InsightFocus::Category(category), cx);
+                                    });
+                                }
+                            })),
+                        },
+                        p,
+                        window,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -874,14 +901,18 @@ impl PlayerInsightsView {
         insights: &PlayerInsights,
         locale: Locale,
         p: NeonPalette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let point = |tendency: &CubeTendency, color: Hsla, label: String| {
-            Some(QuadrantPoint {
-                doubling: tendency.doubling()?,
-                taking: tendency.taking()?,
+            let doubling = tendency.doubling();
+            let taking = tendency.taking();
+            (doubling.is_some() || taking.is_some()).then_some(QuadrantPoint {
+                doubling,
+                taking,
                 color,
                 label,
+                tooltip: None,
             })
         };
         let mut points: Vec<_> = [
@@ -976,14 +1007,20 @@ impl PlayerInsightsView {
                                 note(t(locale, "noCube"), p).into_any_element()
                             } else {
                                 cube_quadrant(
-                                    points,
-                                    [
-                                        t(locale, "doublesLate").to_owned(),
-                                        t(locale, "doublesEarly").to_owned(),
-                                        t(locale, "takesTooMuch").to_owned(),
-                                        t(locale, "passesTooMuch").to_owned(),
-                                    ],
+                                    CubeQuadrantConfig {
+                                        id: "player-insights-cube-quadrant-chart".into(),
+                                        points,
+                                        axis_labels: [
+                                            t(locale, "doublesLate").to_owned(),
+                                            t(locale, "doublesEarly").to_owned(),
+                                            t(locale, "takesTooMuch").to_owned(),
+                                            t(locale, "passesTooMuch").to_owned(),
+                                        ],
+                                        locale,
+                                    },
                                     p,
+                                    window,
+                                    cx,
                                 )
                                 .into_any_element()
                             }),
@@ -1018,11 +1055,20 @@ impl Render for PlayerInsightsView {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let entity = cx.entity().downgrade();
+        let analysis_sources = self.insights.as_ref().map(|i| i.analysis_sources);
         let filters = filter_bar(
-            "player-insights-period",
-            self.filter,
+            FilterBarOptions {
+                id: "player-insights-period",
+                filter: self.filter,
+                databases: &[],
+                analysis_sources,
+                loading: self.loading,
+                extra_slot: None,
+            },
             locale,
             p,
+            window,
+            cx,
             move |filter, _, cx| {
                 let _ = entity.update(cx, |view, cx| view.set_filter(filter, cx));
             },
@@ -1040,7 +1086,7 @@ impl Render for PlayerInsightsView {
                     StatusBanner::new("player-insights-error", BannerKind::Error, error).palette(p),
                 )
             });
-        let Some(insights) = &self.insights else {
+        let Some(insights) = self.insights.clone() else {
             return root.child(note(
                 if self.loading {
                     I18n::t(locale, "player-directory", "loading")
@@ -1052,16 +1098,16 @@ impl Render for PlayerInsightsView {
         };
         if insights.own.decisions == 0 {
             return root
-                .child(self.render_summary(insights, locale, p))
+                .child(self.render_summary(&insights, locale, p))
                 .child(note(t(locale, "noAnalysis"), p));
         }
-        root.child(self.render_summary(insights, locale, p))
-            .child(self.render_radar(insights, locale, p))
-            .child(self.render_ranking(insights, locale, p, cx))
+        root.child(self.render_summary(&insights, locale, p))
+            .child(self.render_radar(&insights, locale, p, window, cx))
+            .child(self.render_ranking(&insights, locale, p, cx))
             .child(self.render_focus(locale, p, cx))
-            .child(self.render_themes(insights, locale, p, cx))
-            .child(self.render_notes(insights, locale, p, cx))
-            .child(self.render_cube(insights, locale, p, cx))
+            .child(self.render_themes(&insights, locale, p, cx))
+            .child(self.render_notes(&insights, locale, p, cx))
+            .child(self.render_cube(&insights, locale, p, window, cx))
     }
 }
 
@@ -1080,10 +1126,15 @@ mod tests {
     }
 
     fn sample_insights() -> PlayerInsights {
+        use neondojo::player_insights::{AnalysisSourceMix, CubeStageBreakdown};
         let count = |errors, opportunities| CubeErrorCount {
             errors,
+            errors_ge_error: errors as u64,
+            blunders: 0,
+            blunder_loss: 0.0,
             loss: 0.1 * errors as f64,
             opportunities,
+            trend_delta: None,
         };
         let tendency = CubeTendency {
             missed_doubles: count(2, 20),
@@ -1099,12 +1150,18 @@ mod tests {
             },
             matches: 4,
             analysed_matches: 3,
+            analysis_sources: AnalysisSourceMix::default(),
             own: rate(400, 4.0),
             opponent: rate(400, 5.0),
             own_checker: rate(300, 3.0),
             opponent_checker: rate(300, 4.0),
             own_cube: rate(100, 1.0),
             opponent_cube: rate(100, 1.0),
+            errors_ge_error: 20,
+            blunders: 5,
+            blunder_loss: 1.0,
+            blunder_rate: Some(1.25),
+            blunder_loss_share: Some(0.25),
             luck_per_match: Some(0.12),
             categories: InsightCategory::ALL
                 .iter()
@@ -1114,6 +1171,10 @@ mod tests {
                     own: rate(50, 0.4 + 0.1 * index as f64),
                     opponent: rate(50, 0.7),
                     impact: Some(index as f64 * 0.2 - 0.6),
+                    errors_ge_error: 3,
+                    blunders: 1,
+                    blunder_loss: 0.15,
+                    trend_delta: None,
                 })
                 .collect(),
             themes: CheckerTheme::ALL
@@ -1123,6 +1184,10 @@ mod tests {
                     own: rate(5, 0.3),
                     opponent: rate(4, 0.2),
                     impact: Some(0.1),
+                    errors_ge_error: 2,
+                    blunders: 0,
+                    blunder_loss: 0.0,
+                    trend_delta: None,
                 })
                 .collect(),
             notes: CoachNote::ALL
@@ -1132,10 +1197,16 @@ mod tests {
                     own: rate(2, 0.1),
                     opponent: rate(1, 0.05),
                     impact: Some(0.05),
+                    errors_ge_error: 1,
+                    blunders: 0,
+                    blunder_loss: 0.0,
+                    trend_delta: None,
                 })
                 .collect(),
             cube: tendency,
             opponent_cube_tendency: CubeTendency::default(),
+            score_situations: Vec::new(),
+            cube_stages: CubeStageBreakdown::default(),
         }
     }
 

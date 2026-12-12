@@ -1,17 +1,31 @@
-//! Stats tab of a player profile.
+//! Stats tab of a player profile — 2-column desktop bento grid.
 //!
-//! Shows the record and win rate, the PR over time, loss rates and results by
-//! match length, the most frequent opponents, the rolls of the player and
-//! their opponents, and the luck of those rolls per match. Luck is calculated
-//! in small batches while the tab is open and stored per match.
+//! Layout:
+//! - Unified single-row filter bar (Period, Without learning aids, Database, Format, Last N,
+//!   inline loading state, mixed-sources badge, and `(i)` tooltip)
+//! - Row 1: Stretched equal-width KPI strip (`Matches`, `Won–lost`, `Win rate`,
+//!   `Opening % (won–lost)`, `Form Δ`)
+//! - Row 2: `PR over time` (compact 1-line banner + inline `Analyze unrated matches…` when
+//!   `< 2` rated matches; single `PlayerRatingTrendView` with profile selector when `>= 2`)
+//! - Row 3 (2-column bento): `Results by match length` + `Rivals` (with `Compare ⇄` shortcut)
+//! - Row 4 (2-column bento): `Luck` (4 display modes + `Skill vs. luck` summary + interactive
+//!   click-to-open-match chart) + `Dice` (`All | Opening | Contact | Race`, inline summary strip
+//!   with doubles % and pip diff ± SE, and interactive roll-shares chart)
 
-use super::insight_charts::{nice_max, roll_shares, signed_bars};
-use super::insight_common::{
-    PlayerDetailEvent, StatsFilter, card, figure, filter_bar, note, rate_text, t,
+use super::insight_charts::{
+    LuckBarStyle, RollShareItem, SignedBarPoint, SignedBarsConfig, roll_shares, signed_bars,
 };
-use super::rating_trend::PlayerRatingTrendView;
-use super::summary::rating_histories_by_profile;
+use super::insight_common::{
+    DicePhaseFilter, FilterBarOptions, LuckChartMode, PlayerDetailEvent, PlayersPrefUpdate,
+    StatsFilter, card_with_header, figure, figure_with_subtext, filter_bar, info_icon_tooltip,
+    legend_dot, note, rate_text, t,
+};
+use super::rating_trend::{
+    PlayerRatingTrendView, RATING_WINDOW, RatingPointContext, RatingTrendEvent,
+};
+use super::summary::{PlayerSelection, rating_histories_by_profile};
 use crate::i18n::{current_locale, format_domain_error};
+use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
@@ -20,27 +34,37 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
+    SortKey,
 };
 use gpui_kit::{
-    AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt,
-    Window, base::StyledExt, component::radio::RadioGroup, div, prelude::FluentBuilder, px,
+    AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window,
+    base::StyledExt,
+    component::{radio::RadioGroup, tooltip::Tooltip},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
-use neondojo::databases::MatchDate;
+use neondojo::databases::{Database, MatchDate};
 use neondojo::player_directory::PlayerRatingPoint;
 use neondojo::player_insights::{
     DicePhase, InsightPlayer, MatchOutcome, PlayerStats, ROLLS, RollCounts, luck::LuckProgress,
+    roll_pips,
 };
 use neondojo_i18n::{
-    I18n, Locale, Param, format_decimal, format_equity, format_int, format_percent,
+    I18n, Locale, Param, format_decimal, format_equity, format_int, format_percent, format_pr,
+    format_signed_decimal,
 };
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use uuid::Uuid;
 
 /// Matches whose luck one request calculates.
 const LUCK_BATCH: usize = 10;
 /// Expected pips of a roll: 49/6, and 7 for an opening roll, which is never a double.
 const EXPECTED_PIPS: f64 = 49.0 / 6.0;
 const EXPECTED_OPENING_PIPS: f64 = 7.0;
-const DICE_PHASES: [DicePhase; 3] = [DicePhase::Opening, DicePhase::Contact, DicePhase::Race];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LuckState {
@@ -50,19 +74,106 @@ enum LuckState {
     Failed,
 }
 
+/// Recent-10 rated matches PR vs career PR summary for the `Form Δ` KPI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct FormDelta {
+    pub recent_pr: f64,
+    pub career_pr: f64,
+    /// `recent_pr - career_pr`: negative means improving (lower PR).
+    pub delta: f64,
+    pub has_delta: bool,
+}
+
+/// Decision-weighted mean PR over `points` (plain mean if decisions sum to `<= 0`).
+fn weighted_pr(points: &[PlayerRatingPoint]) -> Option<f64> {
+    if points.is_empty() {
+        return None;
+    }
+    let total_decisions: i64 = points.iter().map(|pt| pt.decisions.max(0)).sum();
+    if total_decisions > 0 {
+        let weighted: f64 = points
+            .iter()
+            .map(|pt| pt.value * (pt.decisions.max(0) as f64))
+            .sum();
+        Some(weighted / total_decisions as f64)
+    } else {
+        let sum: f64 = points.iter().map(|pt| pt.value).sum();
+        Some(sum / points.len() as f64)
+    }
+}
+
+/// Computes last-10 rated matches PR vs career PR from chronological rating points.
+pub(super) fn compute_form_delta(points: &[PlayerRatingPoint]) -> Option<FormDelta> {
+    if points.len() < 2 {
+        return None;
+    }
+    let career_pr = weighted_pr(points)?;
+    let start = points.len().saturating_sub(RATING_WINDOW);
+    let recent_pr = weighted_pr(&points[start..])?;
+    let has_delta = points.len() > RATING_WINDOW;
+    Some(FormDelta {
+        recent_pr,
+        career_pr,
+        delta: recent_pr - career_pr,
+        has_delta,
+    })
+}
+
+/// Sample mean, doubles share, and sample variance of roll pips from [`RollCounts`].
+fn roll_pip_stats(counts: &RollCounts) -> (usize, Option<f64>, Option<f64>, Option<f64>) {
+    let total = counts.rolls();
+    if total == 0 {
+        return (0, None, None, None);
+    }
+    let mean = counts.pips as f64 / total as f64;
+    let mut doubles = 0usize;
+    let mut sq_diff = 0.0_f64;
+    for (idx, &c) in counts.counts.iter().enumerate() {
+        if c == 0 {
+            continue;
+        }
+        let [low, high] = ROLLS[idx];
+        if low == high {
+            doubles += c;
+        }
+        let pips = f64::from(roll_pips(low, high));
+        sq_diff += (c as f64) * (pips - mean).powi(2);
+    }
+    let variance = sq_diff / total as f64;
+    (
+        total,
+        Some(mean),
+        Some(doubles as f64 / total as f64),
+        Some(variance),
+    )
+}
+
+/// Sums two [`RollCounts`] structs.
+fn sum_roll_counts(acc: &mut RollCounts, other: &RollCounts) {
+    for (dst, &src) in acc.counts.iter_mut().zip(&other.counts) {
+        *dst += src;
+    }
+    acc.pips += other.pips;
+}
+
 pub struct PlayerStatsView {
     player: InsightPlayer,
     filter: StatsFilter,
+    databases: Vec<Database>,
+    active: bool,
     history: Vec<PlayerRatingPoint>,
-    trend_views: Vec<Entity<PlayerRatingTrendView>>,
+    match_contexts: HashMap<Uuid, RatingPointContext>,
+    trend_view: Option<(Entity<PlayerRatingTrendView>, Subscription)>,
     stats: Option<PlayerStats>,
     loading: bool,
     error: Option<SharedString>,
-    dice_phase: DicePhase,
+    dice_phase: DicePhaseFilter,
+    luck_mode: LuckChartMode,
     luck: LuckState,
     luck_error: Option<SharedString>,
     _load_task: Option<Task<()>>,
     _luck_task: Option<Task<()>>,
+    _luck_patch_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PlayerDetailEvent> for PlayerStatsView {}
@@ -72,23 +183,38 @@ impl PlayerStatsView {
         player: InsightPlayer,
         history: Vec<PlayerRatingPoint>,
         filter: StatsFilter,
+        databases: Vec<Database>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (dice_phase, luck_mode) = cx.try_global::<LocalUiState>().map_or(
+            (DicePhaseFilter::All, LuckChartMode::PerMatch),
+            |state| {
+                (
+                    DicePhaseFilter::from_pref_str(&state.players.dice_phase),
+                    LuckChartMode::from_pref_str(&state.players.luck_mode),
+                )
+            },
+        );
         let mut view = Self {
             player,
             filter,
+            databases,
+            active: true,
             history,
-            trend_views: Vec::new(),
+            match_contexts: HashMap::new(),
+            trend_view: None,
             stats: None,
             loading: false,
             error: None,
-            dice_phase: DicePhase::Contact,
+            dice_phase,
+            luck_mode,
             luck: LuckState::Idle,
             luck_error: None,
             _load_task: None,
             _luck_task: None,
+            _luck_patch_task: None,
         };
-        view.rebuild_trends(cx);
+        view.rebuild_trend(cx);
         view.load(cx);
         view
     }
@@ -97,51 +223,154 @@ impl PlayerStatsView {
         self.player
     }
 
-    /// Replaces the rating history after the profile changed.
+    #[allow(dead_code)]
+    pub fn filter(&self) -> StatsFilter {
+        self.filter
+    }
+
+    /// Replaces the rating history after the profile reloads.
     pub fn set_history(&mut self, history: Vec<PlayerRatingPoint>, cx: &mut Context<Self>) {
         self.history = history;
-        self.rebuild_trends(cx);
+        self.rebuild_trend(cx);
         cx.notify();
     }
 
-    fn set_filter(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
+    /// Updates available library databases shown in the unified filter bar.
+    pub fn set_databases(&mut self, databases: Vec<Database>, cx: &mut Context<Self>) {
+        let changed = self.databases.len() != databases.len()
+            || self
+                .databases
+                .iter()
+                .zip(&databases)
+                .any(|(a, b)| a.id != b.id || a.name != b.name);
+        if changed {
+            self.databases = databases;
+            cx.notify();
+        }
+    }
+
+    /// Updates optional opponent/score metadata shown in the PR trend tooltip.
+    #[allow(dead_code)]
+    pub fn set_match_contexts(
+        &mut self,
+        contexts: HashMap<Uuid, RatingPointContext>,
+        cx: &mut Context<Self>,
+    ) {
+        self.match_contexts = contexts.clone();
+        if let Some((trend, _)) = &self.trend_view {
+            trend.update(cx, |view, cx| view.set_match_contexts(contexts, cx));
+        }
+    }
+
+    /// Updates filters in place without re-emitting [`PlayerDetailEvent::FilterChanged`].
+    pub fn set_filter(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
         }
         self.filter = filter;
+        self.cancel_luck_work();
+        self.rebuild_trend(cx);
+        self.load(cx);
+    }
+
+    /// Pauses background luck calculation while the Stats tab or Players workspace
+    /// is inactive, and resumes it when reactivated with pending matches.
+    pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active == active {
+            return;
+        }
+        self.active = active;
+        if !active {
+            self._luck_task = None;
+            self._luck_patch_task = None;
+            if self.luck == LuckState::Running {
+                self.luck = LuckState::Idle;
+                cx.notify();
+            }
+        } else if !self.loading
+            && self.luck == LuckState::Idle
+            && self.stats.as_ref().is_some_and(|s| s.luck.pending > 0)
+        {
+            self.calculate_luck(cx);
+        }
+    }
+
+    /// Reloads player stats in place for the current filter.
+    #[allow(dead_code)]
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.cancel_luck_work();
+        self.load(cx);
+    }
+
+    /// Starts or resumes luck calculation on user request (e.g. from Insights).
+    pub fn start_luck_calculation(&mut self, cx: &mut Context<Self>) {
+        self.luck = LuckState::Idle;
+        self.luck_error = None;
+        if self.active {
+            self.calculate_luck(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn cancel_luck_work(&mut self) {
+        self._luck_task = None;
+        self._luck_patch_task = None;
         if self.luck == LuckState::Running {
             self.luck = LuckState::Idle;
-            self._luck_task = None;
         }
-        self.rebuild_trends(cx);
-        self.load(cx);
+    }
+
+    fn on_user_filter_change(&mut self, filter: StatsFilter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
+        self.set_filter(filter, cx);
         cx.emit(PlayerDetailEvent::FilterChanged(filter));
     }
 
-    /// PR charts of the rated matches in the period; the rating history
-    /// holds rated matches only, so the learning-aid filter changes nothing.
-    fn rebuild_trends(&mut self, cx: &mut Context<Self>) {
+    fn filtered_history(&self) -> Vec<PlayerRatingPoint> {
         let since = self.filter.since().map(MatchDate::from);
-        let points: Vec<_> = self
-            .history
+        self.history
             .iter()
             .filter(|point| since.is_none_or(|since| point.date >= since))
             .cloned()
-            .collect();
-        self.trend_views = rating_histories_by_profile(&points)
-            .into_iter()
-            .enumerate()
-            .map(|(index, (profile, points))| {
-                cx.new(|cx| {
-                    PlayerRatingTrendView::new(
-                        format!("player-stats-trend-{index}-{profile}"),
-                        profile,
-                        points,
-                        cx,
-                    )
-                })
-            })
-            .collect();
+            .collect()
+    }
+
+    /// Builds or updates the single multi-profile PR trend view for the current period.
+    fn rebuild_trend(&mut self, cx: &mut Context<Self>) {
+        let points = self.filtered_history();
+        let mut profiles = rating_histories_by_profile(&points);
+        // Order profiles descending by rated-match count so the largest is first and default.
+        profiles.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
+
+        if profiles.is_empty() {
+            self.trend_view = None;
+            return;
+        }
+
+        if let Some((trend, _)) = &self.trend_view {
+            let contexts = self.match_contexts.clone();
+            trend.update(cx, |view, cx| {
+                view.set_profiles(profiles, cx);
+                view.set_match_contexts(contexts, cx);
+            });
+        } else {
+            let contexts = self.match_contexts.clone();
+            let view = cx.new(|cx| {
+                let mut trend =
+                    PlayerRatingTrendView::from_profiles("player-stats-trend", profiles, cx);
+                trend.set_match_contexts(contexts, cx);
+                trend
+            });
+            let sub = cx.subscribe(&view, |_, _, event: &RatingTrendEvent, cx| match event {
+                RatingTrendEvent::OpenMatch(match_id) => {
+                    cx.emit(PlayerDetailEvent::OpenMatch(*match_id));
+                }
+            });
+            self.trend_view = Some((view, sub));
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -165,7 +394,7 @@ impl PlayerStatsView {
                     Ok(stats) => {
                         let pending = stats.luck.pending > 0;
                         view.stats = Some(stats);
-                        if pending && view.luck == LuckState::Idle {
+                        if view.active && pending && view.luck == LuckState::Idle {
                             view.calculate_luck(cx);
                         }
                     }
@@ -177,6 +406,9 @@ impl PlayerStatsView {
     }
 
     fn calculate_luck(&mut self, cx: &mut Context<Self>) {
+        if !self.active {
+            return;
+        }
         let query = self.filter.query(self.player);
         let locale = current_locale(cx);
         let Some(task) = spawn_facade_write(cx, move |facade| async move {
@@ -193,14 +425,22 @@ impl PlayerStatsView {
                 if view.luck != LuckState::Running {
                     return;
                 }
+                if !view.active {
+                    view.luck = LuckState::Idle;
+                    cx.notify();
+                    return;
+                }
                 match result {
-                    Ok(Ok(LuckProgress { pending, .. })) => {
+                    Ok(Ok(LuckProgress {
+                        calculated,
+                        pending,
+                    })) => {
                         view.luck = LuckState::Idle;
                         if let Some(stats) = &mut view.stats {
                             stats.luck.pending = pending;
                         }
-                        // Reloading continues with the next batch while matches are pending.
-                        view.load(cx);
+                        // Quietly patch only luck + skill_vs_luck without reloading the full page.
+                        view.patch_luck_only(calculated > 0 && pending > 0, cx);
                     }
                     Ok(Err(error)) => {
                         view.luck = LuckState::Failed;
@@ -216,9 +456,40 @@ impl PlayerStatsView {
         }));
     }
 
+    /// Quietly refreshes `stats.luck` and `stats.skill_vs_luck` after a luck batch
+    /// finishes, avoiding full-page loading flicker.
+    fn patch_luck_only(&mut self, continue_next_batch: bool, cx: &mut Context<Self>) {
+        let query = self.filter.query(self.player);
+        let Some(task) = spawn_facade_read(cx, move |facade| async move {
+            facade.get_player_stats(query).await
+        }) else {
+            return;
+        };
+        self._luck_patch_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(Ok(fresh)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                let pending = fresh.luck.pending;
+                if let Some(stats) = &mut view.stats {
+                    stats.luck = fresh.luck;
+                    stats.skill_vs_luck = fresh.skill_vs_luck;
+                } else {
+                    view.stats = Some(fresh);
+                }
+                if continue_next_batch && view.active && pending > 0 && view.luck == LuckState::Idle
+                {
+                    view.calculate_luck(cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn stop_luck(&mut self, cx: &mut Context<Self>) {
         self.luck = LuckState::Stopped;
         self._luck_task = None;
+        self._luck_patch_task = None;
         cx.notify();
     }
 
@@ -227,15 +498,74 @@ impl PlayerStatsView {
         self.calculate_luck(cx);
     }
 
+    fn active_trend_points<'a>(&'a self, cx: &'a Context<Self>) -> Vec<PlayerRatingPoint> {
+        if let Some((trend, _)) = &self.trend_view {
+            trend.read(cx).points().to_vec()
+        } else {
+            self.filtered_history()
+        }
+    }
+
     fn render_summary(
         &self,
         stats: &PlayerStats,
         locale: Locale,
         p: NeonPalette,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let record = &stats.record;
         let openings = stats.dice.opening_rolls_won + stats.dice.opening_rolls_lost;
+        let (opening_val, opening_sub) = if openings > 0 {
+            (
+                format_percent(
+                    locale,
+                    stats.dice.opening_rolls_won as f64 / openings as f64,
+                    0,
+                ),
+                Some(SharedString::from(format!(
+                    "{}–{}",
+                    stats.dice.opening_rolls_won, stats.dice.opening_rolls_lost
+                ))),
+            )
+        } else {
+            ("—".to_owned(), None)
+        };
+
+        let trend_pts = self.active_trend_points(cx);
+        let form = compute_form_delta(&trend_pts);
+        let (form_val, form_sub, form_color) = match form {
+            Some(f) if f.has_delta => {
+                let color = if f.delta < -0.05 {
+                    p.success_text
+                } else if f.delta > 0.05 {
+                    p.bad_text
+                } else {
+                    p.text
+                };
+                (
+                    format_signed_decimal(locale, f.delta, 2, 2),
+                    Some(SharedString::from(format!(
+                        "{} vs {}",
+                        format_pr(locale, f.recent_pr),
+                        format_pr(locale, f.career_pr)
+                    ))),
+                    color,
+                )
+            }
+            Some(f) => (
+                format_pr(locale, f.recent_pr),
+                Some(SharedString::from(format_int(
+                    locale,
+                    trend_pts.len() as i64,
+                ))),
+                p.text,
+            ),
+            None => ("—".to_owned(), None, p.muted),
+        };
+
         div()
+            .id("player-stats-kpi-strip")
+            .test_support()
             .h_flex()
             .flex_wrap()
             .gap(px(8.0))
@@ -256,23 +586,94 @@ impl PlayerStatsView {
                 record
                     .win_rate()
                     .map_or_else(|| "—".to_owned(), |rate| format_percent(locale, rate, 0)),
-                p.accent,
-                p,
-            ))
-            .child(figure(
-                t(locale, "openingRollsWon"),
-                if openings > 0 {
-                    format_percent(
-                        locale,
-                        stats.dice.opening_rolls_won as f64 / openings as f64,
-                        0,
-                    )
-                } else {
-                    "—".to_owned()
-                },
                 p.text,
                 p,
             ))
+            .child(figure_with_subtext(
+                t(locale, "openingRollsWon"),
+                opening_val,
+                opening_sub,
+                p.text,
+                p,
+            ))
+            .child(figure_with_subtext(
+                t(locale, "recentFormDelta"),
+                form_val,
+                form_sub,
+                form_color,
+                p,
+            ))
+    }
+
+    fn render_trend_section(
+        &self,
+        locale: Locale,
+        p: NeonPalette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        if let Some((trend, _)) = &self.trend_view {
+            return trend.clone().into_any_element();
+        }
+        let rated_in_period = self
+            .filtered_history()
+            .iter()
+            .map(|pt| pt.match_id)
+            .collect::<HashSet<_>>()
+            .len();
+        let unrated_count = self
+            .stats
+            .as_ref()
+            .map_or(0, |s| s.record.matches.saturating_sub(rated_in_period));
+        let entity = cx.entity().downgrade();
+        div()
+            .id("player-stats-trend-empty")
+            .test_support()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .shadow(p.card_shadow())
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_panel()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(I18n::t(locale, "player-directory", "prTrend")),
+                    )
+                    .child(note(t(locale, "noTrend"), p)),
+            )
+            .when(unrated_count > 0, |this| {
+                this.child(
+                    ActionButton::new("player-stats-analyze-unrated")
+                        .icon(ActionIconName::Analysis)
+                        .label(I18n::format(
+                            locale,
+                            "player-directory",
+                            "analyzeRest",
+                            &[("count", Param::from(unrated_count as i64))],
+                        ))
+                        .palette(p)
+                        .on_click(move |_, _, cx| {
+                            let _ = entity.update(cx, |_, cx| {
+                                cx.emit(PlayerDetailEvent::AnalyzeUnrated);
+                            });
+                        }),
+                )
+            })
+            .into_any_element()
     }
 
     fn render_lengths(
@@ -282,36 +683,76 @@ impl PlayerStatsView {
         p: NeonPalette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let section = card(t(locale, "byLength"), p).child(note(t(locale, "byLengthHint"), p));
+        let section = card_with_header(
+            t(locale, "byLength"),
+            info_icon_tooltip("player-stats-lengths-info", t(locale, "byLengthHint"), p),
+            p,
+        )
+        .flex_1()
+        .min_w(px(420.0));
         if stats.lengths.is_empty() {
             return section.child(note(t(locale, "noMatches"), p));
         }
         let layout = table::Layout::new("player-stats-lengths", cx);
         let columns = layout.columns([
-            (Fill(90.), t(locale, "length")),
-            (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
-            (Fixed(80.), t(locale, "wonLost")),
-            (Fixed(72.), t(locale, "winRate")),
-            (Fixed(96.), t(locale, "lossRate")),
-            (Fixed(96.), t(locale, "checkerRate")),
-            (Fixed(96.), t(locale, "cubeRate")),
+            (Fill(88.), t(locale, "length")),
+            (Fixed(62.), I18n::t(locale, "player-directory", "matches")),
+            (Fixed(70.), t(locale, "analyzedColumn")),
+            (Fixed(68.), t(locale, "wonLost")),
+            (Fixed(62.), t(locale, "winRate")),
+            (Fixed(68.), t(locale, "lossRate")),
+            (Fixed(68.), t(locale, "checkerRate")),
+            (Fixed(62.), t(locale, "cubeRate")),
         ]);
         let cell = table::cells(&columns);
+        let rows = layout.sorted(stats.lengths.iter(), |len, col| match col {
+            0 => SortKey::number(f64::from(len.match_length)),
+            1 => SortKey::number(len.record.matches as f64),
+            2 => SortKey::number(len.analysed_matches as f64),
+            3 => SortKey::Pair(len.record.wins as i32, -(len.record.losses as i32)),
+            4 => len
+                .record
+                .win_rate()
+                .map_or(SortKey::Missing, SortKey::number),
+            5 => len.median_rate.map_or(SortKey::Missing, SortKey::number),
+            6 => len
+                .median_checker_rate
+                .map_or(SortKey::Missing, SortKey::number),
+            7 => len
+                .median_cube_rate
+                .map_or(SortKey::Missing, SortKey::number),
+            _ => SortKey::Missing,
+        });
         let mut tbl = table::sized(
             "player-stats-lengths",
             p,
             columns.map(|(width, _)| width),
             6.,
         )
+        .border_0()
+        .shadow_none()
+        .rounded(px(0.0))
+        .bg(Hsla::transparent_black())
         .accessibility_label(t(locale, "byLength"))
         .column_count(columns.len())
-        .row_count(stats.lengths.len() + 1)
-        .child(layout.text_header("player-stats-lengths-header", p, &columns));
-        for (index, length) in stats.lengths.iter().enumerate() {
+        .row_count(rows.len() + 1)
+        .child(layout.aligned_text_header(
+            "player-stats-lengths-header",
+            p,
+            &columns,
+            |i| i > 0,
+        ));
+
+        for (index, length) in rows.into_iter().enumerate() {
             let name = if length.match_length == 0 {
                 I18n::t(locale, "app", "common.moneyGame").to_owned()
             } else {
                 I18n::format_points(locale, i64::from(length.match_length))
+            };
+            let analysed_color = if length.analysed_matches > 0 {
+                p.text
+            } else {
+                p.muted
             };
             tbl = tbl.child(
                 table::row(
@@ -320,23 +761,62 @@ impl PlayerStatsView {
                     p,
                 )
                 .child(cell(1).text_color(p.text).child(name))
-                .child(cell(2).child(format_int(locale, length.record.matches as i64)))
-                .child(cell(3).child(format!("{}–{}", length.record.wins, length.record.losses)))
                 .child(
-                    cell(4).child(
-                        length
-                            .record
-                            .win_rate()
-                            .map_or_else(|| "—".to_owned(), |rate| format_percent(locale, rate, 0)),
-                    ),
+                    cell(2)
+                        .tabular_nums()
+                        .text_right()
+                        .text_color(p.text)
+                        .child(format_int(locale, length.record.matches as i64)),
+                )
+                .child(
+                    cell(3)
+                        .tabular_nums()
+                        .text_right()
+                        .text_color(analysed_color)
+                        .child(format!(
+                            "{}/{}",
+                            length.analysed_matches, length.record.matches
+                        )),
+                )
+                .child(
+                    cell(4)
+                        .tabular_nums()
+                        .text_right()
+                        .text_color(p.text)
+                        .child(format!("{}–{}", length.record.wins, length.record.losses)),
                 )
                 .child(
                     cell(5)
-                        .text_color(p.accent)
+                        .tabular_nums()
+                        .text_right()
+                        .text_color(p.text)
+                        .child(length.record.win_rate().map_or_else(
+                            || "—".to_owned(),
+                            |rate| format_percent(locale, rate, 0),
+                        )),
+                )
+                .child(
+                    cell(6)
+                        .tabular_nums()
+                        .text_right()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
                         .child(rate_text(locale, length.median_rate)),
                 )
-                .child(cell(6).child(rate_text(locale, length.median_checker_rate)))
-                .child(cell(7).child(rate_text(locale, length.median_cube_rate))),
+                .child(
+                    cell(7)
+                        .tabular_nums()
+                        .text_right()
+                        .text_color(p.muted)
+                        .child(rate_text(locale, length.median_checker_rate)),
+                )
+                .child(
+                    cell(8)
+                        .tabular_nums()
+                        .text_right()
+                        .text_color(p.muted)
+                        .child(rate_text(locale, length.median_cube_rate)),
+                ),
             );
         }
         section.child(table::scroll("player-stats-lengths-scroll", tbl))
@@ -349,54 +829,143 @@ impl PlayerStatsView {
         p: NeonPalette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let section = card(t(locale, "rivals"), p).child(note(t(locale, "rivalsHint"), p));
+        let section = card_with_header(
+            t(locale, "rivals"),
+            info_icon_tooltip("player-stats-rivals-info", t(locale, "rivalsHint"), p),
+            p,
+        )
+        .flex_1()
+        .min_w(px(420.0));
         if stats.rivals.is_empty() {
             return section.child(note(t(locale, "noRivals"), p));
         }
         let layout = table::Layout::new("player-stats-rivals", cx);
         let columns = layout.columns([
-            (Fill(120.), I18n::t(locale, "position-browser", "opponent")),
-            (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
-            (Fixed(80.), t(locale, "wonLost")),
-            (Fixed(72.), t(locale, "winRate")),
-            (Fixed(96.), t(locale, "ownRate")),
-            (Fixed(96.), t(locale, "theirRate")),
-            (Fixed(110.), t(locale, "recent")),
+            (Fill(110.), I18n::t(locale, "position-browser", "opponent")),
+            (Fixed(54.), I18n::t(locale, "player-directory", "matches")),
+            (Fixed(56.), t(locale, "analyzedColumn")),
+            (Fixed(60.), t(locale, "wonLost")),
+            (Fixed(54.), t(locale, "winRate")),
+            (Fixed(58.), t(locale, "ownRate")),
+            (Fixed(64.), t(locale, "theirRate")),
+            (Fixed(98.), t(locale, "recent")),
+            (Fixed(30.), ""),
         ]);
         let cell = table::cells(&columns);
+        let rows = layout.sorted(stats.rivals.iter(), |rival, col| match col {
+            0 => SortKey::text(&rival.name),
+            1 => SortKey::number(rival.record.matches as f64),
+            2 => SortKey::number(rival.analysed_matches as f64),
+            3 => SortKey::Pair(rival.record.wins as i32, -(rival.record.losses as i32)),
+            4 => rival
+                .record
+                .win_rate()
+                .map_or(SortKey::Missing, SortKey::number),
+            5 => rival.rate.map_or(SortKey::Missing, SortKey::number),
+            6 => rival
+                .opponent_rate
+                .map_or(SortKey::Missing, SortKey::number),
+            _ => SortKey::Missing,
+        });
+        let header_row = table::header("player-stats-rivals-header", p).children(
+            columns.iter().enumerate().map(|(index, (width, label))| {
+                if index == 8 {
+                    width.apply(layout.head_end(index, label, p))
+                } else if matches!(index, 1..=6) {
+                    width.apply(layout.heading_end(index, label, p))
+                } else {
+                    width.apply(layout.heading(index, label, p))
+                }
+            }),
+        );
         let mut tbl = table::sized(
             "player-stats-rivals",
             p,
             columns.map(|(width, _)| width),
             6.,
         )
+        .border_0()
+        .shadow_none()
+        .rounded(px(0.0))
+        .bg(Hsla::transparent_black())
         .accessibility_label(t(locale, "rivals"))
         .column_count(columns.len())
-        .row_count(stats.rivals.len() + 1)
-        .child(layout.text_header("player-stats-rivals-header", p, &columns));
+        .row_count(rows.len() + 1)
+        .child(header_row);
+
         let entity = cx.entity().downgrade();
-        for (index, rival) in stats.rivals.iter().enumerate() {
-            let recent = div()
-                .h_flex()
-                .gap(px(3.0))
-                .children(rival.recent.iter().map(|outcome| {
-                    let (key, color) = match outcome {
-                        MatchOutcome::Win => ("winShort", p.success_text),
-                        MatchOutcome::Loss => ("lossShort", p.bad_text),
-                        MatchOutcome::Undecided => ("undecidedShort", p.muted),
-                    };
-                    div()
-                        .text_meta()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color)
-                        .child(t(locale, key))
-                }));
+        for (index, rival) in rows.into_iter().enumerate() {
+            let recent =
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(3.0))
+                    .children(rival.recent.iter().map(|outcome| {
+                        let (key, fg, bg, border) = match outcome {
+                            MatchOutcome::Win => {
+                                ("winShort", p.success_text, p.success_bg, p.success_border)
+                            }
+                            MatchOutcome::Loss => (
+                                "lossShort",
+                                p.danger_text,
+                                p.danger_bg,
+                                p.danger_pill_border,
+                            ),
+                            MatchOutcome::Undecided => {
+                                ("undecidedShort", p.muted, p.surface_alt, p.border)
+                            }
+                        };
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(border)
+                            .bg(bg)
+                            .text_micro()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(t(locale, key))
+                    }));
+
+            // Rich breakdown tooltip (checker rate, cube rate, average net luck).
+            let mut detail_parts: Vec<String> = Vec::new();
+            if let Some(chk) = rival.own_checker_rate {
+                detail_parts.push(format!(
+                    "{}: {}",
+                    t(locale, "checkerRate"),
+                    format_pr(locale, chk)
+                ));
+            }
+            if let Some(cub) = rival.own_cube_rate {
+                detail_parts.push(format!(
+                    "{}: {}",
+                    t(locale, "cubeRate"),
+                    format_pr(locale, cub)
+                ));
+            }
+            if let Some(luck) = rival.avg_net_luck {
+                detail_parts.push(format!(
+                    "{}: {}",
+                    t(locale, "netLuck"),
+                    format_equity(locale, luck)
+                ));
+            }
+            let detail_tip: Option<SharedString> =
+                (!detail_parts.is_empty()).then(|| SharedString::from(detail_parts.join(" · ")));
+
             let mut row = table::row(
                 SharedString::from(format!("player-stats-rival-{index}")),
                 index + 2,
                 p,
             );
-            let name = cell(1).font_weight(FontWeight::MEDIUM);
+            if let Some(tip) = detail_tip {
+                row = row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+            }
+            let name = cell(1).font_weight(FontWeight::MEDIUM).truncate();
             let name = if let Some(profile_id) = rival.profile_id {
                 let entity = entity.clone();
                 row = table::activatable(row, p)
@@ -404,167 +973,116 @@ impl PlayerStatsView {
                     .hover(move |s| s.bg(p.surface_alt))
                     .on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |_, cx| {
-                            cx.emit(PlayerDetailEvent::OpenPlayer(profile_id));
+                            cx.emit(PlayerDetailEvent::OpenPlayer(PlayerSelection::Real(
+                                profile_id,
+                            )));
                         });
                     });
                 name.text_color(p.accent)
             } else {
                 name.text_color(p.text)
             };
+
+            let compare_cell = if let Some(profile_id) = rival.profile_id {
+                let cmp_entity = entity.clone();
+                let cmp_tip: SharedString =
+                    format!("{} · {}", t(locale, "compareShort"), rival.name).into();
+                cell(9).h_flex().justify_end().child(
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "player-stats-rival-compare-{index}"
+                    )))
+                    .accessibility_label(cmp_tip.clone())
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(24.0))
+                    .h(px(22.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .text_meta()
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.selected).border_color(p.accent).text_color(p.accent))
+                    .tooltip(move |window, cx| Tooltip::new(cmp_tip.clone()).build(window, cx))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = cmp_entity.update(cx, |_, cx| {
+                            cx.emit(PlayerDetailEvent::CompareWith(PlayerSelection::Real(
+                                profile_id,
+                            )));
+                        });
+                    })
+                    .child("⇄"),
+                )
+            } else {
+                cell(9)
+            };
+
             tbl = tbl.child(
                 row.child(name.child(rival.name.clone()))
-                    .child(cell(2).child(format_int(locale, rival.record.matches as i64)))
-                    .child(cell(3).child(format!("{}–{}", rival.record.wins, rival.record.losses)))
                     .child(
-                        cell(4).child(rival.record.win_rate().map_or_else(
-                            || "—".to_owned(),
-                            |rate| format_percent(locale, rate, 0),
-                        )),
+                        cell(2)
+                            .tabular_nums()
+                            .text_right()
+                            .text_color(p.text)
+                            .child(format_int(locale, rival.record.matches as i64)),
+                    )
+                    .child(
+                        cell(3)
+                            .tabular_nums()
+                            .text_right()
+                            .text_color(if rival.analysed_matches > 0 {
+                                p.text
+                            } else {
+                                p.muted
+                            })
+                            .child(format!(
+                                "{}/{}",
+                                rival.analysed_matches, rival.record.matches
+                            )),
+                    )
+                    .child(
+                        cell(4)
+                            .tabular_nums()
+                            .text_right()
+                            .text_color(p.text)
+                            .child(format!("{}–{}", rival.record.wins, rival.record.losses)),
                     )
                     .child(
                         cell(5)
-                            .text_color(p.accent)
+                            .tabular_nums()
+                            .text_right()
+                            .text_color(p.text)
+                            .child(rival.record.win_rate().map_or_else(
+                                || "—".to_owned(),
+                                |rate| format_percent(locale, rate, 0),
+                            )),
+                    )
+                    .child(
+                        cell(6)
+                            .tabular_nums()
+                            .text_right()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
                             .child(rate_text(locale, rival.rate)),
                     )
-                    .child(cell(6).child(rate_text(locale, rival.opponent_rate)))
-                    .child(cell(7).child(recent)),
+                    .child(
+                        cell(7)
+                            .tabular_nums()
+                            .text_right()
+                            .text_color(p.muted)
+                            .child(rate_text(locale, rival.opponent_rate)),
+                    )
+                    .child(cell(8).child(recent))
+                    .child(compare_cell),
             );
         }
         section.child(table::scroll("player-stats-rivals-scroll", tbl))
-    }
-
-    fn render_dice(
-        &self,
-        stats: &PlayerStats,
-        locale: Locale,
-        p: NeonPalette,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let phase = stats
-            .dice
-            .phases
-            .iter()
-            .find(|entry| entry.phase == self.dice_phase);
-        let entity = cx.entity().downgrade();
-        let radios = RadioGroup::horizontal("player-stats-dice-phase")
-            .flex_none()
-            .selected_index(
-                DICE_PHASES
-                    .iter()
-                    .position(|&phase| phase == self.dice_phase),
-            )
-            .children(DICE_PHASES.iter().map(|phase| {
-                t(
-                    locale,
-                    match phase {
-                        DicePhase::Opening => "phaseOpening",
-                        DicePhase::Contact => "phaseContact",
-                        DicePhase::Race => "phaseRace",
-                    },
-                )
-            }))
-            .on_change(move |&index, _, cx| {
-                let _ = entity.update(cx, |view, cx| {
-                    view.dice_phase = DICE_PHASES[index];
-                    cx.notify();
-                });
-            });
-        let opening = self.dice_phase == DicePhase::Opening;
-        let expected_pips = if opening {
-            EXPECTED_OPENING_PIPS
-        } else {
-            EXPECTED_PIPS
-        };
-        let pips = |counts: Option<&RollCounts>| {
-            counts.and_then(RollCounts::average_pips).map_or_else(
-                || "—".to_owned(),
-                |value| format_decimal(locale, value, 2, 2),
-            )
-        };
-        let shares = |counts: Option<&RollCounts>| -> Vec<f64> {
-            let total = counts.map_or(0, RollCounts::rolls);
-            (0..ROLLS.len())
-                .map(|index| {
-                    counts.map_or(0.0, |counts| {
-                        if total == 0 {
-                            0.0
-                        } else {
-                            counts.counts[index] as f64 / total as f64
-                        }
-                    })
-                })
-                .collect()
-        };
-        let expected: Vec<f64> = ROLLS
-            .iter()
-            .map(|[low, high]| match (opening, low == high) {
-                (true, true) => 0.0,
-                (true, false) => 2.0 / 30.0,
-                (false, true) => 1.0 / 36.0,
-                (false, false) => 2.0 / 36.0,
-            })
-            .collect();
-        let own = phase.map(|entry| &entry.own);
-        let opponent = phase.map(|entry| &entry.opponent);
-        let labels: Vec<String> = ROLLS
-            .iter()
-            .map(|[low, high]| format!("{high}{low}"))
-            .collect();
-        let rolls = own.map_or(0, RollCounts::rolls) + opponent.map_or(0, RollCounts::rolls);
-        let legend = |label: &'static str, color| {
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().w(px(10.0)).h(px(10.0)).rounded(px(2.0)).bg(color))
-                .child(div().text_meta().text_color(p.muted).child(label))
-        };
-        card(t(locale, "dice"), p)
-            .child(radios)
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .child(figure(t(locale, "ownPips"), pips(own), p.accent, p))
-                    .child(figure(t(locale, "opponentPips"), pips(opponent), p.text, p))
-                    .child(figure(
-                        t(locale, "expectedPips"),
-                        format_decimal(locale, expected_pips, 2, 2),
-                        p.warning_text,
-                        p,
-                    ))
-                    .child(figure(
-                        t(locale, "rolls"),
-                        format_int(locale, rolls as i64),
-                        p.text,
-                        p,
-                    )),
-            )
-            .child(
-                div()
-                    .id("player-stats-roll-shares")
-                    .test_support()
-                    .role(gpui_kit::Role::Group)
-                    .aria_label(t(locale, "rollShares"))
-                    .child(roll_shares(
-                        labels,
-                        shares(own),
-                        shares(opponent),
-                        expected,
-                        p,
-                    )),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .gap(px(14.0))
-                    .child(legend(t(locale, "legendOwn"), p.accent))
-                    .child(legend(t(locale, "legendOpponents"), p.muted))
-                    .child(legend(t(locale, "legendExpected"), p.warning_text)),
-            )
-            .child(note(t(locale, "diceHint"), p))
     }
 
     fn render_luck(
@@ -572,25 +1090,39 @@ impl PlayerStatsView {
         stats: &PlayerStats,
         locale: Locale,
         p: NeonPalette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let luck = &stats.luck;
-        let nets: Vec<f64> = luck.points.iter().map(|point| point.net()).collect();
-        let average = (!nets.is_empty()).then(|| nets.iter().sum::<f64>() / nets.len() as f64);
-        let own_average = (!luck.points.is_empty()).then(|| {
-            luck.points.iter().map(|point| point.own).sum::<f64>() / luck.points.len() as f64
-        });
-        let skipped: usize = luck.points.iter().map(|point| point.skipped_rolls).sum();
-        let peak = nets
-            .iter()
-            .fold(0.0_f64, |peak, value| peak.max(value.abs()));
-        let max = nice_max(peak.max(average.map_or(0.0, f64::abs)));
         let entity = cx.entity().downgrade();
+        let mode_entity = entity.clone();
+        let mode_radios = RadioGroup::horizontal("player-stats-luck-mode")
+            .flex_none()
+            .selected_index(
+                LuckChartMode::ALL
+                    .iter()
+                    .position(|&mode| mode == self.luck_mode),
+            )
+            .children(LuckChartMode::ALL.iter().map(|mode| mode.label(locale)))
+            .on_change(move |&index, _, cx| {
+                let mode = LuckChartMode::ALL[index];
+                let _ = mode_entity.update(cx, |view, cx| {
+                    if view.luck_mode != mode {
+                        view.luck_mode = mode;
+                        cx.emit(PlayerDetailEvent::PrefChanged(PlayersPrefUpdate::LuckMode(
+                            mode.as_pref_str().to_owned(),
+                        )));
+                        cx.notify();
+                    }
+                });
+            });
+
         let control = match self.luck {
             LuckState::Running => Some(
                 ActionButton::new("player-stats-luck-stop")
                     .icon(ActionIconName::Close)
                     .label(t(locale, "stopLuck"))
+                    .ghost()
                     .palette(p)
                     .on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |view, cx| view.stop_luck(cx));
@@ -600,6 +1132,7 @@ impl PlayerStatsView {
                 ActionButton::new("player-stats-luck-resume")
                     .icon(ActionIconName::Analysis)
                     .label(t(locale, "resumeLuck"))
+                    .ghost()
                     .palette(p)
                     .on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |view, cx| view.resume_luck(cx));
@@ -607,6 +1140,191 @@ impl PlayerStatsView {
             ),
             _ => None,
         };
+
+        let header_controls = div()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(mode_radios)
+            .children(control)
+            .child(info_icon_tooltip(
+                "player-stats-luck-info",
+                t(locale, "luckHint"),
+                p,
+            ));
+
+        let per_match_avg = (!luck.points.is_empty())
+            .then(|| luck.points.iter().map(|pt| pt.net()).sum::<f64>() / luck.points.len() as f64);
+        let own_average = (!luck.points.is_empty())
+            .then(|| luck.points.iter().map(|pt| pt.own).sum::<f64>() / luck.points.len() as f64);
+        let total_games: usize = luck.points.iter().map(|pt| pt.games.max(1)).sum();
+        let per_game_avg = (total_games > 0)
+            .then(|| luck.points.iter().map(|pt| pt.net()).sum::<f64>() / total_games as f64);
+        let skipped: usize = luck.points.iter().map(|pt| pt.skipped_rolls).sum();
+
+        let luck_color = |val: Option<f64>| match val {
+            Some(v) if v < -0.005 => p.bad_text,
+            Some(v) if v > 0.005 => p.success_text,
+            Some(_) => p.text,
+            None => p.muted,
+        };
+
+        let mut running_sum = 0.0_f64;
+        let bar_points: Vec<SignedBarPoint> = luck
+            .points
+            .iter()
+            .map(|pt| {
+                let net = pt.net();
+                let value = match self.luck_mode {
+                    LuckChartMode::PerMatch => net,
+                    LuckChartMode::PerGame => net / pt.games.max(1) as f64,
+                    LuckChartMode::Per100Rolls => pt.net_per_100_rolls().unwrap_or(0.0),
+                    LuckChartMode::Cumulative => {
+                        running_sum += net;
+                        running_sum
+                    }
+                };
+                let fmt_label = if pt.match_length == 0 {
+                    I18n::t(locale, "app", "common.moneyGame").to_owned()
+                } else {
+                    I18n::format_points(locale, i64::from(pt.match_length))
+                };
+                let tip = format!(
+                    "{} · {} · {} {} ({} {} / {} {})",
+                    pt.played,
+                    fmt_label,
+                    self.luck_mode.label(locale),
+                    format_equity(locale, value),
+                    t(locale, "legendOwn"),
+                    format_equity(locale, pt.own),
+                    t(locale, "legendOpponents"),
+                    format_equity(locale, pt.opponent),
+                );
+                SignedBarPoint {
+                    value,
+                    match_id: Some(pt.match_id),
+                    tooltip: tip.into(),
+                }
+            })
+            .collect();
+
+        let (chart_style, chart_avg, avg_label) = match self.luck_mode {
+            LuckChartMode::PerMatch => (
+                LuckBarStyle::SignedBars,
+                per_match_avg,
+                per_match_avg.map(|v| {
+                    SharedString::from(format!(
+                        "{} {}",
+                        t(locale, "luckAverage"),
+                        format_equity(locale, v)
+                    ))
+                }),
+            ),
+            LuckChartMode::PerGame => (
+                LuckBarStyle::SignedBars,
+                per_game_avg,
+                per_game_avg.map(|v| {
+                    SharedString::from(format!(
+                        "{} {}",
+                        t(locale, "luckAverage"),
+                        format_equity(locale, v)
+                    ))
+                }),
+            ),
+            LuckChartMode::Per100Rolls => (
+                LuckBarStyle::SignedBars,
+                luck.luck_per_100_rolls,
+                luck.luck_per_100_rolls.map(|v| {
+                    SharedString::from(format!(
+                        "{} {}",
+                        t(locale, "luckAverage"),
+                        format_equity(locale, v)
+                    ))
+                }),
+            ),
+            LuckChartMode::Cumulative => (
+                LuckBarStyle::Cumulative,
+                None,
+                bar_points.last().map(|pt| {
+                    SharedString::from(format!(
+                        "{} {}",
+                        t(locale, "luckCumulative"),
+                        format_equity(locale, pt.value)
+                    ))
+                }),
+            ),
+        };
+
+        let compact_metric = |lbl: &'static str, val: String, color: Hsla| {
+            div()
+                .h_flex()
+                .items_baseline()
+                .gap(px(5.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surface_alt)
+                .child(div().text_meta().text_color(p.muted).child(lbl))
+                .child(
+                    div()
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .tabular_nums()
+                        .text_color(color)
+                        .child(val),
+                )
+        };
+
+        let svl = &stats.skill_vs_luck;
+        let svl_chip = (svl.paired_matches > 0).then(|| {
+            let full_tip: SharedString = I18n::format(
+                locale,
+                "player-insights",
+                "outplayedSummary",
+                &[
+                    ("won", Param::from(svl.outplayed_matches as i64)),
+                    ("total", Param::from(svl.paired_matches as i64)),
+                ],
+            )
+            .into();
+            div()
+                .id("player-stats-skill-vs-luck")
+                .h_flex()
+                .items_baseline()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surface_alt)
+                .tooltip(move |window, cx| Tooltip::new(full_tip.clone()).build(window, cx))
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(t(locale, "skillVsLuckTitle")),
+                )
+                .child(
+                    div()
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .tabular_nums()
+                        .text_color(p.text)
+                        .child(format!(
+                            "{}/{} · {} {}/{}",
+                            svl.outplayed_matches,
+                            svl.paired_matches,
+                            t(locale, "winShort"),
+                            svl.won_matches,
+                            svl.paired_matches,
+                        )),
+                )
+        });
+
         let progress = (luck.pending > 0).then(|| {
             I18n::format(
                 locale,
@@ -621,38 +1339,65 @@ impl PlayerStatsView {
                 ],
             )
         });
-        card(t(locale, "luck"), p)
+
+        let open_entity = cx.entity().downgrade();
+        let chart_el = (!bar_points.is_empty()).then(|| {
+            div()
+                .id("player-stats-luck-chart")
+                .test_support()
+                .role(gpui_kit::Role::Group)
+                .aria_label(t(locale, "luckChart"))
+                .child(signed_bars(
+                    SignedBarsConfig {
+                        id: "player-stats-luck-bars".into(),
+                        points: bar_points,
+                        average: chart_avg,
+                        average_label: avg_label,
+                        style: chart_style,
+                        locale,
+                        on_select_match: Some(Rc::new(move |match_id, _, cx| {
+                            let _ = open_entity.update(cx, |_, cx| {
+                                cx.emit(PlayerDetailEvent::OpenMatch(match_id));
+                            });
+                        })),
+                    },
+                    p,
+                    window,
+                    cx,
+                ))
+        });
+
+        card_with_header(t(locale, "luck"), header_controls, p)
+            .flex_1()
+            .min_w(px(420.0))
             .child(
                 div()
                     .h_flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(figure(
+                    .gap(px(6.0))
+                    .child(compact_metric(
                         t(locale, "netLuck"),
-                        average
-                            .map_or_else(|| "—".to_owned(), |value| format_equity(locale, value)),
-                        match average {
-                            Some(value) if value < 0.0 => p.bad_text,
-                            Some(_) => p.success_text,
-                            None => p.muted,
-                        },
-                        p,
+                        per_match_avg.map_or_else(|| "—".to_owned(), |v| format_equity(locale, v)),
+                        luck_color(per_match_avg),
                     ))
-                    .child(figure(
+                    .child(compact_metric(
+                        t(locale, "luckPer100Rolls"),
+                        luck.luck_per_100_rolls
+                            .map_or_else(|| "—".to_owned(), |v| format_equity(locale, v)),
+                        luck_color(luck.luck_per_100_rolls),
+                    ))
+                    .child(compact_metric(
                         t(locale, "ownLuck"),
-                        own_average
-                            .map_or_else(|| "—".to_owned(), |value| format_equity(locale, value)),
+                        own_average.map_or_else(|| "—".to_owned(), |v| format_equity(locale, v)),
                         p.text,
-                        p,
                     ))
-                    .child(figure(
+                    .child(compact_metric(
                         t(locale, "luckMatches"),
                         format_int(locale, luck.points.len() as i64),
                         p.text,
-                        p,
                     ))
-                    .children(control),
+                    .when_some(svl_chip, |this, el| this.child(el)),
             )
             .when_some(progress, |this, text| {
                 this.child(div().text_meta().text_color(p.info_text).child(text))
@@ -663,21 +1408,7 @@ impl PlayerStatsView {
                         .palette(p),
                 )
             })
-            .when(!nets.is_empty(), |this| {
-                this.child(
-                    div()
-                        .id("player-stats-luck-chart")
-                        .test_support()
-                        .role(gpui_kit::Role::Group)
-                        .aria_label(t(locale, "luckChart"))
-                        .child(signed_bars(
-                            nets,
-                            average,
-                            [format_equity(locale, max), format_equity(locale, -max)],
-                            p,
-                        )),
-                )
-            })
+            .when_some(chart_el, |this, el| this.child(el))
             .when(luck.matches == 0, |this| {
                 this.child(note(t(locale, "noLuck"), p))
             })
@@ -692,22 +1423,309 @@ impl PlayerStatsView {
                     p,
                 ))
             })
-            .child(note(t(locale, "luckHint"), p))
+    }
+
+    fn render_dice(
+        &self,
+        stats: &PlayerStats,
+        locale: Locale,
+        p: NeonPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entity = cx.entity().downgrade();
+        let radios = RadioGroup::horizontal("player-stats-dice-phase")
+            .flex_none()
+            .selected_index(
+                DicePhaseFilter::ALL
+                    .iter()
+                    .position(|&phase| phase == self.dice_phase),
+            )
+            .children(DicePhaseFilter::ALL.iter().map(|phase| phase.label(locale)))
+            .on_change(move |&index, _, cx| {
+                let phase = DicePhaseFilter::ALL[index];
+                let _ = entity.update(cx, |view, cx| {
+                    if view.dice_phase != phase {
+                        view.dice_phase = phase;
+                        cx.emit(PlayerDetailEvent::PrefChanged(
+                            PlayersPrefUpdate::DicePhase(phase.as_pref_str().to_owned()),
+                        ));
+                        cx.notify();
+                    }
+                });
+            });
+
+        let header_controls = div()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(radios)
+            .child(info_icon_tooltip(
+                "player-stats-dice-info",
+                t(locale, "diceHint"),
+                p,
+            ));
+
+        let (own_counts, opp_counts, expected_shares, expected_doubles_rate, _expected_pips) =
+            match self.dice_phase {
+                DicePhaseFilter::All => {
+                    let mut own_sum = RollCounts::default();
+                    let mut opp_sum = RollCounts::default();
+                    let mut opening_rolls = 0usize;
+                    let mut other_rolls = 0usize;
+                    for entry in &stats.dice.phases {
+                        sum_roll_counts(&mut own_sum, &entry.own);
+                        sum_roll_counts(&mut opp_sum, &entry.opponent);
+                        let n = entry.own.rolls() + entry.opponent.rolls();
+                        if entry.phase == DicePhase::Opening {
+                            opening_rolls += n;
+                        } else {
+                            other_rolls += n;
+                        }
+                    }
+                    let total_n = opening_rolls + other_rolls;
+                    let (open_w, other_w) = if total_n > 0 {
+                        (
+                            opening_rolls as f64 / total_n as f64,
+                            other_rolls as f64 / total_n as f64,
+                        )
+                    } else {
+                        (0.0, 1.0)
+                    };
+                    let exp: Vec<f64> = ROLLS
+                        .iter()
+                        .map(|[low, high]| {
+                            if low == high {
+                                other_w * (1.0 / 36.0)
+                            } else {
+                                open_w * (2.0 / 30.0) + other_w * (2.0 / 36.0)
+                            }
+                        })
+                        .collect();
+                    let exp_dbl = other_w * (1.0 / 6.0);
+                    let exp_pips = open_w * EXPECTED_OPENING_PIPS + other_w * EXPECTED_PIPS;
+                    (own_sum, opp_sum, exp, exp_dbl, exp_pips)
+                }
+                single => {
+                    let target = match single {
+                        DicePhaseFilter::Opening => DicePhase::Opening,
+                        DicePhaseFilter::Contact => DicePhase::Contact,
+                        DicePhaseFilter::Race => DicePhase::Race,
+                        DicePhaseFilter::All => unreachable!(),
+                    };
+                    let entry = stats.dice.phases.iter().find(|e| e.phase == target);
+                    let opening = target == DicePhase::Opening;
+                    let exp: Vec<f64> = ROLLS
+                        .iter()
+                        .map(|[low, high]| match (opening, low == high) {
+                            (true, true) => 0.0,
+                            (true, false) => 2.0 / 30.0,
+                            (false, true) => 1.0 / 36.0,
+                            (false, false) => 2.0 / 36.0,
+                        })
+                        .collect();
+                    (
+                        entry.map(|e| e.own.clone()).unwrap_or_default(),
+                        entry.map(|e| e.opponent.clone()).unwrap_or_default(),
+                        exp,
+                        if opening { 0.0 } else { 1.0 / 6.0 },
+                        if opening {
+                            EXPECTED_OPENING_PIPS
+                        } else {
+                            EXPECTED_PIPS
+                        },
+                    )
+                }
+            };
+
+        let (own_n, own_avg, own_dbl, own_var) = roll_pip_stats(&own_counts);
+        let (opp_n, opp_avg, _opp_dbl, opp_var) = roll_pip_stats(&opp_counts);
+
+        let doubles_text = own_dbl.map_or_else(
+            || "—".to_owned(),
+            |rate| {
+                format!(
+                    "{} (vs {})",
+                    format_percent(locale, rate, 1),
+                    format_percent(locale, expected_doubles_rate, 1)
+                )
+            },
+        );
+        let pip_diff_text = match (own_avg, opp_avg, own_var, opp_var) {
+            (Some(a), Some(b), Some(va), Some(vb)) if own_n > 0 && opp_n > 0 => {
+                let se = (va / own_n as f64 + vb / opp_n as f64).sqrt();
+                format!(
+                    "{} ± {}",
+                    format_signed_decimal(locale, a - b, 2, 2),
+                    format_decimal(locale, se, 2, 2)
+                )
+            }
+            _ => "—".to_owned(),
+        };
+
+        let items: Vec<RollShareItem> = ROLLS
+            .iter()
+            .enumerate()
+            .map(|(index, [low, high])| {
+                let roll_lbl = format!("{high}{low}");
+                let own_c = own_counts.counts[index];
+                let opp_c = opp_counts.counts[index];
+                let own_share = if own_n > 0 {
+                    own_c as f64 / own_n as f64
+                } else {
+                    0.0
+                };
+                let opp_share = if opp_n > 0 {
+                    opp_c as f64 / opp_n as f64
+                } else {
+                    0.0
+                };
+                let exp_share = expected_shares[index];
+                let tip = I18n::format(
+                    locale,
+                    "player-insights",
+                    "diceTooltip",
+                    &[
+                        ("roll", Param::from(roll_lbl.clone())),
+                        (
+                            "own",
+                            Param::from(format!(
+                                "{} ({})",
+                                format_percent(locale, own_share, 1),
+                                format_int(locale, own_c as i64)
+                            )),
+                        ),
+                        (
+                            "opponent",
+                            Param::from(format!(
+                                "{} ({})",
+                                format_percent(locale, opp_share, 1),
+                                format_int(locale, opp_c as i64)
+                            )),
+                        ),
+                        (
+                            "expected",
+                            Param::from(format_percent(locale, exp_share, 1)),
+                        ),
+                    ],
+                );
+                RollShareItem {
+                    label: roll_lbl,
+                    own_share,
+                    opponent_share: opp_share,
+                    expected_share: exp_share,
+                    tooltip: tip.into(),
+                }
+            })
+            .collect();
+
+        let compact_metric = |lbl: &'static str, val: String, color: Hsla| {
+            div()
+                .h_flex()
+                .items_baseline()
+                .gap(px(5.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surface_alt)
+                .child(div().text_meta().text_color(p.muted).child(lbl))
+                .child(
+                    div()
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .tabular_nums()
+                        .text_color(color)
+                        .child(val),
+                )
+        };
+
+        let own_summary = match own_avg {
+            Some(avg) => format!(
+                "{} ({})",
+                format_int(locale, own_n as i64),
+                format_decimal(locale, avg, 2, 2)
+            ),
+            None => format_int(locale, own_n as i64),
+        };
+        let opp_summary = match opp_avg {
+            Some(avg) => format!(
+                "{} ({})",
+                format_int(locale, opp_n as i64),
+                format_decimal(locale, avg, 2, 2)
+            ),
+            None => format_int(locale, opp_n as i64),
+        };
+
+        card_with_header(t(locale, "dice"), header_controls, p)
+            .flex_1()
+            .min_w(px(420.0))
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(compact_metric(t(locale, "ownRolls"), own_summary, p.text))
+                    .child(compact_metric(
+                        t(locale, "opponentRolls"),
+                        opp_summary,
+                        p.text,
+                    ))
+                    .child(compact_metric(
+                        t(locale, "doublesRate"),
+                        doubles_text,
+                        p.text,
+                    ))
+                    .child(compact_metric(
+                        t(locale, "pipDiffSe"),
+                        pip_diff_text,
+                        p.text,
+                    )),
+            )
+            .child(
+                div()
+                    .id("player-stats-roll-shares")
+                    .test_support()
+                    .role(gpui_kit::Role::Group)
+                    .aria_label(t(locale, "rollShares"))
+                    .child(roll_shares("player-stats-dice-bars", items, p, window, cx)),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap(px(14.0))
+                    .child(legend_dot(t(locale, "legendOwn"), p.accent, p))
+                    .child(legend_dot(t(locale, "legendOpponents"), p.muted, p))
+                    .child(legend_dot(t(locale, "legendExpected"), p.warning_text, p)),
+            )
     }
 }
 
 impl Render for PlayerStatsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let entity = cx.entity().downgrade();
+        let analysis_sources = self.stats.as_ref().map(|s| s.analysis_sources);
         let filters = filter_bar(
-            "player-stats-period",
-            self.filter,
+            FilterBarOptions {
+                id: "player-stats-period",
+                filter: self.filter,
+                databases: &self.databases,
+                analysis_sources,
+                loading: self.loading,
+                extra_slot: None,
+            },
             locale,
             p,
+            window,
+            cx,
             move |filter, _, cx| {
-                let _ = entity.update(cx, |view, cx| view.set_filter(filter, cx));
+                let _ = entity.update(cx, |view, cx| view.on_user_filter_change(filter, cx));
             },
         );
         let mut root = div()
@@ -721,19 +1739,14 @@ impl Render for PlayerStatsView {
                     StatusBanner::new("player-stats-error", BannerKind::Error, error).palette(p),
                 )
             });
+
         if let Some(stats) = &self.stats {
-            root = root.child(self.render_summary(stats, locale, p));
+            root = root.child(self.render_summary(stats, locale, p, cx));
         }
-        // The PR charts come from the profile's rating history, which is loaded already.
-        root = if self.trend_views.is_empty() {
-            root.child(
-                card(I18n::t(locale, "player-directory", "prTrend"), p)
-                    .child(note(t(locale, "noTrend"), p)),
-            )
-        } else {
-            root.children(self.trend_views.iter().cloned())
-        };
-        let Some(stats) = &self.stats else {
+
+        root = root.child(self.render_trend_section(locale, p, cx));
+
+        let Some(stats) = self.stats.clone() else {
             return root.child(note(
                 if self.loading {
                     I18n::t(locale, "player-directory", "loading")
@@ -743,17 +1756,26 @@ impl Render for PlayerStatsView {
                 p,
             ));
         };
-        root.child(self.render_lengths(stats, locale, p, cx))
-            .child(self.render_rivals(stats, locale, p, cx))
-            .child(self.render_luck(stats, locale, p, cx))
-            .child(self.render_dice(stats, locale, p, cx))
-            .when(self.loading, |this| {
-                this.child(div().text_meta().text_color(p.muted).child(I18n::t(
-                    locale,
-                    "player-directory",
-                    "loading",
-                )))
-            })
+
+        // Row 3: 2-column desktop bento (Match lengths + Rivals)
+        let row_tables = div()
+            .h_flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(14.0))
+            .child(self.render_lengths(&stats, locale, p, cx))
+            .child(self.render_rivals(&stats, locale, p, cx));
+
+        // Row 4: 2-column desktop bento (Luck + Dice)
+        let row_charts = div()
+            .h_flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(14.0))
+            .child(self.render_luck(&stats, locale, p, window, cx))
+            .child(self.render_dice(&stats, locale, p, window, cx));
+
+        root.child(row_tables).child(row_charts)
     }
 }
 
@@ -762,12 +1784,16 @@ mod tests {
     use super::*;
     use crate::configure_app;
     use crate::local_state::LocalUiState;
+    use chrono::NaiveDate;
     use gpui_kit::{WindowOptions, test::TestWindowExt};
     use neondojo::player_insights::{
-        DicePhaseStats, DiceStats, LengthStats, LuckPoint, LuckStats, MatchRecord, RivalStats,
+        AnalysisSourceMix, DicePhaseStats, DiceStats, LengthStats, LuckPoint, LuckStats,
+        MatchRecord, RivalStats, SkillVsLuckStats,
     };
     use std::sync::{Arc, Mutex};
     use uuid::Uuid;
+
+    const DICE_PHASES: [DicePhase; 3] = [DicePhase::Opening, DicePhase::Contact, DicePhase::Race];
 
     fn sample_stats(rival: Uuid) -> PlayerStats {
         let mut own = RollCounts::default();
@@ -792,8 +1818,12 @@ mod tests {
                 profile_id: Some(rival),
                 name: "Rival".into(),
                 record,
+                analysed_matches: 2,
                 rate: Some(6.4),
                 opponent_rate: Some(7.1),
+                own_checker_rate: Some(5.8),
+                own_cube_rate: Some(7.6),
+                avg_net_luck: Some(0.25),
                 recent: vec![MatchOutcome::Win, MatchOutcome::Loss],
             }],
             dice: DiceStats {
@@ -818,15 +1848,51 @@ mod tests {
                     games: 5,
                     own: 0.8,
                     opponent: 0.5,
+                    own_rolls: 42,
+                    opponent_rolls: 40,
                     skipped_rolls: 2,
                 }],
+                total_own_rolls: 42,
+                total_opponent_rolls: 40,
+                luck_per_100_rolls: Some(0.3658),
                 method: "test",
+            },
+            skill_vs_luck: SkillVsLuckStats {
+                paired_matches: 2,
+                outplayed_matches: 2,
+                won_matches: 1,
+                points: Vec::new(),
+            },
+            analysis_sources: AnalysisSourceMix {
+                native_matches: 2,
+                imported_matches: 0,
             },
         }
     }
 
+    #[test]
+    fn form_delta_compares_last_ten_against_career() {
+        let mut pts = Vec::new();
+        for i in 0..12u32 {
+            pts.push(PlayerRatingPoint {
+                match_id: Uuid::new_v4(),
+                date: NaiveDate::from_ymd_opt(2026, 1, 1 + i).unwrap().into(),
+                profile: "2-ply".into(),
+                value: if i < 2 { 10.0 } else { 4.0 },
+                decisions: 100,
+                checker_value: None,
+                cube_value: None,
+            });
+        }
+        let form = compute_form_delta(&pts).expect("form delta");
+        assert!(form.has_delta);
+        assert!((form.recent_pr - 4.0).abs() < 1e-6);
+        assert!((form.career_pr - 5.0).abs() < 1e-6);
+        assert!((form.delta - (-1.0)).abs() < 1e-6);
+    }
+
     #[gpui_kit::test]
-    fn stats_render_every_section_and_open_a_rival(cx: &mut gpui_kit::TestAppContext) {
+    fn stats_render_every_section_open_rival_and_compare_rival(cx: &mut gpui_kit::TestAppContext) {
         let rival = Uuid::new_v4();
         let (window, view) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -837,6 +1903,7 @@ mod tests {
                         InsightPlayer::Profile(Uuid::new_v4()),
                         Vec::new(),
                         StatsFilter::default(),
+                        Vec::new(),
                         cx,
                     )
                 })
@@ -844,12 +1911,17 @@ mod tests {
             .unwrap()
         });
         let opened = Arc::new(Mutex::new(Vec::new()));
+        let compared = Arc::new(Mutex::new(Vec::new()));
+        let analyzed = Arc::new(Mutex::new(0usize));
         cx.update(|cx| {
             let opened = opened.clone();
-            cx.subscribe(&view, move |_, event: &PlayerDetailEvent, _| {
-                if let PlayerDetailEvent::OpenPlayer(id) = event {
-                    opened.lock().unwrap().push(*id);
-                }
+            let compared = compared.clone();
+            let analyzed = analyzed.clone();
+            cx.subscribe(&view, move |_, event: &PlayerDetailEvent, _| match event {
+                PlayerDetailEvent::OpenPlayer(sel) => opened.lock().unwrap().push(*sel),
+                PlayerDetailEvent::CompareWith(sel) => compared.lock().unwrap().push(*sel),
+                PlayerDetailEvent::AnalyzeUnrated => *analyzed.lock().unwrap() += 1,
+                _ => {}
             })
             .detach();
             view.update(cx, |view, cx| {
@@ -861,18 +1933,72 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             for id in [
+                "player-stats-kpi-strip",
+                "player-stats-trend-empty",
+                "player-stats-analyze-unrated",
                 "player-stats-lengths",
                 "player-stats-rivals",
+                "player-stats-rival-compare-0",
                 "player-stats-roll-shares",
                 "player-stats-luck-chart",
                 "player-stats-luck-resume",
             ] {
-                // Sections below the window are laid out but clipped.
                 assert!(window.try_find(id).is_some(), "{id}");
             }
             window.click("player-stats-rival-0", cx);
+            window.click("player-stats-rival-compare-0", cx);
+            window.click("player-stats-analyze-unrated", cx);
         })
         .unwrap();
-        assert_eq!(*opened.lock().unwrap(), [rival]);
+        assert_eq!(*opened.lock().unwrap(), [PlayerSelection::Real(rival)]);
+        assert_eq!(*compared.lock().unwrap(), [PlayerSelection::Real(rival)]);
+        assert_eq!(*analyzed.lock().unwrap(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn stats_set_active_pauses_luck_and_set_filter_updates_without_reemitting(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (_window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|cx| {
+                    PlayerStatsView::new(
+                        InsightPlayer::Profile(Uuid::new_v4()),
+                        Vec::new(),
+                        StatsFilter::default(),
+                        Vec::new(),
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+        let emitted_filters = Arc::new(Mutex::new(0usize));
+        cx.update(|cx| {
+            let emitted_filters = emitted_filters.clone();
+            cx.subscribe(&view, move |_, event: &PlayerDetailEvent, _| {
+                if matches!(event, PlayerDetailEvent::FilterChanged(_)) {
+                    *emitted_filters.lock().unwrap() += 1;
+                }
+            })
+            .detach();
+            view.update(cx, |view, cx| {
+                view.luck = LuckState::Running;
+                view.set_active(false, cx);
+                assert_eq!(view.luck, LuckState::Idle);
+                assert!(!view.active);
+
+                let next = StatsFilter {
+                    independent_only: true,
+                    last_n_matches: Some(25),
+                    ..StatsFilter::default()
+                };
+                view.set_filter(next, cx);
+                assert_eq!(view.filter(), next);
+            });
+        });
+        assert_eq!(*emitted_filters.lock().unwrap(), 0);
     }
 }

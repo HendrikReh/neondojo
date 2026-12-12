@@ -49,16 +49,17 @@ use dialogs::{
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
+    App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
     prelude::FluentBuilder,
     px,
 };
-use insight_common::{PlayerDetailEvent, StatsFilter, insight_player};
+use insight_common::{PlayerDetailEvent, PlayersPrefUpdate, StatsFilter, insight_player};
 use insights::{CompareChoice, PlayerInsightsView};
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
 use neondojo::player_directory::{
@@ -310,9 +311,20 @@ impl PlayersWorkspace {
                 self.stats_view = None;
                 self.insights_view = None;
                 self.sync_tab_views(cx);
+            } else {
+                self.sync_stats_active(cx);
             }
+        } else {
+            self.sync_stats_active(cx);
         }
         cx.notify();
+    }
+
+    fn sync_stats_active(&self, cx: &mut Context<Self>) {
+        let active = self.visible && self.detail_tab == DetailTab::Stats;
+        if let Some((view, _)) = &self.stats_view {
+            view.update(cx, |view, cx| view.set_active(active, cx));
+        }
     }
 
     /// Refreshes the directory and selected player immediately when visible, or
@@ -440,6 +452,10 @@ impl PlayersWorkspace {
                 ws.virtuals_loading = false;
                 if let Ok(dbs) = dbs_res {
                     ws.databases = dbs;
+                    if let Some((view, _)) = &ws.stats_view {
+                        let dbs_clone = ws.databases.clone();
+                        view.update(cx, |view, cx| view.set_databases(dbs_clone, cx));
+                    }
                 }
                 match vps_res {
                     Ok(list) => {
@@ -607,7 +623,9 @@ impl PlayersWorkspace {
                     .as_ref()
                     .map(|details| details.rating_history().to_vec())
                     .unwrap_or_default();
-                let view = cx.new(|cx| PlayerStatsView::new(player, history, filter, cx));
+                let databases = self.databases.clone();
+                let view =
+                    cx.new(|cx| PlayerStatsView::new(player, history, filter, databases, cx));
                 let sub = cx.subscribe(&view, |ws, _, event, cx| ws.on_detail_event(event, cx));
                 self.stats_view = Some((view, sub));
             }
@@ -619,6 +637,7 @@ impl PlayersWorkspace {
             }
             _ => {}
         }
+        self.sync_stats_active(cx);
         if let Some((view, _)) = &self.insights_view {
             let choices = self.compare_choices();
             view.update(cx, |view, cx| view.set_compare_choices(choices, cx));
@@ -627,15 +646,53 @@ impl PlayersWorkspace {
 
     fn on_detail_event(&mut self, event: &PlayerDetailEvent, cx: &mut Context<Self>) {
         match event {
-            PlayerDetailEvent::OpenPlayer(id) => self.select_entry(PlayerSelection::Real(*id), cx),
+            PlayerDetailEvent::OpenPlayer(selection) => self.select_entry(*selection, cx),
+            PlayerDetailEvent::OpenMatch(match_id) => {
+                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                    match_id: *match_id,
+                    game_no: None,
+                    position_id: None,
+                    decision_no: None,
+                });
+            }
+            PlayerDetailEvent::CompareWith(_) => {
+                self.set_detail_tab(DetailTab::Insights, cx);
+            }
+            PlayerDetailEvent::AnalyzeUnrated => {
+                self.start_analyze_unrated(cx);
+            }
+            PlayerDetailEvent::SearchDecisions(preset) => {
+                cx.emit(WorkspaceEvent::SearchDecisions(preset.clone()));
+            }
+            PlayerDetailEvent::StartLuckCalculation => {
+                if let Some((view, _)) = &self.stats_view {
+                    view.update(cx, |view, cx| view.start_luck_calculation(cx));
+                }
+            }
+            PlayerDetailEvent::PrefChanged(update) => {
+                if cx.has_global::<crate::local_state::LocalUiState>() {
+                    cx.update_global::<crate::local_state::LocalUiState, _>(|state, _| {
+                        match update {
+                            PlayersPrefUpdate::DicePhase(v) => state.players.dice_phase = v.clone(),
+                            PlayersPrefUpdate::LuckMode(v) => state.players.luck_mode = v.clone(),
+                            PlayersPrefUpdate::RankingMode(v) => {
+                                state.players.ranking_mode = v.clone()
+                            }
+                            PlayersPrefUpdate::RadarCapped(v) => state.players.radar_capped = *v,
+                        }
+                        #[cfg(not(test))]
+                        state.save_debounced(crate::local_state::LocalUiState::default_path());
+                    });
+                }
+            }
             PlayerDetailEvent::Workspace(event) => cx.emit((**event).clone()),
             PlayerDetailEvent::FilterChanged(filter) => {
-                // The other tab opens again with the same filters.
                 self.insight_filter = *filter;
-                match self.detail_tab {
-                    DetailTab::Stats => self.insights_view = None,
-                    DetailTab::Insights => self.stats_view = None,
-                    DetailTab::Profile => {}
+                if let Some((view, _)) = &self.stats_view {
+                    view.update(cx, |view, cx| view.set_filter(*filter, cx));
+                }
+                if self.detail_tab != DetailTab::Insights {
+                    self.insights_view = None;
                 }
             }
         }
@@ -2598,7 +2655,7 @@ mod tests {
             window.click("player-detail-tab-stats", cx);
             window.render_frame(cx);
             assert_eq!(workspace.read(cx).detail_tab, DetailTab::Stats);
-            assert!(window.find("player-stats-trend-0-gnubg-2ply").visible());
+            assert!(window.find("player-stats-trend").visible());
             window.click("player-detail-tab-insights", cx);
             window.render_frame(cx);
             assert!(window.find("player-insights").visible());
