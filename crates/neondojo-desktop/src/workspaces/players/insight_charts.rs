@@ -456,22 +456,30 @@ pub(super) fn cube_quadrant(
                 p.muted,
                 TextAlign::Center,
             );
-            // Each name goes right, left, above or below its dot, wherever it
-            // does not cover a name placed before it.
-            let mut placed: Vec<Bounds<Pixels>> = Vec::new();
-            for pt in &points {
-                let center = at(pt.doubling, pt.taking);
+            // Each name goes right, left, above or below its dot: the first
+            // spot inside the chart that covers no dot and no earlier name.
+            let centers: Vec<_> = points.iter().map(|pt| at(pt.doubling, pt.taking)).collect();
+            let mut taken: Vec<Bounds<Pixels>> = centers
+                .iter()
+                .map(|center| Bounds {
+                    origin: *center - point(px(6.0), px(6.0)),
+                    size: size(px(12.0), px(12.0)),
+                })
+                .collect();
+            for (pt, center) in points.iter().zip(&centers) {
                 paint_marker_dot(
                     window,
-                    center,
+                    *center,
                     px(5.0),
                     pt.color,
                     Some((p.surface, px(1.5))),
                 );
+            }
+            for (index, (pt, &center)) in points.iter().zip(&centers).enumerate() {
                 let width = px(pt.label.chars().count() as f32 * LABEL_SIZE * 0.6);
                 let spots = [
-                    (point(px(8.0), px(-7.0)), TextAlign::Left),
-                    (point(px(-8.0), px(-7.0)), TextAlign::Right),
+                    (point(px(9.0), px(-7.0)), TextAlign::Left),
+                    (point(px(-9.0), px(-7.0)), TextAlign::Right),
                     (point(px(0.0), px(-22.0)), TextAlign::Center),
                     (point(px(0.0), px(8.0)), TextAlign::Center),
                 ];
@@ -487,14 +495,22 @@ pub(super) fn cube_quadrant(
                         size: size(width, px(LABEL_SIZE * 1.25)),
                     }
                 };
+                let free = |spot| {
+                    let area = area(spot);
+                    area.left() >= bounds.left()
+                        && area.right() <= bounds.right()
+                        && area.top() >= bounds.top()
+                        && area.bottom() <= bounds.bottom()
+                        && !taken
+                            .iter()
+                            .enumerate()
+                            .any(|(other, rect)| other != index && rect.intersects(&area))
+                };
                 let (offset, align) = spots
                     .into_iter()
-                    .find(|&spot| {
-                        let area = area(spot);
-                        !placed.iter().any(|other| other.intersects(&area))
-                    })
+                    .find(|&spot| free(spot))
                     .unwrap_or(spots[0]);
-                placed.push(area((offset, align)));
+                taken.push(area((offset, align)));
                 label(window, cx, &pt.label, center + offset, pt.color, align);
             }
         },
