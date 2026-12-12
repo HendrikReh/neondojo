@@ -32,11 +32,13 @@ pub(crate) mod sqlite;
 /// Rates use the PR scale: 500 × average normalized loss per decision.
 pub const RATE_SCALE: f64 = 500.0;
 /// Rivals listed in Stats.
-pub const MAX_RIVALS: usize = 8;
+pub const MAX_RIVALS: usize = 25;
 /// Latest results shown per rival.
 pub const RECENT_RESULTS: usize = 5;
 /// Decisions returned for one insight at most.
 pub const MAX_INSIGHT_DECISIONS: usize = 20;
+/// Minimum analysed matches required to report earlier-vs-recent trend deltas.
+pub const MIN_TREND_MATCHES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
@@ -45,6 +47,17 @@ pub enum InsightPlayer {
     Profile(Uuid),
     /// A virtual profile with all its members.
     Virtual(Uuid),
+}
+
+/// Match format filter shared by Stats and Insights.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "length", rename_all = "snake_case")]
+pub enum MatchFormatFilter {
+    #[default]
+    All,
+    MatchPlay,
+    Money,
+    ExactLength(u16),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,6 +69,46 @@ pub struct PlayerStatsQuery {
     /// Count only matches played without learning aids: the sides that can
     /// enter a performance rating.
     pub independent_only: bool,
+    /// Restrict to matches in one library database; `None` counts every database.
+    #[serde(default)]
+    pub database_id: Option<Uuid>,
+    /// Restrict by match format (all, match play, money, or exact match length).
+    #[serde(default)]
+    pub format: MatchFormatFilter,
+    /// Restrict to the most recent `N` matches matching the other filters.
+    #[serde(default)]
+    pub last_n_matches: Option<usize>,
+}
+
+impl PlayerStatsQuery {
+    /// All-time query for one player with default filters.
+    pub fn new(player: InsightPlayer) -> Self {
+        Self {
+            player,
+            since: None,
+            independent_only: false,
+            database_id: None,
+            format: MatchFormatFilter::All,
+            last_n_matches: None,
+        }
+    }
+}
+
+/// Count of analysed matches by displayed analysis source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct AnalysisSourceMix {
+    pub native_matches: usize,
+    pub imported_matches: usize,
+}
+
+impl AnalysisSourceMix {
+    pub fn total(&self) -> usize {
+        self.native_matches + self.imported_matches
+    }
+
+    pub fn is_mixed(&self) -> bool {
+        self.native_matches > 0 && self.imported_matches > 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,9 +169,16 @@ pub struct RivalStats {
     pub profile_id: Option<Uuid>,
     pub name: String,
     pub record: MatchRecord,
+    /// Matches against this rival with analysed decisions of the player.
+    pub analysed_matches: usize,
     /// Pooled rates over the analysed matches against this rival.
     pub rate: Option<f64>,
     pub opponent_rate: Option<f64>,
+    /// Pooled checker and cube rates of the player against this rival.
+    pub own_checker_rate: Option<f64>,
+    pub own_cube_rate: Option<f64>,
+    /// Average net luck per match against this rival (over matches with luck).
+    pub avg_net_luck: Option<f64>,
     /// Latest results first.
     pub recent: Vec<MatchOutcome>,
 }
@@ -217,6 +277,9 @@ pub struct LuckPoint {
     /// Summed luck of the player's and the opponent's rolls, in normalized equity.
     pub own: f64,
     pub opponent: f64,
+    /// Evaluated rolls of the player and the opponent in this match.
+    pub own_rolls: u32,
+    pub opponent_rolls: u32,
     /// Rolls left out because their score or rules cannot be evaluated.
     pub skipped_rolls: usize,
 }
@@ -225,6 +288,12 @@ impl LuckPoint {
     /// The player's luck minus the opponent's.
     pub fn net(&self) -> f64 {
         self.own - self.opponent
+    }
+
+    /// Net luck per 100 evaluated rolls in this match.
+    pub fn net_per_100_rolls(&self) -> Option<f64> {
+        let rolls = u64::from(self.own_rolls) + u64::from(self.opponent_rolls);
+        (rolls > 0).then(|| 100.0 * self.net() / rolls as f64)
     }
 }
 
@@ -236,8 +305,45 @@ pub struct LuckStats {
     pub pending: usize,
     /// Matches with calculated luck, oldest first.
     pub points: Vec<LuckPoint>,
-    /// How the luck was calculated, such as `neongammon_1ply_v1`.
+    /// Total evaluated rolls of the player and the opponent across `points`.
+    pub total_own_rolls: u64,
+    pub total_opponent_rolls: u64,
+    /// Net luck per 100 evaluated rolls across all points.
+    pub luck_per_100_rolls: Option<f64>,
+    /// How the luck was calculated, such as `neongammon_5.0.0_1ply_v1`.
     pub method: &'static str,
+}
+
+/// One match with both analysed error rates (both sides) and calculated luck.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SkillVsLuckPoint {
+    pub match_id: Uuid,
+    pub outcome: MatchOutcome,
+    /// Player's overall PR-scale rate for this match.
+    pub own_rate: f64,
+    /// Opponent's overall PR-scale rate for this match.
+    pub opponent_rate: f64,
+    /// Player's net luck (`own - opponent`) for this match.
+    pub net_luck: f64,
+}
+
+impl SkillVsLuckPoint {
+    /// Positive when the player had a lower (better) rate than the opponent.
+    pub fn skill_advantage(&self) -> f64 {
+        self.opponent_rate - self.own_rate
+    }
+}
+
+/// Summary of matches that have both analysed rates and calculated luck.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SkillVsLuckStats {
+    pub paired_matches: usize,
+    /// Paired matches where `own_rate < opponent_rate`.
+    pub outplayed_matches: usize,
+    /// Paired matches won by the player.
+    pub won_matches: usize,
+    /// Paired matches, oldest first.
+    pub points: Vec<SkillVsLuckPoint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -249,6 +355,8 @@ pub struct PlayerStats {
     pub rivals: Vec<RivalStats>,
     pub dice: DiceStats,
     pub luck: LuckStats,
+    pub skill_vs_luck: SkillVsLuckStats,
+    pub analysis_sources: AnalysisSourceMix,
 }
 
 /// A group of decisions compared in Insights: the checker plays of one game
@@ -333,6 +441,14 @@ pub struct CategoryInsight {
     pub opponent: Rate,
     /// See [`impact`]; positive values are weaknesses.
     pub impact: Option<f64>,
+    /// Own decisions with equity loss >= error threshold.
+    pub errors_ge_error: u64,
+    /// Own decisions with equity loss >= blunder threshold.
+    pub blunders: u64,
+    /// Summed equity loss of own blunders.
+    pub blunder_loss: f64,
+    /// Recent-half PR-scale rate minus earlier-half PR-scale rate (negative = improving).
+    pub trend_delta: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -342,6 +458,11 @@ pub struct ThemeInsight {
     pub own: Rate,
     pub opponent: Rate,
     pub impact: Option<f64>,
+    pub errors_ge_error: u64,
+    pub blunders: u64,
+    pub blunder_loss: f64,
+    /// Recent-half PR-scale loss per checker play minus earlier-half (negative = improving).
+    pub trend_delta: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -350,6 +471,11 @@ pub struct NoteInsight {
     pub own: Rate,
     pub opponent: Rate,
     pub impact: Option<f64>,
+    pub errors_ge_error: u64,
+    pub blunders: u64,
+    pub blunder_loss: f64,
+    /// Recent-half PR-scale loss per checker play minus earlier-half (negative = improving).
+    pub trend_delta: Option<f64>,
 }
 
 /// One type of cube error: how often it happened among the decisions where
@@ -357,13 +483,29 @@ pub struct NoteInsight {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct CubeErrorCount {
     pub errors: usize,
+    pub errors_ge_error: u64,
+    pub blunders: u64,
+    pub blunder_loss: f64,
     pub loss: f64,
     pub opportunities: usize,
+    /// Recent-half PR-scale loss per opportunity minus earlier-half (negative = improving).
+    pub trend_delta: Option<f64>,
 }
 
 impl CubeErrorCount {
     pub fn share(&self) -> Option<f64> {
         (self.opportunities > 0).then(|| self.errors as f64 / self.opportunities as f64)
+    }
+}
+
+fn equity_loss_bias(positive: &CubeErrorCount, negative: &CubeErrorCount) -> Option<f64> {
+    let total = positive.loss + negative.loss;
+    if total > 0.0 {
+        Some((positive.loss - negative.loss) / total)
+    } else if positive.opportunities > 0 || negative.opportunities > 0 {
+        Some(0.0)
+    } else {
+        None
     }
 }
 
@@ -376,16 +518,22 @@ pub struct CubeTendency {
 }
 
 impl CubeTendency {
-    /// Positive when the player doubles too early, negative when too late:
-    /// the share of wrong doubles minus the share of missed doubles.
+    /// Equity-loss-weighted doubling bias in `[-1.0, 1.0]`: positive when the
+    /// player loses more equity to wrong doubles (doubles too early), negative
+    /// when they lose more to missed doubles (doubles too late).
+    /// Returns `Some(0.0)` when doubling opportunities exist with zero loss on
+    /// both sides, and `None` when there is neither loss nor opportunity.
     pub fn doubling(&self) -> Option<f64> {
-        Some(self.wrong_doubles.share()? - self.missed_doubles.share()?)
+        equity_loss_bias(&self.wrong_doubles, &self.missed_doubles)
     }
 
-    /// Positive when the player takes too much, negative when they pass too
-    /// much: the share of wrong takes minus the share of wrong passes.
+    /// Equity-loss-weighted taking bias in `[-1.0, 1.0]`: positive when the
+    /// player loses more equity to wrong takes (takes too much), negative when
+    /// they lose more to wrong passes (passes too much).
+    /// Returns `Some(0.0)` when taking opportunities exist with zero loss on
+    /// both sides, and `None` when there is neither loss nor opportunity.
     pub fn taking(&self) -> Option<f64> {
-        Some(self.wrong_takes.share()? - self.wrong_passes.share()?)
+        equity_loss_bias(&self.wrong_takes, &self.wrong_passes)
     }
 
     pub(crate) fn count_mut(&mut self, kind: MistakeKind) -> Option<&mut CubeErrorCount> {
@@ -399,6 +547,126 @@ impl CubeTendency {
     }
 }
 
+/// Match-score bucket of a decision, from the deciding player's perspective.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreSituation {
+    Money,
+    /// 1-away vs 1-away (double match point).
+    Dmp,
+    /// 2-away vs >2-away.
+    GammonGo,
+    /// >2-away vs 2-away.
+    GammonSave,
+    /// Match play where the deciding player needs more points than the opponent.
+    Trailing,
+    /// Match play where both sides need the same number of points (other than DMP).
+    Even,
+    /// Match play where the deciding player needs fewer points than the opponent.
+    Leading,
+}
+
+impl ScoreSituation {
+    pub const ALL: [Self; 7] = [
+        Self::Money,
+        Self::Dmp,
+        Self::GammonGo,
+        Self::GammonSave,
+        Self::Trailing,
+        Self::Even,
+        Self::Leading,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Money => "money",
+            Self::Dmp => "dmp",
+            Self::GammonGo => "gammon_go",
+            Self::GammonSave => "gammon_save",
+            Self::Trailing => "trailing",
+            Self::Even => "even",
+            Self::Leading => "leading",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.label() == label)
+    }
+
+    pub fn classify(
+        match_length: i32,
+        away_own: Option<i32>,
+        away_opponent: Option<i32>,
+    ) -> Option<Self> {
+        if match_length == 0 {
+            return Some(Self::Money);
+        }
+        let (own, opp) = (away_own?, away_opponent?);
+        if own == 1 && opp == 1 {
+            Some(Self::Dmp)
+        } else if own == 2 && opp > 2 {
+            Some(Self::GammonGo)
+        } else if own > 2 && opp == 2 {
+            Some(Self::GammonSave)
+        } else if own > opp {
+            Some(Self::Trailing)
+        } else if own == opp {
+            Some(Self::Even)
+        } else {
+            Some(Self::Leading)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScoreSituationInsight {
+    pub situation: ScoreSituation,
+    pub own: Rate,
+    pub opponent: Rate,
+    pub own_checker: Rate,
+    pub own_cube: Rate,
+    pub impact: Option<f64>,
+    pub errors_ge_error: u64,
+    pub blunders: u64,
+    pub blunder_loss: f64,
+}
+
+/// Cube decisions in one stage (initial double, redouble, initial take, or recube take).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct CubeStageCount {
+    pub opportunities: usize,
+    pub errors: usize,
+    pub errors_ge_error: u64,
+    pub blunders: u64,
+    pub blunder_loss: f64,
+    pub loss: f64,
+}
+
+impl CubeStageCount {
+    /// 500 × average loss per opportunity; `None` without opportunities.
+    pub fn rate(&self) -> Option<f64> {
+        (self.opportunities > 0).then(|| RATE_SCALE * self.loss / self.opportunities as f64)
+    }
+
+    /// Share of opportunities with equity loss >= error threshold.
+    pub fn error_rate(&self) -> Option<f64> {
+        (self.opportunities > 0).then(|| self.errors_ge_error as f64 / self.opportunities as f64)
+    }
+}
+
+/// Initial-cube vs recube breakdown of the player's cube decisions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct CubeStageBreakdown {
+    /// `cube_offer` when `cube_owner = 'centered'`.
+    pub initial_double: CubeStageCount,
+    /// `cube_offer` when `cube_owner = 'self'`.
+    pub redouble: CubeStageCount,
+    /// `cube_response` when `cube_value = 1`.
+    pub initial_take: CubeStageCount,
+    /// `cube_response` when `cube_value >= 2`.
+    pub recube_take: CubeStageCount,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlayerInsights {
     pub record: MatchRecord,
@@ -406,12 +674,23 @@ pub struct PlayerInsights {
     /// against an opponent.
     pub matches: usize,
     pub analysed_matches: usize,
+    pub analysis_sources: AnalysisSourceMix,
     pub own: Rate,
     pub opponent: Rate,
     pub own_checker: Rate,
     pub opponent_checker: Rate,
     pub own_cube: Rate,
     pub opponent_cube: Rate,
+    /// Total own errors >= error threshold across all analysed decisions.
+    pub errors_ge_error: u64,
+    /// Total own blunders (>= blunder threshold) across all analysed decisions.
+    pub blunders: u64,
+    /// Summed equity loss of own blunders.
+    pub blunder_loss: f64,
+    /// Own blunders per 100 analysed decisions.
+    pub blunder_rate: Option<f64>,
+    /// Fraction of total own equity loss coming from blunders (0.0..=1.0).
+    pub blunder_loss_share: Option<f64>,
     /// Average net luck per match with calculated luck.
     pub luck_per_match: Option<f64>,
     /// [`InsightCategory::ALL`] order.
@@ -422,6 +701,9 @@ pub struct PlayerInsights {
     pub notes: Vec<NoteInsight>,
     pub cube: CubeTendency,
     pub opponent_cube_tendency: CubeTendency,
+    /// [`ScoreSituation::ALL`] order.
+    pub score_situations: Vec<ScoreSituationInsight>,
+    pub cube_stages: CubeStageBreakdown,
 }
 
 /// Which decisions of the player an insight lists.
@@ -527,21 +809,102 @@ mod tests {
     }
 
     #[test]
-    fn cube_tendency_compares_shares_of_the_opportunities() {
-        let tendency = CubeTendency {
+    fn cube_tendency_uses_equity_loss_weighted_bias() {
+        // Reckless doubler: huge wrong doubles across many no-double turns,
+        // only 1 small missed double out of 5 opportunities.
+        // Old opportunity-share formula gave (5/200 - 1/5) = -0.175 ("Doubles late").
+        // Equity-loss bias correctly plots strongly positive ("Doubles early").
+        let reckless = CubeTendency {
             wrong_doubles: CubeErrorCount {
-                errors: 2,
-                loss: 0.1,
-                opportunities: 20,
+                errors: 5,
+                loss: 0.80,
+                opportunities: 200,
+                ..CubeErrorCount::default()
             },
             missed_doubles: CubeErrorCount {
-                errors: 3,
-                loss: 0.3,
-                opportunities: 10,
+                errors: 1,
+                loss: 0.05,
+                opportunities: 5,
+                ..CubeErrorCount::default()
             },
             ..CubeTendency::default()
         };
-        assert!((tendency.doubling().unwrap() - (0.1 - 0.3)).abs() < 1e-12);
-        assert_eq!(tendency.taking(), None);
+        let bias = reckless.doubling().unwrap();
+        assert!(bias > 0.0, "expected positive bias, got {bias}");
+        assert!((bias - (0.80 - 0.05) / (0.80 + 0.05)).abs() < 1e-12);
+        // Only doubling has data: taking returns None for 1D partial plotting.
+        assert_eq!(reckless.taking(), None);
+
+        // Zero loss with opportunities returns Some(0.0); no opportunities and no loss returns None.
+        let perfect_doubler = CubeTendency {
+            wrong_doubles: CubeErrorCount {
+                opportunities: 10,
+                ..CubeErrorCount::default()
+            },
+            ..CubeTendency::default()
+        };
+        assert_eq!(perfect_doubler.doubling(), Some(0.0));
+        assert_eq!(perfect_doubler.taking(), None);
+        assert_eq!(CubeTendency::default().doubling(), None);
+        assert_eq!(CubeTendency::default().taking(), None);
+
+        // Taking axis works symmetrically even when doubling is empty.
+        let loose_taker = CubeTendency {
+            wrong_takes: CubeErrorCount {
+                errors: 3,
+                loss: 0.45,
+                opportunities: 15,
+                ..CubeErrorCount::default()
+            },
+            wrong_passes: CubeErrorCount {
+                errors: 1,
+                loss: 0.05,
+                opportunities: 20,
+                ..CubeErrorCount::default()
+            },
+            ..CubeTendency::default()
+        };
+        assert_eq!(loose_taker.doubling(), None);
+        assert!((loose_taker.taking().unwrap() - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn score_situation_classification_covers_all_buckets() {
+        assert_eq!(
+            ScoreSituation::classify(0, None, None),
+            Some(ScoreSituation::Money)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(1), Some(1)),
+            Some(ScoreSituation::Dmp)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(2), Some(5)),
+            Some(ScoreSituation::GammonGo)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(5), Some(2)),
+            Some(ScoreSituation::GammonSave)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(2), Some(2)),
+            Some(ScoreSituation::Even)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(6), Some(4)),
+            Some(ScoreSituation::Trailing)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(4), Some(6)),
+            Some(ScoreSituation::Leading)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(1), Some(4)),
+            Some(ScoreSituation::Leading)
+        );
+        assert_eq!(
+            ScoreSituation::classify(7, Some(4), Some(1)),
+            Some(ScoreSituation::Trailing)
+        );
     }
 }

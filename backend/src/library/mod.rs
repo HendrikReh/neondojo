@@ -60,11 +60,11 @@ pub static SCHEMA: Schema = Schema {
     steps: &[
         version_1, version_2, version_3, version_4, version_5, version_6, version_7, version_8,
         version_9, version_10, version_11, version_12, version_13, version_14, version_15,
-        version_16,
+        version_16, version_17,
     ],
     functions: functions::register,
     // Released schemas are immutable. Add future changes in a new step.
-    latest_unreleased: false,
+    latest_unreleased: true,
 };
 
 /// Canonical JSON of the seeded `'Standard'` profile. Empty opening-book paths
@@ -228,6 +228,11 @@ fn version_15(tx: &Transaction<'_>) -> Result<()> {
 
 fn version_16(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("schema_v16.sql"))?;
+    Ok(())
+}
+
+fn version_17(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("schema_v17.sql"))?;
     Ok(())
 }
 

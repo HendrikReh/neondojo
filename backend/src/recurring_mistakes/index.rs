@@ -13,7 +13,7 @@ use crate::{api::ApiResult, databases::MatchDate};
 use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
-pub(super) const INDEX_VERSION: &str = "4";
+pub(super) const INDEX_VERSION: &str = "5";
 /// Loads of one match per worker pass while its saved decisions keep changing.
 pub(super) const MAX_PUBLISH_ATTEMPTS: usize = 3;
 pub(super) const CHANGED: &str =

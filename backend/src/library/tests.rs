@@ -459,6 +459,10 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         steps: super::SCHEMA.steps.split_at(10).0,
         ..V1
     };
+    static V16: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(16).0,
+        ..V1
+    };
     for (schema, has_source) in [
         (&V1, false),
         (&V1, true),
@@ -471,6 +475,7 @@ async fn previous_versions_upgrade_without_changing_reviewed_cards_or_anki_notes
         (&V8, true),
         (&V9, true),
         (&V10, true),
+        (&V16, true),
     ] {
         let fixture = fixture();
         let store = Store::open(fixture.path.clone(), schema).await?;
