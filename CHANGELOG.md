@@ -6,6 +6,16 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-12
+
+### Added
+
+- **Miami board.** Choose **Miami** in **Settings → Board** for a turquoise wood cabinet, coral-pink playing surface, butter-yellow and seafoam points, and ivory and cobalt marble checkers. [Board artwork](docs/reference/settings.md#board-artwork)
+
+### Fixed
+
+- **Board visibility during cube decisions.** When an opponent doubles in **Play**, the lighter backdrop lets you inspect the position before taking or passing. [Rolls, checker moves, and the cube](docs/reference/playing.md#rolls-checker-moves-and-the-cube)
+
 ## [2.7.0] - 2026-12-11
 
 ### Added
@@ -410,7 +420,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/HendrikReh/neondojo/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/HendrikReh/neondojo/compare/v2.6.1...v2.7.0
 [2.6.1]: https://github.com/HendrikReh/neondojo/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/HendrikReh/neondojo/compare/v2.5.0...v2.6.0

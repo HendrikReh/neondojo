@@ -89,4 +89,4 @@ format = "pymdownx.superfences.fence_code_format"
 [project.extra]
 # Shown statically in docs-theme/partials/source.html because the repository is private
 # (unauthenticated GitHub API requests from the browser return 404).
-release_version = "v2.7.0"
+release_version = "v2.8.0"
