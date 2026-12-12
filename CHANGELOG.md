@@ -6,6 +6,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-12
+
 ### Added
 
 - **Player Stats and Insights.** A profile in **Player database** has **Profile**, **Stats** and **Insights** tabs. **Stats** shows the record, PR over time, results and loss rates by match length, rivals, dice and the luck of each match, calculated with NeonGammon and kept in the library. **Insights** compares the player's equity loss with their opponents' by game plan, cube decision, checker theme and coach's note, ranks strengths and weaknesses, and opens the largest errors of a group for practice. Another profile can be overlaid for comparison. [Stats and Insights](docs/reference/library.md#stats-and-insights)
@@ -13,6 +15,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 ### Changed
 
 - **Player database.** The PR charts moved to **Stats**, and **Rivals** there replaces the opponent table of the current match page. Opening a library rebuilds its decision index once to add the checker themes.
+- **Play scoreboard.** In **Play**, a scoreboard between the player cards shows both scores on large tiles around the match length, the points each player still needs, the game number, and the Crawford or post-Crawford game. Money games count points won. The player cards no longer repeat the score. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+- **Collapsible move history.** **Collapse move history** shrinks the **Play** move history to a slim rail with the move count, so the board gets the freed width. NeonDojo remembers the choice. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+- **PureTD 0.1.4 with the 5L-Wide money network.** PureTD runs on release 0.1.4, and cubeful money play and analysis use its wider 5L-Wide network (`20510cbd`). Match play keeps the 5-outcome cubeless network. Saved results keep their recorded engine. Work started on the earlier network, such as an unfinished analysis job, stops with a message that the PureTD weights changed; start it again. [PureTD](docs/reference/settings.md#puretd)
+- **User guide screenshots.** The user guide shows the current app with the **Ocean** interface in **Dark** mode and the **Pelagic** board.
 
 ## [2.8.0] - 2026-12-12
 
@@ -428,7 +434,8 @@ First tagged release (as BG Tutor), covering everything since the initial commit
 
 - Fixed XG import edge cases (inactive cube placeholders, open money sessions, compact notation), GNUbg take/pass equity normalization, restore position context, terminal job status timestamps, GNUbg health checks during startup, archived duel evaluations, double/pause retention after checker errors, move-preview restoration, and preserving completed position analyses during recalculation.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/HendrikReh/neondojo/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/HendrikReh/neondojo/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/HendrikReh/neondojo/compare/v2.6.1...v2.7.0
 [2.6.1]: https://github.com/HendrikReh/neondojo/compare/v2.6.0...v2.6.1

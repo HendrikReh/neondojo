@@ -1,6 +1,6 @@
 [package]
 name = "neondojo"
-version = "2.8.0"
+version = "2.9.0"
 edition = "2024"
 # The SQLite facade integration tests share one binary.
 autotests = false

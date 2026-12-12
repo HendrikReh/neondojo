@@ -55,7 +55,7 @@ const PROB5_MODEL_FILE: &str = "cubeless_prob5_512_512_256_256.bin";
 const BEAROFF_FILE: &str = "bg_bearoff_c.bin";
 
 /// PureTD package version pinned in the workspace lockfile and recorded in new snapshots.
-pub(crate) const ENGINE_VERSION: &str = "0.1.2";
+pub(crate) const ENGINE_VERSION: &str = "0.1.4";
 const DEFAULT_CACHE_MB: usize = 32;
 const MAX_AWAY: i32 = 25;
 
@@ -229,10 +229,13 @@ fn search_err(err: SearchError) -> anyhow::Error {
 }
 
 fn load(snapshot: &PureTdSnapshot) -> Result<Arc<LoadedPureTd>> {
-    // Older NeonDojo builds recorded the adapter as 0.1.0. PureTD 0.1.2
-    // preserves its analysis API and the pinned assets are still checked below.
+    // Older NeonDojo builds recorded the adapter as 0.1.0 or 0.1.2. PureTD 0.1.4
+    // preserves their analysis API and the pinned assets are still checked below.
     ensure!(
-        matches!(snapshot.engine_version.as_str(), ENGINE_VERSION | "0.1.0"),
+        matches!(
+            snapshot.engine_version.as_str(),
+            ENGINE_VERSION | "0.1.2" | "0.1.0"
+        ),
         "This PureTD profile was saved by engine version {}, not {}",
         snapshot.engine_version,
         ENGINE_VERSION
@@ -2099,21 +2102,26 @@ mod tests {
             return;
         };
         let snapshot = PureTdSnapshot::probe(2).await.unwrap();
-        assert_eq!(snapshot.name(), "PureTD (0.1.2)");
+        assert_eq!(snapshot.name(), "PureTD (0.1.4)");
         assert_eq!(
             PureTdSnapshot::installed().await.unwrap().1,
             snapshot.name()
         );
 
-        let mut legacy = snapshot.clone();
-        legacy.engine_version = "0.1.0".into();
-        assert!(Arc::ptr_eq(
-            &load(&snapshot).unwrap(),
-            &load(&legacy).unwrap()
-        ));
+        for version in ["0.1.0", "0.1.2"] {
+            let mut legacy = snapshot.clone();
+            legacy.engine_version = version.into();
+            assert!(Arc::ptr_eq(
+                &load(&snapshot).unwrap(),
+                &load(&legacy).unwrap()
+            ));
+        }
+        let mut unknown = snapshot.clone();
+        unknown.engine_version = "0.0.9".into();
+        assert!(load(&unknown).is_err());
 
         let engine = PureTdEngine::new(snapshot);
-        assert_eq!(engine.verify().await.unwrap(), "PureTD (0.1.2)");
+        assert_eq!(engine.verify().await.unwrap(), "PureTD (0.1.4)");
 
         // Opening 3-1 in money play at 1..=4 ply: best move is 8/5 6/5.
         // At 4-ply (PureTD Analysis3PlyCube), checker plays cap at 3-ply (native 2-ply).

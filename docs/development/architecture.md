@@ -7,7 +7,7 @@
 | [`backend/src/api.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/api.rs)                                                                         | Shared request types, application state and handlers used by the in-process facade |
 | [`backend/src/facade/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/facade) | Typed in-process `BackendFacade` (9 domain modules + broadcast push channels) used by the native GPUI desktop client |
 | [`crates/neongammon-engine/`](https://github.com/HendrikReh/neondojo/tree/main/crates/neongammon-engine) | Built-in Rust port of NeonGammon 5.0.0 (`stage11r` networks, bearoff database, multi-ply search, difficulty presets, and rollouts) |
-| `../puretd/rust/puretd-{nn,search,sys}` | Sibling-repository embedded PureTD 0.1.2 Rust engine (linked via path dependencies in `backend/Cargo.toml`) |
+| `../puretd/rust/puretd-{nn,search,sys}` | Sibling-repository embedded PureTD 0.1.4 Rust engine (linked via path dependencies in `backend/Cargo.toml`) |
 | [`crates/neondojo-rules/`](https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-rules) | Pure-Rust backgammon board rules, legal checker turns, GNUbg IDs, notation, and embedded configuration options (zero async/DB deps) |
 | [`crates/neondojo-i18n/`](https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-i18n) | Native EN/DE localization catalog, ICU plural/variable formatter, live-retranslatable `AppError`, and locale-aware formatters |
 | [`crates/neondojo-board/`](https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-board) | GPU-accelerated GPUI `BoardView`, 9 built-in themes + direct Rust BGBlitz ZIP loader, `ThemeAtlasCache`, 60–120fps animation state, and `rodio` play audio |

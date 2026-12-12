@@ -319,9 +319,9 @@ The full snapshot additionally records note GUIDs and field hashes, note types w
 
 ### User guide screenshots
 
-The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with **Graphite**, **Dark** and **BGBlitz X22**. Use a disposable SQLite library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures). Import the BGBlitz archive through **Settings → Board** and keep the checker set, cube and dice on **Match board**.
+The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with the **Ocean** interface theme in **Dark** mode and the built-in **Pelagic** board, with the checker set, cube and dice on **Match board**. Use a disposable SQLite library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures): `WC2014.xg`, `WC1988-final.txt`, `tutorial.mat`, `game-results-match.sgf` and `hedgehog-cdf-analyzed.ogxm`.
 
-Capture the native window at a consistent size. Crop to the relevant controls, convert the captures to WebP and update the numbered legends and image descriptions when the controls move. Use the existing filenames so guide links stay valid. Run the [documentation site checks](#documentation-site) after replacing images.
+Capture the native window at 1800 × 1140 points on a display at 1× scale, for example with `screencapture -o -l <window id>`. Crop to the relevant controls, convert the captures to WebP and update the numbered legends and image descriptions when the controls move. Use the existing filenames so guide links stay valid, and change `SCREENSHOT_COUNT` in `tools/check_docs_site.py` when you add or remove an image. Run the [documentation site checks](#documentation-site) after replacing images.
 
 ### Native play tests
 
