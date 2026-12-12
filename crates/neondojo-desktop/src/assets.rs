@@ -1,6 +1,6 @@
 //! Embedded SVG asset source for NeonDojo desktop UI.
 //!
-//! Serves NeonDojo's 61 bundled Lucide Outline action icons (`icons/*.svg`) and
+//! Serves NeonDojo's 63 bundled Lucide Outline action icons (`icons/*.svg`) and
 //! brand mark (`neondojo-logo.svg`), falling back to `gpui_kit::assets::Assets`
 //! for built-in component chrome.
 
@@ -56,7 +56,7 @@ mod tests {
     use crate::ui::icons::ActionIconName;
 
     #[test]
-    fn loads_brand_logo_and_all_61_action_icons() {
+    fn loads_brand_logo_and_all_63_action_icons() {
         let assets = NeonAssets;
         let logo = assets
             .load(LOGO_PATH)
@@ -65,7 +65,7 @@ mod tests {
         assert!(!logo.is_empty());
         assert!(std::str::from_utf8(&logo).unwrap().contains("<svg"));
 
-        assert_eq!(ActionIconName::ALL.len(), 61);
+        assert_eq!(ActionIconName::ALL.len(), 63);
         for &icon in ActionIconName::ALL {
             let path = icon.asset_path();
             let bytes = assets
@@ -77,6 +77,6 @@ mod tests {
         }
 
         let listed = assets.list("icons/").expect("list icons/");
-        assert!(listed.len() >= 61);
+        assert!(listed.len() >= 63);
     }
 }

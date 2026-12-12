@@ -22,5 +22,6 @@ NeonDojo uses [Lucide Outline](https://lucide.dev/icons/) with a stroke width of
 | Settings | [settings](https://lucide.dev/icons/settings) | Open the configuration |
 | Close / Cancel | [x](https://lucide.dev/icons/x) | Close the current view |
 | Confirm | [check](https://lucide.dev/icons/check) | Confirm a selection or change |
+| Collapse / expand side panel | [panel-left-close](https://lucide.dev/icons/panel-left-close) / [panel-left-open](https://lucide.dev/icons/panel-left-open) | Shrink a side panel to a rail or restore it |
 
 Display rules: include Lucide icons through `ActionIcon`, at 20 px by default in buttons. Use rounded line caps and inherit the text color of the surrounding element. Show icon and text together on primary actions; use icon-only buttons only for well-known, space-critical actions with an understandable accessible name and a tooltip. Click targets are at least 44 × 44 px. Use red for destructive actions and the accent color for the main action currently available, and keep disabled actions recognizable. Do not mix with emoji or filled icons.

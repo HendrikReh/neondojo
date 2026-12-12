@@ -1388,6 +1388,8 @@
     "next_game": "Nächstes Spiel",
     "thinking": "Der Bot denkt nach…",
     "history": "Zugverlauf",
+    "collapseHistory": "Zugverlauf einklappen",
+    "expandHistory": "Zugverlauf ausklappen",
     "you": "Du",
     "bot": "Bot",
     "select": "Zeige auf einen Checker, um sein Ziel zu sehen. Klicke, um ihn zu ziehen. Sind beide Würfel spielbar, hat der erste Vorrang.",

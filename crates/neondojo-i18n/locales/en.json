@@ -1388,6 +1388,8 @@
     "next_game": "Next game",
     "thinking": "The bot is thinking…",
     "history": "Move history",
+    "collapseHistory": "Collapse move history",
+    "expandHistory": "Expand move history",
     "you": "You",
     "bot": "Bot",
     "select": "Hover over a checker to preview its destination. Click to move it. If both dice can be used, the first die takes priority.",

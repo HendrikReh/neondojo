@@ -278,9 +278,22 @@ pub struct PlayHistoryCallbacks {
     pub on_export_sgf: PlayVoidCallback,
     pub on_open_learning_review: PlayVoidCallback,
     pub on_open_study_report: PlayArgCallback<Uuid>,
+    pub on_toggle_collapsed: PlayVoidCallback,
 }
 
-/// Renders the scrollable left-hand move history column.
+/// Icon for the collapse toggle: a side-panel glyph beside the board, a
+/// disclosure chevron when the panel sits below the board in narrow windows.
+fn history_toggle_icon(collapsed: bool, narrow: bool) -> ActionIconName {
+    match (narrow, collapsed) {
+        (false, false) => ActionIconName::PanelClose,
+        (false, true) => ActionIconName::PanelOpen,
+        (true, false) => ActionIconName::Collapse,
+        (true, true) => ActionIconName::Expand,
+    }
+}
+
+/// Renders the move history column: the full scrollable list, or when
+/// `collapsed`, a slim rail (beside the board) or header row (below it).
 #[allow(clippy::too_many_arguments)]
 pub fn render_play_history_panel(
     session: &PlaySession,
@@ -293,6 +306,7 @@ pub fn render_play_history_panel(
     show_review_actions: bool,
     paused: bool,
     narrow: bool,
+    collapsed: bool,
     palette: NeonPalette,
     cb: PlayHistoryCallbacks,
     cx: &App,
@@ -301,6 +315,84 @@ pub fn render_play_history_panel(
     let p = palette;
     let start = visible_history_start(session);
     let visible_history = session.history.get(start..).unwrap_or(&[]);
+    let total_turns = visible_history.len();
+    let count_text = format_int(locale, total_turns as i64);
+    let count = div()
+        .id("play-history-count")
+        .test_support()
+        .aria_label(count_text.clone())
+        .text_meta()
+        .tabular_nums()
+        .text_color(p.muted)
+        .child(count_text);
+    let toggle = {
+        let on_toggle = cb.on_toggle_collapsed.clone();
+        let key = if collapsed {
+            "expandHistory"
+        } else {
+            "collapseHistory"
+        };
+        ActionButton::new("play-history-toggle")
+            .icon(history_toggle_icon(collapsed, narrow))
+            .tooltip(I18n::t(locale, "play", key))
+            .compact()
+            .ghost()
+            .palette(p)
+            .on_click(move |_: &ClickEvent, window, cx| on_toggle(window, cx))
+    };
+    let panel = div()
+        .id("play-history-panel")
+        .test_support()
+        .v_flex()
+        .flex_shrink_0()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.surface);
+
+    if collapsed && !narrow {
+        // A slim rail beside the board keeps only the toggle and move count,
+        // so the board takes the freed width.
+        return panel
+            .h_full()
+            .items_center()
+            .gap(px(8.0))
+            .p(px(4.0))
+            .child(toggle)
+            .child(count)
+            .into_any_element();
+    }
+
+    let header = div()
+        .h_flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_panel()
+                .text_color(p.text)
+                .child(I18n::t(locale, "play", "history")),
+        )
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(count)
+                .child(toggle),
+        );
+
+    if collapsed {
+        // Below the board in narrow windows only the header row remains.
+        return panel
+            .w_full()
+            .px(px(12.0))
+            .py(px(4.0))
+            .child(header)
+            .into_any_element();
+    }
+
     let current = selected_index.or_else(|| {
         visible_history
             .len()
@@ -404,7 +496,6 @@ pub fn render_play_history_panel(
         })
         .collect();
 
-    let total_turns = prepared.len();
     let on_select = cb.on_select.clone();
     // Use a standard scrollable vertical flex container instead of `uniform_list`
     // because rows with a retry note (`corrected_note`) or `GameResultSummaryView`
@@ -475,10 +566,7 @@ pub fn render_play_history_panel(
     let on_study = cb.on_open_study_report.clone();
     let study_match_id = session.library_match_id;
 
-    div()
-        .id("play-history-panel")
-        .test_support()
-        .v_flex()
+    panel
         .when(narrow, |el| el.w_full().h(gpui_kit::relative(0.25)))
         .when(!narrow, |el| {
             el.w(gpui_kit::relative(0.18))
@@ -486,39 +574,9 @@ pub fn render_play_history_panel(
                 .max_w(px(360.0))
                 .h_full()
         })
-        .flex_shrink_0()
         .gap(px(8.0))
         .p(px(12.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(p.border)
-        .bg(p.surface)
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(p.border)
-                .child(
-                    div()
-                        .text_panel()
-                        .text_color(p.text)
-                        .child(I18n::t(locale, "play", "history")),
-                )
-                .child({
-                    let count_text = format_int(locale, total_turns as i64);
-                    div()
-                        .id("play-history-count")
-                        .test_support()
-                        .aria_label(count_text.clone())
-                        .text_meta()
-                        .tabular_nums()
-                        .text_color(p.muted)
-                        .child(count_text)
-                }),
-        )
+        .child(header.pb(px(6.0)).border_b_1().border_color(p.border))
         .child(list)
         .child(
             div()

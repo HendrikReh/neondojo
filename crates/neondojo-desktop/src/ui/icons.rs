@@ -1,6 +1,6 @@
 //! Bundled Lucide Outline action icons (`assets/icons/*.svg`) and brand logo.
 //!
-//! Covers all 61 semantic icons specified in `docs/design/action-icons-proposal.md`.
+//! Covers all 63 semantic icons specified in `docs/design/action-icons-proposal.md`.
 
 use crate::assets::{LOGO_PATH, NeonAssets};
 use gpui_kit::{
@@ -52,6 +52,8 @@ pub enum ActionIconName {
     Next,
     Notes,
     Open,
+    PanelClose,
+    PanelOpen,
     Pass,
     Pause,
     Play,
@@ -78,7 +80,7 @@ pub enum ActionIconName {
 }
 
 impl ActionIconName {
-    /// Complete catalogue of all 61 embedded action icons.
+    /// Complete catalogue of all 63 embedded action icons.
     pub const ALL: &'static [Self] = &[
         Self::Add,
         Self::Analysis,
@@ -118,6 +120,8 @@ impl ActionIconName {
         Self::Next,
         Self::Notes,
         Self::Open,
+        Self::PanelClose,
+        Self::PanelOpen,
         Self::Pass,
         Self::Pause,
         Self::Play,
@@ -184,6 +188,8 @@ impl ActionIconName {
             Self::Next => "next",
             Self::Notes => "notes",
             Self::Open => "open",
+            Self::PanelClose => "panel-close",
+            Self::PanelOpen => "panel-open",
             Self::Pass => "pass",
             Self::Pause => "pause",
             Self::Play => "play",
@@ -251,6 +257,8 @@ impl ActionIconName {
             Self::Next => "icons/next.svg",
             Self::Notes => "icons/notes.svg",
             Self::Open => "icons/open.svg",
+            Self::PanelClose => "icons/panel-close.svg",
+            Self::PanelOpen => "icons/panel-open.svg",
             Self::Pass => "icons/pass.svg",
             Self::Pause => "icons/pause.svg",
             Self::Play => "icons/play.svg",
