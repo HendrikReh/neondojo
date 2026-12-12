@@ -14,6 +14,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ### Changed
 
+- **Library schema v16.** On first open, NeonDojo 2.9.0 upgrades the library to schema v16 after writing a `NeonDojo-before-v15-to-v16-….neondojo-sqlite` snapshot beside it. NeonDojo 2.8.0 cannot open the upgraded library; to reopen it with 2.8.0, open a separate copy of that snapshot. [Database backup](docs/reference/extras.md#database-backup)
 - **Player database.** The PR charts moved to **Stats**, and **Rivals** there replaces the opponent table of the current match page. Opening a library rebuilds its decision index once to add the checker themes.
 - **Play scoreboard.** In **Play**, a scoreboard between the player cards shows both scores on large tiles around the match length, the points each player still needs, the game number, and the Crawford or post-Crawford game. Money games count points won. The player cards no longer repeat the score. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
 - **Collapsible move history.** **Collapse move history** shrinks the **Play** move history to a slim rail with the move count, so the board gets the freed width. NeonDojo remembers the choice. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
