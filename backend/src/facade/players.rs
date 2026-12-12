@@ -6,6 +6,9 @@ use crate::player_directory::{
     PlayerPage, PlayerProfileWrite, PlayerQuery, VirtualPlayerDetails, VirtualPlayerList,
     VirtualPlayerMember,
 };
+use crate::player_insights::{
+    self, InsightFocus, PlayerInsights, PlayerStats, PlayerStatsQuery, luck::LuckProgress,
+};
 use uuid::Uuid;
 
 impl BackendFacade {
@@ -149,6 +152,48 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             player_directory::set_my_profile_service(&self.state, id).await
+        })
+    }
+
+    /// Record, rates per match length, rivals, dice and luck of one player.
+    pub fn get_player_stats(&self, query: PlayerStatsQuery) -> FacadeFuture<'_, PlayerStats> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_insights::stats_service(&self.state, query).await
+        })
+    }
+
+    /// The player's rates by game plan, cube side, theme and coach's note
+    /// against their opponents.
+    pub fn get_player_insights(&self, query: PlayerStatsQuery) -> FacadeFuture<'_, PlayerInsights> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_insights::insights_service(&self.state, query).await
+        })
+    }
+
+    /// The player's largest errors of one insight as `DecisionHit` JSON.
+    pub fn list_player_insight_decisions(
+        &self,
+        query: PlayerStatsQuery,
+        focus: InsightFocus,
+        limit: usize,
+    ) -> FacadeFuture<'_, Vec<serde_json::Value>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_insights::decisions_service(&self.state, query, focus, limit).await
+        })
+    }
+
+    /// Calculate the luck of up to `max_matches` more matches of the player.
+    pub fn calculate_player_luck(
+        &self,
+        query: PlayerStatsQuery,
+        max_matches: usize,
+    ) -> FacadeFuture<'_, LuckProgress> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            player_insights::luck::calculate_service(&self.state, query, max_matches).await
         })
     }
 }

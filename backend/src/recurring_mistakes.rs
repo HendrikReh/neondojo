@@ -30,7 +30,7 @@ use source::SourceDecision;
 const MIN_RANKED_DECISIONS: usize = 30;
 const MAX_PRACTICE_QUESTIONS: usize = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MistakeKind {
     Checker,
@@ -40,6 +40,26 @@ pub enum MistakeKind {
     WrongPass,
     UnclassifiedCube,
 }
+impl MistakeKind {
+    pub const ALL: [Self; 6] = [
+        Self::Checker,
+        Self::MissedDouble,
+        Self::PrematureDouble,
+        Self::WrongTake,
+        Self::WrongPass,
+        Self::UnclassifiedCube,
+    ];
+
+    /// The stored label (`decision_index.mistake_kind`).
+    pub(crate) fn label(self) -> &'static str {
+        history::kind_name(self)
+    }
+
+    pub(crate) fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.label() == label)
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MistakesQuery {

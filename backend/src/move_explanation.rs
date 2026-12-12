@@ -139,7 +139,7 @@ pub struct PlayFacts {
     pub opponent_pips: i32,
 }
 
-fn facts(board: &[i32; 26], player: i32) -> PlayFacts {
+pub(crate) fn facts(board: &[i32; 26], player: i32) -> PlayFacts {
     let local = local_board(board, player);
     let view = view_from_local(&local);
     let held = |point: usize| view.own[point] >= 2;

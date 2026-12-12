@@ -13,7 +13,7 @@ use crate::{api::ApiResult, databases::MatchDate};
 use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
-pub(super) const INDEX_VERSION: &str = "3";
+pub(super) const INDEX_VERSION: &str = "4";
 /// Loads of one match per worker pass while its saved decisions keep changing.
 pub(super) const MAX_PUBLISH_ATTEMPTS: usize = 3;
 pub(super) const CHANGED: &str =
@@ -63,7 +63,29 @@ pub(super) struct IndexRow {
     pub(super) away_opponent: Option<i32>,
     pub(super) cube_value: i32,
     pub(super) cube_owner: &'static str,
+    /// Main tactical theme of a checker error; `None` for cube decisions,
+    /// correct plays and plays that cannot be replayed.
+    pub(super) theme: Option<&'static str>,
+    /// Coach's notes of a checker error as bits ([`crate::checker_themes::CoachNote`]).
+    pub(super) theme_notes: i64,
     pub(super) hit: serde_json::Value,
+}
+
+/// The theme of a checker error from its position, roll and two plays.
+fn checker_theme(row: &SourceDecision) -> Option<crate::checker_themes::Classification> {
+    if row.question.kind != "checker" || row.decision.equity_loss <= 0.0 {
+        return None;
+    }
+    let position = &row.question.position;
+    let board: [i32; 26] = position.board.as_slice().try_into().ok()?;
+    let dice: [i32; 2] = position.dice.as_slice().try_into().ok()?;
+    crate::checker_themes::classify(
+        &board,
+        position.player,
+        dice,
+        &row.decision.best,
+        &row.decision.played,
+    )
 }
 
 /// The index rows of a match's projected decisions: those with a cube
@@ -82,6 +104,7 @@ pub(super) fn index_rows(rows: Vec<SourceDecision>) -> ApiResult<Vec<IndexRow>> 
             continue;
         };
         let practicable = row.decision.equity_loss > 0.0 || can_practice_correct_cube(&row);
+        let theme = checker_theme(&row);
         indexed.push(IndexRow {
             seq: i32::try_from(indexed.len()).map_err(anyhow::Error::from)?,
             game_no: row.question.reference.game_no,
@@ -97,6 +120,8 @@ pub(super) fn index_rows(rows: Vec<SourceDecision>) -> ApiResult<Vec<IndexRow>> 
             away_opponent: context.away.map(|away| away[1]),
             cube_value: context.cube_value,
             cube_owner: owner_filter(&context, row.decision.player).name(),
+            theme: theme.as_ref().map(|theme| theme.theme.label()),
+            theme_notes: theme.map_or(0, |theme| theme.notes),
             hit: serde_json::to_value(DecisionHit::new(row, &context, practicable))
                 .map_err(anyhow::Error::from)?,
         });

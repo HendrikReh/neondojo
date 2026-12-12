@@ -54,8 +54,9 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
             ))
         })
         .await?;
-    assert_eq!(tables.len(), 87);
+    assert_eq!(tables.len(), 88);
     assert!(tables.iter().any(|name| name == "match_pr_overrides"));
+    assert!(tables.iter().any(|name| name == "match_luck"));
     assert!(tables.iter().any(|name| name == "annotation_tags"));
     assert_eq!(
         collections,
@@ -246,6 +247,89 @@ async fn upgrading_v14_preserves_exact_dates_and_accepts_a_played_year() -> Resu
                     .next()?
                     .is_none()
             );
+            Ok(())
+        })
+        .await?;
+    library.close().await
+}
+
+#[tokio::test]
+async fn upgrading_v15_rebuilds_the_decision_index_and_adds_match_luck() -> Result<()> {
+    use crate::sqlite_store::{Schema, Store};
+
+    static V15: Schema = Schema {
+        steps: super::SCHEMA.steps.split_at(15).0,
+        ..super::SCHEMA
+    };
+    let fixture = fixture();
+    let v15 = Store::open(fixture.path.clone(), &V15).await?;
+    v15.write(|tx| -> Result<()> {
+        tx.execute_batch(
+            "INSERT INTO matches
+                 (id, filename, format, sha256, white, black, match_length, position_count,
+                  created_at, match_no, played_on, original, sgf)
+             VALUES (zeroblob(16), 'match.sgf', 'sgf', 'old', 'White', 'Black',
+                     7, 0, 0, 1, '2016', x'01', '');
+             INSERT INTO decision_index_matches (match_id, fingerprint, indexed_at)
+             VALUES (zeroblob(16), 'old', 0);
+             INSERT INTO decision_index (match_id, seq, game_no, decision_no, player_name,
+                 question_kind, game_plan, opportunity, mistake_kind, equity_loss, match_length,
+                 away_own, away_opponent, cube_value, cube_owner, played_on, hit)
+             VALUES (zeroblob(16), 0, 1, 1, 'white', 'checker', 'opening', 'checker',
+                 'checker', 0.1, 7, 7, 7, 1, 'centered', '2016', '{}');",
+        )?;
+        Ok(())
+    })
+    .await?;
+    v15.close().await?;
+
+    let library = Library::open_existing(fixture.path.clone()).await?;
+    library
+        .store()
+        .write(|tx| -> Result<()> {
+            // The derived index starts empty, so every match is indexed again.
+            let (entries, rows): (i64, i64) = tx.query_row(
+                "SELECT (SELECT count(*) FROM decision_index_matches),
+                        (SELECT count(*) FROM decision_index)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!((entries, rows), (0, 0));
+            let columns = tx
+                .prepare("SELECT name FROM pragma_table_info('decision_index') ORDER BY cid")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(
+                &columns[columns.len() - 4..],
+                ["theme", "theme_notes", "played_on", "hit"],
+                "the large JSON stays last"
+            );
+            tx.execute_batch(
+                "INSERT INTO decision_index_matches (match_id, fingerprint, indexed_at)
+                 VALUES (zeroblob(16), 'new', 0);
+                 INSERT INTO decision_index (match_id, seq, game_no, decision_no, player_name,
+                     question_kind, game_plan, opportunity, mistake_kind, equity_loss,
+                     match_length, away_own, away_opponent, cube_value, cube_owner, theme,
+                     theme_notes, played_on, hit)
+                 VALUES (zeroblob(16), 0, 1, 1, 'white', 'checker', 'opening', 'checker',
+                     'checker', 0.1, 7, 7, 7, 1, 'centered', 'hitting', 1, '2016', '{}');
+                 INSERT INTO match_luck (match_id, source_revision, method, engine_fingerprint,
+                     white_rolls, black_rolls, skipped_rolls, white_luck, black_luck,
+                     computed_at, games)
+                 VALUES (zeroblob(16), 1, 'm', 'f', 1, 1, 0, 0.1, -0.1, 0, '[]');",
+            )?;
+            assert!(
+                tx.execute(
+                    "UPDATE decision_index SET theme = 'unknown' WHERE seq = 0",
+                    []
+                )
+                .is_err()
+            );
+            // Deleting the match removes its luck.
+            tx.execute("DELETE FROM matches", [])?;
+            let luck: i64 =
+                tx.query_row("SELECT count(*) FROM match_luck", [], |row| row.get(0))?;
+            assert_eq!(luck, 0);
             Ok(())
         })
         .await?;

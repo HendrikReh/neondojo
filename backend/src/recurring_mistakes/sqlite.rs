@@ -474,7 +474,7 @@ fn stale_in_scope(
 
 /// Rebuild the stale matches of a scope. PostgreSQL refuses with 503 until
 /// its worker has rebuilt them.
-pub(super) async fn refresh_scope(
+pub(crate) async fn refresh_scope(
     library: &Store,
     database: Option<Uuid>,
     names: Vec<String>,
@@ -558,8 +558,9 @@ fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResul
     let mut insert = tx.prepare(
         "INSERT INTO decision_index (match_id, seq, game_no, decision_no, player_name,
              question_kind, game_plan, opportunity, mistake_kind, equity_loss, match_length,
-             away_own, away_opponent, cube_value, cube_owner, played_on, hit)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             away_own, away_opponent, cube_value, cube_owner, theme, theme_notes, played_on, hit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+             ?18, ?19)",
     )?;
     for row in rows {
         insert.execute(params![
@@ -578,6 +579,8 @@ fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResul
             row.away_opponent,
             row.cube_value,
             row.cube_owner,
+            row.theme,
+            row.theme_notes,
             played,
             Json(&row.hit),
         ])?;

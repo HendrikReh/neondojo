@@ -26,12 +26,14 @@ pub mod configuration;
 pub mod profiles;
 pub mod settings;
 
+pub mod checker_themes;
 pub mod database_backup;
 pub mod databases;
 pub mod duplicate_matches;
 pub mod move_catalog;
 pub mod move_explanation;
 pub mod player_directory;
+pub mod player_insights;
 mod player_scope;
 
 pub mod opening_book;
