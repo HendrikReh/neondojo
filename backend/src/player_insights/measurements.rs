@@ -96,11 +96,7 @@ async fn insights_query_plans() -> Result<()> {
     let player = store
         .read(|db| -> Result<_> { Ok(busiest_player(db)?) })
         .await?;
-    let all_time = PlayerStatsQuery {
-        player,
-        since: None,
-        independent_only: false,
-    };
+    let all_time = PlayerStatsQuery::new(player);
     let before = Instant::now();
     refresh(&store, all_time)
         .await
@@ -113,10 +109,10 @@ async fn insights_query_plans() -> Result<()> {
         .read(move |db| -> Result<()> {
             let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0));
             let scope = |sql: &str| -> rusqlite::Result<i64> {
-                let (id, since) = base_params(&all_time);
+                let params = ScopeParams::from_query(&all_time);
                 db.query_row(
                     &format!("WITH {} {sql}", scope_sql(&all_time)),
-                    rusqlite::params![id, since],
+                    params_from_iter(params.values()),
                     |row| row.get(0),
                 )
             };
@@ -133,9 +129,10 @@ async fn insights_query_plans() -> Result<()> {
                 scope(&format!("SELECT count(*) FROM scoped s WHERE {VERSUS}"))?,
                 scope(&format!(
                     "SELECT count(*) FROM scoped s JOIN decision_index d ON d.match_id = s.id
-                     WHERE {VERSUS} AND d.player_name IN (s.own_name, s.opponent_name)"
+                     WHERE {VERSUS} AND +d.player_name IN (s.own_name, s.opponent_name)"
                 ))?,
             );
+            let thresholds = crate::configuration::sqlite::error_thresholds(db)?;
             let recent = PlayerStatsQuery {
                 since: chrono::Local::now()
                     .date_naive()
@@ -143,9 +140,20 @@ async fn insights_query_plans() -> Result<()> {
                 ..all_time
             };
             for (label, query) in [("all time", all_time), ("12 months", recent)] {
-                let (id, since) = base_params(&query);
-                let base: [&dyn ToSql; 2] = [&id, &since];
-                let luck: [&dyn ToSql; 3] = [&id, &since, &luck::METHOD];
+                let params = ScopeParams::from_query(&query);
+                let base = params.values();
+                let method: &dyn ToSql = &luck::METHOD;
+                let luck_args: [&dyn ToSql; 6] =
+                    [base[0], base[1], base[2], base[3], base[4], method];
+                let group_args: [&dyn ToSql; 7] = [
+                    base[0],
+                    base[1],
+                    base[2],
+                    base[3],
+                    base[4],
+                    &thresholds.error,
+                    &thresholds.blunder,
+                ];
                 measure(
                     db,
                     &format!("Matches, {label}"),
@@ -159,12 +167,12 @@ async fn insights_query_plans() -> Result<()> {
                     &base,
                 )?;
                 measure(db, &format!("Dice, {label}"), &dice_sql(&query), &base)?;
-                measure(db, &format!("Luck, {label}"), &luck_sql(&query), &luck)?;
+                measure(db, &format!("Luck, {label}"), &luck_sql(&query), &luck_args)?;
                 measure(
                     db,
                     &format!("Decision groups, {label}"),
                     &decision_groups_sql(&query),
-                    &base,
+                    &group_args,
                 )?;
                 measure(
                     db,
@@ -180,7 +188,15 @@ async fn insights_query_plans() -> Result<()> {
                     ("wrong pass", InsightFocus::Cube(MistakeKind::WrongPass)),
                 ] {
                     let (filter, value) = focus_filter(focus);
-                    let args: [&dyn ToSql; 4] = [&id, &since, &LIMIT, value.as_ref()];
+                    let args: [&dyn ToSql; 7] = [
+                        base[0],
+                        base[1],
+                        base[2],
+                        base[3],
+                        base[4],
+                        &LIMIT,
+                        value.as_ref(),
+                    ];
                     measure(
                         db,
                         &format!("Largest errors, {name}, {label}"),
@@ -188,7 +204,8 @@ async fn insights_query_plans() -> Result<()> {
                         &args,
                     )?;
                 }
-                let pending: [&dyn ToSql; 4] = [&id, &since, &luck::METHOD, &LIMIT];
+                let pending: [&dyn ToSql; 7] =
+                    [base[0], base[1], base[2], base[3], base[4], method, &LIMIT];
                 measure(
                     db,
                     &format!("Pending luck, {label}"),
@@ -201,4 +218,109 @@ async fn insights_query_plans() -> Result<()> {
             Ok(())
         })
         .await
+}
+
+#[tokio::test]
+async fn query_plans_use_primary_key_lookups_on_decision_index_and_no_dice_subquery() -> Result<()>
+{
+    let directory = tempfile::tempdir()?;
+    let store = crate::library::open(directory.path().join("plan.sqlite3")).await?;
+    let player = InsightPlayer::Profile(Uuid::new_v4());
+    let thresholds = ErrorThresholds::default();
+    let queries = [
+        PlayerStatsQuery::new(player),
+        PlayerStatsQuery {
+            since: chrono::NaiveDate::from_ymd_opt(2025, 1, 1),
+            independent_only: true,
+            database_id: Some(Uuid::new_v4()),
+            format: MatchFormatFilter::ExactLength(7),
+            last_n_matches: Some(25),
+            ..PlayerStatsQuery::new(player)
+        },
+    ];
+    store
+        .read(move |db| -> Result<()> {
+            for query in queries {
+                let params = ScopeParams::from_query(&query);
+                let base = params.values();
+                let method: &dyn ToSql = &luck::METHOD;
+                let group_args: [&dyn ToSql; 7] = [
+                    base[0],
+                    base[1],
+                    base[2],
+                    base[3],
+                    base[4],
+                    &thresholds.error,
+                    &thresholds.blunder,
+                ];
+                let explain = |sql: &str, args: &[&dyn ToSql]| -> Result<Vec<String>> {
+                    Ok(db
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                        .query_map(args, |row| row.get::<_, String>(3))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?)
+                };
+
+                for (name, sql, args) in [
+                    ("match_rates", match_rates_sql(&query), base.as_slice()),
+                    (
+                        "decision_groups",
+                        decision_groups_sql(&query),
+                        group_args.as_slice(),
+                    ),
+                    ("analysed", analysed_sql(&query), base.as_slice()),
+                ] {
+                    let plan = explain(&sql, args)?;
+                    ensure!(
+                        plan.iter()
+                            .filter(|line| line.starts_with("SEARCH d") || line.starts_with("SCAN d"))
+                            .all(|line| line.contains("(match_id=?")),
+                        "{name} plan did not look up decision_index by match_id: {plan:?}"
+                    );
+                }
+
+                let dice_plan = explain(&dice_sql(&query), &base)?;
+                let positions_scans = dice_plan
+                    .iter()
+                    .filter(|line| line.contains("positions"))
+                    .count();
+                ensure!(
+                    positions_scans == 1,
+                    "dice_sql should touch positions once without a per-row min(ordinal) subquery: {dice_plan:?}"
+                );
+                ensure!(
+                    dice_plan
+                        .iter()
+                        .filter(|line| line.starts_with("SEARCH p") || line.starts_with("SCAN p"))
+                        .all(|line| line.contains("(match_uuid=?")),
+                    "dice_sql did not look up positions by match_uuid: {dice_plan:?}"
+                );
+
+                let (filter, value) = focus_filter(InsightFocus::Theme(CheckerTheme::Hitting));
+                let dec_args: [&dyn ToSql; 7] = [
+                    base[0],
+                    base[1],
+                    base[2],
+                    base[3],
+                    base[4],
+                    &LIMIT,
+                    value.as_ref(),
+                ];
+                let dec_plan = explain(&decisions_sql(&query, filter), &dec_args)?;
+                ensure!(
+                    dec_plan
+                        .iter()
+                        .filter(|line| line.starts_with("SEARCH d") || line.starts_with("SCAN d"))
+                        .all(|line| line.contains("(match_id=?")),
+                    "decisions_sql plan did not look up decision_index by match_id: {dec_plan:?}"
+                );
+
+                let luck_args: [&dyn ToSql; 6] =
+                    [base[0], base[1], base[2], base[3], base[4], method];
+                let _ = explain(&luck_sql(&query), &luck_args)?;
+            }
+            Ok(())
+        })
+        .await?;
+    store.close().await?;
+    Ok(())
 }
