@@ -275,6 +275,21 @@ impl PositionsWorkspace {
         cx.notify();
     }
 
+    /// Switches to All Analyzed Decisions and applies a cross-workspace search preset.
+    pub fn search_decisions(
+        &mut self,
+        preset: crate::events::DecisionSearchPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_sub_view = PositionsSubView::DecisionSearch;
+        self.sync_sub_view_visibility(cx);
+        self.decisions_view.update(cx, |view, cx| {
+            view.apply_preset(preset, window, cx);
+        });
+        cx.notify();
+    }
+
     pub fn saved_view(&self) -> &Entity<SavedPositionsView> {
         &self.saved_view
     }

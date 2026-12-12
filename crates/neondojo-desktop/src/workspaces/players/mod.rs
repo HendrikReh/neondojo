@@ -25,7 +25,7 @@ mod stats;
 pub mod summary;
 
 use super::scope_picker::database_scope_choices;
-use crate::events::WorkspaceEvent;
+use crate::events::{PlayersTab, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -49,9 +49,9 @@ use dialogs::{
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
-    AppContext, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
@@ -142,6 +142,26 @@ impl DetailTab {
     }
 }
 
+impl From<PlayersTab> for DetailTab {
+    fn from(tab: PlayersTab) -> Self {
+        match tab {
+            PlayersTab::Profile => Self::Profile,
+            PlayersTab::Stats => Self::Stats,
+            PlayersTab::Insights => Self::Insights,
+        }
+    }
+}
+
+impl From<DetailTab> for PlayersTab {
+    fn from(tab: DetailTab) -> Self {
+        match tab {
+            DetailTab::Profile => Self::Profile,
+            DetailTab::Stats => Self::Stats,
+            DetailTab::Insights => Self::Insights,
+        }
+    }
+}
+
 /// Profiles opened in this session, offered for comparison in Insights.
 const RECENT_PROFILES: usize = 12;
 
@@ -149,6 +169,8 @@ const RECENT_PROFILES: usize = 12;
 pub struct PlayersWorkspace {
     visible: bool,
     initialized: bool,
+    dirty: bool,
+    focus_handle: FocusHandle,
     // Virtual profile strip
     virtuals: Vec<VirtualPlayerProfile>,
     virtuals_loading: bool,
@@ -227,6 +249,8 @@ impl PlayersWorkspace {
         let mut ws = Self {
             visible: true,
             initialized: false,
+            dirty: false,
+            focus_handle: cx.focus_handle(),
             virtuals: Vec::new(),
             virtuals_loading: false,
             search_input,
@@ -278,10 +302,57 @@ impl PlayersWorkspace {
         }
         self.visible = visible;
         if visible {
+            let was_dirty = std::mem::take(&mut self.dirty);
             self.reload_directory(cx);
+            if was_dirty && self.selection.is_some() {
+                self.load_selected_details(cx);
+                self.load_selected_matches(cx);
+                self.stats_view = None;
+                self.insights_view = None;
+                self.sync_tab_views(cx);
+            }
         }
         cx.notify();
     }
+
+    /// Refreshes the directory and selected player immediately when visible, or
+    /// marks the workspace dirty so the next visit reloads fresh data.
+    pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            self.dirty = false;
+            self.reload_directory(cx);
+            if self.selection.is_some() {
+                self.load_selected_details(cx);
+                self.load_selected_matches(cx);
+                self.stats_view = None;
+                self.insights_view = None;
+                self.sync_tab_views(cx);
+            }
+            cx.notify();
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    /// Selects a real or virtual player profile and optionally switches to a detail tab.
+    pub fn open_player_selection(
+        &mut self,
+        selection: PlayerSelection,
+        tab: Option<PlayersTab>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_entry(selection, cx);
+        if let Some(tab) = tab {
+            self.set_detail_tab(tab.into(), cx);
+        }
+    }
+
+    /// Navigates backward in the Players selection history (stub wired for AppShell).
+    pub fn navigate_back(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// Navigates forward in the Players selection history (stub wired for AppShell).
+    pub fn navigate_forward(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// Focuses the primary player directory search input (`⌘F`).
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2279,6 +2350,12 @@ fn render_profile_metadata(
 
 impl EventEmitter<WorkspaceEvent> for PlayersWorkspace {}
 
+impl Focusable for PlayersWorkspace {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for PlayersWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
@@ -2287,6 +2364,7 @@ impl Render for PlayersWorkspace {
         div()
             .id("players-workspace")
             .test_support()
+            .track_focus(&self.focus_handle)
             .v_flex()
             .size_full()
             .min_h(px(0.0))

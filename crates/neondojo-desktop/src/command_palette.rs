@@ -3,6 +3,7 @@
 //! Surfaces instant workspace jumps (Home + all 7 workspaces), Settings, File &
 //! Search actions, Appearance palettes/modes, and open-match Analysis commands.
 
+use crate::events::PlayersTab;
 use crate::i18n::{UiText, current_locale};
 use crate::shell::{AppShell, WorkspaceId};
 use crate::theme::{NeonPaletteId, NeonTheme, NeonTypographyExt, ThemeMode};
@@ -44,6 +45,10 @@ pub enum PaletteCommand {
     RolloutCube,
     CopyPositionId,
     ResetPaneWidths,
+    PlayersTab(PlayersTab),
+    PlayersNavigateBack,
+    PlayersNavigateForward,
+    PlayersRefresh,
 }
 
 struct PaletteEntry {
@@ -235,6 +240,76 @@ fn build_palette_sections(
         PaletteSection {
             heading: I18n::t(locale, "ui-appearance", "appearance").to_owned(),
             entries: appearance_entries,
+        },
+        PaletteSection {
+            heading: I18n::t(locale, "workspace", "players").to_owned(),
+            entries: {
+                let mut entries = vec![
+                    PaletteEntry {
+                        label: I18n::t(locale, "player-directory", "paletteTabProfile").to_owned(),
+                        keywords: vec!["players", "spieler", "profile", "profil", "pr"],
+                        command: PaletteCommand::PlayersTab(PlayersTab::Profile),
+                        checked: false,
+                    },
+                    PaletteEntry {
+                        label: I18n::t(locale, "player-directory", "paletteTabStats").to_owned(),
+                        keywords: vec![
+                            "players",
+                            "spieler",
+                            "stats",
+                            "statistik",
+                            "luck",
+                            "dice",
+                            "rivals",
+                        ],
+                        command: PaletteCommand::PlayersTab(PlayersTab::Stats),
+                        checked: false,
+                    },
+                    PaletteEntry {
+                        label: I18n::t(locale, "player-directory", "paletteTabInsights").to_owned(),
+                        keywords: vec![
+                            "players",
+                            "spieler",
+                            "insights",
+                            "einblicke",
+                            "radar",
+                            "themes",
+                            "coach",
+                        ],
+                        command: PaletteCommand::PlayersTab(PlayersTab::Insights),
+                        checked: false,
+                    },
+                ];
+                if active_workspace == Some(WorkspaceId::Players) {
+                    entries.extend([
+                        PaletteEntry {
+                            label: I18n::t(locale, "player-directory", "paletteBack").to_owned(),
+                            keywords: vec!["players", "spieler", "back", "zurueck", "history"],
+                            command: PaletteCommand::PlayersNavigateBack,
+                            checked: false,
+                        },
+                        PaletteEntry {
+                            label: I18n::t(locale, "player-directory", "paletteForward").to_owned(),
+                            keywords: vec!["players", "spieler", "forward", "vorwaerts", "history"],
+                            command: PaletteCommand::PlayersNavigateForward,
+                            checked: false,
+                        },
+                        PaletteEntry {
+                            label: I18n::t(locale, "player-directory", "paletteRefresh").to_owned(),
+                            keywords: vec![
+                                "players",
+                                "spieler",
+                                "refresh",
+                                "aktualisieren",
+                                "reload",
+                            ],
+                            command: PaletteCommand::PlayersRefresh,
+                            checked: false,
+                        },
+                    ]);
+                }
+                entries
+            },
         },
     ];
 
@@ -495,6 +570,44 @@ mod tests {
                 workspace.is_some_and(WorkspaceId::has_search),
                 "{workspace:?}"
             );
+        }
+    }
+
+    #[test]
+    fn players_tabs_are_exposed_and_players_nav_commands_follow_active_workspace() {
+        for locale in [Locale::En, Locale::De] {
+            let off = build_palette_sections(
+                locale,
+                Some(WorkspaceId::Library),
+                NeonPaletteId::Graphite,
+                ThemeMode::System,
+                false,
+            );
+            let off_cmds: Vec<PaletteCommand> = off
+                .iter()
+                .flat_map(|s| s.entries.iter().map(|e| e.command))
+                .collect();
+            assert!(off_cmds.contains(&PaletteCommand::PlayersTab(PlayersTab::Profile)));
+            assert!(off_cmds.contains(&PaletteCommand::PlayersTab(PlayersTab::Stats)));
+            assert!(off_cmds.contains(&PaletteCommand::PlayersTab(PlayersTab::Insights)));
+            assert!(!off_cmds.contains(&PaletteCommand::PlayersNavigateBack));
+            assert!(!off_cmds.contains(&PaletteCommand::PlayersNavigateForward));
+            assert!(!off_cmds.contains(&PaletteCommand::PlayersRefresh));
+
+            let on = build_palette_sections(
+                locale,
+                Some(WorkspaceId::Players),
+                NeonPaletteId::Graphite,
+                ThemeMode::System,
+                false,
+            );
+            let on_cmds: Vec<PaletteCommand> = on
+                .iter()
+                .flat_map(|s| s.entries.iter().map(|e| e.command))
+                .collect();
+            assert!(on_cmds.contains(&PaletteCommand::PlayersNavigateBack));
+            assert!(on_cmds.contains(&PaletteCommand::PlayersNavigateForward));
+            assert!(on_cmds.contains(&PaletteCommand::PlayersRefresh));
         }
     }
 }

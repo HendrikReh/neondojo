@@ -21,7 +21,7 @@ use super::{
     spawn_facade_write,
 };
 use crate::app_context::{DesktopAppContext, themed_board};
-use crate::events::WorkspaceEvent;
+use crate::events::{DecisionSearchPreset, WorkspaceEvent, open_player_by_name};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::review::cube_details::format_cube_context_line;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
@@ -664,7 +664,9 @@ impl DecisionSearchView {
                         view.initialized = true;
                         view.databases = databases;
                         view.error_thresholds = thresholds;
-                        if !players.players.contains(&view.draft.player) {
+                        if !players.players.contains(&view.draft.player)
+                            && view.applied_query.is_none()
+                        {
                             view.draft.player = if view.player_manually_chosen {
                                 String::new()
                             } else {
@@ -692,6 +694,89 @@ impl DecisionSearchView {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+
+    /// Applies a cross-workspace search preset (e.g. from Players → Insights),
+    /// updates filter controls, and executes the search.
+    pub fn apply_preset(
+        &mut self,
+        preset: DecisionSearchPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.facade.is_none() {
+            self.facade = cx
+                .try_global::<DesktopAppContext>()
+                .and_then(|c| c.facade());
+        }
+
+        let effective_mistake = preset.mistake_kind.or(preset.cube_error);
+        let effective_kind = preset
+            .kind
+            .or(match effective_mistake {
+                Some(MistakeKind::Checker) => Some(DecisionKind::Checker),
+                Some(MistakeKind::MissedDouble | MistakeKind::PrematureDouble) => {
+                    Some(DecisionKind::CubeOffer)
+                }
+                Some(MistakeKind::WrongTake | MistakeKind::WrongPass) => {
+                    Some(DecisionKind::CubeResponse)
+                }
+                Some(MistakeKind::UnclassifiedCube) | None => None,
+            })
+            .or_else(|| {
+                (preset.checker_theme.is_some() || preset.coach_note.is_some())
+                    .then_some(DecisionKind::Checker)
+            });
+
+        let database_changed = self.draft.database_id != preset.database_id;
+        let next_player = preset
+            .player_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(player) = next_player {
+            self.draft.player = player;
+            self.player_manually_chosen = true;
+            self.auto_search_done = true;
+        }
+
+        self.draft.database_id = preset.database_id;
+        self.draft.kind = effective_kind;
+        self.draft.mistake_kind = effective_mistake;
+        self.draft.game_plan = preset.game_plan;
+        self.draft.min_loss = preset.min_loss.map(|v| v.to_string());
+        self.draft.max_loss.clear();
+        self.draft.away.clear();
+        self.draft.opponent_away.clear();
+        self.draft.cube_value = None;
+        self.draft.cube_owner = None;
+
+        let min_loss_display = self
+            .draft
+            .min_loss
+            .clone()
+            .unwrap_or_else(|| self.error_thresholds.error.to_string());
+        self.min_loss_input.update(cx, |i, cx| {
+            i.set_canonical_value(&min_loss_display, window, cx)
+        });
+        self.max_loss_input
+            .update(cx, |i, cx| i.set_canonical_value("", window, cx));
+        self.away_input
+            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+        self.opponent_away_input
+            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+
+        if !self.draft.player.is_empty() {
+            self.submit_search(cx);
+        }
+        if (!self.initialized || database_changed)
+            && self.metadata_task.is_none()
+            && self.facade.is_some()
+        {
+            self.bootstrap_and_autosearch(cx);
+        }
         cx.notify();
     }
 
@@ -1570,9 +1655,13 @@ impl DecisionSearchView {
 
         let hit_open = hit.clone();
         let hit_ref = hit.reference.clone();
+        let white_name = hit.players[0].clone();
+        let black_name = hit.players[1].clone();
         let ent_open = ent.clone();
         let ent_deck = ent.clone();
         let ent_bm = ent.clone();
+        let ent_white = ent.clone();
+        let ent_black = ent.clone();
 
         let offered_by = (hit.kind == "cube_response")
             .then(|| 1usize.saturating_sub(usize::try_from(hit.position.player).unwrap_or(0)));
@@ -1640,9 +1729,43 @@ impl DecisionSearchView {
                     .gap(px(2.0))
                     .child(
                         div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_wrap()
                             .text_panel()
                             .text_color(p.text)
-                            .child(format!("{} – {}", hit.players[0], hit.players[1])),
+                            .child(
+                                gpui_kit::base::Button::new("decision-preview-white-player")
+                                    .p_0()
+                                    .text_panel()
+                                    .text_color(p.text)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.text_color(p.accent))
+                                    .on_click(move |_, _, cx| {
+                                        let name = white_name.clone();
+                                        ent_white.update(cx, |_, cx| {
+                                            open_player_by_name(name, None, false, cx);
+                                        });
+                                    })
+                                    .child(hit.players[0].clone()),
+                            )
+                            .child(div().text_color(p.muted).child("–"))
+                            .child(
+                                gpui_kit::base::Button::new("decision-preview-black-player")
+                                    .p_0()
+                                    .text_panel()
+                                    .text_color(p.text)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.text_color(p.accent))
+                                    .on_click(move |_, _, cx| {
+                                        let name = black_name.clone();
+                                        ent_black.update(cx, |_, cx| {
+                                            open_player_by_name(name, None, false, cx);
+                                        });
+                                    })
+                                    .child(hit.players[1].clone()),
+                            ),
                     )
                     .child(div().text_meta().text_color(p.muted).child(format!(
                         "{} {}.{} · {kind_label}",

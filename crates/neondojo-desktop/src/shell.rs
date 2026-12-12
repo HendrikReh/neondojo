@@ -22,19 +22,20 @@ use crate::diagnostics::{
     DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
     last_domain_error, record_domain_error, redact_uri_passwords,
 };
-use crate::events::WorkspaceEvent;
+use crate::events::{PlayersTab, WorkspaceEvent};
 use crate::exit_guard::{self, ExitIntent, RecoveredNotesChoice, UnsavedNotesChoice};
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
     FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
     NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
-    OpenDiagnostics, OpenLibraryFile, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError,
-    PrevPosition, ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis,
-    SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
-    SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem,
-    SetPaletteClub, SetPaletteGraphite, SetPaletteLeonie, SetPaletteOcean, SetPalettePaper,
-    ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    OpenDiagnostics, OpenLibraryFile, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
+    PlayersNavigateBack, PlayersNavigateForward, PlayersRefresh, PlayersTabInsights,
+    PlayersTabProfile, PlayersTabStats, PrevError, PrevPosition, ResetPaneWidths, RolloutChecker,
+    RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras, SelectWorkspaceLibrary,
+    SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions, SelectWorkspaceStudy,
+    SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub, SetPaletteGraphite, SetPaletteLeonie,
+    SetPaletteOcean, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -318,7 +319,8 @@ impl WorkspaceId {
             Self::Play => Some(crate::keybindings::CTX_PLAY),
             Self::Analysis => Some(crate::keybindings::CTX_ANALYSIS),
             Self::Study => Some(crate::keybindings::CTX_STUDY_EXERCISE),
-            Self::Positions | Self::Library | Self::Players | Self::Extras => None,
+            Self::Players => Some(crate::keybindings::CTX_PLAYERS),
+            Self::Positions | Self::Library | Self::Extras => None,
         }
     }
 
@@ -1785,6 +1787,22 @@ impl AppShell {
                     });
                 }
             }
+            WorkspaceEvent::OpenPlayer { selection, tab } => {
+                self.select_workspace(WorkspaceId::Players, window, cx);
+                if let Some(players) = self.workspaces.players.clone() {
+                    players.update(cx, |ws, cx| {
+                        ws.open_player_selection(selection, tab, window, cx);
+                    });
+                }
+            }
+            WorkspaceEvent::SearchDecisions(preset) => {
+                self.select_workspace(WorkspaceId::Positions, window, cx);
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| {
+                        ws.search_decisions(preset, window, cx);
+                    });
+                }
+            }
             WorkspaceEvent::AnalysisMatchChanged => {
                 self.sync_menus(cx);
                 cx.notify();
@@ -1797,6 +1815,9 @@ impl AppShell {
                 if let Some(library) = self.workspaces.library.clone() {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }
+                if let Some(players) = self.workspaces.players.clone() {
+                    players.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
             }
             WorkspaceEvent::LibraryMutated { changed } => {
                 if let Some(library) = self.workspaces.library.clone() {
@@ -1804,6 +1825,9 @@ impl AppShell {
                 }
                 if let Some(analysis) = self.workspaces.analysis.clone() {
                     analysis.update(cx, |ws, cx| ws.on_library_changed(&changed, cx));
+                }
+                if let Some(players) = self.workspaces.players.clone() {
+                    players.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
             }
             WorkspaceEvent::AnnotationSaved { .. } => {
@@ -1908,6 +1932,11 @@ impl AppShell {
             AppView::Workspace(WorkspaceId::Study) => self
                 .workspaces
                 .study
+                .as_ref()
+                .map(|ws| ws.read(cx).focus_handle(cx)),
+            AppView::Workspace(WorkspaceId::Players) => self
+                .workspaces
+                .players
                 .as_ref()
                 .map(|ws| ws.read(cx).focus_handle(cx)),
             _ => None,
@@ -2654,6 +2683,41 @@ impl AppShell {
                     });
                 }
             }
+            PaletteCommand::PlayersTab(tab) => {
+                self.select_workspace(WorkspaceId::Players, window, cx);
+                if let Some(players) = self.workspaces.players.clone() {
+                    players.update(cx, |ws, cx| ws.set_detail_tab(tab.into(), cx));
+                }
+            }
+            PaletteCommand::PlayersNavigateBack => {
+                self.forward_players_action(window, cx, |ws, window, cx| {
+                    ws.navigate_back(window, cx);
+                });
+            }
+            PaletteCommand::PlayersNavigateForward => {
+                self.forward_players_action(window, cx, |ws, window, cx| {
+                    ws.navigate_forward(window, cx);
+                });
+            }
+            PaletteCommand::PlayersRefresh => {
+                self.forward_players_action(window, cx, |ws, _, cx| {
+                    ws.mark_dirty_or_refresh(cx);
+                });
+            }
+        }
+    }
+
+    fn forward_players_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut PlayersWorkspace, &mut Window, &mut Context<PlayersWorkspace>),
+    ) {
+        if self.view != AppView::Workspace(WorkspaceId::Players) || window.has_active_dialog(cx) {
+            return;
+        }
+        if let Some(players) = self.workspaces.players.clone() {
+            players.update(cx, |ws, cx| action(ws, window, cx));
         }
     }
 
@@ -3551,6 +3615,7 @@ impl Render for AppShell {
         };
         let analysis_active =
             active == Some(WorkspaceId::Analysis) && self.analysis_shows_match(cx);
+        let players_active = active == Some(WorkspaceId::Players);
 
         let db_failure = cx
             .try_global::<DesktopAppContext>()
@@ -3889,6 +3954,40 @@ impl Render for AppShell {
                     |this, action: &CopyPositionId, window, cx| {
                         this.forward_analysis_action(window, cx, |ws, window, cx| {
                             ws.on_copy_position_id(action, window, cx);
+                        });
+                    },
+                ))
+            })
+            .when(players_active, |el| {
+                el.on_action(cx.listener(|this, _: &PlayersTabProfile, window, cx| {
+                    this.forward_players_action(window, cx, |ws, _, cx| {
+                        ws.set_detail_tab(PlayersTab::Profile.into(), cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PlayersTabStats, window, cx| {
+                    this.forward_players_action(window, cx, |ws, _, cx| {
+                        ws.set_detail_tab(PlayersTab::Stats.into(), cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PlayersTabInsights, window, cx| {
+                    this.forward_players_action(window, cx, |ws, _, cx| {
+                        ws.set_detail_tab(PlayersTab::Insights.into(), cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PlayersNavigateBack, window, cx| {
+                    this.forward_players_action(window, cx, |ws, window, cx| {
+                        ws.navigate_back(window, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PlayersNavigateForward, window, cx| {
+                    this.forward_players_action(window, cx, |ws, window, cx| {
+                        ws.navigate_forward(window, cx);
+                    });
+                }))
+                .on_action(cx.listener(
+                    |this, _: &PlayersRefresh, window, cx| {
+                        this.forward_players_action(window, cx, |ws, _, cx| {
+                            ws.mark_dirty_or_refresh(cx);
                         });
                     },
                 ))

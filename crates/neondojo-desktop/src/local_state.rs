@@ -178,6 +178,91 @@ pub struct PendingSimilarPractice {
     pub payload_json: String,
 }
 
+/// Local Players workspace preferences (detail sub-tab, filters, chart modes, sidebar width).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayersUiPrefs {
+    #[serde(default = "default_players_detail_tab")]
+    pub detail_tab: String,
+    #[serde(default = "default_players_all")]
+    pub period: String,
+    #[serde(default)]
+    pub independent_only: bool,
+    #[serde(default = "default_players_all")]
+    pub dice_phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_id: Option<String>,
+    #[serde(default = "default_players_all")]
+    pub format_filter: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_n_matches: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
+    #[serde(default = "default_players_ranking_mode")]
+    pub ranking_mode: String,
+    #[serde(default = "default_true")]
+    pub radar_capped: bool,
+    #[serde(default = "default_players_luck_mode")]
+    pub luck_mode: String,
+}
+
+impl Default for PlayersUiPrefs {
+    fn default() -> Self {
+        Self {
+            detail_tab: default_players_detail_tab(),
+            period: default_players_all(),
+            independent_only: false,
+            dice_phase: default_players_all(),
+            database_id: None,
+            format_filter: default_players_all(),
+            last_n_matches: None,
+            sidebar_width: None,
+            ranking_mode: default_players_ranking_mode(),
+            radar_capped: true,
+            luck_mode: default_players_luck_mode(),
+        }
+    }
+}
+
+impl PlayersUiPrefs {
+    pub fn sanitize(&mut self) {
+        if !matches!(self.detail_tab.as_str(), "profile" | "stats" | "insights") {
+            self.detail_tab = default_players_detail_tab();
+        }
+        if !matches!(self.period.as_str(), "all" | "year" | "quarter" | "month") {
+            self.period = default_players_all();
+        }
+        if !matches!(
+            self.dice_phase.as_str(),
+            "all" | "opening" | "contact" | "race"
+        ) {
+            self.dice_phase = default_players_all();
+        }
+        self.database_id = self.database_id.take().and_then(|id| {
+            let trimmed = id.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+        if !matches!(self.format_filter.as_str(), "all" | "match" | "money") {
+            self.format_filter = default_players_all();
+        }
+        if self.last_n_matches == Some(0) {
+            self.last_n_matches = None;
+        }
+        self.sidebar_width = self
+            .sidebar_width
+            .filter(|w| w.is_finite())
+            .map(|w| w.clamp(180.0, 640.0));
+        if !matches!(self.ranking_mode.as_str(), "absolute" | "impact") {
+            self.ranking_mode = default_players_ranking_mode();
+        }
+        if !matches!(
+            self.luck_mode.as_str(),
+            "per_match" | "per_game" | "cumulative" | "per_100_rolls"
+        ) {
+            self.luck_mode = default_players_luck_mode();
+        }
+    }
+}
+
 /// Local Study & Flashcard session preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudyUiPrefs {
@@ -332,6 +417,8 @@ pub struct LocalUiState {
     pub play_history_collapsed: bool,
     #[serde(default)]
     pub study: StudyUiPrefs,
+    #[serde(default)]
+    pub players: PlayersUiPrefs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBoundsPref>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -361,6 +448,7 @@ impl Default for LocalUiState {
             play_session_id: None,
             play_history_collapsed: false,
             study: StudyUiPrefs::default(),
+            players: PlayersUiPrefs::default(),
             window_bounds: None,
             saved_board_themes: Vec::new(),
         }
@@ -458,6 +546,7 @@ impl LocalUiState {
         if self.study.deck_id.trim().is_empty() {
             self.study.deck_id = default_deck_id();
         }
+        self.players.sanitize();
         self.window_bounds = self.window_bounds.and_then(WindowBoundsPref::sanitized);
         let mut seen_ids = HashSet::new();
         let mut seen_names = HashSet::new();
@@ -640,6 +729,22 @@ fn default_deck_id() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_players_detail_tab() -> String {
+    "profile".to_string()
+}
+
+fn default_players_all() -> String {
+    "all".to_string()
+}
+
+fn default_players_ranking_mode() -> String {
+    "absolute".to_string()
+}
+
+fn default_players_luck_mode() -> String {
+    "per_match".to_string()
 }
 
 #[cfg(test)]
@@ -921,5 +1026,106 @@ mod tests {
             loaded.saved_board_themes[1].dice_theme.as_deref(),
             Some("match-board")
         );
+    }
+
+    #[test]
+    fn legacy_state_without_players_deserializes_with_players_defaults() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("legacy-no-players.json");
+        let legacy_json = serde_json::json!({
+            "schema_version": 1,
+            "locale": "en",
+            "board_theme": "forest"
+        });
+        fs::write(&path, legacy_json.to_string()).expect("write legacy ui-state");
+
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.players, PlayersUiPrefs::default());
+        assert_eq!(loaded.players.detail_tab, "profile");
+        assert_eq!(loaded.players.period, "all");
+        assert!(!loaded.players.independent_only);
+        assert_eq!(loaded.players.dice_phase, "all");
+        assert_eq!(loaded.players.database_id, None);
+        assert_eq!(loaded.players.format_filter, "all");
+        assert_eq!(loaded.players.last_n_matches, None);
+        assert_eq!(loaded.players.sidebar_width, None);
+        assert_eq!(loaded.players.ranking_mode, "absolute");
+        assert!(loaded.players.radar_capped);
+        assert_eq!(loaded.players.luck_mode, "per_match");
+    }
+
+    #[test]
+    fn players_prefs_round_trip_partial_deserialize_and_sanitize() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("players-prefs.json");
+
+        // Partial `players` object preserves defaults for omitted fields.
+        fs::write(
+            &path,
+            serde_json::json!({
+                "players": {
+                    "detail_tab": "insights",
+                    "independent_only": true,
+                    "last_n_matches": 25
+                }
+            })
+            .to_string(),
+        )
+        .expect("write partial players prefs");
+        let partial = LocalUiState::load_or_default(&path);
+        assert_eq!(partial.players.detail_tab, "insights");
+        assert!(partial.players.independent_only);
+        assert_eq!(partial.players.last_n_matches, Some(25));
+        assert!(partial.players.radar_capped);
+        assert_eq!(partial.players.ranking_mode, "absolute");
+        assert_eq!(partial.players.luck_mode, "per_match");
+
+        // Full round-trip + sanitization of invalid / out-of-range fields.
+        let state = LocalUiState {
+            players: PlayersUiPrefs {
+                detail_tab: "stats".into(),
+                period: "quarter".into(),
+                independent_only: true,
+                dice_phase: "contact".into(),
+                database_id: Some("  db-42  ".into()),
+                format_filter: "money".into(),
+                last_n_matches: Some(50),
+                sidebar_width: Some(900.0), // clamped to 640.0
+                ranking_mode: "impact".into(),
+                radar_capped: false,
+                luck_mode: "cumulative".into(),
+            },
+            ..LocalUiState::default()
+        };
+        state.save_atomic(&path).expect("save players prefs");
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.players.detail_tab, "stats");
+        assert_eq!(loaded.players.period, "quarter");
+        assert!(loaded.players.independent_only);
+        assert_eq!(loaded.players.dice_phase, "contact");
+        assert_eq!(loaded.players.database_id.as_deref(), Some("db-42"));
+        assert_eq!(loaded.players.format_filter, "money");
+        assert_eq!(loaded.players.last_n_matches, Some(50));
+        assert_eq!(loaded.players.sidebar_width, Some(640.0));
+        assert_eq!(loaded.players.ranking_mode, "impact");
+        assert!(!loaded.players.radar_capped);
+        assert_eq!(loaded.players.luck_mode, "cumulative");
+
+        // Invalid enum values, blank database_id, zero last_n_matches, and NaN width sanitize cleanly.
+        let mut invalid = PlayersUiPrefs {
+            detail_tab: "bogus".into(),
+            period: "forever".into(),
+            independent_only: false,
+            dice_phase: "unknown".into(),
+            database_id: Some("   ".into()),
+            format_filter: "weird".into(),
+            last_n_matches: Some(0),
+            sidebar_width: Some(f32::NAN),
+            ranking_mode: "invalid".into(),
+            radar_capped: true,
+            luck_mode: "invalid".into(),
+        };
+        invalid.sanitize();
+        assert_eq!(invalid, PlayersUiPrefs::default());
     }
 }

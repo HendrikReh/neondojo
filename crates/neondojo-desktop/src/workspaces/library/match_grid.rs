@@ -751,6 +751,29 @@ impl TableDelegate for MatchGrid {
             .child(text)
             .into_any_element();
         }
+        if kind == MatchColumn::Data(LibraryDataColumn::Black) && !item.black.trim().is_empty() {
+            let player_name = item.black.clone();
+            return gpui_kit::base::Button::new(SharedString::from(format!(
+                "library-row-player-black-{}",
+                library_row_key(item)
+            )))
+            .size_full()
+            .justify_start()
+            .px(px(8.0))
+            .text_table()
+            .overflow_hidden()
+            .text_color(p.text)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(p.accent))
+            .on_click(move |_, _, cx| {
+                let name = player_name.clone();
+                owner.update(cx, |_, cx| {
+                    crate::events::open_player_by_name(name, None, false, cx);
+                });
+            })
+            .child(text)
+            .into_any_element();
+        }
 
         use LibraryDataColumn as Data;
         let color = match kind {
