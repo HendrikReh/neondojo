@@ -135,6 +135,15 @@ pub struct LibraryUiPrefs {
     /// Map of tracked bulk-analysis job IDs to their database UUID (or `None` for all).
     #[serde(default)]
     pub bulk_analysis_jobs: BTreeMap<Uuid, Option<Uuid>>,
+    /// Persisted sidebar width in logical pixels (`200..=360`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<u32>,
+    /// Whether the right-hand Match Quick Inspector pane is open.
+    #[serde(default)]
+    pub inspector_open: bool,
+    /// Persisted Match Quick Inspector width in logical pixels (`240..=480`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_width: Option<u32>,
 }
 
 /// Local Saved Positions / Decisions table and workspace preferences.
@@ -548,6 +557,12 @@ impl LocalUiState {
         for width in self.library.column_widths.values_mut() {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
         }
+        if let Some(width) = &mut self.library.sidebar_width {
+            *width = (*width).clamp(200, 360);
+        }
+        if let Some(width) = &mut self.library.inspector_width {
+            *width = (*width).clamp(240, 480);
+        }
         for width in self.positions.column_widths.values_mut() {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
         }
@@ -847,6 +862,9 @@ mod tests {
                 column_order: vec!["white".into(), "black".into()],
                 column_widths: BTreeMap::from([("white".into(), 220), ("huge".into(), 9000)]),
                 bulk_analysis_jobs: BTreeMap::from([(job_id, Some(db_id))]),
+                sidebar_width: Some(280),
+                inspector_open: true,
+                inspector_width: Some(320),
             },
             positions: PositionsUiPrefs {
                 visible_columns: vec!["origin".into(), "loss".into()],

@@ -80,6 +80,8 @@ pub fn clone_database_match(m: &DatabaseMatch) -> DatabaseMatch {
         format: m.format.clone(),
         white: m.white.clone(),
         black: m.black.clone(),
+        white_player_id: m.white_player_id,
+        black_player_id: m.black_player_id,
         match_length: m.match_length,
         position_count: m.position_count,
         created_at: m.created_at,
@@ -96,6 +98,8 @@ pub fn clone_database_match(m: &DatabaseMatch) -> DatabaseMatch {
         black_pr: m.black_pr,
         white_pr_override: m.white_pr_override,
         black_pr_override: m.black_pr_override,
+        white_net_luck: m.white_net_luck,
+        black_net_luck: m.black_net_luck,
         pr_method: m.pr_method.clone(),
         pr_profile: m.pr_profile.clone(),
         analysis_status: m.analysis_status.clone(),
@@ -162,7 +166,7 @@ pub fn parse_filter_date(raw: &str) -> Option<NaiveDate> {
 
 /// Returns true if a database may receive imported, copied, or moved matches.
 pub fn accepts_library_matches(database_id: Uuid) -> bool {
-    database_id != PAUSED_MATCHES_DATABASE_ID
+    database_id != PAUSED_MATCHES_DATABASE_ID && database_id != ENGINE_DUELS_DATABASE_ID
 }
 
 /// Returns true if a database can be emptied (`Empty database` action on non-paused system DBs).
@@ -335,6 +339,28 @@ pub fn format_pr(value: Option<f64>, locale: Locale) -> String {
     }
 }
 
+/// Formats a signed net luck value (e.g. `+1.42` / `-0.85`) using the locale's decimal separator.
+pub fn format_luck(value: Option<f64>, locale: Locale) -> String {
+    match value {
+        Some(v) if v.is_finite() => neondojo_i18n::format_signed_decimal(locale, v, 2, 2),
+        _ => "—".to_string(),
+    }
+}
+
+/// Formats both sides' net luck into one compact cell (`+1.42 / -1.42`).
+pub fn format_match_luck_pair(white: Option<f64>, black: Option<f64>, locale: Locale) -> String {
+    match (white, black) {
+        (Some(w), Some(b)) if w.is_finite() && b.is_finite() => format!(
+            "{} / {}",
+            neondojo_i18n::format_signed_decimal(locale, w, 2, 2),
+            neondojo_i18n::format_signed_decimal(locale, b, 2, 2),
+        ),
+        (Some(w), _) if w.is_finite() => neondojo_i18n::format_signed_decimal(locale, w, 2, 2),
+        (_, Some(b)) if b.is_finite() => neondojo_i18n::format_signed_decimal(locale, b, 2, 2),
+        _ => "—".to_string(),
+    }
+}
+
 /// Formats a match date as ISO text at its recorded precision.
 pub fn format_match_date(date: Option<neondojo::databases::MatchDate>) -> String {
     date.map_or_else(|| "—".to_string(), |date| date.to_string())
@@ -425,6 +451,7 @@ pub fn format_import_warning(warning: &ImportWarning, locale: Locale) -> String 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LibraryDataColumn {
     Id,
+    DisplayName,
     White,
     WhitePr,
     Black,
@@ -432,12 +459,16 @@ pub enum LibraryDataColumn {
     PlayMode,
     MatchLength,
     Score,
+    GameCount,
     PlayedAt,
     CreatedAt,
+    Format,
     Tournament,
+    Round,
     Place,
     PositionCount,
     AnalysisStatus,
+    NetLuck,
     Tags,
     Comment,
 }
@@ -453,24 +484,29 @@ impl LibraryDataColumn {
         Self::PlayMode,
         Self::MatchLength,
         Self::Score,
+        Self::GameCount,
         Self::PlayedAt,
         Self::CreatedAt,
+        Self::DisplayName,
+        Self::Format,
         Self::Tournament,
+        Self::Round,
         Self::Place,
         Self::PositionCount,
         Self::AnalysisStatus,
+        Self::NetLuck,
         Self::Tags,
         Self::Comment,
     ];
 
-    /// Default visible columns (excluding `Tournament`, `Place`, and `Comment`).
+    /// Default visible columns (`PlayMode` is hidden in general databases and
+    /// auto-shown in `Bot Matches` and `Paused Matches`).
     pub const DEFAULT_VISIBLE: &'static [Self] = &[
         Self::Id,
         Self::White,
         Self::WhitePr,
         Self::Black,
         Self::BlackPr,
-        Self::PlayMode,
         Self::MatchLength,
         Self::Score,
         Self::PlayedAt,
@@ -483,6 +519,7 @@ impl LibraryDataColumn {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Id => "id",
+            Self::DisplayName => "name",
             Self::White => "white",
             Self::WhitePr => "white_pr",
             Self::Black => "black",
@@ -490,12 +527,16 @@ impl LibraryDataColumn {
             Self::PlayMode => "play_mode",
             Self::MatchLength => "match_length",
             Self::Score => "score",
+            Self::GameCount => "game_count",
             Self::PlayedAt => "played_at",
             Self::CreatedAt => "created_at",
+            Self::Format => "format",
             Self::Tournament => "tournament",
+            Self::Round => "round",
             Self::Place => "place",
             Self::PositionCount => "position_count",
             Self::AnalysisStatus => "analysis_status",
+            Self::NetLuck => "white_net_luck",
             Self::Tags => "tags",
             Self::Comment => "comment",
         }
@@ -505,10 +546,25 @@ impl LibraryDataColumn {
         Self::ALL.iter().copied().find(|c| c.id() == id)
     }
 
+    pub const fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            Self::Id
+                | Self::WhitePr
+                | Self::BlackPr
+                | Self::MatchLength
+                | Self::Score
+                | Self::GameCount
+                | Self::PositionCount
+                | Self::NetLuck
+        )
+    }
+
     pub const fn min_width(self) -> u32 {
         match self {
-            Self::Id | Self::WhitePr | Self::BlackPr | Self::MatchLength => 44,
-            Self::Score => 54,
+            Self::Id | Self::MatchLength => 44,
+            Self::Format | Self::GameCount | Self::Round => 52,
+            Self::WhitePr | Self::BlackPr | Self::Score => 58,
             Self::White | Self::Black => 60,
             Self::PlayedAt
             | Self::CreatedAt
@@ -516,7 +572,8 @@ impl LibraryDataColumn {
             | Self::Place
             | Self::PositionCount
             | Self::AnalysisStatus => 70,
-            Self::PlayMode => 90,
+            Self::NetLuck => 80,
+            Self::DisplayName | Self::PlayMode => 90,
             Self::Tags | Self::Comment => 96,
         }
     }
@@ -524,15 +581,20 @@ impl LibraryDataColumn {
     pub const fn default_width(self) -> u32 {
         match self {
             Self::Id => 60,
+            Self::DisplayName => 180,
             Self::White | Self::Black => 180,
-            Self::WhitePr | Self::BlackPr => 56,
-            Self::PlayMode => 210,
-            Self::MatchLength => 86,
+            Self::WhitePr | Self::BlackPr => 78,
+            Self::PlayMode => 164,
+            Self::MatchLength => 76,
             Self::Score => 76,
+            Self::GameCount => 68,
             Self::PlayedAt | Self::CreatedAt => 100,
+            Self::Format => 68,
             Self::Tournament | Self::Place => 140,
-            Self::PositionCount => 96,
-            Self::AnalysisStatus => 126,
+            Self::Round => 80,
+            Self::PositionCount => 88,
+            Self::AnalysisStatus => 136,
+            Self::NetLuck => 112,
             Self::Tags => 160,
             Self::Comment => 220,
         }
@@ -547,18 +609,23 @@ impl LibraryDataColumn {
     pub fn header_label(self, locale: Locale) -> String {
         match self {
             Self::Id => "ID".to_string(),
+            Self::DisplayName => I18n::t(locale, "library", "matchName").to_string(),
             Self::White => I18n::t(locale, "library", "white").to_string(),
             Self::WhitePr | Self::BlackPr => "PR".to_string(),
             Self::Black => I18n::t(locale, "library", "black").to_string(),
             Self::PlayMode => I18n::t(locale, "play-mode", "mode").to_string(),
             Self::MatchLength => I18n::t(locale, "library", "length").to_string(),
             Self::Score => I18n::t(locale, "library", "result").to_string(),
+            Self::GameCount => I18n::t(locale, "library", "games").to_string(),
             Self::PlayedAt => I18n::t(locale, "library", "played").to_string(),
             Self::CreatedAt => I18n::t(locale, "library", "imported").to_string(),
+            Self::Format => I18n::t(locale, "library", "format").to_string(),
             Self::Tournament => I18n::t(locale, "library", "tournament").to_string(),
+            Self::Round => I18n::t(locale, "library", "round").to_string(),
             Self::Place => I18n::t(locale, "library", "place").to_string(),
             Self::PositionCount => I18n::t(locale, "workspace", "positions").to_string(),
             Self::AnalysisStatus => I18n::t(locale, "library", "analysis").to_string(),
+            Self::NetLuck => I18n::t(locale, "library", "netLuck").to_string(),
             Self::Tags => I18n::t(locale, "library", "tags").to_string(),
             Self::Comment => I18n::t(locale, "library", "comment").to_string(),
         }
@@ -712,6 +779,25 @@ impl ColumnLayoutState {
             .iter()
             .copied()
             .filter(|c| self.visible.contains(c))
+            .collect()
+    }
+
+    /// Returns visible columns for the active database, auto-showing `PlayMode`
+    /// inside `Bot Matches` and `Paused Matches` even when hidden by default.
+    pub fn ordered_visible_for_database(
+        &self,
+        database_id: Option<Uuid>,
+    ) -> Vec<LibraryDataColumn> {
+        let auto_play_mode = matches!(
+            database_id,
+            Some(BOT_DATABASE_ID) | Some(PAUSED_MATCHES_DATABASE_ID)
+        );
+        self.order
+            .iter()
+            .copied()
+            .filter(|&c| {
+                self.visible.contains(&c) || (auto_play_mode && c == LibraryDataColumn::PlayMode)
+            })
             .collect()
     }
 
@@ -884,6 +970,43 @@ pub(super) const RESULT_OPTIONS: &[(&str, &str)] = &[
     ("ongoing", "ongoing"),
     ("unknown", "unknown"),
 ];
+pub(super) const ANALYSIS_STATUS_OPTIONS: &[(&str, &str)] = &[
+    ("", "any"),
+    ("none", "noAnalysis"),
+    ("completed", "completed"),
+    ("imported", "importedFile"),
+    ("partial", "partial"),
+    ("active", "activeAnalysis"),
+    ("failed", "failed"),
+];
+pub(super) const FORMAT_OPTIONS: &[(&str, &str)] = &[
+    ("", "any"),
+    ("xg", "formatXg"),
+    ("sgf", "formatSgf"),
+    ("mat", "formatMat"),
+    ("bgf", "formatBgf"),
+];
+
+/// Parses a non-negative integer points filter value.
+pub fn parse_filter_points(raw: &str) -> Option<i32> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    t.parse::<i32>().ok().filter(|&v| v >= 0)
+}
+
+/// Parses a non-negative finite PR filter value (accepting `.` or `,` decimals).
+pub fn parse_filter_pr(raw: &str) -> Option<f64> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    t.replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
 
 /// Complete library search & filter criteria mapped onto [`LibraryQuery`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -903,6 +1026,11 @@ pub struct LibraryFilterState {
     pub result: String,
     pub match_points_min: String,
     pub match_points_max: String,
+    pub analysis_status: String,
+    pub has_warnings: Option<bool>,
+    pub format: String,
+    pub pr_min: String,
+    pub pr_max: String,
     /// Validated 14-character GNUbg Position ID (when Position search is active).
     pub position_id: String,
 }
@@ -925,6 +1053,11 @@ impl Default for LibraryFilterState {
             result: String::new(),
             match_points_min: String::new(),
             match_points_max: String::new(),
+            analysis_status: String::new(),
+            has_warnings: None,
+            format: String::new(),
+            pr_min: String::new(),
+            pr_max: String::new(),
             position_id: String::new(),
         }
     }
@@ -940,41 +1073,128 @@ fn non_empty_trimmed(s: &str) -> Option<String> {
 }
 
 impl LibraryFilterState {
+    pub fn from_library_query(query: &LibraryQuery) -> Self {
+        Self {
+            q: query.q.clone().unwrap_or_default(),
+            player: query.player.clone().unwrap_or_default(),
+            match_name: query.match_name.clone().unwrap_or_default(),
+            tournament: query.tournament.clone().unwrap_or_default(),
+            round: query.round.clone().unwrap_or_default(),
+            place: query.place.clone().unwrap_or_default(),
+            date_field: query
+                .date_field
+                .clone()
+                .filter(|v| v == "imported")
+                .unwrap_or_else(|| "played".to_string()),
+            date_from: query
+                .date_from
+                .map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
+            date_to: query
+                .date_to
+                .map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
+            tag: query.tag.clone().unwrap_or_default(),
+            comment: query.comment.clone().unwrap_or_default(),
+            match_type: query.match_type.clone().unwrap_or_default(),
+            result: query.result.clone().unwrap_or_default(),
+            match_points_min: query
+                .match_points_min
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            match_points_max: query
+                .match_points_max
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            analysis_status: query.analysis_status.clone().unwrap_or_default(),
+            has_warnings: query.has_warnings,
+            format: query.format.clone().unwrap_or_default(),
+            pr_min: query.pr_min.map(|v| format!("{v:.2}")).unwrap_or_default(),
+            pr_max: query.pr_max.map(|v| format!("{v:.2}")).unwrap_or_default(),
+            position_id: query.position_id.clone().unwrap_or_default(),
+        }
+    }
+
     pub fn has_position_filter(&self) -> bool {
         is_valid_position_id(&self.position_id)
     }
 
     pub fn has_active_filters(&self) -> bool {
-        [
-            &self.q,
-            &self.player,
-            &self.match_name,
-            &self.tournament,
-            &self.round,
-            &self.place,
-            &self.date_from,
-            &self.date_to,
-            &self.tag,
-            &self.comment,
-            &self.match_type,
-            &self.result,
-            &self.match_points_min,
-            &self.match_points_max,
-            &self.position_id,
-        ]
-        .iter()
-        .any(|v| !v.trim().is_empty())
+        self.has_warnings.is_some()
+            || [
+                &self.q,
+                &self.player,
+                &self.match_name,
+                &self.tournament,
+                &self.round,
+                &self.place,
+                &self.date_from,
+                &self.date_to,
+                &self.tag,
+                &self.comment,
+                &self.match_type,
+                &self.result,
+                &self.match_points_min,
+                &self.match_points_max,
+                &self.analysis_status,
+                &self.format,
+                &self.pr_min,
+                &self.pr_max,
+                &self.position_id,
+            ]
+            .iter()
+            .any(|v| !v.trim().is_empty())
     }
 
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// Returns true when a date field holds text the filter cannot read.
+    /// Returns true when a date field holds text the filter cannot read or `from > to`.
     pub fn has_invalid_date(&self) -> bool {
-        [&self.date_from, &self.date_to]
-            .iter()
-            .any(|raw| !raw.trim().is_empty() && parse_filter_date(raw).is_none())
+        let from_raw = self.date_from.trim();
+        let to_raw = self.date_to.trim();
+        if (!from_raw.is_empty() && parse_filter_date(from_raw).is_none())
+            || (!to_raw.is_empty() && parse_filter_date(to_raw).is_none())
+        {
+            return true;
+        }
+        parse_filter_date(from_raw)
+            .zip(parse_filter_date(to_raw))
+            .is_some_and(|(a, b)| a > b)
+    }
+
+    /// Returns true when Min/Max points holds non-integer/negative text or `min > max`.
+    pub fn has_invalid_points(&self) -> bool {
+        let min_raw = self.match_points_min.trim();
+        let max_raw = self.match_points_max.trim();
+        if (!min_raw.is_empty() && parse_filter_points(min_raw).is_none())
+            || (!max_raw.is_empty() && parse_filter_points(max_raw).is_none())
+        {
+            return true;
+        }
+        parse_filter_points(min_raw)
+            .zip(parse_filter_points(max_raw))
+            .is_some_and(|(a, b)| a > b)
+    }
+
+    /// Returns true when Min/Max PR holds invalid text or `min > max`.
+    pub fn has_invalid_pr(&self) -> bool {
+        let min_raw = self.pr_min.trim();
+        let max_raw = self.pr_max.trim();
+        if (!min_raw.is_empty() && parse_filter_pr(min_raw).is_none())
+            || (!max_raw.is_empty() && parse_filter_pr(max_raw).is_none())
+        {
+            return true;
+        }
+        parse_filter_pr(min_raw)
+            .zip(parse_filter_pr(max_raw))
+            .is_some_and(|(a, b)| a > b)
+    }
+
+    /// Returns true when any inline filter input is invalid.
+    pub fn has_validation_errors(&self) -> bool {
+        self.has_invalid_date() || self.has_invalid_points() || self.has_invalid_pr()
     }
 
     /// Removes a single applied filter chip by its chip ID.
@@ -994,6 +1214,11 @@ impl LibraryFilterState {
             "result" => self.result.clear(),
             "match_points_min" => self.match_points_min.clear(),
             "match_points_max" => self.match_points_max.clear(),
+            "analysis_status" => self.analysis_status.clear(),
+            "has_warnings" => self.has_warnings = None,
+            "format" => self.format.clear(),
+            "pr_min" => self.pr_min.clear(),
+            "pr_max" => self.pr_max.clear(),
             "position_id" => self.position_id.clear(),
             _ => return false,
         }
@@ -1017,8 +1242,13 @@ impl LibraryFilterState {
                 sort
             };
 
-        let date_from = parse_filter_date(&self.date_from);
-        let date_to = parse_filter_date(&self.date_to);
+        let parsed_from = parse_filter_date(&self.date_from);
+        let parsed_to = parse_filter_date(&self.date_to);
+        let (date_from, date_to) = if parsed_from.zip(parsed_to).is_some_and(|(a, b)| a > b) {
+            (None, None)
+        } else {
+            (parsed_from, parsed_to)
+        };
         let date_field = if date_from.is_some() || date_to.is_some() {
             Some(if self.date_field == "imported" {
                 "imported".to_string()
@@ -1027,6 +1257,19 @@ impl LibraryFilterState {
             })
         } else {
             None
+        };
+        let (match_points_min, match_points_max) = if self.has_invalid_points() {
+            (None, None)
+        } else {
+            (
+                parse_filter_points(&self.match_points_min),
+                parse_filter_points(&self.match_points_max),
+            )
+        };
+        let (pr_min, pr_max) = if self.has_invalid_pr() {
+            (None, None)
+        } else {
+            (parse_filter_pr(&self.pr_min), parse_filter_pr(&self.pr_max))
         };
 
         LibraryQuery {
@@ -1047,10 +1290,13 @@ impl LibraryFilterState {
             match_name: non_empty_trimmed(&self.match_name),
             match_type: non_empty_trimmed(&self.match_type),
             result: non_empty_trimmed(&self.result),
-            match_points_min: non_empty_trimmed(&self.match_points_min)
-                .and_then(|s| s.parse::<i32>().ok()),
-            match_points_max: non_empty_trimmed(&self.match_points_max)
-                .and_then(|s| s.parse::<i32>().ok()),
+            match_points_min,
+            match_points_max,
+            analysis_status: non_empty_trimmed(&self.analysis_status),
+            has_warnings: self.has_warnings,
+            format: non_empty_trimmed(&self.format),
+            pr_min,
+            pr_max,
             sort: Some(effective_sort.to_string()),
             direction: Some(direction.as_str().to_string()),
             after: None,
@@ -1059,7 +1305,7 @@ impl LibraryFilterState {
         }
     }
 
-    /// Generates removable [`AppliedFilterChip`] pills for all active filters.
+    /// Generates removable [`AppliedFilterChip`] pills for all valid active filters.
     pub fn applied_chips(&self, locale: Locale) -> Vec<AppliedFilterChip> {
         let mut chips = Vec::new();
         let date_prefix = if self.date_field == "imported" {
@@ -1105,22 +1351,24 @@ impl LibraryFilterState {
             I18n::t(locale, "library", "place").to_string(),
             &self.place,
         );
-        // A date the filter cannot read is not applied, so it gets no chip.
-        let date_chip = |raw: &str| {
-            parse_filter_date(raw)
-                .map(|date| format_naive_date_medium(locale, date))
-                .unwrap_or_default()
-        };
-        push(
-            "date_from",
-            format!("{date_prefix} · {}", I18n::t(locale, "library", "dateFrom")),
-            &date_chip(&self.date_from),
-        );
-        push(
-            "date_to",
-            format!("{date_prefix} · {}", I18n::t(locale, "library", "dateTo")),
-            &date_chip(&self.date_to),
-        );
+        let parsed_from = parse_filter_date(&self.date_from);
+        let parsed_to = parse_filter_date(&self.date_to);
+        if !parsed_from.zip(parsed_to).is_some_and(|(a, b)| a > b) {
+            if let Some(date) = parsed_from {
+                push(
+                    "date_from",
+                    format!("{date_prefix} · {}", I18n::t(locale, "library", "dateFrom")),
+                    &format_naive_date_medium(locale, date),
+                );
+            }
+            if let Some(date) = parsed_to {
+                push(
+                    "date_to",
+                    format!("{date_prefix} · {}", I18n::t(locale, "library", "dateTo")),
+                    &format_naive_date_medium(locale, date),
+                );
+            }
+        }
         push(
             "tag",
             I18n::t(locale, "library", "tag").to_string(),
@@ -1134,6 +1382,13 @@ impl LibraryFilterState {
         for (id, label, value, options) in [
             ("match_type", "type", &self.match_type, MATCH_TYPE_OPTIONS),
             ("result", "result", &self.result, RESULT_OPTIONS),
+            (
+                "analysis_status",
+                "analysis",
+                &self.analysis_status,
+                ANALYSIS_STATUS_OPTIONS,
+            ),
+            ("format", "format", &self.format, FORMAT_OPTIONS),
         ] {
             let value = value.trim();
             if !value.is_empty() {
@@ -1144,21 +1399,57 @@ impl LibraryFilterState {
                 push(id, I18n::t(locale, "library", label).to_string(), text);
             }
         }
-        push(
-            "match_points_min",
-            I18n::t(locale, "library", "minPoints").to_string(),
-            &self.match_points_min,
-        );
-        push(
-            "match_points_max",
-            I18n::t(locale, "library", "maxPoints").to_string(),
-            &self.match_points_max,
-        );
-        push(
-            "position_id",
-            I18n::t(locale, "app", "app.positionId").to_string(),
-            &self.position_id,
-        );
+        if let Some(has_warnings) = self.has_warnings {
+            let key = if has_warnings {
+                "withWarnings"
+            } else {
+                "withoutWarnings"
+            };
+            push(
+                "has_warnings",
+                I18n::t(locale, "library", "warningsFilter").to_string(),
+                I18n::t(locale, "library", key),
+            );
+        }
+        if !self.has_invalid_points() {
+            if let Some(min) = parse_filter_points(&self.match_points_min) {
+                push(
+                    "match_points_min",
+                    I18n::t(locale, "library", "minPoints").to_string(),
+                    &min.to_string(),
+                );
+            }
+            if let Some(max) = parse_filter_points(&self.match_points_max) {
+                push(
+                    "match_points_max",
+                    I18n::t(locale, "library", "maxPoints").to_string(),
+                    &max.to_string(),
+                );
+            }
+        }
+        if !self.has_invalid_pr() {
+            if let Some(min) = parse_filter_pr(&self.pr_min) {
+                push(
+                    "pr_min",
+                    I18n::t(locale, "library", "minPr").to_string(),
+                    &format_pr(Some(min), locale),
+                );
+            }
+            if let Some(max) = parse_filter_pr(&self.pr_max) {
+                push(
+                    "pr_max",
+                    I18n::t(locale, "library", "maxPr").to_string(),
+                    &format_pr(Some(max), locale),
+                );
+            }
+        }
+        if self.has_position_filter() {
+            push(
+                "position_id",
+                I18n::t(locale, "app", "app.positionId").to_string(),
+                &self.position_id,
+            );
+        }
 
         chips
     }
@@ -1213,6 +1504,9 @@ impl BatchActionSummary {
                     }
                     BatchError::Known(LibraryActionErrorCode::PausedMatch) => {
                         I18n::t(locale, "library", "resumePausedMatch")
+                    }
+                    BatchError::Known(LibraryActionErrorCode::EngineDuelMatch) => {
+                        I18n::t(locale, "library", "engineDuelCannotMoveOrCopy")
                     }
                     BatchError::Known(LibraryActionErrorCode::RunningCompetitionMatch) => {
                         I18n::t(locale, "library", "completeCompetitionBeforeCopy")
@@ -1317,14 +1611,25 @@ impl LibrarySelectionState {
         self.items.iter().any(|m| m.play_paused)
     }
 
+    pub fn has_engine_duel(&self) -> bool {
+        self.items
+            .iter()
+            .any(|m| m.database_id == ENGINE_DUELS_DATABASE_ID)
+    }
+
     /// True when the current selection is non-empty and within the 50-match export cap.
     pub fn can_export(&self) -> bool {
         !self.items.is_empty() && self.items.len() <= MAX_EXPORT_SELECTION
     }
 
-    /// True when copy/move/delete are permitted for the current selection.
-    pub fn can_mutate_membership(&self) -> bool {
+    /// True when delete is permitted for the current selection (Engine Duels may be deleted).
+    pub fn can_delete(&self) -> bool {
         !self.items.is_empty() && !self.has_paused()
+    }
+
+    /// True when copy/move are permitted for the current selection (excludes Paused & Engine Duels).
+    pub fn can_mutate_membership(&self) -> bool {
+        self.can_delete() && !self.has_engine_duel()
     }
 
     /// True when the selection may be copied. A Competition match still being
@@ -1371,12 +1676,74 @@ impl LibrarySelectionState {
         }
     }
 
+    /// Selects a contiguous inclusive range of rows on the current page (`Shift+click`).
+    pub fn select_range(&mut self, rows: &[DatabaseMatch], anchor: usize, target: usize) {
+        if rows.is_empty() {
+            return;
+        }
+        let start = anchor.min(target).min(rows.len() - 1);
+        let end = anchor.max(target).min(rows.len() - 1);
+        self.set_many(&rows[start..=end], true);
+    }
+
     /// Selects every duplicate copy except the oldest entry (index 0) in each listed group,
     /// respecting the 100-match cap. Returns how many matches were added.
     pub fn select_duplicate_copies(&mut self, groups: &[DuplicateMatchGroup]) -> usize {
         let before = self.items.len();
         for group in groups {
             for copy in group.items.iter().skip(1) {
+                if self.items.len() >= MAX_SELECTION {
+                    break;
+                }
+                if !self.contains(copy.id) {
+                    self.items.push(clone_database_match(copy));
+                }
+            }
+            if self.items.len() >= MAX_SELECTION {
+                break;
+            }
+        }
+        self.items.len().saturating_sub(before)
+    }
+
+    /// Selects duplicate copies preferring to KEEP the best-analyzed / annotated / cleanest
+    /// copy in each group (selecting all other unanalyzed/unannotated copies).
+    pub fn select_duplicate_copies_smart(&mut self, groups: &[DuplicateMatchGroup]) -> usize {
+        let before = self.items.len();
+        for group in groups {
+            if group.items.len() <= 1 {
+                continue;
+            }
+            let keep_idx = group
+                .items
+                .iter()
+                .enumerate()
+                .max_by_key(|(idx, m)| {
+                    let analysis_rank: u8 = match m.analysis_status.as_deref() {
+                        Some("completed") => 4,
+                        Some("imported") => 3,
+                        Some("partial") => 2,
+                        Some("running" | "queued") => 1,
+                        _ => 0,
+                    };
+                    let annotated_rank: u8 =
+                        u8::from(!m.tags.is_empty() || !m.comment.trim().is_empty());
+                    let no_warnings: u8 = u8::from(m.import_warning_count == 0);
+                    // Prefer highest analysis rank, then annotated, then zero warnings,
+                    // then oldest entry (lowest index).
+                    (
+                        analysis_rank,
+                        annotated_rank,
+                        no_warnings,
+                        std::cmp::Reverse(*idx),
+                    )
+                })
+                .map(|(idx, _)| idx)
+                .unwrap_or(0);
+            for (idx, copy) in group.items.iter().enumerate() {
+                if idx == keep_idx {
+                    continue;
+                }
                 if self.items.len() >= MAX_SELECTION {
                     break;
                 }
@@ -1464,6 +1831,7 @@ pub struct BulkAnalysisProgress {
 pub struct BulkAnalysisTracker {
     jobs: BTreeMap<Uuid, TrackedBulkJob>,
     match_jobs: BTreeSet<(Uuid, Uuid)>,
+    match_labels: BTreeMap<Uuid, String>,
 }
 
 impl BulkAnalysisTracker {
@@ -1481,6 +1849,7 @@ impl BulkAnalysisTracker {
                         progress: 0,
                         completed_games: 0,
                         total_games: 0,
+                        error: None,
                     },
                 },
             );
@@ -1488,6 +1857,7 @@ impl BulkAnalysisTracker {
         Self {
             jobs,
             match_jobs: BTreeSet::new(),
+            match_labels: BTreeMap::new(),
         }
     }
 
@@ -1497,6 +1867,14 @@ impl BulkAnalysisTracker {
             .values()
             .map(|j| (j.job.id, j.database_id))
             .collect();
+    }
+
+    pub fn remember_match_label(&mut self, match_id: Uuid, label: String) {
+        self.match_labels.insert(match_id, label);
+    }
+
+    pub fn match_label(&self, match_id: Uuid) -> Option<&str> {
+        self.match_labels.get(&match_id).map(String::as_str)
     }
 
     pub fn track_jobs(&mut self, submitted: &[(Job, Uuid)], continues_batch: bool) {
@@ -1515,6 +1893,44 @@ impl BulkAnalysisTracker {
                     job: job.into(),
                 },
             );
+        }
+    }
+
+    pub fn jobs_in_scope(&self, database_id: Option<Uuid>) -> Vec<&LibraryBulkJobStatus> {
+        self.jobs
+            .values()
+            .filter(|j| database_id.is_none() || j.database_id == database_id)
+            .map(|j| &j.job)
+            .collect()
+    }
+
+    pub fn active_jobs_in_scope(&self, database_id: Option<Uuid>) -> Vec<Uuid> {
+        self.jobs
+            .values()
+            .filter(|j| !j.is_terminal() && (database_id.is_none() || j.database_id == database_id))
+            .map(|j| j.job.id)
+            .collect()
+    }
+
+    pub fn failed_match_ids(&self, database_id: Option<Uuid>) -> Vec<Uuid> {
+        self.jobs
+            .values()
+            .filter(|j| {
+                j.job.status == "failed" && (database_id.is_none() || j.database_id == database_id)
+            })
+            .filter_map(|j| j.job.match_id)
+            .collect()
+    }
+
+    pub fn apply_single(&mut self, job: LibraryBulkJobStatus) {
+        if let Some(tracked) = self.jobs.get_mut(&job.id) {
+            let match_id = job.match_id.or(tracked.job.match_id);
+            let mut next = job;
+            next.match_id = match_id;
+            if let Some(mid) = match_id {
+                self.match_jobs.insert((mid, next.id));
+            }
+            tracked.job = next;
         }
     }
 
@@ -1691,6 +2107,15 @@ pub struct ImportFileRow {
     pub status: ImportFileStatus,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ImportRowFilter {
+    #[default]
+    All,
+    Failed,
+    Warnings,
+    Duplicates,
+}
+
 #[derive(Debug, Clone)]
 pub struct ImportRunState {
     pub open_single_match: bool,
@@ -1706,6 +2131,7 @@ pub struct ImportRunState {
     pub ignored_hidden: usize,
     pub destination_name: SharedString,
     pub rows: Vec<ImportFileRow>,
+    pub filter: ImportRowFilter,
     pub error: Option<String>,
     pub cancel_flag: Arc<AtomicBool>,
 }
@@ -1731,9 +2157,51 @@ impl ImportRunState {
             ignored_hidden,
             destination_name: destination_name.into(),
             rows: Vec::with_capacity(total.min(256)),
+            filter: ImportRowFilter::All,
             error: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn imported_match_ids(&self) -> Vec<Uuid> {
+        self.rows
+            .iter()
+            .filter_map(|r| match r.status {
+                ImportFileStatus::Imported { match_id, .. } => Some(match_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn rows_with_warnings_count(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| match &r.status {
+                ImportFileStatus::Imported { warnings, .. }
+                | ImportFileStatus::Duplicate { warnings, .. } => !warnings.is_empty(),
+                ImportFileStatus::Failed(_) => false,
+            })
+            .count()
+    }
+
+    pub fn filtered_row_indices(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| match self.filter {
+                ImportRowFilter::All => true,
+                ImportRowFilter::Failed => matches!(r.status, ImportFileStatus::Failed(_)),
+                ImportRowFilter::Warnings => match &r.status {
+                    ImportFileStatus::Imported { warnings, .. }
+                    | ImportFileStatus::Duplicate { warnings, .. } => !warnings.is_empty(),
+                    ImportFileStatus::Failed(_) => false,
+                },
+                ImportRowFilter::Duplicates => {
+                    matches!(r.status, ImportFileStatus::Duplicate { .. })
+                }
+            })
+            .map(|(idx, _)| idx)
+            .collect()
     }
 
     pub fn request_stop(&mut self) {

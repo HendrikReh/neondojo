@@ -4,8 +4,10 @@ use super::state::BulkAnalysisTracker;
 use super::state::{
     LibraryDataColumn, MAX_COLUMN_WIDTH, OccurrenceColumn, SortDirection, can_show_match_pr,
     clone_database_match, database_display_name, format_library_analysis_status, format_match_date,
-    format_play_mode, format_pr, format_utc_date, has_pr_warning, library_row_key, row_open_event,
+    format_match_luck_pair, format_play_mode, format_pr, format_utc_date, has_pr_warning,
+    library_row_key, row_open_event,
 };
+use crate::events::WorkspaceEvent;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::table_checkbox;
@@ -82,12 +84,21 @@ impl MatchColumn {
         }
     }
 
-    fn opens_match(self, ws: &MatchRows) -> bool {
+    fn is_numeric(self) -> bool {
         match self {
-            Self::Data(LibraryDataColumn::White) | Self::Occurrence(OccurrenceColumn::Move) => true,
-            Self::Data(LibraryDataColumn::Black) => !ws.white_visible,
-            _ => false,
+            Self::Select => false,
+            Self::Occurrence(OccurrenceColumn::Game | OccurrenceColumn::Move) => true,
+            Self::Occurrence(OccurrenceColumn::Database) => false,
+            Self::Data(col) => col.is_numeric(),
         }
+    }
+
+    fn opens_match(self) -> bool {
+        matches!(
+            self,
+            Self::Data(LibraryDataColumn::Id | LibraryDataColumn::DisplayName)
+                | Self::Occurrence(OccurrenceColumn::Move)
+        )
     }
 
     fn text(self, ws: &MatchRows, item: &DatabaseMatch, locale: Locale) -> String {
@@ -118,21 +129,9 @@ impl MatchColumn {
                 })
                 .unwrap_or_else(|| "—".into()),
             Self::Data(Data::Id) => item.match_no.to_string(),
-            Self::Data(col @ (Data::White | Data::Black)) => {
-                let player = if col == Data::White {
-                    &item.white
-                } else {
-                    &item.black
-                };
-                if self.opens_match(ws)
-                    && !item.display_name.trim().is_empty()
-                    && item.display_name != item.filename
-                {
-                    format!("{player} · {}", item.display_name)
-                } else {
-                    player.clone()
-                }
-            }
+            Self::Data(Data::DisplayName) => item.display_name.clone(),
+            Self::Data(Data::White) => item.white.clone(),
+            Self::Data(Data::Black) => item.black.clone(),
             Self::Data(col @ (Data::WhitePr | Data::BlackPr)) => {
                 format_pr(pr_value(item, col), locale)
             }
@@ -144,18 +143,24 @@ impl MatchColumn {
                 if item.match_length > 0 {
                     item.match_length.to_string()
                 } else {
-                    "M".into()
+                    I18n::t(locale, "library", "moneyShort").into()
                 }
             }
             Self::Data(Data::Score) => match (item.white_score, item.black_score) {
                 (Some(w), Some(b)) => format!("{w}–{b}"),
-                _ => "n/a".into(),
+                _ => "—".into(),
             },
+            Self::Data(Data::GameCount) => item.game_count.to_string(),
             Self::Data(Data::PlayedAt) => format_match_date(item.played_on),
             Self::Data(Data::CreatedAt) => format_utc_date(item.created_at),
+            Self::Data(Data::Format) => item.format.to_uppercase(),
             Self::Data(Data::Tournament) => item.tournament.clone().unwrap_or_else(|| "—".into()),
+            Self::Data(Data::Round) => item.round.clone().unwrap_or_else(|| "—".into()),
             Self::Data(Data::Place) => item.place.clone().unwrap_or_else(|| "—".into()),
             Self::Data(Data::PositionCount) => item.position_count.to_string(),
+            Self::Data(Data::NetLuck) => {
+                format_match_luck_pair(item.white_net_luck, item.black_net_luck, locale)
+            }
             Self::Data(Data::AnalysisStatus) => {
                 let stored = item.analysis_status.as_deref();
                 let mut labels = Vec::new();
@@ -202,10 +207,19 @@ fn analysis_status_text_color<'a>(
     stored: Option<&str>,
     batch_statuses: impl Iterator<Item = &'a str>,
 ) -> Hsla {
-    let mut batch_statuses = batch_statuses.peekable();
-    let has_batch_job = batch_statuses.peek().is_some();
-    if batch_statuses.any(|status| status == "failed") {
-        return p.danger_text;
+    let mut has_batch_job = false;
+    let mut has_active_batch = false;
+    for status in batch_statuses {
+        has_batch_job = true;
+        if status == "failed" {
+            return p.danger_text;
+        }
+        if matches!(status, "running" | "queued" | "loading") {
+            has_active_batch = true;
+        }
+    }
+    if has_active_batch {
+        return p.accent;
     }
     match stored {
         Some("completed") => p.success_text,
@@ -215,6 +229,33 @@ fn analysis_status_text_color<'a>(
         Some("failed") => p.danger_text,
         None if !has_batch_job => p.bad_text,
         _ => p.muted,
+    }
+}
+
+fn analysis_status_pill_bg<'a>(
+    p: &NeonPalette,
+    stored: Option<&str>,
+    batch_statuses: impl Iterator<Item = &'a str>,
+) -> Option<Hsla> {
+    let mut has_active_batch = false;
+    for status in batch_statuses {
+        if status == "failed" {
+            return Some(p.danger_bg);
+        }
+        if matches!(status, "running" | "queued" | "loading") {
+            has_active_batch = true;
+        }
+    }
+    if has_active_batch {
+        return Some(p.selected);
+    }
+    match stored {
+        Some("completed") => Some(p.success_bg),
+        Some("imported") => Some(p.selected),
+        Some("running" | "queued") => Some(p.selected),
+        Some("partial") => Some(p.warning_bg),
+        Some("failed") => Some(p.danger_bg),
+        _ => None,
     }
 }
 
@@ -252,8 +293,8 @@ struct MatchRows {
     tag_styles: Rc<[AnnotationTagStyle]>,
     databases: Rc<Vec<Database>>,
     selected: HashSet<Uuid>,
+    focused_row: Option<usize>,
     at_cap: bool,
-    white_visible: bool,
     loading_matches: bool,
     bulk_tracker: BulkAnalysisTracker,
 }
@@ -264,7 +305,7 @@ impl MatchRows {
             && Rc::ptr_eq(&self.tag_styles, &ws.tag_styles)
             && Rc::ptr_eq(&self.databases, &ws.databases)
             && self.loading_matches == ws.loading_matches
-            && self.white_visible == ws.columns.is_visible(LibraryDataColumn::White)
+            && self.focused_row == ws.focused_row
             && self.selected.len() == ws.selection.len()
             && ws
                 .selection
@@ -280,8 +321,8 @@ impl MatchRows {
             tag_styles: ws.tag_styles.clone(),
             databases: ws.databases.clone(),
             selected: ws.selection.items().iter().map(|m| m.id).collect(),
+            focused_row: ws.focused_row,
             at_cap: ws.selection.is_at_cap(),
-            white_visible: ws.columns.is_visible(LibraryDataColumn::White),
             loading_matches: ws.loading_matches,
             bulk_tracker: ws.bulk_tracker.clone(),
         }
@@ -381,13 +422,13 @@ impl LibraryWorkspace {
         let occurrence_cols = OccurrenceColumn::ALL
             .iter()
             .copied()
-            .filter(|_| self.filters.has_position_filter())
+            .filter(|_| self.applied_filters.has_position_filter())
             .map(MatchColumn::Occurrence);
         let columns: Vec<_> = occurrence_cols
             .chain([MatchColumn::Select])
             .chain(
                 self.columns
-                    .ordered_visible()
+                    .ordered_visible_for_database(self.selected_database_id)
                     .into_iter()
                     .map(MatchColumn::Data),
             )
@@ -473,12 +514,13 @@ fn match_row_checkbox(
             owner.update(cx, |ws, cx| {
                 let show_toolbar = *checked && ws.selection.is_empty();
                 ws.selection.set_many(std::slice::from_ref(&item), *checked);
-                ws.sync_match_rows(cx);
-                if show_toolbar && let Some(row_ix) = row_ix {
-                    ws.match_table
-                        .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));
+                if let Some(ix) = row_ix {
+                    ws.selection_anchor = Some(ix);
+                    ws.set_focused_row(Some(ix), show_toolbar, cx);
+                } else {
+                    ws.sync_match_rows(cx);
+                    cx.notify();
                 }
-                cx.notify();
             })
         })
 }
@@ -564,11 +606,13 @@ impl TableDelegate for MatchGrid {
             _ => tip.clone(),
         };
         let id = SharedString::from(format!("library-th-{}", spec.kind.id()));
+        let numeric = spec.kind.is_numeric();
         let content = div()
             .size_full()
             .h_flex()
             .items_center()
-            .pl(px(6.0))
+            .when(numeric, |el| el.justify_end().pr(px(8.0)))
+            .when(!numeric, |el| el.pl(px(8.0)))
             .text_table_heading()
             .text_color(
                 if matches!(
@@ -615,13 +659,31 @@ impl TableDelegate for MatchGrid {
         let Some(item) = ws.matches.get(row_ix) else {
             return div().id(("library-placeholder", row_ix));
         };
+        let p = NeonTheme::current_palette(cx);
+        let is_selected = ws.selected.contains(&item.id);
+        let is_focused = ws.focused_row == Some(row_ix);
+        let owner = self.owner.clone();
+        let open_event = row_open_event(item);
         div()
             .id(SharedString::from(format!(
                 "library-row-{}",
                 library_row_key(item)
             )))
-            .when(ws.selected.contains(&item.id), |row| {
-                row.bg(NeonTheme::current_palette(cx).selected)
+            .when(is_selected, |row| row.bg(p.selected))
+            .when(is_focused && !is_selected, |row| row.bg(p.surface_alt))
+            .when(is_focused, |row| row.border_l_2().border_color(p.accent))
+            .on_click(move |ev, _, cx| {
+                let _ = owner.update(cx, |ws, cx| {
+                    if ev.click_count() >= 2 {
+                        ws.set_focused_row(Some(row_ix), false, cx);
+                        cx.emit(open_event.clone());
+                    } else if ev.modifiers().shift {
+                        ws.select_range_to(row_ix, cx);
+                    } else {
+                        ws.selection_anchor = Some(row_ix);
+                        ws.set_focused_row(Some(row_ix), false, cx);
+                    }
+                });
             })
     }
 
@@ -705,6 +767,27 @@ impl TableDelegate for MatchGrid {
         }
         if kind == MatchColumn::Data(LibraryDataColumn::AnalysisStatus) {
             let label = kind.text(ws, item, locale);
+            let tooltip_text = match item.pr_profile.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(profile) => format!("{label} · {profile}"),
+                None => label.clone(),
+            };
+            let fg = analysis_status_text_color(
+                &p,
+                item.analysis_status.as_deref(),
+                ws.bulk_tracker
+                    .jobs_for_match(item.id)
+                    .map(|job| job.status.as_str()),
+            );
+            let pill_bg = analysis_status_pill_bg(
+                &p,
+                item.analysis_status.as_deref(),
+                ws.bulk_tracker
+                    .jobs_for_match(item.id)
+                    .map(|job| job.status.as_str()),
+            );
+            let match_id = item.id;
+            let owner_report = owner.clone();
+            let report_tip = I18n::t(locale, "library", "studyReport");
             return base()
                 .id(SharedString::from(format!(
                     "library-row-{}-status",
@@ -712,25 +795,67 @@ impl TableDelegate for MatchGrid {
                 )))
                 .aria_label(label.clone())
                 .test_support()
-                .text_color(analysis_status_text_color(
-                    &p,
-                    item.analysis_status.as_deref(),
-                    ws.bulk_tracker
-                        .jobs_for_match(item.id)
-                        .map(|job| job.status.as_str()),
-                ))
-                .child(div().min_w_0().truncate().child(label.clone()))
-                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_meta()
+                        .text_color(fg)
+                        .when_some(pill_bg, |el, bg| {
+                            el.px(px(6.0)).py(px(1.0)).rounded(px(4.0)).bg(bg)
+                        })
+                        .child(label),
+                )
+                .when(item.study_report_id.is_some(), |el| {
+                    el.child(
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "library-row-report-{}",
+                            library_row_key(item)
+                        )))
+                        .px(px(4.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(p.selected)
+                        .text_micro()
+                        .text_color(p.accent)
+                        .cursor_pointer()
+                        .tooltip(move |window, cx| Tooltip::new(report_tip).build(window, cx))
+                        .on_click(move |_, _, cx| {
+                            owner_report.update(cx, |_, cx| {
+                                cx.emit(WorkspaceEvent::OpenStudyReport { match_id });
+                            });
+                        })
+                        .child(action_icon(
+                            ActionIconName::Cards,
+                            11.0,
+                            p.accent,
+                        )),
+                    )
+                })
                 .into_any_element();
         }
+        let numeric = kind.is_numeric();
         let text = div()
             .min_w_0()
             .truncate()
+            .when(
+                numeric
+                    || matches!(
+                        kind,
+                        MatchColumn::Data(
+                            LibraryDataColumn::PlayedAt | LibraryDataColumn::CreatedAt
+                        )
+                    ),
+                |el| el.tabular_nums(),
+            )
             .child(kind.text(ws, item, locale));
-        if kind.opens_match(ws) {
+        if kind.opens_match() {
             let event = row_open_event(item);
             let prefix = if kind == MatchColumn::Occurrence(OccurrenceColumn::Move) {
                 "library-occ-open"
+            } else if kind == MatchColumn::Data(LibraryDataColumn::DisplayName) {
+                "library-row-name-open"
             } else {
                 "library-row-open"
             };
@@ -739,7 +864,8 @@ impl TableDelegate for MatchGrid {
                 library_row_key(item)
             )))
             .size_full()
-            .justify_start()
+            .when(numeric, |el| el.justify_end())
+            .when(!numeric, |el| el.justify_start())
             .px(px(8.0))
             .text_table()
             .overflow_hidden()
@@ -751,8 +877,34 @@ impl TableDelegate for MatchGrid {
             .child(text)
             .into_any_element();
         }
+        if kind == MatchColumn::Data(LibraryDataColumn::White) && !item.white.trim().is_empty() {
+            let player_name = item.white.clone();
+            let player_id = item.white_player_id;
+            return gpui_kit::base::Button::new(SharedString::from(format!(
+                "library-row-player-white-{}",
+                library_row_key(item)
+            )))
+            .size_full()
+            .justify_start()
+            .px(px(8.0))
+            .text_table()
+            .overflow_hidden()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.text)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(p.accent))
+            .on_click(move |_, _, cx| {
+                let name = player_name.clone();
+                owner.update(cx, |ws, cx| {
+                    ws.open_player_profile(player_id, name, cx);
+                });
+            })
+            .child(text)
+            .into_any_element();
+        }
         if kind == MatchColumn::Data(LibraryDataColumn::Black) && !item.black.trim().is_empty() {
             let player_name = item.black.clone();
+            let player_id = item.black_player_id;
             return gpui_kit::base::Button::new(SharedString::from(format!(
                 "library-row-player-black-{}",
                 library_row_key(item)
@@ -762,13 +914,14 @@ impl TableDelegate for MatchGrid {
             .px(px(8.0))
             .text_table()
             .overflow_hidden()
+            .font_weight(FontWeight::MEDIUM)
             .text_color(p.text)
             .cursor_pointer()
             .hover(move |s| s.text_color(p.accent))
             .on_click(move |_, _, cx| {
                 let name = player_name.clone();
-                owner.update(cx, |_, cx| {
-                    crate::events::open_player_by_name(name, None, false, cx);
+                owner.update(cx, |ws, cx| {
+                    ws.open_player_profile(player_id, name, cx);
                 });
             })
             .child(text)
@@ -809,6 +962,7 @@ impl TableDelegate for MatchGrid {
             text.into_any_element()
         };
         base()
+            .when(numeric, |el| el.justify_end())
             .text_color(if manual_pr { p.accent } else { color })
             .child(text)
             .when(
@@ -867,7 +1021,7 @@ mod tests {
                 );
                 assert_eq!(
                     analysis_status_text_color(&p, None, ["running"].into_iter()),
-                    p.muted
+                    p.accent
                 );
                 for status in [None, Some("imported"), Some("completed")] {
                     assert_eq!(

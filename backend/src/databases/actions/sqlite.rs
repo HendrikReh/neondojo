@@ -56,6 +56,7 @@ pub(crate) fn action_one(tx: &WriteTx<'_>, a: &LibraryAction, id: Uuid) -> ApiRe
     }
     if source_db == ENGINE_DUELS_DATABASE_ID && matches!(a.action.as_str(), "copy" | "move") {
         return Ok(ActionItem {
+            error_code: Some(LibraryActionErrorCode::EngineDuelMatch),
             error: Some("Engine duel matches cannot be copied or moved out of Engine Duels".into()),
             ..action_item(id, "invalid", None, None)
         });

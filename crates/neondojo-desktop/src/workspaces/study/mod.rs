@@ -6888,6 +6888,7 @@ mod tests {
                             created_at: Utc::now(),
                             updated_at: Utc::now(),
                             match_count: 0,
+                            analyzed_count: 0,
                         })
                         .collect();
                     ws.selected_player = players[0].clone();

@@ -1,7 +1,7 @@
 //! Modal dialogs for Match Library CRUD and batch operations
 //! (Copy, Move, Tags, Delete), and Bulk Match Analysis.
 
-use crate::events::ChangedMatches;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -29,7 +29,9 @@ use gpui_kit::{
     Window,
     base::StyledExt,
     component::WindowExt,
+    component::checkbox::Checkbox,
     component::input::{Input, InputState, TextareaState},
+    component::progress::Progress,
     component::radio::Radio,
     div,
     prelude::FluentBuilder,
@@ -37,7 +39,10 @@ use gpui_kit::{
 };
 use neondojo::annotations::{AnnotationKind, AnnotationTagStyle};
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
-use neondojo::databases::{Database, DatabaseMatch, DatabaseWrite, LibraryAction};
+use neondojo::databases::{
+    CreateLibraryFilter, Database, DatabaseMatch, DatabaseWrite, LibraryAction,
+    LibraryFilterDefinition,
+};
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Param};
@@ -117,6 +122,7 @@ impl DatabaseFormView {
             }
         });
 
+        let is_create = self.editing.is_none();
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -127,6 +133,13 @@ impl DatabaseFormView {
                         let new_id = db.id;
                         workspace.update(cx, |ws, cx| {
                             ws.selected_database_id = Some(new_id);
+                            if is_create {
+                                ws.page = 1;
+                                ws.selection.clear();
+                                ws.focused_row = None;
+                                ws.selection_anchor = None;
+                            }
+                            ws.persist_library_prefs(cx);
                             ws.on_library_mutation_completed(ChangedMatches::None, cx);
                         });
                         let _ = window_handle.update(cx, |_, window, cx| {
@@ -287,7 +300,11 @@ impl ConfirmDatabaseView {
                             if deleted_user_db {
                                 ws.selected_database_id = None;
                             }
+                            ws.page = 1;
                             ws.selection.clear();
+                            ws.focused_row = None;
+                            ws.selection_anchor = None;
+                            ws.persist_library_prefs(cx);
                             ws.on_library_mutation_completed(ChangedMatches::Any, cx);
                         });
                         let _ = window_handle.update(cx, |_, window, cx| {
@@ -770,6 +787,10 @@ struct BulkAnalysisModalView {
     selected_plies: i32,
     accepted_count: usize,
     failures: Vec<(DatabaseMatch, String)>,
+    open_on_complete: bool,
+    watching_single_job: Option<(Uuid, Uuid)>,
+    single_job_progress: i32,
+    _watch_task: Option<gpui_kit::Task<()>>,
     busy: ModalBusyLock,
     loading_engines: bool,
     error: Option<SharedString>,
@@ -784,6 +805,7 @@ impl BulkAnalysisModalView {
         busy: ModalBusyLock,
         cx: &mut Context<Self>,
     ) -> Self {
+        let single_match = matches.len() == 1;
         let mut view = Self {
             workspace,
             facade,
@@ -794,6 +816,10 @@ impl BulkAnalysisModalView {
             selected_plies: 3,
             accepted_count: 0,
             failures: Vec::new(),
+            open_on_complete: single_match,
+            watching_single_job: None,
+            single_job_progress: 0,
+            _watch_task: None,
             busy,
             loading_engines: true,
             error: None,
@@ -879,6 +905,10 @@ impl BulkAnalysisModalView {
         self.failures.clear();
         cx.notify();
 
+        let labels: Vec<(Uuid, String)> = targets
+            .iter()
+            .map(|m| (m.id, format!("#{} · {} — {}", m.match_no, m.white, m.black)))
+            .collect();
         let task = TokioBridge::write(cx, move || async move {
             let mut jobs = Vec::new();
             let mut failed = Vec::new();
@@ -905,15 +935,29 @@ impl BulkAnalysisModalView {
                     Ok((jobs, failed)) => {
                         if !jobs.is_empty() {
                             workspace.update(cx, |ws, cx| {
+                                for (mid, label) in &labels {
+                                    ws.bulk_tracker.remember_match_label(*mid, label.clone());
+                                }
                                 ws.track_bulk_analysis_jobs(&jobs, view.accepted_count > 0, cx);
                             });
                             view.accepted_count += jobs.len();
                         }
                         view.failures = failed;
                         if view.failures.is_empty() {
-                            let _ = window_handle.update(cx, |_, window, cx| {
-                                window.close_dialog(cx);
-                            });
+                            if view.matches.len() == 1
+                                && view.open_on_complete
+                                && let Some((job, _)) = jobs.first()
+                                && let Some(match_id) = job.match_uuid
+                            {
+                                view.watching_single_job = Some((job.id, match_id));
+                                view.single_job_progress = job.progress;
+                                view.start_watching_single_job(job.id, match_id, window_handle, cx);
+                                cx.notify();
+                            } else {
+                                let _ = window_handle.update(cx, |_, window, cx| {
+                                    window.close_dialog(cx);
+                                });
+                            }
                         } else {
                             cx.notify();
                         }
@@ -926,6 +970,76 @@ impl BulkAnalysisModalView {
             });
         })
         .detach();
+    }
+
+    fn start_watching_single_job(
+        &mut self,
+        job_id: Uuid,
+        match_id: Uuid,
+        window_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let facade = self.facade.clone();
+        let workspace = self.workspace.clone();
+        self._watch_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(350))
+                    .await;
+                let facade_poll = facade.clone();
+                let read_task = cx.update(|cx| {
+                    TokioBridge::read(cx, move || async move {
+                        facade_poll.library_bulk_job_statuses(&[job_id]).await
+                    })
+                });
+                let res = read_task.await;
+                let Ok(Ok(statuses)) = res else {
+                    continue;
+                };
+                let Some(status) = statuses.into_iter().next() else {
+                    break;
+                };
+                let done = match status.status.as_str() {
+                    "completed" => {
+                        workspace.update(cx, |_, cx| {
+                            cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                match_id,
+                                game_no: None,
+                                position_id: None,
+                                decision_no: None,
+                            });
+                        });
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            window.close_dialog(cx);
+                        });
+                        true
+                    }
+                    "failed" | "missing" => {
+                        let _ = this.update(cx, |view, cx| {
+                            view.watching_single_job = None;
+                            view.error =
+                                Some(SharedString::from(status.error.unwrap_or_else(|| {
+                                    I18n::t(current_locale(cx), "library", "failed").to_string()
+                                })));
+                            cx.notify();
+                        });
+                        true
+                    }
+                    _ => {
+                        let alive = this
+                            .update(cx, |view, cx| {
+                                view.single_job_progress = status.progress;
+                                cx.notify();
+                            })
+                            .is_ok();
+                        !alive
+                    }
+                };
+                if done {
+                    break;
+                }
+            }
+        }));
     }
 }
 
@@ -1040,8 +1154,47 @@ impl Render for BulkAnalysisModalView {
                                 "matchAnalysis.depth",
                             )))
                             .child(depth_group),
+                    )
+                    .when(
+                        self.matches.len() == 1 && self.watching_single_job.is_none(),
+                        |el| {
+                            el.child(
+                                Checkbox::new("library-bulk-open-on-complete")
+                                    .label(I18n::t(locale, "library", "openMatchWhenFinished"))
+                                    .checked(self.open_on_complete)
+                                    .on_change(cx.listener(|view, &checked, _, cx| {
+                                        view.open_on_complete = checked;
+                                        cx.notify();
+                                    })),
+                            )
+                        },
                     ),
             )
+            .when(self.watching_single_job.is_some(), |el| {
+                let pct = (self.single_job_progress as f32).clamp(0.0, 100.0);
+                el.child(
+                    dialog_card(p)
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_label()
+                                .text_color(p.accent)
+                                .tabular_nums()
+                                .child(format!(
+                                    "{} · {}%",
+                                    I18n::t(locale, "library", "running"),
+                                    self.single_job_progress
+                                )),
+                        )
+                        .child(
+                            Progress::new("library-bulk-single-progress")
+                                .value(pct)
+                                .color(p.accent)
+                                .w_full()
+                                .h(px(6.0)),
+                        ),
+                )
+            })
             .child(
                 dialog_section_card(matches_heading, None, p)
                     .child(match_preview)
@@ -1121,7 +1274,11 @@ impl Render for BulkAnalysisModalView {
                 dialog_footer_row(p)
                     .child(
                         ActionButton::new("library-bulk-cancel")
-                            .label(I18n::t(locale, "library", "close"))
+                            .label(if self.watching_single_job.is_some() {
+                                I18n::t(locale, "library", "runInBackground")
+                            } else {
+                                I18n::t(locale, "library", "close")
+                            })
                             .disabled(busy)
                             .palette(p)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
@@ -1149,30 +1306,160 @@ impl Render for BulkAnalysisModalView {
                                 }),
                         )
                     })
-                    .when(self.failures.is_empty(), |el| {
-                        let ent_start = ent.clone();
-                        let all_matches: Vec<DatabaseMatch> =
-                            self.matches.iter().map(clone_database_match).collect();
-                        el.child(
-                            ActionButton::new("library-bulk-start")
-                                .icon(ActionIconName::Analysis)
-                                .label(if busy {
-                                    I18n::t(locale, "app", "matchAnalysis.submitting")
-                                } else {
-                                    I18n::t(locale, "library", "analyzeSelection")
-                                })
-                                .primary()
-                                .disabled(!can_submit || all_matches.is_empty())
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    let targets: Vec<_> =
-                                        all_matches.iter().map(clone_database_match).collect();
-                                    ent_start.update(cx, |v, cx| {
-                                        v.submit_targets(targets, window, cx);
-                                    });
-                                }),
+                    .when(
+                        self.failures.is_empty() && self.watching_single_job.is_none(),
+                        |el| {
+                            let ent_start = ent.clone();
+                            let all_matches: Vec<DatabaseMatch> =
+                                self.matches.iter().map(clone_database_match).collect();
+                            el.child(
+                                ActionButton::new("library-bulk-start")
+                                    .icon(ActionIconName::Analysis)
+                                    .label(if busy {
+                                        I18n::t(locale, "app", "matchAnalysis.submitting")
+                                    } else {
+                                        I18n::t(locale, "library", "analyzeSelection")
+                                    })
+                                    .primary()
+                                    .disabled(!can_submit || all_matches.is_empty())
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        let targets: Vec<_> =
+                                            all_matches.iter().map(clone_database_match).collect();
+                                        ent_start.update(cx, |v, cx| {
+                                            v.submit_targets(targets, window, cx);
+                                        });
+                                    }),
+                            )
+                        },
+                    ),
+            )
+    }
+}
+
+// ── 6. Save Smart Collection (Library Filter) Modal ─────────────────────────
+
+struct SaveLibraryFilterView {
+    workspace: Entity<LibraryWorkspace>,
+    facade: BackendFacade,
+    definition: LibraryFilterDefinition,
+    name_input: Entity<InputState>,
+    busy: ModalBusyLock,
+    error: Option<SharedString>,
+}
+
+impl SaveLibraryFilterView {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_busy_cx(cx) {
+            return;
+        }
+        let name = self.name_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.error =
+                Some(I18n::t(current_locale(cx), "library", "smartCollectionNameRequired").into());
+            cx.notify();
+            return;
+        }
+        let facade = self.facade.clone();
+        let definition = self.definition.clone();
+        let workspace = self.workspace.clone();
+        let locale = current_locale(cx);
+        self.busy.set_busy_cx(true, cx);
+        self.error = None;
+        cx.notify();
+
+        let task = TokioBridge::write(cx, move || async move {
+            facade
+                .save_library_filter(CreateLibraryFilter { name, definition })
+                .await
+        });
+
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.busy.set_busy_cx(false, cx);
+                match result {
+                    Ok(Ok(saved)) => {
+                        workspace.update(cx, |ws, cx| {
+                            ws.active_saved_filter_id = Some(saved.id);
+                            ws.load_saved_filters(cx);
+                        });
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            window.close_dialog(cx);
+                        });
+                    }
+                    Ok(Err(err)) => {
+                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
+                        cx.notify();
+                    }
+                    Err(join_err) => {
+                        view.error = Some(SharedString::from(join_err.to_string()));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for SaveLibraryFilterView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = NeonTheme::current_palette(cx);
+        let locale = current_locale(cx);
+        let busy = self.busy.is_busy_cx(cx);
+        let ent = cx.entity();
+
+        div()
+            .id("library-save-filter-modal")
+            .test_support()
+            .v_flex()
+            .gap(px(12.0))
+            .when_some(self.error.clone(), |el, err| {
+                el.child(
+                    StatusBanner::new("library-save-filter-error", BannerKind::Error, err)
+                        .palette(p),
+                )
+            })
+            .child(
+                dialog_card(p).gap(px(6.0)).child(
+                    div()
+                        .v_flex()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_label()
+                                .text_color(p.muted)
+                                .child(I18n::t(locale, "library", "name")),
                         )
-                    }),
+                        .child(
+                            Input::new(&self.name_input)
+                                .id("library-save-filter-name-input")
+                                .disabled(busy),
+                        ),
+                ),
+            )
+            .child(
+                dialog_footer_row(p)
+                    .child(
+                        ActionButton::new("library-save-filter-cancel")
+                            .label(I18n::t(locale, "library", "cancel"))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        ActionButton::new("library-save-filter-submit")
+                            .icon(ActionIconName::Save)
+                            .label(I18n::t(locale, "library", "save"))
+                            .primary()
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent.update(cx, |v, cx| v.submit(window, cx));
+                            }),
+                    ),
             )
     }
 }
@@ -1431,6 +1718,52 @@ impl LibraryWorkspace {
             None,
         );
     }
+
+    pub(super) fn open_save_filter_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        let locale = current_locale(cx);
+        let query = self.applied_filters.to_library_query(
+            self.selected_database_id,
+            &self.sort,
+            self.direction,
+            1,
+            self.page_size,
+        );
+        let definition = LibraryFilterDefinition::from_query(query);
+        let busy = ModalBusyLock::new_entity(false, cx);
+        let workspace = cx.entity();
+
+        let view = cx.new(|cx| {
+            let name_input = cx.new(|cx| InputState::new(window, cx));
+            SaveLibraryFilterView {
+                workspace,
+                facade,
+                definition,
+                name_input,
+                busy: busy.clone(),
+                error: None,
+            }
+        });
+
+        let view_for_confirm = view.clone();
+        let config = ModalConfig::new(I18n::t(locale, "library", "saveSmartCollection"))
+            .size(ModalSize::Compact)
+            .busy_lock(busy)
+            .on_confirm(std::rc::Rc::new(move |_, window, cx| {
+                view_for_confirm.update(cx, |v, cx| v.submit(window, cx));
+                false
+            }));
+        open_modal_dialog(
+            window,
+            cx,
+            config,
+            move |_, _| view.clone().into_any_element(),
+            None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+            None,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1477,6 +1810,10 @@ mod tests {
                 selected_plies: 3,
                 accepted_count: 0,
                 failures: vec![],
+                open_on_complete: false,
+                watching_single_job: None,
+                single_job_progress: 0,
+                _watch_task: None,
                 busy: ModalBusyLock::new_entity(false, cx),
                 loading_engines: false,
                 error: None,

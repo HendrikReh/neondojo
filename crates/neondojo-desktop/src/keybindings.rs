@@ -13,6 +13,7 @@ pub const CTX_PLAY_SETUP: &str = "NeonPlaySetup";
 pub const CTX_ANALYSIS: &str = "NeonAnalysis";
 pub const CTX_PLAYERS: &str = "NeonPlayers";
 pub const CTX_POSITIONS: &str = "NeonPositions";
+pub const CTX_LIBRARY: &str = "NeonLibrary";
 pub const CTX_STUDY_EXERCISE: &str = "NeonStudyExercise";
 pub const CTX_BOARD_REVIEW: &str = "NeonBoardReview";
 pub const CTX_MODAL: &str = "NeonModal";
@@ -117,6 +118,15 @@ actions!(
         PositionsRefresh,
         PositionsNewPosition,
         PositionsToggleBookmark,
+        // Library
+        LibraryRefresh,
+        LibrarySelectPage,
+        LibraryToggleInspector,
+        LibraryRowPrev,
+        LibraryRowNext,
+        LibraryToggleRowSelection,
+        LibraryOpenFocusedMatch,
+        LibraryDismiss,
         // Study & Practice
         CubeNoDouble,
         CubeDouble,
@@ -155,6 +165,7 @@ pub fn register_keybindings(cx: &mut App) {
     let analysis_with_input_ctx = Some("NeonAnalysis && !NeonModal");
     let players_ctx = Some("NeonPlayers && !Input && !NeonModal");
     let positions_ctx = Some("NeonPositions && !Input && !NeonModal");
+    let library_ctx = Some("NeonLibrary && !Input && !NeonModal");
     let study_ctx = Some("NeonStudyExercise && !Input");
     let review_ctx = Some("NeonBoardReview && !NeonAnalysis && !Input && !NeonModal");
     let modal_ctx = Some(CTX_MODAL);
@@ -215,6 +226,18 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("r", PositionsRefresh, positions_ctx),
         KeyBinding::new("n", PositionsNewPosition, positions_ctx),
         KeyBinding::new("b", PositionsToggleBookmark, positions_ctx),
+        // Library shortcuts (outside text inputs and modals)
+        KeyBinding::new("j", LibraryRowNext, library_ctx),
+        KeyBinding::new("down", LibraryRowNext, library_ctx),
+        KeyBinding::new("k", LibraryRowPrev, library_ctx),
+        KeyBinding::new("up", LibraryRowPrev, library_ctx),
+        KeyBinding::new("space", LibraryToggleRowSelection, library_ctx),
+        KeyBinding::new("enter", LibraryOpenFocusedMatch, library_ctx),
+        KeyBinding::new("cmd-a", LibrarySelectPage, library_ctx),
+        KeyBinding::new("cmd-r", LibraryRefresh, library_ctx),
+        KeyBinding::new("r", LibraryRefresh, library_ctx),
+        KeyBinding::new("i", LibraryToggleInspector, library_ctx),
+        KeyBinding::new("escape", LibraryDismiss, library_ctx),
         // Board review (Play / Study) binds Left/Right; Analysis keeps Left/Right for Prev/Next Decision
         KeyBinding::new("left", ShowInitialBoard, review_ctx),
         KeyBinding::new("right", ShowFinalBoard, review_ctx),
@@ -257,6 +280,11 @@ pub fn register_keybindings(cx: &mut App) {
             "enter",
             gpui_kit::NoAction {},
             Some("NeonStudyExercise > NeonActionButton"),
+        ),
+        KeyBinding::new(
+            "enter",
+            gpui_kit::NoAction {},
+            Some("NeonLibrary > NeonActionButton"),
         ),
         // Roving text navigation
         KeyBinding::new("left", NavPrev, nav_ctx),
@@ -778,7 +806,12 @@ mod tests {
             );
             let resizable = matches!(
                 workspace,
-                Some(WorkspaceId::Analysis | WorkspaceId::Study | WorkspaceId::Positions)
+                Some(
+                    WorkspaceId::Analysis
+                        | WorkspaceId::Study
+                        | WorkspaceId::Positions
+                        | WorkspaceId::Library
+                )
             );
             assert_eq!(
                 enabled(&menus, "Edit", "Find…"),
@@ -962,6 +995,111 @@ mod tests {
             *log.borrow(),
             vec![
                 "profile", "stats", "insights", "back", "forward", "refresh", "refresh"
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    async fn library_shortcuts_dispatch_in_library_context_and_respect_input_guard(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+            Render, Styled, Window, WindowOptions, div, test::TestWindowExt,
+        };
+        use std::{cell::RefCell, rc::Rc};
+
+        struct LibraryHost {
+            focus: FocusHandle,
+            input_focus: FocusHandle,
+            log: Rc<RefCell<Vec<&'static str>>>,
+        }
+
+        impl Render for LibraryHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let l1 = self.log.clone();
+                let l2 = self.log.clone();
+                let l3 = self.log.clone();
+                let l4 = self.log.clone();
+                let l5 = self.log.clone();
+                let l6 = self.log.clone();
+                let l7 = self.log.clone();
+                let l8 = self.log.clone();
+                div()
+                    .key_context(CTX_LIBRARY)
+                    .track_focus(&self.focus)
+                    .size_full()
+                    .on_action(move |_: &LibraryRowNext, _, _| l1.borrow_mut().push("next"))
+                    .on_action(move |_: &LibraryRowPrev, _, _| l2.borrow_mut().push("prev"))
+                    .on_action(move |_: &LibraryToggleRowSelection, _, _| {
+                        l3.borrow_mut().push("toggle")
+                    })
+                    .on_action(move |_: &LibraryOpenFocusedMatch, _, _| {
+                        l4.borrow_mut().push("open")
+                    })
+                    .on_action(move |_: &LibrarySelectPage, _, _| l5.borrow_mut().push("all"))
+                    .on_action(move |_: &LibraryRefresh, _, _| l6.borrow_mut().push("refresh"))
+                    .on_action(move |_: &LibraryToggleInspector, _, _| {
+                        l7.borrow_mut().push("inspector")
+                    })
+                    .on_action(move |_: &LibraryDismiss, _, _| l8.borrow_mut().push("escape"))
+                    .child(
+                        div()
+                            .key_context(CTX_TEXT_INPUT)
+                            .track_focus(&self.input_focus),
+                    )
+            }
+        }
+
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (window, host) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                let log = log.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|cx| LibraryHost {
+                        focus: cx.focus_handle(),
+                        input_focus: cx.focus_handle(),
+                        log,
+                    })
+                })
+            })
+            .expect("open library keybinding test window");
+
+        cx.update_window(window, |_, window, cx| {
+            let focus = host.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            window.render_frame(cx);
+            for key in [
+                "j", "down", "k", "up", "space", "enter", "cmd-a", "cmd-r", "r", "i", "escape",
+            ] {
+                window.press(key, cx);
+            }
+            // Inside Input context, library shortcuts must not fire.
+            let input_focus = host.read(cx).input_focus.clone();
+            window.focus(&input_focus, cx);
+            window.render_frame(cx);
+            for key in ["j", "k", "r", "i", "space"] {
+                window.press(key, cx);
+            }
+        })
+        .unwrap();
+
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                "next",
+                "next",
+                "prev",
+                "prev",
+                "toggle",
+                "open",
+                "all",
+                "refresh",
+                "refresh",
+                "inspector",
+                "escape",
             ]
         );
     }

@@ -14,6 +14,7 @@
 
 mod dialogs;
 mod import_panel;
+mod inspector;
 mod job_watch;
 mod match_edit;
 mod match_grid;
@@ -28,15 +29,22 @@ mod tests;
 use crate::app_context::DesktopAppContext;
 use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error, localized_input};
+use crate::keybindings::{
+    CTX_LIBRARY, SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset,
+    SplitterShrink, SplitterShrinkFast,
+};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::drop_zone::{DroppedMatchBatch, collect_match_files_in_background};
 use crate::ui::pagination::{save_page_size, saved_page_size};
+use crate::ui::splitter::vertical_splitter;
+use crate::workspaces::players::summary::PlayerSelection;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ListAlignment,
-    ListState, ParentElement, PathPromptOptions, Render, SharedString, Styled, Subscription,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathPromptOptions, Render, SharedString, Styled, Subscription,
     TestSupportExt, Window,
     base::StyledExt,
     component::{
@@ -46,10 +54,10 @@ use gpui_kit::{
     div, px,
 };
 use neondojo::annotations::{AnnotationHit, AnnotationKind, AnnotationTagStyle};
-use neondojo::databases::{ActionResponse, Database, DatabaseMatch};
+use neondojo::databases::{ActionResponse, Database, DatabaseMatch, SavedLibraryFilter};
 use neondojo::duplicate_matches::DuplicateMatchQuery;
 use neondojo::facade::BackendFacade;
-use neondojo::model::Job;
+use neondojo::model::{ImportWarning, Job, MatchGame};
 use neondojo_i18n::{I18n, Locale};
 use state::{
     BulkAnalysisTracker, ColumnLayoutState, DUPLICATES_PAGE_SIZE, DuplicateFinderState,
@@ -62,6 +70,16 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, atomic::Ordering};
 use uuid::Uuid;
+
+const SIDEBAR_DEFAULT_WIDTH: f32 = 236.0;
+const SIDEBAR_MIN_WIDTH: f32 = 200.0;
+const SIDEBAR_MAX_WIDTH: f32 = 360.0;
+const INSPECTOR_DEFAULT_WIDTH: f32 = 300.0;
+const INSPECTOR_MIN_WIDTH: f32 = 240.0;
+const INSPECTOR_MAX_WIDTH: f32 = 480.0;
+const SPLITTER_WIDTH: f32 = 8.0;
+const SPLITTER_STEP: f32 = 16.0;
+const SPLITTER_STEP_FAST: f32 = 48.0;
 
 pub(super) enum BatchResult {
     Actions(state::BatchActionSummary),
@@ -82,6 +100,8 @@ pub(super) struct LibraryInputs {
     pub comment: Entity<InputState>,
     pub match_points_min: Entity<InputState>,
     pub match_points_max: Entity<InputState>,
+    pub pr_min: Entity<InputState>,
+    pub pr_max: Entity<InputState>,
     pub position_id: Entity<InputState>,
     pub notes_query: Entity<InputState>,
     pub notes_tag: Entity<InputState>,
@@ -91,9 +111,12 @@ pub(super) struct LibraryInputs {
 pub struct LibraryWorkspace {
     pub(super) visible: bool,
     pub(super) facade: Option<BackendFacade>,
+    focus_handle: FocusHandle,
 
-    // Database sidebar & table data
+    // Database sidebar, smart collections & table data
     pub(super) databases: Rc<Vec<Database>>,
+    pub(super) saved_filters: Rc<Vec<SavedLibraryFilter>>,
+    pub(super) active_saved_filter_id: Option<Uuid>,
     pub(super) selected_database_id: Option<Uuid>,
     pub(super) import_database_id: Option<Uuid>,
     pub(super) matches: Rc<[DatabaseMatch]>,
@@ -105,17 +128,43 @@ pub struct LibraryWorkspace {
     pub(super) direction: SortDirection,
     pub(super) loading_matches: bool,
     pub(super) load_error: Option<SharedString>,
+    pub(super) focused_row: Option<usize>,
+    pub(super) selection_anchor: Option<usize>,
 
     match_table: Entity<TableState<match_grid::MatchGrid>>,
     match_table_host: Entity<match_grid::MatchTableHost>,
 
-    // Column preferences & picker popover
+    // Resizable sidebar & Match Quick Inspector state
+    pub(super) sidebar_width: f32,
+    sidebar_splitter_focus: FocusHandle,
+    sidebar_dragging: bool,
+    sidebar_drag_start_x: f32,
+    sidebar_drag_start_width: f32,
+    sidebar_drag_saved_width: f32,
+
+    pub(super) inspector_open: bool,
+    pub(super) inspector_width: f32,
+    inspector_splitter_focus: FocusHandle,
+    inspector_dragging: bool,
+    inspector_drag_start_x: f32,
+    inspector_drag_start_width: f32,
+    inspector_drag_saved_width: f32,
+    pub(super) inspector_match_id: Option<Uuid>,
+    pub(super) inspector_loading: bool,
+    pub(super) inspector_games: Vec<MatchGame>,
+    pub(super) inspector_warnings: Vec<ImportWarning>,
+    inspector_epoch: u64,
+    _inspector_task: Option<ReadTask<()>>,
+
+    // Column preferences, picker & bulk queue popovers
     pub(super) columns: ColumnLayoutState,
     pub(super) show_column_picker: bool,
+    pub(super) show_bulk_queue_popover: bool,
 
-    // Search panels (mutually exclusive accordion)
+    // Search panels (mutually exclusive accordion) + separated draft vs applied filters
     pub(super) active_search_panel: Option<SearchPanelKind>,
-    pub(super) filters: LibraryFilterState,
+    pub(super) draft_filters: LibraryFilterState,
+    pub(super) applied_filters: LibraryFilterState,
     pub(super) position_draft: String,
     pub(super) position_error: Option<SharedString>,
     pub(super) notes_search: NotesSearchState,
@@ -140,12 +189,14 @@ pub struct LibraryWorkspace {
 
     // Monotonic epoch counters & abortable read tasks
     db_epoch: u64,
+    saved_filters_epoch: u64,
     matches_epoch: u64,
     pending_job_refresh: bool,
     dirty_while_hidden: bool,
     notes_epoch: u64,
     duplicates_epoch: u64,
     _databases_task: Option<ReadTask<()>>,
+    _saved_filters_task: Option<ReadTask<()>>,
     _matches_task: Option<ReadTask<()>>,
     _notes_task: Option<ReadTask<()>>,
     _duplicates_task: Option<ReadTask<()>>,
@@ -168,6 +219,17 @@ impl LibraryWorkspace {
         let selected_database_id = Uuid::parse_str(local_state.library.database_id.trim()).ok();
         let columns = ColumnLayoutState::from_prefs(&local_state.library);
         let bulk_tracker = BulkAnalysisTracker::from_prefs(&local_state.library);
+        let sidebar_width = local_state
+            .library
+            .sidebar_width
+            .map(|w| (w as f32).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))
+            .unwrap_or(SIDEBAR_DEFAULT_WIDTH);
+        let inspector_open = local_state.library.inspector_open;
+        let inspector_width = local_state
+            .library
+            .inspector_width
+            .map(|w| (w as f32).clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH))
+            .unwrap_or(INSPECTOR_DEFAULT_WIDTH);
 
         let inputs = LibraryInputs {
             q: localized_input("app", "app.searchPlaceholder", window, cx),
@@ -182,6 +244,8 @@ impl LibraryWorkspace {
             comment: cx.new(|cx| InputState::new(window, cx)),
             match_points_min: cx.new(|cx| InputState::new(window, cx)),
             match_points_max: cx.new(|cx| InputState::new(window, cx)),
+            pr_min: cx.new(|cx| InputState::new(window, cx)),
+            pr_max: cx.new(|cx| InputState::new(window, cx)),
             position_id: localized_input("app", "app.positionPlaceholder", window, cx),
             notes_query: localized_input("annotation", "queryPlaceholder", window, cx),
             notes_tag: localized_input("annotation", "tagPlaceholder", window, cx),
@@ -201,7 +265,7 @@ impl LibraryWorkspace {
             &inputs.q,
             window,
             cx,
-            |this, val| this.filters.q = val,
+            |this, val| this.draft_filters.q = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -209,7 +273,7 @@ impl LibraryWorkspace {
             &inputs.player,
             window,
             cx,
-            |this, val| this.filters.player = val,
+            |this, val| this.draft_filters.player = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -217,7 +281,7 @@ impl LibraryWorkspace {
             &inputs.match_name,
             window,
             cx,
-            |this, val| this.filters.match_name = val,
+            |this, val| this.draft_filters.match_name = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -225,7 +289,7 @@ impl LibraryWorkspace {
             &inputs.tournament,
             window,
             cx,
-            |this, val| this.filters.tournament = val,
+            |this, val| this.draft_filters.tournament = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -233,7 +297,7 @@ impl LibraryWorkspace {
             &inputs.place,
             window,
             cx,
-            |this, val| this.filters.place = val,
+            |this, val| this.draft_filters.place = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -241,7 +305,7 @@ impl LibraryWorkspace {
             &inputs.round,
             window,
             cx,
-            |this, val| this.filters.round = val,
+            |this, val| this.draft_filters.round = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -249,7 +313,7 @@ impl LibraryWorkspace {
             &inputs.date_from,
             window,
             cx,
-            |this, val| this.filters.date_from = val,
+            |this, val| this.draft_filters.date_from = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -257,7 +321,7 @@ impl LibraryWorkspace {
             &inputs.date_to,
             window,
             cx,
-            |this, val| this.filters.date_to = val,
+            |this, val| this.draft_filters.date_to = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -265,7 +329,7 @@ impl LibraryWorkspace {
             &inputs.tag,
             window,
             cx,
-            |this, val| this.filters.tag = val,
+            |this, val| this.draft_filters.tag = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -273,7 +337,7 @@ impl LibraryWorkspace {
             &inputs.comment,
             window,
             cx,
-            |this, val| this.filters.comment = val,
+            |this, val| this.draft_filters.comment = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -281,7 +345,7 @@ impl LibraryWorkspace {
             &inputs.match_points_min,
             window,
             cx,
-            |this, val| this.filters.match_points_min = val,
+            |this, val| this.draft_filters.match_points_min = val,
             true,
         );
         Self::subscribe_filter_input(
@@ -289,7 +353,23 @@ impl LibraryWorkspace {
             &inputs.match_points_max,
             window,
             cx,
-            |this, val| this.filters.match_points_max = val,
+            |this, val| this.draft_filters.match_points_max = val,
+            true,
+        );
+        Self::subscribe_filter_input(
+            &mut subscriptions,
+            &inputs.pr_min,
+            window,
+            cx,
+            |this, val| this.draft_filters.pr_min = val,
+            true,
+        );
+        Self::subscribe_filter_input(
+            &mut subscriptions,
+            &inputs.pr_max,
+            window,
+            cx,
+            |this, val| this.draft_filters.pr_max = val,
             true,
         );
 
@@ -348,7 +428,10 @@ impl LibraryWorkspace {
         let mut workspace = Self {
             visible: true,
             facade,
+            focus_handle: cx.focus_handle(),
             databases: Rc::default(),
+            saved_filters: Rc::default(),
+            active_saved_filter_id: None,
             selected_database_id,
             import_database_id: None,
             matches: Rc::default(),
@@ -364,12 +447,35 @@ impl LibraryWorkspace {
             },
             loading_matches: false,
             load_error: None,
+            focused_row: None,
+            selection_anchor: None,
+            sidebar_width,
+            sidebar_splitter_focus: cx.focus_handle(),
+            sidebar_dragging: false,
+            sidebar_drag_start_x: 0.0,
+            sidebar_drag_start_width: sidebar_width,
+            sidebar_drag_saved_width: sidebar_width,
+            inspector_open,
+            inspector_width,
+            inspector_splitter_focus: cx.focus_handle(),
+            inspector_dragging: false,
+            inspector_drag_start_x: 0.0,
+            inspector_drag_start_width: inspector_width,
+            inspector_drag_saved_width: inspector_width,
+            inspector_match_id: None,
+            inspector_loading: false,
+            inspector_games: Vec::new(),
+            inspector_warnings: Vec::new(),
+            inspector_epoch: 0,
+            _inspector_task: None,
             columns,
             match_table,
             match_table_host,
             show_column_picker: false,
+            show_bulk_queue_popover: false,
             active_search_panel: None,
-            filters: LibraryFilterState::default(),
+            draft_filters: LibraryFilterState::default(),
+            applied_filters: LibraryFilterState::default(),
             position_draft: String::new(),
             position_error: None,
             notes_search: NotesSearchState::new(),
@@ -388,12 +494,14 @@ impl LibraryWorkspace {
             pending_position_input_sync: None,
             pending_bulk_analysis_ids: None,
             db_epoch: 0,
+            saved_filters_epoch: 0,
             matches_epoch: 0,
             pending_job_refresh: false,
             dirty_while_hidden: false,
             notes_epoch: 0,
             duplicates_epoch: 0,
             _databases_task: None,
+            _saved_filters_task: None,
             _matches_task: None,
             _notes_task: None,
             _duplicates_task: None,
@@ -440,6 +548,180 @@ impl LibraryWorkspace {
 
     // ── Required Public Cross-Workspace Hooks ────────────────────────────────
 
+    pub fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    pub fn reset_pane_widths(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_width = SIDEBAR_DEFAULT_WIDTH;
+        self.inspector_width = INSPECTOR_DEFAULT_WIDTH;
+        self.persist_library_prefs(cx);
+        cx.notify();
+    }
+
+    pub fn refresh_from_shortcut(&mut self, cx: &mut Context<Self>) {
+        if self.facade.is_some() && !self.loading_matches {
+            self.reload_all(cx);
+        }
+    }
+
+    pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        self.set_inspector_open(!self.inspector_open, cx);
+    }
+
+    pub(super) fn set_inspector_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.inspector_open == open {
+            return;
+        }
+        self.inspector_open = open;
+        if open {
+            if self.focused_row.is_none() && !self.matches.is_empty() {
+                self.focused_row = Some(0);
+                self.sync_match_rows(cx);
+            }
+            if let Some(m) = self.focused_match() {
+                let id = m.id;
+                self.load_inspector_details(id, cx);
+            }
+        }
+        self.persist_library_prefs(cx);
+        cx.notify();
+    }
+
+    pub fn select_current_page(&mut self, cx: &mut Context<Self>) {
+        if self.matches.is_empty() {
+            return;
+        }
+        self.selection.set_many(&self.matches, true);
+        self.sync_match_rows(cx);
+        cx.notify();
+    }
+
+    pub fn move_focus_row(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.matches.len();
+        if len == 0 {
+            return;
+        }
+        let next = match self.focused_row {
+            None => {
+                if delta >= 0 {
+                    0
+                } else {
+                    len - 1
+                }
+            }
+            Some(cur) => {
+                let target = cur as isize + delta;
+                target.clamp(0, (len - 1) as isize) as usize
+            }
+        };
+        self.set_focused_row(Some(next), true, cx);
+    }
+
+    pub fn toggle_focused_row_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.focused_row else {
+            return;
+        };
+        let Some(item) = self.matches.get(ix).map(clone_database_match) else {
+            return;
+        };
+        let next = !self.selection.contains(item.id);
+        self.selection.set_many(&[item], next);
+        self.selection_anchor = Some(ix);
+        self.sync_match_rows(cx);
+        cx.notify();
+    }
+
+    pub fn open_focused_row(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = self.focused_match().map(clone_database_match) else {
+            return;
+        };
+        self.open_library_match(&item, cx);
+    }
+
+    pub fn handle_escape(&mut self, cx: &mut Context<Self>) {
+        if self.show_bulk_queue_popover {
+            self.show_bulk_queue_popover = false;
+            cx.notify();
+            return;
+        }
+        if self.show_column_picker {
+            self.show_column_picker = false;
+            cx.notify();
+            return;
+        }
+        if self.active_search_panel.is_some() {
+            self.active_search_panel = None;
+            cx.notify();
+            return;
+        }
+        if !self.selection.is_empty() {
+            self.selection.clear();
+            self.sync_match_rows(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn focused_match(&self) -> Option<&DatabaseMatch> {
+        self.focused_row.and_then(|ix| self.matches.get(ix))
+    }
+
+    pub(super) fn set_focused_row(
+        &mut self,
+        row: Option<usize>,
+        scroll: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = row.filter(|&ix| ix < self.matches.len());
+        self.focused_row = clamped;
+        if scroll && let Some(ix) = clamped {
+            self.match_table
+                .update(cx, |table, cx| table.scroll_to_row(ix, cx));
+        }
+        self.sync_match_rows(cx);
+        if self.inspector_open {
+            if let Some(m) = self.focused_match() {
+                let id = m.id;
+                if self.inspector_match_id != Some(id) {
+                    self.load_inspector_details(id, cx);
+                }
+            } else {
+                self.inspector_match_id = None;
+                self.inspector_games.clear();
+                self.inspector_warnings.clear();
+                self.inspector_loading = false;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn select_range_to(&mut self, target_row: usize, cx: &mut Context<Self>) {
+        let anchor = self.selection_anchor.unwrap_or(target_row);
+        self.selection
+            .select_range(&self.matches, anchor, target_row);
+        self.set_focused_row(Some(target_row), false, cx);
+    }
+
+    pub(super) fn open_player_profile(
+        &mut self,
+        player_id: Option<Uuid>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = player_id {
+            cx.emit(WorkspaceEvent::OpenPlayer {
+                selection: PlayerSelection::Real(id),
+                tab: None,
+            });
+        } else if !name.trim().is_empty() {
+            crate::events::open_player_by_name(name, None, false, cx);
+        }
+    }
+
+    pub(super) fn has_unapplied_filter_drafts(&self) -> bool {
+        self.draft_filters != self.applied_filters
+    }
+
     /// Called by `AppShell` when the Match Library tab is shown or hidden.
     /// Pauses live job watchers while hidden and refreshes when shown again.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -482,7 +764,8 @@ impl LibraryWorkspace {
 
         if trimmed.is_empty() {
             self.position_error = None;
-            self.filters.position_id.clear();
+            self.draft_filters.position_id.clear();
+            self.applied_filters.position_id.clear();
             self.page = 1;
             self.sync_match_table(current_locale(cx), cx);
             self.load_matches(cx);
@@ -502,7 +785,8 @@ impl LibraryWorkspace {
         }
 
         self.position_error = None;
-        self.filters.position_id = trimmed;
+        self.draft_filters.position_id = trimmed.clone();
+        self.applied_filters.position_id = trimmed;
         self.page = 1;
         self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);
@@ -595,6 +879,9 @@ impl LibraryWorkspace {
             .selected_database_id
             .map(|id| id.to_string())
             .unwrap_or_default();
+        state.library.sidebar_width = Some(self.sidebar_width.round() as u32);
+        state.library.inspector_open = self.inspector_open;
+        state.library.inspector_width = Some(self.inspector_width.round() as u32);
         self.columns.write_to_prefs(&mut state.library);
         self.sync_match_table(current_locale(cx), cx);
         self.bulk_tracker.write_to_prefs(&mut state.library);
@@ -607,9 +894,10 @@ impl LibraryWorkspace {
     }
 
     pub(super) fn select_database(&mut self, db_id: Option<Uuid>, cx: &mut Context<Self>) {
-        if self.selected_database_id == db_id {
+        if self.selected_database_id == db_id && self.active_saved_filter_id.is_none() {
             return;
         }
+        self.active_saved_filter_id = None;
         self.open_database(db_id, cx);
     }
 
@@ -617,6 +905,8 @@ impl LibraryWorkspace {
         self.selected_database_id = db_id;
         self.page = 1;
         self.selection.clear();
+        self.focused_row = None;
+        self.selection_anchor = None;
         self.duplicates.clear();
         self.persist_library_prefs(cx);
         self.load_matches(cx);
@@ -639,7 +929,14 @@ impl LibraryWorkspace {
     }
 
     pub(super) fn apply_current_filters(&mut self, cx: &mut Context<Self>) {
+        if self.draft_filters.has_validation_errors() {
+            cx.notify();
+            return;
+        }
+        self.applied_filters = self.draft_filters.clone();
+        self.active_saved_filter_id = None;
         self.page = 1;
+        self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);
         cx.notify();
     }
@@ -655,9 +952,12 @@ impl LibraryWorkspace {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if !self.filters.remove_filter(chip_id) {
+        let removed_applied = self.applied_filters.remove_filter(chip_id);
+        let removed_draft = self.draft_filters.remove_filter(chip_id);
+        if !removed_applied && !removed_draft {
             return;
         }
+        self.active_saved_filter_id = None;
         if chip_id == "position_id" {
             self.position_draft.clear();
             self.position_error = None;
@@ -685,7 +985,9 @@ impl LibraryWorkspace {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        self.filters.clear();
+        self.draft_filters.clear();
+        self.applied_filters.clear();
+        self.active_saved_filter_id = None;
         self.position_draft.clear();
         self.position_error = None;
         if OccurrenceColumn::ALL
@@ -706,26 +1008,28 @@ impl LibraryWorkspace {
         cx.notify();
     }
 
-    fn sync_filter_inputs_to_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_filter_inputs_to_window(&self, window: &mut Window, cx: &mut Context<Self>) {
         let pairs = [
-            (&self.inputs.q, &self.filters.q),
-            (&self.inputs.player, &self.filters.player),
-            (&self.inputs.match_name, &self.filters.match_name),
-            (&self.inputs.tournament, &self.filters.tournament),
-            (&self.inputs.round, &self.filters.round),
-            (&self.inputs.place, &self.filters.place),
-            (&self.inputs.date_from, &self.filters.date_from),
-            (&self.inputs.date_to, &self.filters.date_to),
-            (&self.inputs.tag, &self.filters.tag),
-            (&self.inputs.comment, &self.filters.comment),
+            (&self.inputs.q, &self.draft_filters.q),
+            (&self.inputs.player, &self.draft_filters.player),
+            (&self.inputs.match_name, &self.draft_filters.match_name),
+            (&self.inputs.tournament, &self.draft_filters.tournament),
+            (&self.inputs.round, &self.draft_filters.round),
+            (&self.inputs.place, &self.draft_filters.place),
+            (&self.inputs.date_from, &self.draft_filters.date_from),
+            (&self.inputs.date_to, &self.draft_filters.date_to),
+            (&self.inputs.tag, &self.draft_filters.tag),
+            (&self.inputs.comment, &self.draft_filters.comment),
             (
                 &self.inputs.match_points_min,
-                &self.filters.match_points_min,
+                &self.draft_filters.match_points_min,
             ),
             (
                 &self.inputs.match_points_max,
-                &self.filters.match_points_max,
+                &self.draft_filters.match_points_max,
             ),
+            (&self.inputs.pr_min, &self.draft_filters.pr_min),
+            (&self.inputs.pr_max, &self.draft_filters.pr_max),
             (&self.inputs.position_id, &self.position_draft),
         ];
         for (input, val) in pairs {
@@ -794,6 +1098,121 @@ impl LibraryWorkspace {
             .select_duplicate_copies(&self.duplicates.groups);
         self.sync_match_rows(cx);
         cx.notify();
+    }
+
+    pub(super) fn select_duplicate_copies_smart(&mut self, cx: &mut Context<Self>) {
+        self.selection
+            .select_duplicate_copies_smart(&self.duplicates.groups);
+        self.sync_match_rows(cx);
+        cx.notify();
+    }
+
+    pub(super) fn cancel_bulk_jobs(&mut self, job_ids: Vec<Uuid>, cx: &mut Context<Self>) {
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        if job_ids.is_empty() {
+            return;
+        }
+        let task = TokioBridge::write(cx, move || async move {
+            let mut updated = Vec::new();
+            for id in job_ids {
+                if let Ok(job) = facade.cancel_job(id).await {
+                    updated.push(neondojo::databases::LibraryBulkJobStatus::from(&job));
+                }
+            }
+            updated
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(updated) = task.await {
+                let _ = this.update(cx, |ws, cx| {
+                    for job in updated {
+                        ws.bulk_tracker.apply_single(job);
+                    }
+                    ws.persist_library_prefs(cx);
+                    ws.sync_job_watcher(cx);
+                    ws.load_matches(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn analyze_unanalyzed_in_database(
+        &mut self,
+        database_id: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        let task = TokioBridge::read(cx, move || async move {
+            facade.unanalyzed_match_ids(database_id).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(ids)) = task.await
+                && !ids.is_empty()
+            {
+                let _ = this.update(cx, |ws, cx| {
+                    ws.start_bulk_analysis(ids, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_saved_filter(
+        &mut self,
+        saved: &SavedLibraryFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next_filters = LibraryFilterState::from_library_query(&saved.definition.query);
+        self.selected_database_id = saved.definition.query.database_id;
+        self.draft_filters = next_filters.clone();
+        self.applied_filters = next_filters;
+        self.position_draft = self.applied_filters.position_id.clone();
+        self.position_error = None;
+        if let Some(sort) = &saved.definition.query.sort {
+            self.sort = sort.clone();
+        }
+        if let Some(dir) = &saved.definition.query.direction {
+            self.direction = if dir == "asc" {
+                SortDirection::Asc
+            } else {
+                SortDirection::Desc
+            };
+        }
+        self.active_saved_filter_id = Some(saved.id);
+        self.page = 1;
+        self.selection.clear();
+        self.focused_row = None;
+        self.selection_anchor = None;
+        self.sync_filter_inputs_to_window(window, cx);
+        self.persist_library_prefs(cx);
+        self.load_matches(cx);
+        cx.notify();
+    }
+
+    pub(super) fn delete_saved_filter(&mut self, id: Uuid, version: i64, cx: &mut Context<Self>) {
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        let task = TokioBridge::write(cx, move || async move {
+            facade.delete_library_filter(id, version).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(())) = task.await {
+                let _ = this.update(cx, |ws, cx| {
+                    if ws.active_saved_filter_id == Some(id) {
+                        ws.active_saved_filter_id = None;
+                    }
+                    ws.load_saved_filters(cx);
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn apply_batch_action_response(
@@ -866,7 +1285,85 @@ impl LibraryWorkspace {
             }));
         }
         self.load_databases(cx);
+        self.load_saved_filters(cx);
         self.load_matches(cx);
+    }
+
+    pub(super) fn load_saved_filters(&mut self, cx: &mut Context<Self>) {
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        self.saved_filters_epoch = self.saved_filters_epoch.wrapping_add(1);
+        let epoch = self.saved_filters_epoch;
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.list_saved_library_filters().await;
+            let _ = tx.send(res);
+        });
+        self._saved_filters_task = Some(read_task);
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(filters)) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |ws, cx| {
+                if ws.saved_filters_epoch != epoch {
+                    return;
+                }
+                if let Some(active) = ws.active_saved_filter_id
+                    && !filters.iter().any(|f| f.id == active)
+                {
+                    ws.active_saved_filter_id = None;
+                }
+                ws.saved_filters = filters.into();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_inspector_details(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
+        let Some(facade) = self.facade.clone() else {
+            self.inspector_match_id = Some(match_id);
+            self.inspector_loading = false;
+            self.inspector_games.clear();
+            self.inspector_warnings.clear();
+            return;
+        };
+        self.inspector_epoch = self.inspector_epoch.wrapping_add(1);
+        let epoch = self.inspector_epoch;
+        self.inspector_match_id = Some(match_id);
+        self.inspector_loading = true;
+        self.inspector_games.clear();
+        self.inspector_warnings.clear();
+        cx.notify();
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let read_task = TokioBridge::read(cx, move || async move {
+            let result = tokio::join!(
+                facade.match_games(match_id),
+                facade.match_import_warnings(match_id)
+            );
+            let _ = tx.send(result);
+        });
+        self._inspector_task = Some(read_task);
+
+        cx.spawn(async move |this, cx| {
+            let Ok((games, warnings)) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |ws, cx| {
+                if ws.inspector_epoch != epoch {
+                    return;
+                }
+                ws.inspector_loading = false;
+                ws.inspector_games = games.unwrap_or_default();
+                ws.inspector_warnings = warnings.unwrap_or_default();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_databases(&mut self, cx: &mut Context<Self>) {
@@ -924,7 +1421,7 @@ impl LibraryWorkspace {
         };
         self.matches_epoch = self.matches_epoch.wrapping_add(1);
         let epoch = self.matches_epoch;
-        let query = self.filters.to_library_query(
+        let query = self.applied_filters.to_library_query(
             self.selected_database_id,
             &self.sort,
             self.direction,
@@ -963,6 +1460,22 @@ impl LibraryWorkspace {
                         ws.matches = page.items.into();
                         ws.total_matches = page.total;
                         ws.load_error = None;
+                        if let Some(ix) = ws.focused_row
+                            && ix >= ws.matches.len()
+                        {
+                            ws.focused_row =
+                                (!ws.matches.is_empty()).then_some(ws.matches.len() - 1);
+                        }
+                        if ws.inspector_open {
+                            if let Some(m) = ws.focused_match() {
+                                let id = m.id;
+                                ws.load_inspector_details(id, cx);
+                            } else if !ws.matches.is_empty() {
+                                ws.focused_row = Some(0);
+                                let id = ws.matches[0].id;
+                                ws.load_inspector_details(id, cx);
+                            }
+                        }
                         ws.sync_job_watcher(cx);
                     }
                     Err(err) => {
@@ -1406,6 +1919,164 @@ impl LibraryWorkspace {
     }
 }
 
+impl LibraryWorkspace {
+    fn set_sidebar_width(&mut self, width: f32, persist: bool, cx: &mut Context<Self>) {
+        let clamped = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+        if (self.sidebar_width - clamped).abs() >= 0.5 || persist {
+            self.sidebar_width = clamped;
+            if persist {
+                self.persist_library_prefs(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn set_inspector_width(&mut self, width: f32, persist: bool, cx: &mut Context<Self>) {
+        let clamped = width.clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH);
+        if (self.inspector_width - clamped).abs() >= 0.5 || persist {
+            self.inspector_width = clamped;
+            if persist {
+                self.persist_library_prefs(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn render_sidebar_splitter(
+        &self,
+        p: crate::theme::NeonPalette,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w(px(SPLITTER_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .child(
+                vertical_splitter(
+                    "library-sidebar-splitter",
+                    &self.sidebar_splitter_focus,
+                    I18n::t(locale, "library", "resizeSidebar"),
+                    SPLITTER_WIDTH,
+                    self.sidebar_dragging,
+                    p,
+                )
+                .on_action(cx.listener(|ws, _: &SplitterShrink, _, cx| {
+                    ws.set_sidebar_width(ws.sidebar_width - SPLITTER_STEP, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterGrow, _, cx| {
+                    ws.set_sidebar_width(ws.sidebar_width + SPLITTER_STEP, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterShrinkFast, _, cx| {
+                    ws.set_sidebar_width(ws.sidebar_width - SPLITTER_STEP_FAST, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterGrowFast, _, cx| {
+                    ws.set_sidebar_width(ws.sidebar_width + SPLITTER_STEP_FAST, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterMin, _, cx| {
+                    ws.set_sidebar_width(SIDEBAR_MIN_WIDTH, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterMax, _, cx| {
+                    ws.set_sidebar_width(SIDEBAR_MAX_WIDTH, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterReset, _, cx| {
+                    ws.set_sidebar_width(SIDEBAR_DEFAULT_WIDTH, true, cx);
+                }))
+                .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" && ws.sidebar_dragging {
+                        ws.sidebar_dragging = false;
+                        ws.set_sidebar_width(ws.sidebar_drag_saved_width, true, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
+                        if ev.click_count >= 2 {
+                            ws.sidebar_dragging = false;
+                            ws.set_sidebar_width(SIDEBAR_DEFAULT_WIDTH, true, cx);
+                        } else {
+                            ws.sidebar_dragging = true;
+                            ws.sidebar_drag_start_x = f32::from(ev.position.x);
+                            ws.sidebar_drag_start_width = ws.sidebar_width;
+                            ws.sidebar_drag_saved_width = ws.sidebar_width;
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+    }
+
+    fn render_inspector_splitter(
+        &self,
+        p: crate::theme::NeonPalette,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w(px(SPLITTER_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .child(
+                vertical_splitter(
+                    "library-inspector-splitter",
+                    &self.inspector_splitter_focus,
+                    I18n::t(locale, "library", "resizeInspector"),
+                    SPLITTER_WIDTH,
+                    self.inspector_dragging,
+                    p,
+                )
+                .on_action(cx.listener(|ws, _: &SplitterShrink, _, cx| {
+                    ws.set_inspector_width(ws.inspector_width + SPLITTER_STEP, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterGrow, _, cx| {
+                    ws.set_inspector_width(ws.inspector_width - SPLITTER_STEP, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterShrinkFast, _, cx| {
+                    ws.set_inspector_width(ws.inspector_width + SPLITTER_STEP_FAST, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterGrowFast, _, cx| {
+                    ws.set_inspector_width(ws.inspector_width - SPLITTER_STEP_FAST, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterMin, _, cx| {
+                    ws.set_inspector_width(INSPECTOR_MAX_WIDTH, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterMax, _, cx| {
+                    ws.set_inspector_width(INSPECTOR_MIN_WIDTH, true, cx);
+                }))
+                .on_action(cx.listener(|ws, _: &SplitterReset, _, cx| {
+                    ws.set_inspector_width(INSPECTOR_DEFAULT_WIDTH, true, cx);
+                }))
+                .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" && ws.inspector_dragging {
+                        ws.inspector_dragging = false;
+                        ws.set_inspector_width(ws.inspector_drag_saved_width, true, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
+                        if ev.click_count >= 2 {
+                            ws.inspector_dragging = false;
+                            ws.set_inspector_width(INSPECTOR_DEFAULT_WIDTH, true, cx);
+                        } else {
+                            ws.inspector_dragging = true;
+                            ws.inspector_drag_start_x = f32::from(ev.position.x);
+                            ws.inspector_drag_start_width = ws.inspector_width;
+                            ws.inspector_drag_saved_width = ws.inspector_width;
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+    }
+}
+
 impl Render for LibraryWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_window_actions(window, cx);
@@ -1418,11 +2089,35 @@ impl Render for LibraryWorkspace {
         div()
             .id("library-workspace")
             .test_support()
+            .track_focus(&self.focus_handle)
+            .key_context(CTX_LIBRARY)
             .h_flex()
             .size_full()
             .min_h(px(0.0))
             .bg(p.bg)
             .text_color(p.text)
+            .on_mouse_move(cx.listener(|ws, ev: &MouseMoveEvent, _, cx| {
+                if ws.sidebar_dragging {
+                    let delta = f32::from(ev.position.x) - ws.sidebar_drag_start_x;
+                    ws.set_sidebar_width(ws.sidebar_drag_start_width + delta, false, cx);
+                } else if ws.inspector_dragging {
+                    let delta = ws.inspector_drag_start_x - f32::from(ev.position.x);
+                    ws.set_inspector_width(ws.inspector_drag_start_width + delta, false, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|ws, _: &MouseUpEvent, _, cx| {
+                    if ws.sidebar_dragging {
+                        ws.sidebar_dragging = false;
+                        ws.set_sidebar_width(ws.sidebar_width, true, cx);
+                    }
+                    if ws.inspector_dragging {
+                        ws.inspector_dragging = false;
+                        ws.set_inspector_width(ws.inspector_width, true, cx);
+                    }
+                }),
+            )
             .when(!import_running, |this| {
                 this.on_drop::<gpui_kit::ExternalPaths>(move |paths, _window, cx| {
                     let dropped = paths.paths().to_vec();
@@ -1430,6 +2125,7 @@ impl Render for LibraryWorkspace {
                 })
             })
             .child(self.render_database_sidebar(p, locale, window, cx))
+            .child(self.render_sidebar_splitter(p, locale, cx))
             .child(
                 div()
                     .id("library-main-pane")
@@ -1439,11 +2135,15 @@ impl Render for LibraryWorkspace {
                     .min_h(px(0.0))
                     .h_full()
                     .p(px(14.0))
-                    .gap(px(10.0))
+                    .gap(px(8.0))
                     .child(self.render_import_header(p, locale, window, cx))
                     .child(self.render_search_section(p, locale, window, cx))
                     .child(self.render_toolbar_and_batch_bar(p, locale, cx))
                     .child(self.render_match_table_section(p, locale, cx)),
             )
+            .when(self.inspector_open, |el| {
+                el.child(self.render_inspector_splitter(p, locale, cx))
+                    .child(self.render_match_inspector(p, locale, cx))
+            })
     }
 }

@@ -9,6 +9,7 @@ use crate::{
     },
     duplicate_matches::{self, DuplicateMatchPage, DuplicateMatchQuery},
     model::{ImportResponse, MatchSummary},
+    position_browser::{self, CreateLibraryFilter, SavedLibraryFilter, UpdateLibraryFilter},
 };
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -73,6 +74,51 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(databases::unrated_match_ids_in(&self.state, player_id, virtual_profile).await?)
+        })
+    }
+
+    /// Analyzable matches in `database_id` (or all library databases when `None`)
+    /// without a queued, running, or completed whole-match analysis for the
+    /// current source revision and without reviewable imported analysis.
+    pub fn unanalyzed_match_ids(&self, database_id: Option<Uuid>) -> FacadeFuture<'_, Vec<Uuid>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(databases::unanalyzed_match_ids_in(&self.state, database_id).await?)
+        })
+    }
+
+    pub fn list_saved_library_filters(&self) -> FacadeFuture<'_, Vec<SavedLibraryFilter>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::list_saved_library_filters(&self.state).await
+        })
+    }
+
+    pub fn save_library_filter(
+        &self,
+        input: CreateLibraryFilter,
+    ) -> FacadeFuture<'_, SavedLibraryFilter> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::create_saved_library_filter(&self.state, input).await
+        })
+    }
+
+    pub fn update_library_filter(
+        &self,
+        id: Uuid,
+        input: UpdateLibraryFilter,
+    ) -> FacadeFuture<'_, SavedLibraryFilter> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::update_saved_library_filter(&self.state, id, input).await
+        })
+    }
+
+    pub fn delete_library_filter(&self, id: Uuid, expected_version: i64) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::delete_saved_library_filter(&self.state, id, expected_version).await
         })
     }
 

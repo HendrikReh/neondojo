@@ -1,21 +1,23 @@
-//! Database sidebar showing `All databases`, all user
-//! databases, and the 4 protected system databases (`Unsorted`, `Bot Matches`,
-//! `Paused Matches`, `Engine Duels`) with match counts and CRUD / Empty rules.
+//! Resizable, grouped database sidebar showing:
+//! - **All databases**
+//! - **Smart collections** (saved library filter presets)
+//! - **Collections** (user databases)
+//! - **System** (`Unsorted`, `Bot Matches`, `Paused Matches`, `Engine Duels`)
+//!
+//! Each database row displays match count and per-database analysis coverage (`analyzed/total`).
 
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
-use crate::workspaces::library::state::{
-    can_empty_database, database_display_name, database_tooltip,
-};
+use crate::workspaces::library::state::{database_display_name, database_tooltip};
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt,
     component::tooltip::Tooltip, div, prelude::FluentBuilder, px,
 };
-use neondojo::play::PAUSED_MATCHES_DATABASE_ID;
-use neondojo_i18n::{I18n, Locale};
+use neondojo::databases::Database;
+use neondojo_i18n::{I18n, Locale, Param};
 
 impl LibraryWorkspace {
     pub(super) fn render_database_sidebar(
@@ -27,16 +29,156 @@ impl LibraryWorkspace {
     ) -> impl IntoElement {
         let entity = cx.entity();
         let total_matches: i64 = self.databases.iter().map(|d| d.match_count).sum();
-        let active_db = self
-            .selected_database_id
-            .and_then(|id| self.databases.iter().find(|d| d.id == id))
-            .cloned();
+        let total_analyzed: i64 = self.databases.iter().map(|d| d.analyzed_count).sum();
         let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
         let all_focus = window
             .use_keyed_state("library-db-all-focus", cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
+
+        let section_heading = |label: &'static str| {
+            div()
+                .px(px(8.0))
+                .pt(px(8.0))
+                .pb(px(2.0))
+                .text_micro()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(label)
+        };
+
+        let render_db_row =
+            |db: &Database, window: &mut gpui_kit::Window, cx: &mut Context<Self>| {
+                let db_id = db.id;
+                let selected = self.selected_database_id == Some(db_id)
+                    && self.active_saved_filter_id.is_none();
+                let display_name = database_display_name(db, locale);
+                let base_tooltip = database_tooltip(db, locale);
+                let coverage_tip = (db.match_count > 0).then(|| {
+                    I18n::format(
+                        locale,
+                        "library",
+                        "analyzedCoverageTooltip",
+                        &[
+                            ("analyzed", Param::from(db.analyzed_count)),
+                            ("total", Param::from(db.match_count)),
+                        ],
+                    )
+                });
+                let tooltip_text = match (base_tooltip, coverage_tip) {
+                    (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                let icon = if db.is_system {
+                    ActionIconName::SystemDatabase
+                } else {
+                    ActionIconName::Database
+                };
+                let ent = entity.clone();
+                let row_id = SharedString::from(format!("library-db-{db_id}"));
+                let row_focus = window
+                    .use_keyed_state(
+                        SharedString::from(format!("{row_id}-focus")),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone();
+                let count_label = if db.match_count > 0 {
+                    format!("{}/{}", db.analyzed_count, db.match_count)
+                } else {
+                    "0".to_string()
+                };
+
+                gpui_kit::base::Button::new(row_id)
+                    .tab_stop(true)
+                    .selected(selected)
+                    .track_focus(&row_focus)
+                    .accessibility_label(SharedString::from(format!(
+                        "{display_name} ({})",
+                        db.match_count
+                    )))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(transparent)
+                    .focus_visible(move |s| s.border_2().border_color(p.accent))
+                    .cursor_pointer()
+                    .bg(if selected { p.selected } else { p.surface_alt })
+                    .text_color(if selected { p.accent } else { p.text })
+                    .hover(move |s| s.bg(p.selected))
+                    .on_click(move |_, _, cx| {
+                        ent.update(cx, |this, cx| this.select_database(Some(db_id), cx));
+                    })
+                    .when_some(tooltip_text, |el, tip| {
+                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    })
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(action_icon(
+                                icon,
+                                14.0,
+                                if selected { p.accent } else { p.muted },
+                            ))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .truncate()
+                                    .child(display_name),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_micro()
+                            .tabular_nums()
+                            .text_color(if selected {
+                                p.accent
+                            } else if db.match_count > 0 && db.analyzed_count == db.match_count {
+                                p.success_text
+                            } else {
+                                p.muted
+                            })
+                            .child(count_label),
+                    )
+            };
+
+        let all_count_label = if total_matches > 0 {
+            format!("{total_analyzed}/{total_matches}")
+        } else {
+            "0".to_string()
+        };
+        let is_all = self.selected_database_id.is_none() && self.active_saved_filter_id.is_none();
+        let ent_all = entity.clone();
+        let all_label = I18n::t(locale, "library", "allDatabases");
+        let all_tip = (total_matches > 0).then(|| {
+            I18n::format(
+                locale,
+                "library",
+                "analyzedCoverageTooltip",
+                &[
+                    ("analyzed", Param::from(total_analyzed)),
+                    ("total", Param::from(total_matches)),
+                ],
+            )
+        });
 
         let mut collections = div()
             .id("library-database-list")
@@ -46,10 +188,7 @@ impl LibraryWorkspace {
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
-            .child({
-                let is_all = self.selected_database_id.is_none();
-                let ent = entity.clone();
-                let all_label = I18n::t(locale, "library", "allDatabases");
+            .child(
                 gpui_kit::base::Button::new("library-db-all")
                     .tab_stop(true)
                     .selected(is_all)
@@ -62,7 +201,7 @@ impl LibraryWorkspace {
                     .justify_between()
                     .gap(px(8.0))
                     .px(px(10.0))
-                    .py(px(7.0))
+                    .py(px(6.0))
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(transparent)
@@ -71,8 +210,14 @@ impl LibraryWorkspace {
                     .bg(if is_all { p.selected } else { p.surface_alt })
                     .text_color(if is_all { p.accent } else { p.text })
                     .hover(move |s| s.bg(p.selected))
+                    .when_some(all_tip, |el, tip| {
+                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    })
                     .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| this.select_database(None, cx));
+                        ent_all.update(cx, |this, cx| {
+                            this.active_saved_filter_id = None;
+                            this.select_database(None, cx);
+                        });
                     })
                     .child(
                         div()
@@ -83,7 +228,7 @@ impl LibraryWorkspace {
                             .min_w(px(0.0))
                             .child(action_icon(
                                 ActionIconName::Deck,
-                                15.0,
+                                14.0,
                                 if is_all { p.accent } else { p.muted },
                             ))
                             .child(
@@ -100,102 +245,123 @@ impl LibraryWorkspace {
                     )
                     .child(
                         div()
-                            .text_meta()
+                            .text_micro()
                             .tabular_nums()
                             .text_color(if is_all { p.accent } else { p.muted })
-                            .child(total_matches.to_string()),
-                    )
-            });
+                            .child(all_count_label),
+                    ),
+            );
 
-        for db in self.databases.iter() {
-            let db_id = db.id;
-            let selected = self.selected_database_id == Some(db_id);
-            let display_name = database_display_name(db, locale);
-            let tooltip_text = database_tooltip(db, locale);
-            let icon = if db.is_system {
-                ActionIconName::SystemDatabase
-            } else {
-                ActionIconName::Database
-            };
-            let ent = entity.clone();
-            let row_id = SharedString::from(format!("library-db-{db_id}"));
-            let row_focus = window
-                .use_keyed_state(
-                    SharedString::from(format!("{row_id}-focus")),
-                    cx,
-                    |_, cx| cx.focus_handle(),
-                )
-                .read(cx)
-                .clone();
+        // Smart collections (Saved Library Filters)
+        if !self.saved_filters.is_empty() {
+            collections = collections.child(section_heading(I18n::t(
+                locale,
+                "library",
+                "smartCollections",
+            )));
+            for filter in self.saved_filters.iter() {
+                let fid = filter.id;
+                let fver = filter.version;
+                let selected = self.active_saved_filter_id == Some(fid);
+                let fname = filter.name.clone();
+                let filter_clone = filter.clone();
+                let ent_apply = entity.clone();
+                let ent_delete = entity.clone();
+                let delete_tip = I18n::t(locale, "library", "deleteSmartCollection");
 
-            let row = gpui_kit::base::Button::new(row_id)
-                .tab_stop(true)
-                .selected(selected)
-                .track_focus(&row_focus)
-                .accessibility_label(SharedString::from(format!(
-                    "{display_name} ({})",
-                    db.match_count
-                )))
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(transparent)
-                .focus_visible(move |s| s.border_2().border_color(p.accent))
-                .cursor_pointer()
-                .bg(if selected { p.selected } else { p.surface_alt })
-                .text_color(if selected { p.accent } else { p.text })
-                .hover(move |s| s.bg(p.selected))
-                .on_click(move |_, _, cx| {
-                    ent.update(cx, |this, cx| this.select_database(Some(db_id), cx));
-                })
-                .when_some(tooltip_text, |el, tip| {
-                    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                })
-                .child(
+                collections = collections.child(
                     div()
+                        .id(SharedString::from(format!("library-smart-filter-{fid}")))
+                        .test_support()
                         .h_flex()
                         .items_center()
-                        .gap(px(8.0))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(action_icon(
-                            icon,
-                            15.0,
-                            if selected { p.accent } else { p.muted },
-                        ))
+                        .gap(px(4.0))
+                        .rounded(px(6.0))
+                        .bg(if selected { p.selected } else { p.surface_alt })
+                        .hover(move |s| s.bg(p.selected))
                         .child(
-                            div()
-                                .text_label()
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .truncate()
-                                .child(display_name),
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "library-smart-filter-btn-{fid}"
+                            )))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .cursor_pointer()
+                            .text_color(if selected { p.accent } else { p.text })
+                            .on_click(move |_, window, cx| {
+                                let saved = filter_clone.clone();
+                                ent_apply.update(cx, |this, cx| {
+                                    this.apply_saved_filter(&saved, window, cx);
+                                });
+                            })
+                            .child(action_icon(
+                                ActionIconName::Filter,
+                                13.0,
+                                if selected { p.accent } else { p.muted },
+                            ))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .truncate()
+                                    .child(fname),
+                            ),
+                        )
+                        .child(
+                            ActionButton::new(SharedString::from(format!(
+                                "library-smart-filter-del-{fid}"
+                            )))
+                            .icon(ActionIconName::Close)
+                            .tooltip(delete_tip)
+                            .variant(ActionButtonVariant::Ghost)
+                            .dense_nav()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent_delete.update(cx, |this, cx| {
+                                    this.delete_saved_filter(fid, fver, cx);
+                                });
+                            }),
                         ),
-                )
-                .child(
-                    div()
-                        .text_meta()
-                        .tabular_nums()
-                        .text_color(if selected { p.accent } else { p.muted })
-                        .child(db.match_count.to_string()),
                 );
+            }
+        }
 
-            collections = collections.child(row);
+        // User collections
+        let user_dbs: Vec<_> = self.databases.iter().filter(|d| !d.is_system).collect();
+        if !user_dbs.is_empty() {
+            collections =
+                collections.child(section_heading(I18n::t(locale, "library", "collections")));
+            for db in user_dbs {
+                collections = collections.child(render_db_row(db, window, cx));
+            }
+        }
+
+        // System databases
+        let system_dbs: Vec<_> = self.databases.iter().filter(|d| d.is_system).collect();
+        if !system_dbs.is_empty() {
+            collections = collections.child(section_heading(I18n::t(
+                locale,
+                "library",
+                "systemDatabases",
+            )));
+            for db in system_dbs {
+                collections = collections.child(render_db_row(db, window, cx));
+            }
         }
 
         div()
             .id("library-database-sidebar")
             .test_support()
             .v_flex()
-            .w(px(236.0))
+            .w(px(self.sidebar_width))
             .flex_shrink_0()
             .h_full()
             .min_h(px(0.0))
@@ -203,7 +369,7 @@ impl LibraryWorkspace {
             .border_r_1()
             .border_color(p.border)
             .p(px(12.0))
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .h_flex()
@@ -231,76 +397,5 @@ impl LibraryWorkspace {
                     }),
             )
             .child(collections)
-            .when_some(active_db, |this, db| {
-                let edit_db = db.clone();
-                let remove_db = db.clone();
-                let ent_edit = entity.clone();
-                let ent_remove = entity.clone();
-                let show_remove = db.id != PAUSED_MATCHES_DATABASE_ID;
-                let remove_disabled =
-                    self.facade.is_none() || (db.is_system && !can_empty_database(&db));
-                let remove_label = if db.is_system {
-                    I18n::t(locale, "library", "clearDatabase")
-                } else {
-                    I18n::t(locale, "library", "deleteDatabase")
-                };
-                let desc = db.description.trim().to_string();
-
-                this.child(
-                    div()
-                        .id("library-active-db-actions")
-                        .test_support()
-                        .v_flex()
-                        .gap(px(8.0))
-                        .pt(px(10.0))
-                        .border_t_1()
-                        .border_color(p.border)
-                        .when(!desc.is_empty(), |el| {
-                            el.child(div().text_meta().text_color(p.muted).child(desc))
-                        })
-                        .child(
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(
-                                    ActionButton::new("library-edit-db-btn")
-                                        .icon(ActionIconName::Edit)
-                                        .label(I18n::t(locale, "library", "editDatabase"))
-                                        .palette(p)
-                                        .disabled(self.facade.is_none())
-                                        .on_click(move |_, window, cx| {
-                                            let db_clone = edit_db.clone();
-                                            ent_edit.update(cx, |this, cx| {
-                                                this.open_database_form_modal(
-                                                    Some(db_clone),
-                                                    window,
-                                                    cx,
-                                                );
-                                            });
-                                        }),
-                                )
-                                .when(show_remove, |el| {
-                                    el.child(
-                                        ActionButton::new("library-remove-db-btn")
-                                            .icon(ActionIconName::Delete)
-                                            .tooltip(remove_label)
-                                            .variant(ActionButtonVariant::Danger)
-                                            .dense_nav()
-                                            .palette(p)
-                                            .disabled(remove_disabled)
-                                            .on_click(move |_, window, cx| {
-                                                let db_clone = remove_db.clone();
-                                                ent_remove.update(cx, |this, cx| {
-                                                    this.open_confirm_database_modal(
-                                                        db_clone, window, cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                }),
-                        ),
-                )
-            })
     }
 }
