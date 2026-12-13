@@ -18,7 +18,7 @@ use crate::{
     practice::evaluation::{PracticeAnswer, PracticeEvaluation},
     sqlite_store::{
         Store,
-        codec::{Id, Json, Micros},
+        codec::{Id, Ids, Json, Micros},
     },
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Utc};
@@ -79,6 +79,44 @@ pub(in crate::learning) struct Queue {
     pub(in crate::learning) first: Option<Id>,
 }
 
+pub(in crate::learning) const QUEUE_SQL: &str = concat!(
+    "WITH scope AS (
+        SELECT deck_id,card_id FROM deck_cards WHERE deck_id=?1
+        UNION ALL
+        SELECT DISTINCT NULL,card_id FROM deck_cards WHERE ?1 IS NULL
+",
+    include_str!("preset_eligibility.sql"),
+    include_str!("preset_queue.sql")
+);
+
+pub(in crate::learning) const DECK_COUNTS_SQL: &str = concat!(
+    "WITH scope AS (
+        SELECT deck_id,card_id FROM deck_cards
+        WHERE deck_id IN (SELECT unhex(value) FROM json_each(?1))
+",
+    include_str!("preset_eligibility.sql"),
+    "SELECT deck_id, count(*) FILTER(WHERE NOT is_new AND available),
+            count(*) FILTER(WHERE is_new), count(*) FILTER(WHERE available)
+     FROM eligible GROUP BY deck_id"
+);
+
+pub(in crate::learning) fn deck_counts(
+    db: &Connection,
+    ids: &[Uuid],
+    now: Micros,
+    native_remaining: i64,
+) -> ApiResult<std::collections::HashMap<Uuid, [u64; 3]>> {
+    Ok(db
+        .prepare_cached(DECK_COUNTS_SQL)?
+        .query_map(params![Ids(ids), now, native_remaining], |row| {
+            Ok((
+                row.get::<_, Id>(0)?.0,
+                [row.get(1)?, row.get(2)?, row.get(3)?],
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub(in crate::learning) fn queue(
     db: &Connection,
     deck: Option<Id>,
@@ -86,7 +124,7 @@ pub(in crate::learning) fn queue(
     native_remaining: i64,
 ) -> ApiResult<Queue> {
     Ok(db
-        .prepare_cached(include_str!("preset_queue.sql"))?
+        .prepare_cached(QUEUE_SQL)?
         .query_row(params![deck, now, native_remaining], |r| {
             Ok(Queue {
                 total: r.get(0)?,
@@ -113,6 +151,45 @@ fn local_midnight_utc(date: NaiveDate) -> DateTime<Utc> {
         })
 }
 
+fn review_streak(db: &Connection, today: NaiveDate) -> ApiResult<u64> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT CAST(julianday(?1) -
+           julianday(date(reviewed_at / 1000000, 'unixepoch', 'localtime')) AS INTEGER) AS days_ago
+         FROM card_reviews WHERE days_ago >= 0 ORDER BY days_ago",
+    )?;
+    let mut rows = statement.query([today.to_string()])?;
+    let mut expected = 0;
+    let mut streak = 0;
+    while let Some(row) = rows.next()? {
+        let days_ago: i64 = row.get(0)?;
+        if streak == 0 && days_ago == 1 {
+            expected = 1;
+        }
+        if days_ago != expected {
+            break;
+        }
+        streak += 1;
+        expected += 1;
+    }
+    Ok(streak)
+}
+
+#[test]
+fn streak_spans_more_than_a_year_and_stops_at_a_gap() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE card_reviews(reviewed_at INTEGER)")
+        .unwrap();
+    let today = Local::now().date_naive();
+    for n in (1..=400).chain([1, 402]) {
+        db.execute(
+            "INSERT INTO card_reviews VALUES (?1)",
+            [Micros(local_midnight_utc(today - Duration::days(n)))],
+        )
+        .unwrap();
+    }
+    assert_eq!(review_streak(&db, today).unwrap(), 400);
+}
+
 fn review_log_summary(db: &Connection) -> ApiResult<(u64, Option<f64>, u64, [u64; 7])> {
     let today = Local::now().date_naive();
     let day0 = local_day_start();
@@ -130,36 +207,7 @@ fn review_log_summary(db: &Connection) -> ApiResult<(u64, Option<f64>, u64, [u64
     )?;
     let retention_7d = (total_7d > 0).then(|| passed_7d as f64 / total_7d as f64);
 
-    let dates: Vec<NaiveDate> = db
-        .prepare(
-            "SELECT DISTINCT date(reviewed_at / 1000000, 'unixepoch', 'localtime') AS d
-             FROM card_reviews
-             ORDER BY d DESC LIMIT 366",
-        )?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .filter_map(|row| {
-            row.ok()
-                .and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok())
-        })
-        .collect();
-    let mut streak_days = 0_u64;
-    if let Some(&first) = dates.first() {
-        let mut expected = if first == today {
-            today
-        } else if first == today - Duration::days(1) {
-            today - Duration::days(1)
-        } else {
-            first + Duration::days(1)
-        };
-        for date in dates {
-            if date == expected {
-                streak_days += 1;
-                expected -= Duration::days(1);
-            } else if date < expected {
-                break;
-            }
-        }
-    }
+    let streak_days = review_streak(db, today)?;
 
     let bounds: [Micros; 7] =
         std::array::from_fn(|i| Micros(local_midnight_utc(today + Duration::days((i + 1) as i64))));

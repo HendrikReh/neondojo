@@ -45,6 +45,40 @@ use std::collections::HashMap;
 use tempfile::tempdir;
 use uuid::Uuid;
 
+#[test]
+fn error_steps_start_at_the_current_move_and_wrap_across_games() {
+    let mid = Uuid::new_v4();
+    let positions: Vec<_> = (1..=5).map(|ply| sample_position(mid, 2, ply)).collect();
+    let errors = [
+        (1, Uuid::new_v4()),
+        (2, positions[1].id),
+        (2, positions[3].id),
+        (3, Uuid::new_v4()),
+    ];
+    let step = |at: usize, forward| {
+        super::checker_step_index(
+            &positions,
+            Some(2),
+            Some(positions[at].id),
+            errors.into_iter(),
+            forward,
+        )
+    };
+    assert_eq!(step(2, true), 2);
+    assert_eq!(step(2, false), 1);
+    assert_eq!(step(3, true), 3);
+    assert_eq!(step(1, false), 0);
+    assert_eq!(step(4, true), 3);
+    assert_eq!(step(0, false), 0);
+}
+
+#[test]
+fn cube_steps_cross_page_boundaries_in_both_directions() {
+    assert_eq!(super::cube_step_index(Some(99), 101, true), 100);
+    assert_eq!(super::cube_step_index(Some(0), 101, false), 100);
+    assert_eq!(super::cube_step_index(Some(100), 101, true), 0);
+}
+
 pub(super) fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Position {
     Position {
         cube_enabled: Some(true),

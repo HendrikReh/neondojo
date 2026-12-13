@@ -1219,6 +1219,7 @@ impl StudyWorkspace {
         update_local_ui_state(cx, |s| s.study.independent_only = checked);
         self.load_overview(cx);
         self.load_mistakes(cx);
+        self.reload_mistake_inspector_if_open(cx);
         cx.notify();
     }
 
@@ -4128,6 +4129,37 @@ impl StudyWorkspace {
         cx.notify();
     }
 
+    fn analysis_link_callback(
+        ws: gpui_kit::WeakEntity<Self>,
+    ) -> common::UiCallback<common::AnalysisLink> {
+        Rc::new(move |link, _, cx| {
+            let _ = ws.update(cx, |_, cx| cx.emit(link.event()));
+        })
+    }
+
+    fn mistake_group_query(
+        &self,
+        game_plan: GamePlan,
+        mistake_kind: MistakeKind,
+        cx: &App,
+    ) -> DecisionSearchQuery {
+        let m = self.mistakes.read(cx);
+        DecisionSearchQuery {
+            player: Some(self.selected_player.trim().to_string()),
+            database_id: m.database_id,
+            mistake_kind: Some(mistake_kind),
+            game_plan: Some(game_plan),
+            min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
+            direction: Some(LossDirection::Desc),
+            page: Some(1),
+            limit: Some(20),
+            independent_only: Some(self.independent_only),
+            theme: m.theme,
+            score_situation: m.score_situation,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn reload_mistake_inspector_if_open(&mut self, cx: &mut Context<Self>) {
         let Some((game_plan, mistake_kind)) = self.mistakes.read(cx).selected_group else {
             return;
@@ -4140,24 +4172,10 @@ impl StudyWorkspace {
         }
         self.inspector_load_gen = self.inspector_load_gen.wrapping_add(1);
         let load_gen = self.inspector_load_gen;
-        let query = {
-            let m = self.mistakes.read(cx);
-            DecisionSearchQuery {
-                player: Some(self.selected_player.trim().to_string()),
-                database_id: m.database_id,
-                mistake_kind: Some(mistake_kind),
-                game_plan: Some(game_plan),
-                min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
-                direction: Some(LossDirection::Desc),
-                page: Some(1),
-                limit: Some(20),
-                theme: m.theme,
-                score_situation: m.score_situation,
-                ..Default::default()
-            }
-        };
+        let query = self.mistake_group_query(game_plan, mistake_kind, cx);
         {
             let mut m = self.mistakes.as_mut(cx);
+            m.inspector_hits.clear();
             m.inspector_loading = true;
             m.inspector_error = None;
         }
@@ -4251,22 +4269,7 @@ impl StudyWorkspace {
         if self.selected_player.trim().is_empty() {
             return;
         }
-        let query = {
-            let m = self.mistakes.read(cx);
-            DecisionSearchQuery {
-                player: Some(self.selected_player.trim().to_string()),
-                database_id: m.database_id,
-                mistake_kind: Some(mistake_kind),
-                game_plan: Some(game_plan),
-                min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
-                direction: Some(LossDirection::Desc),
-                page: Some(1),
-                limit: Some(20),
-                theme: m.theme,
-                score_situation: m.score_situation,
-                ..Default::default()
-            }
-        };
+        let query = self.mistake_group_query(game_plan, mistake_kind, cx);
         let read = TokioBridge::read(
             cx,
             move || async move { facade.search_decisions(query).await },
@@ -4792,23 +4795,7 @@ impl StudyWorkspace {
                 });
             },
         );
-        let ws_open = cx.entity().downgrade();
-        let on_open_in_analysis = Rc::new(
-            move |match_id: Uuid,
-                  game_no: Option<i32>,
-                  decision_no: Option<i32>,
-                  _: &mut Window,
-                  cx: &mut App| {
-                let _ = ws_open.update(cx, |_, cx| {
-                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                        match_id,
-                        game_no,
-                        position_id: None,
-                        decision_no,
-                    });
-                });
-            },
-        );
+        let on_open_in_analysis = Self::analysis_link_callback(cx.entity().downgrade());
 
         let ws_width = cx.entity().downgrade();
         let on_board_width_commit: crate::workspaces::study::common::UiCallback<u32> =
@@ -6125,6 +6112,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn study_analysis_links_distinguish_checker_and_cube_on_the_same_move() {
+        let mut card = study_card_question("checker");
+        let pid = Uuid::new_v4();
+        card.source = Some(neondojo::learning::CardSource {
+            xg2anki: None,
+            kind: "native".into(),
+            job_id: None,
+            analysis_id: None,
+            imported_analysis_id: None,
+            match_id: Uuid::new_v4(),
+            position_id: Some(pid),
+            game_no: 3,
+            decision_no: Some(5),
+        });
+        assert!(
+            matches!(common::AnalysisLink::from_card(&card).unwrap().event(),
+            WorkspaceEvent::OpenMatchInAnalysis {position_id:Some(id), decision_no:None, game_no:Some(3),..} if id == pid)
+        );
+        card.kind = "cube_offer".into();
+        assert!(matches!(
+            common::AnalysisLink::from_card(&card).unwrap().event(),
+            WorkspaceEvent::OpenMatchInAnalysis {
+                position_id: None,
+                decision_no: Some(5),
+                game_no: Some(3),
+                ..
+            }
+        ));
+    }
+
     fn cube_practice_round(kind: &str) -> neondojo::learning::PracticeRound {
         use neondojo::learning::{PracticeRound, RoundSummary};
         PracticeRound {
@@ -6847,6 +6865,13 @@ mod tests {
             window.render_frame(cx);
             assert!(window.find(remove).visible());
             assert!(cx.global::<LocalUiState>().study.independent_only);
+            assert_eq!(
+                study
+                    .read(cx)
+                    .mistake_group_query(GamePlan::Opening, MistakeKind::Checker, cx)
+                    .independent_only,
+                Some(true)
+            );
             window.click("study-tab-overview", cx);
             window.render_frame(cx);
             assert_eq!(window.find(overview).checked(), Some(true));

@@ -142,8 +142,9 @@ impl MatchEquityConversion {
             return None;
         }
         let away = scores.map(|s| match_length - s);
-        let crawford = id.get(Field::CRAWFORD) == 1;
-        let post_crawford = !crawford && away.contains(&1);
+        // The MET describes the *next* game. If either player is already
+        // one away, the Crawford game will be over by then.
+        let post_crawford = away.contains(&1);
         let cube = 1 << id.get(Field::CUBE_LOG2);
         let own = away[player as usize];
         let opp = away[1 - player as usize];
@@ -462,6 +463,18 @@ mod tests {
         let gv_2a = ctx_2a.gammon_values.unwrap();
         close(gv_2a.doubler, 0.0);
         close(gv_2a.taker, 0.0);
+    }
+
+    #[test]
+    fn crawford_single_win_uses_post_crawford_successor_for_both_sides() {
+        for crawford in [true, false] {
+            let id = match_id(5, [2, 4], 1, 3, crawford, false, 0, [0, 0]);
+            let trailer = MatchEquityConversion::for_match_id(&id, 0).unwrap();
+            let leader = MatchEquityConversion::for_match_id(&id, 1).unwrap();
+            close(trailer.emg_to_mwc(1.0), 0.48803);
+            close(leader.emg_to_mwc(-1.0), 1.0 - 0.48803);
+            close(trailer.delta_emg_to_mwc(0.1), 0.05 * 0.48803);
+        }
     }
 
     #[test]

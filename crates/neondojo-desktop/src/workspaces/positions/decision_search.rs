@@ -276,7 +276,8 @@ impl DecisionFilterDraft {
             crawford: q.crawford,
             independent_only: q.independent_only.unwrap_or(false),
             period: def.period.clone(),
-            min_loss: q.min_loss.map(|v| v.to_string()),
+            // An absent query bound means unrestricted. Draft None inherits the profile.
+            min_loss: Some(q.min_loss.map(|v| v.to_string()).unwrap_or_default()),
             max_loss: q.max_loss.map(|v| v.to_string()).unwrap_or_default(),
             away: q.away.map(|v| v.to_string()).unwrap_or_default(),
             opponent_away: q.opponent_away.map(|v| v.to_string()).unwrap_or_default(),
@@ -3262,6 +3263,22 @@ pub(super) fn decision_kind_label(locale: Locale, kind: &str) -> &'static str {
 mod tests {
     use super::*;
     use gpui_kit::test::TestWindowExt;
+
+    #[test]
+    fn saved_search_keeps_an_explicitly_cleared_minimum() {
+        let draft = DecisionFilterDraft {
+            min_loss: Some(String::new()),
+            max_loss: "0.01".into(),
+            ..Default::default()
+        };
+        let saved = draft
+            .to_saved_definition(0.02, LossDirection::Desc)
+            .unwrap();
+        let restored = DecisionFilterDraft::from_saved(&saved);
+        let query = restored.to_query(0.02, LossDirection::Desc, 1, 50).unwrap();
+        assert_eq!(query.min_loss, None);
+        assert_eq!(query.max_loss, Some(0.01));
+    }
 
     #[gpui_kit::test]
     fn decision_filter_radios_apply_together_on_search(cx: &mut gpui_kit::TestAppContext) {

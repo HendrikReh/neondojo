@@ -20,6 +20,57 @@ use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
 
+/// A checker occurrence is addressed by its stored UUID. Cube decisions
+/// use the game-local decision number even when linked to a checker row.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalysisLink {
+    pub match_id: Uuid,
+    game_no: i32,
+    position_id: Option<Uuid>,
+    decision_no: Option<i32>,
+}
+
+impl AnalysisLink {
+    pub fn from_card(card: &neondojo::learning::CardQuestion) -> Option<Self> {
+        let source = card.source.as_ref().filter(|s| !s.match_id.is_nil())?;
+        let checker = card.kind == "checker";
+        Some(Self {
+            match_id: source.match_id,
+            game_no: source.game_no,
+            position_id: if checker {
+                source.position_id.filter(|id| !id.is_nil()).or_else(|| {
+                    card.position
+                        .as_ref()
+                        .filter(|p| p.match_uuid == source.match_id && !p.id.is_nil())
+                        .map(|p| p.id)
+                })
+            } else {
+                None
+            },
+            decision_no: if checker { None } else { source.decision_no },
+        })
+    }
+
+    pub fn from_mistake(q: &neondojo::recurring_mistakes::MistakePracticeQuestion) -> Self {
+        let checker = q.kind == "checker";
+        Self {
+            match_id: q.position.match_uuid,
+            game_no: q.reference.game_no,
+            position_id: (checker && !q.position.id.is_nil()).then_some(q.position.id),
+            decision_no: (!checker).then_some(q.reference.decision_no),
+        }
+    }
+
+    pub fn event(self) -> crate::events::WorkspaceEvent {
+        crate::events::WorkspaceEvent::OpenMatchInAnalysis {
+            match_id: self.match_id,
+            game_no: Some(self.game_no),
+            position_id: self.position_id,
+            decision_no: self.decision_no,
+        }
+    }
+}
+
 /// Zero-argument GPUI UI callback alias.
 pub type UiAction = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Single-argument GPUI UI callback alias.

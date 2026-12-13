@@ -12,8 +12,8 @@
 //! - A package card can display its original face in the scoped Anki web view.
 
 use super::common::{
-    ALL_GAME_PLANS, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction, UiCallback,
-    UiCallback2, UiCallback3, card_kind_label, clamp_study_board_width_for_viewport,
+    ALL_GAME_PLANS, AnalysisLink, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction,
+    UiCallback, UiCallback2, UiCallback3, card_kind_label, clamp_study_board_width_for_viewport,
     cube_eval_to_view_data, cube_offer_radios, cube_response_radios, engine_display_name,
     format_interval, game_plan_label, position_to_board_position, preview_for_notation,
     rating_label, recommended_fsrs_rating, render_match_context_strip, study_board_height_px,
@@ -458,7 +458,7 @@ pub struct FsrsReviewCallbacks {
     pub on_arrow_target: UiCallback<ArrowComparisonTarget>,
     pub on_preview_mode: UiCallback<BoardViewMode>,
     pub on_reload: UiAction,
-    pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
     pub on_edit_card_tags: UiCallback2<Uuid, i64>,
 }
 
@@ -742,11 +742,7 @@ pub fn render_fsrs_review(
     let show_extra_prompt = !card.prompt.trim().is_empty()
         && card.kind != "anki"
         && !card.prompt.trim().eq_ignore_ascii_case(question_heading);
-    let analysis_source = card
-        .source
-        .as_ref()
-        .filter(|s| !s.match_id.is_nil())
-        .map(|s| (s.match_id, Some(s.game_no), s.decision_no));
+    let analysis_source = AnalysisLink::from_card(card);
     let on_open_analysis = cb.on_open_in_analysis.clone();
     let on_edit_tags = cb.on_edit_card_tags.clone();
     let card_id_for_tags = card.id;
@@ -789,7 +785,7 @@ pub fn render_fsrs_review(
                                     on_edit_tags(card_id_for_tags, card_tags_ver, window, cx)
                                 }),
                         )
-                        .when_some(analysis_source, |row, (mid, gno, dno)| {
+                        .when_some(analysis_source, |row, link| {
                             row.child(
                                 ActionButton::new("fsrs-open-analysis-btn")
                                     .icon(ActionIconName::Open)
@@ -797,7 +793,7 @@ pub fn render_fsrs_review(
                                     .variant(ActionButtonVariant::Ghost)
                                     .palette(palette)
                                     .on_click(move |_, window, cx| {
-                                        on_open_analysis(mid, gno, dno, window, cx)
+                                        on_open_analysis(link, window, cx)
                                     }),
                             )
                         }),
@@ -1433,7 +1429,7 @@ pub struct PracticeRoundCallbacks {
     pub on_undo_checker: UiAction,
     pub on_arrow_target: UiCallback<ArrowComparisonTarget>,
     pub on_preview_mode: UiCallback<BoardViewMode>,
-    pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
 }
 
 /// Renders an active non-FSRS `CardPracticeRound` (10/20 cards or Transfer Practice).
@@ -1673,11 +1669,7 @@ pub fn render_practice_round(
             );
     }
 
-    let analysis_source = card
-        .source
-        .as_ref()
-        .filter(|s| !s.match_id.is_nil())
-        .map(|s| (s.match_id, Some(s.game_no), s.decision_no));
+    let analysis_source = AnalysisLink::from_card(card);
     let on_open_analysis = cb.on_open_in_analysis.clone();
 
     let mut right_col = div()
@@ -1690,7 +1682,7 @@ pub fn render_practice_round(
         .border_1()
         .border_color(palette.border)
         .bg(palette.surface)
-        .when_some(analysis_source, |this, (mid, gno, dno)| {
+        .when_some(analysis_source, |this, link| {
             this.child(
                 div().h_flex().justify_end().child(
                     ActionButton::new("round-open-analysis")
@@ -1698,7 +1690,7 @@ pub fn render_practice_round(
                         .label(I18n::t(locale, "study", "openInAnalysis"))
                         .variant(ActionButtonVariant::Ghost)
                         .palette(palette)
-                        .on_click(move |_, window, cx| on_open_analysis(mid, gno, dno, window, cx)),
+                        .on_click(move |_, window, cx| on_open_analysis(link, window, cx)),
                 ),
             )
         });

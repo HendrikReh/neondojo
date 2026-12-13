@@ -143,6 +143,9 @@ const BLACK_PR: &str = concat!(
     " THEN coalesce(pr.black_pr, CAST(x.pr_result->>'$.performance_rating.players[1].value' AS REAL)) END"
 );
 
+const WHITE_NET_LUCK: &str = "(ml.white_luck - ml.black_luck)";
+const BLACK_NET_LUCK: &str = "(ml.black_luck - ml.white_luck)";
+
 /// `MATCH_COLUMNS` on a library, for an analyzed row `x`, its match `m`, its
 /// session `ps` and its match note `a`. Read by [`database_match`].
 fn match_columns() -> String {
@@ -167,7 +170,7 @@ fn match_columns() -> String {
               WHERE mp.match_id = m.id AND mp.side = 0 LIMIT 1),
          (SELECT a.profile_id FROM match_players mp JOIN player_aliases a ON a.id = mp.alias_id
               WHERE mp.match_id = m.id AND mp.side = 1 LIMIT 1),
-         ml.white_luck, ml.black_luck"
+         {WHITE_NET_LUCK}, {BLACK_NET_LUCK}"
     )
 }
 
@@ -407,10 +410,13 @@ fn sides_expr(virtual_profile: bool, player: &str) -> String {
 
 /// The SQLite expression of a plan's sort. Analysis sorts read the analyzed
 /// row `x`; player sorts read `sides`.
-fn sort_expr(sort: &str, sides: &str) -> String {
+fn sort_expr(sort: &str, sides: &str, rated: bool) -> String {
     const SCORE: &str = "CASE WHEN m.white_score IS NOT NULL AND m.black_score IS NOT NULL
         THEN (m.white_score << 32) + m.black_score END";
     match sort {
+        "occurrence_database" if rated => "nd_lower(x.occurrence_database_name)".into(),
+        "occurrence_game" if rated => "x.occurrence_game_no".into(),
+        "occurrence_move" if rated => "x.occurrence_move_no".into(),
         "occurrence_database" => "nd_lower(occurrence_db.name)".into(),
         "occurrence_game" => "hit.game_no".into(),
         "occurrence_move" => "hit.ply".into(),
@@ -428,8 +434,8 @@ fn sort_expr(sort: &str, sides: &str) -> String {
         "format" => "nd_lower(m.format)".into(),
         "position_count" => "m.position_count".into(),
         "game_count" => "(SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id)".into(),
-        "white_net_luck" => "ml.white_luck".into(),
-        "black_net_luck" => "ml.black_luck".into(),
+        "white_net_luck" => WHITE_NET_LUCK.into(),
+        "black_net_luck" => BLACK_NET_LUCK.into(),
         "analysis_status" => "x.analysis_status".into(),
         "tags" => "nd_lower(nullif((SELECT group_concat(t.value, ', ' ORDER BY t.key)
             FROM json_each(a.tags) t), ''))"
@@ -791,7 +797,7 @@ fn anchor_key(
         .as_ref()
         .map(|(id, virtual_profile)| (id.as_str(), *virtual_profile));
     let sides = player.map(|(id, v)| sides_expr(v, id)).unwrap_or_default();
-    let expr = sort_expr(&plan.sort, &sides);
+    let expr = sort_expr(&plan.sort, &sides, false);
     q.push(&format!("SELECT {expr}"));
     from_filtered(&mut q, plan, p, player, true, plan.sort_uses_luck)?;
     let id = q.bind(uuid(c.id));
@@ -869,7 +875,7 @@ fn browse_on(
     let player = p.player_scope().map(|(id, v)| (q.bind(uuid(id)), v));
     let player = player.as_ref().map(|(id, v)| (id.as_str(), *v));
     let sides = player.map(|(id, v)| sides_expr(v, id)).unwrap_or_default();
-    let expr = sort_expr(&plan.sort, &sides);
+    let expr = sort_expr(&plan.sort, &sides, plan.uses_analysis);
     let order = plan.sort_order();
     let occurrence_columns = if plan.occurrences {
         OCCURRENCE_COLUMNS

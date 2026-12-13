@@ -219,6 +219,8 @@ async fn running_competition_hides_match_reads_and_cross_match_position_search()
         facade.match_source_bytes(id).await.unwrap_err(),
         facade.match_import_warnings(id).await.unwrap_err(),
         facade.match_dice(id, None).await.unwrap_err(),
+        facade.get_match_luck(id).await.unwrap_err(),
+        facade.calculate_match_luck(id).await.unwrap_err(),
         facade
             .list_positions(PositionQuery {
                 match_id: Some(id),

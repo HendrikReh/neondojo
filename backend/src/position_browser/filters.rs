@@ -50,7 +50,7 @@ pub(crate) async fn delete_saved_filter(
             "expected_version must be positive",
         ));
     }
-    super::sqlite::delete(s.library(), id, expected_version).await
+    super::sqlite::delete(s.library(), "positions", id, expected_version).await
 }
 
 pub(crate) async fn list_saved_decision_searches(
@@ -88,7 +88,12 @@ pub(crate) async fn delete_saved_decision_search(
     id: Uuid,
     expected_version: i64,
 ) -> Result<(), crate::domain_error::DomainError> {
-    delete_saved_filter(s, id, expected_version).await
+    if expected_version < 1 {
+        return Err(crate::domain_error::DomainError::invalid(
+            "expected_version must be positive",
+        ));
+    }
+    super::sqlite::delete(s.library(), "decisions", id, expected_version).await
 }
 
 pub(crate) async fn list_saved_library_filters(
@@ -131,5 +136,5 @@ pub(crate) async fn delete_saved_library_filter(
             "expected_version must be positive",
         ));
     }
-    super::sqlite::delete_library(s.library(), id, expected_version).await
+    super::sqlite::delete(s.library(), "library", id, expected_version).await
 }

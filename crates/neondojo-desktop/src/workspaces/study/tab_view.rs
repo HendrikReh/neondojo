@@ -352,19 +352,9 @@ impl Render for StudyTabView {
                             let ws = ws_entity.clone();
                             move |_, cx| ws.update(cx, |w, cx| w.load_next_fsrs_card(cx))
                         }),
-                        on_open_in_analysis: Rc::new({
-                            let ws = ws_entity.clone();
-                            move |match_id, game_no, decision_no, _, cx| {
-                                ws.update(cx, |_, cx| {
-                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                        match_id,
-                                        game_no,
-                                        position_id: None,
-                                        decision_no,
-                                    });
-                                })
-                            }
-                        }),
+                        on_open_in_analysis: StudyWorkspace::analysis_link_callback(
+                            ws_entity.downgrade(),
+                        ),
                         on_edit_card_tags: Rc::new({
                             let ws = ws_entity.clone();
                             move |card_id, tags_version, window, cx| {
@@ -490,19 +480,9 @@ impl Render for StudyTabView {
                                 })
                             }
                         }),
-                        on_open_in_analysis: Rc::new({
-                            let ws = ws_entity.clone();
-                            move |match_id, game_no, decision_no, _, cx| {
-                                ws.update(cx, |_, cx| {
-                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                        match_id,
-                                        game_no,
-                                        position_id: None,
-                                        decision_no,
-                                    });
-                                })
-                            }
-                        }),
+                        on_open_in_analysis: StudyWorkspace::analysis_link_callback(
+                            ws_entity.downgrade(),
+                        ),
                     };
                     render_practice_round(
                         self.practice_round.read(cx),
@@ -1044,19 +1024,9 @@ impl Render for StudyTabView {
                                 .detach();
                             }
                         }),
-                        on_open_in_analysis: Rc::new({
-                            let ws = ws_entity.clone();
-                            move |match_id, game_no, decision_no, _, cx| {
-                                ws.update(cx, |_, cx| {
-                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                        match_id,
-                                        game_no,
-                                        position_id: None,
-                                        decision_no,
-                                    });
-                                })
-                            }
-                        }),
+                        on_open_in_analysis: StudyWorkspace::analysis_link_callback(
+                            ws_entity.downgrade(),
+                        ),
                         on_open_pips_modal: Rc::new({
                             let ws = ws_entity.clone();
                             move |card, window, cx| {
@@ -1478,19 +1448,9 @@ impl Render for StudyTabView {
                             })
                         }
                     }),
-                    on_open_in_analysis: Rc::new({
-                        let ws = ws_entity.clone();
-                        move |match_id, game_no, decision_no, _, cx| {
-                            ws.update(cx, |_, cx| {
-                                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                    match_id,
-                                    game_no,
-                                    position_id: None,
-                                    decision_no,
-                                });
-                            })
-                        }
-                    }),
+                    on_open_in_analysis: StudyWorkspace::analysis_link_callback(
+                        ws_entity.downgrade(),
+                    ),
                     on_toggle_unanalyzed: Rc::new({
                         let ws = ws_entity.clone();
                         move |_, cx| {

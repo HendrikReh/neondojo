@@ -11,13 +11,13 @@
 //!   `facade.subscribe_anki_sync_updates()`.
 
 use super::common::{
-    ALL_CARDS_DECK, ALL_GAME_PLANS, CARD_SELECTION_LIMIT, CardSelectionSet, DECK_FILTER_THRESHOLD,
-    DEFAULT_CARD_PREVIEW_WIDTH, DueBadgeTone, SelectedCardMeta, UiAction, UiCallback, UiCallback2,
-    UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label, card_kind_str_label,
-    clamp_preview_width, clamp_preview_width_for_viewport, format_card_due_badge,
-    format_card_position_summary, format_cards_count, format_due_count, format_interval,
-    game_plan_label, merged_card_tags, position_to_board_position, preview_for_notation,
-    render_match_context_strip, study_board_height_px,
+    ALL_CARDS_DECK, ALL_GAME_PLANS, AnalysisLink, CARD_SELECTION_LIMIT, CardSelectionSet,
+    DECK_FILTER_THRESHOLD, DEFAULT_CARD_PREVIEW_WIDTH, DueBadgeTone, SelectedCardMeta, UiAction,
+    UiCallback, UiCallback2, UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID,
+    card_kind_label, card_kind_str_label, clamp_preview_width, clamp_preview_width_for_viewport,
+    format_card_due_badge, format_card_position_summary, format_cards_count, format_due_count,
+    format_interval, game_plan_label, merged_card_tags, position_to_board_position,
+    preview_for_notation, render_match_context_strip, study_board_height_px,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
@@ -537,7 +537,7 @@ pub struct FlashcardsCallbacks {
     pub on_clear_selection: UiAction,
     pub on_preview_card: UiCallback<Uuid>,
     pub on_reveal_preview: UiCallback<Uuid>,
-    pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
     pub on_open_pips_modal: UiCallback<CardQuestion>,
     pub on_open_score_variants: UiCallback<Uuid>,
     pub on_open_timed_preview: UiAction,
@@ -1796,11 +1796,7 @@ pub fn render_flashcards_browser(
         let on_open_analysis = cb.on_open_in_analysis.clone();
         let on_review_deck = cb.on_study_deck.clone();
         let first_deck_id = item.browse.decks.first().map(|d| d.id).or(deck_uuid);
-        let analysis_source = card
-            .source
-            .as_ref()
-            .filter(|s| !s.match_id.is_nil())
-            .map(|s| (s.match_id, Some(s.game_no), s.decision_no));
+        let analysis_source = AnalysisLink::from_card(card);
         let all_tags = merged_card_tags(item);
 
         if card.kind != "anki"
@@ -1858,16 +1854,14 @@ pub fn render_flashcards_browser(
                                 .on_click(move |_, window, cx| on_review_deck(did, window, cx)),
                         )
                     })
-                    .when_some(analysis_source, |this, (mid, gno, dno)| {
+                    .when_some(analysis_source, |this, link| {
                         this.child(
                             ActionButton::new("preview-open-analysis")
                                 .icon(ActionIconName::Open)
                                 .label(I18n::t(locale, "study", "openInAnalysis"))
                                 .variant(ActionButtonVariant::Ghost)
                                 .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_open_analysis(mid, gno, dno, window, cx)
-                                }),
+                                .on_click(move |_, window, cx| on_open_analysis(link, window, cx)),
                         )
                     })
                     .when(card.kind != "anki" && card.position.is_some(), |this| {

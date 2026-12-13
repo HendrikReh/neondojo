@@ -699,8 +699,31 @@ async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_co
         .unwrap();
 
     let xg_with_luck = facade.get_match_metadata(xg.id).await.unwrap();
-    assert_eq!(xg_with_luck.white_net_luck, Some(1.75));
-    assert_eq!(xg_with_luck.black_net_luck, Some(-0.5));
+    assert_eq!(xg_with_luck.white_net_luck, Some(2.25));
+    assert_eq!(xg_with_luck.black_net_luck, Some(-2.25));
+
+    let position_id: String = library
+        .store()
+        .read(move |db| -> anyhow::Result<_> {
+            Ok(db.query_row(
+                "SELECT position_id FROM positions WHERE match_uuid=?1 LIMIT 1",
+                [Id(bgf.id)],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    for sort in ["occurrence_database", "occurrence_game", "occurrence_move"] {
+        let page = facade
+            .search_matches(LibraryQuery {
+                position_id: Some(position_id.clone()),
+                analysis_status: Some("none".into()),
+                ..sorted(sort, "asc", 1)
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].id, bgf.id);
+    }
 
     // 3. LibraryQuery analysis_status, format, has_warnings, and pr_min/pr_max filters
     let unanalyzed_page = facade
@@ -854,6 +877,37 @@ async fn wave4_saved_library_filters_crud_and_isolation() {
         })
         .await
         .unwrap();
+
+    for (id, version) in [
+        (lib_filter.id, lib_filter.version),
+        (pos_filter.id, pos_filter.version),
+    ] {
+        assert!(
+            facade
+                .delete_saved_decision_search(id, version)
+                .await
+                .is_err()
+        );
+    }
+    for (id, version) in [
+        (lib_filter.id, lib_filter.version),
+        (dec_filter.id, dec_filter.version),
+    ] {
+        assert!(facade.delete_saved_search(id, version).await.is_err());
+        assert!(
+            facade
+                .update_saved_search(
+                    id,
+                    crate::position_browser::UpdatePositionFilter {
+                        name: "Wrong scope".into(),
+                        definition: pos_filter.definition.clone(),
+                        expected_version: version,
+                    }
+                )
+                .await
+                .is_err()
+        );
+    }
 
     // Isolation check across all 3 scopes
     let lib_list = facade.list_saved_library_filters().await.unwrap();

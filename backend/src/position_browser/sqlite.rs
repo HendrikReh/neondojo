@@ -39,8 +39,12 @@ fn saved(row: &Row<'_>) -> rusqlite::Result<SavedPositionFilter> {
 }
 
 fn by_id(db: &Connection, id: Uuid) -> rusqlite::Result<Option<SavedPositionFilter>> {
-    db.query_row(&format!("{SAVED_SELECT} WHERE f.id = ?1"), [Id(id)], saved)
-        .optional()
+    db.query_row(
+        &format!("{SAVED_SELECT} WHERE f.id = ?1 AND {POSITION_SCOPE_FILTER}"),
+        [Id(id)],
+        saved,
+    )
+    .optional()
 }
 
 /// A name another filter already has is a conflict, as PostgreSQL's unique
@@ -169,7 +173,8 @@ pub(super) async fn update(
                 .execute(
                     "UPDATE position_filters SET name = ?2, definition = ?3,
                          version = version + 1, updated_at = ?5
-                     WHERE id = ?1 AND version = ?4",
+                     WHERE id = ?1 AND version = ?4
+                       AND coalesce(definition ->> '$.scope', 'positions') = 'positions'",
                     params![
                         Id(id),
                         name,
@@ -192,19 +197,22 @@ pub(super) async fn update(
 
 pub(super) async fn delete(
     library: &Store,
+    scope: &'static str,
     id: Uuid,
     expected_version: i64,
 ) -> Result<(), DomainError> {
     library
         .write(move |tx| {
             let changed = tx.execute(
-                "DELETE FROM position_filters WHERE id = ?1 AND version = ?2",
-                params![Id(id), expected_version],
+                "DELETE FROM position_filters WHERE id = ?1 AND version = ?2
+                   AND coalesce(definition ->> '$.scope', 'positions') = ?3",
+                params![Id(id), expected_version, scope],
             )?;
             if changed == 0 {
                 let exists: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM position_filters WHERE id = ?1)",
-                    [Id(id)],
+                    "SELECT EXISTS (SELECT 1 FROM position_filters WHERE id = ?1
+                       AND coalesce(definition ->> '$.scope', 'positions') = ?2)",
+                    params![Id(id), scope],
                     |row| row.get(0),
                 )?;
                 return Err(if exists {
@@ -372,37 +380,6 @@ pub(super) async fn update_library(
                 ));
             }
             Ok(found)
-        })
-        .await
-}
-
-pub(super) async fn delete_library(
-    library: &Store,
-    id: Uuid,
-    expected_version: i64,
-) -> Result<(), DomainError> {
-    library
-        .write(move |tx| {
-            let changed = tx.execute(
-                "DELETE FROM position_filters
-                 WHERE id = ?1 AND version = ?2
-                   AND (definition ->> '$.scope') = 'library'",
-                params![Id(id), expected_version],
-            )?;
-            if changed == 0 {
-                let exists: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM position_filters
-                     WHERE id = ?1 AND (definition ->> '$.scope') = 'library')",
-                    [Id(id)],
-                    |row| row.get(0),
-                )?;
-                return Err(if exists {
-                    DomainError::conflict("Position filter was changed; reload before deleting")
-                } else {
-                    DomainError::missing()
-                });
-            }
-            Ok(())
         })
         .await
 }

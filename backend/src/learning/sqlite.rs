@@ -67,24 +67,15 @@ fn deck_row(row: &Row<'_>) -> rusqlite::Result<(Deck, bool)> {
     ))
 }
 
-fn finalize_deck_today_count(
-    db: &Connection,
-    deck: &mut Deck,
-    has_anki_home: bool,
-    now: DateTime<Utc>,
-    native_remaining: i64,
-) -> ApiResult<()> {
-    if has_anki_home {
-        let q =
-            super::reviews::sqlite::queue(db, Some(Id(deck.id)), Micros(now), native_remaining)?;
-        deck.review_due_count = u64::try_from(q.reviews).unwrap_or(0);
-        deck.new_count = u64::try_from(q.new).unwrap_or(0);
-        deck.today_due_count = u64::try_from(q.reviews + q.new_available).unwrap_or(0);
+fn set_today_count(deck: &mut Deck, counts: Option<[u64; 3]>, native_remaining: i64) {
+    if let Some([reviews, new, available]) = counts {
+        deck.review_due_count = reviews;
+        deck.new_count = new;
+        deck.today_due_count = available;
     } else {
         let remaining = u64::try_from(native_remaining).unwrap_or(0);
         deck.today_due_count = deck.review_due_count + deck.new_count.min(remaining);
     }
-    Ok(())
 }
 
 /// The columns [`card_row`] reads, of `learning_cards` aliased `c`.
@@ -128,7 +119,16 @@ fn read_deck(db: &Connection, id: Uuid, now: DateTime<Utc>) -> ApiResult<Deck> {
         return Err(ApiError::missing());
     };
     let remaining = super::reviews::sqlite::allowance(db)?.remaining();
-    finalize_deck_today_count(db, &mut deck, has_anki_home, now, remaining)?;
+    let counts = if has_anki_home {
+        Some(
+            super::reviews::sqlite::deck_counts(db, &[id], Micros(now), remaining)?
+                .remove(&id)
+                .unwrap_or_default(),
+        )
+    } else {
+        None
+    };
+    set_today_count(&mut deck, counts, remaining);
     Ok(deck)
 }
 
@@ -197,9 +197,20 @@ pub(super) async fn list_decks(library: &Store) -> ApiResult<Vec<Deck>> {
                 .prepare(&format!("{DECK} ORDER BY d.created_at, d.id"))?
                 .query_map([Micros(now)], deck_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            let ids: Vec<_> = rows
+                .iter()
+                .filter(|(_, has_anki)| *has_anki)
+                .map(|(deck, _)| deck.id)
+                .collect();
+            let counts = if ids.is_empty() {
+                HashMap::new()
+            } else {
+                super::reviews::sqlite::deck_counts(db, &ids, Micros(now), remaining)?
+            };
             let mut decks = Vec::with_capacity(rows.len());
             for (mut deck, has_anki_home) in rows {
-                finalize_deck_today_count(db, &mut deck, has_anki_home, now, remaining)?;
+                let anki = has_anki_home.then(|| counts.get(&deck.id).copied().unwrap_or_default());
+                set_today_count(&mut deck, anki, remaining);
                 decks.push(deck);
             }
             Ok(decks)

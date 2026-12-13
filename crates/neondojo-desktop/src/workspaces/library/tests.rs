@@ -18,6 +18,17 @@ use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
 use uuid::Uuid;
 
+#[test]
+fn smart_collection_keeps_exact_pr_limits() {
+    let filters = LibraryFilterState::from_library_query(&neondojo::databases::LibraryQuery {
+        pr_min: Some(4.125),
+        pr_max: Some(4.129),
+        ..Default::default()
+    });
+    assert_eq!(filters.pr_min, "4.125");
+    assert_eq!(filters.pr_max, "4.129");
+}
+
 fn sample_database(
     id: Uuid,
     name: &str,

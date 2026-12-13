@@ -2,9 +2,9 @@
 //! + interactive `RecurringMistakePractice` modal + unanalyzed matches drawer.
 
 use super::common::{
-    ALL_GAME_PLANS, CheckerExerciseController, DEFAULT_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH,
-    MIN_STUDY_BOARD_WIDTH, MISTAKE_PRACTICE_CONTROLS_WIDTH, UiAction, UiCallback, UiCallback2,
-    UiCallback3, checker_theme_label, clamp_mistake_practice_board_width_for_viewport,
+    ALL_GAME_PLANS, AnalysisLink, CheckerExerciseController, DEFAULT_STUDY_BOARD_WIDTH,
+    MAX_STUDY_BOARD_WIDTH, MIN_STUDY_BOARD_WIDTH, MISTAKE_PRACTICE_CONTROLS_WIDTH, UiAction,
+    UiCallback, UiCallback2, checker_theme_label, clamp_mistake_practice_board_width_for_viewport,
     cube_eval_to_view_data, cube_offer_radios, cube_response_radios, engine_display_name,
     game_plan_label, independent_only_checkbox, mistake_kind_label,
     mistake_practice_modal_width_px, position_to_board_position, preview_for_notation,
@@ -387,7 +387,7 @@ pub struct MistakesCallbacks {
     pub on_select_inspector_hit: UiCallback<usize>,
     pub on_toggle_inspector_arrow: UiAction,
     pub on_add_references_to_deck: UiCallback<Vec<MistakeReference>>,
-    pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
     pub on_toggle_unanalyzed: UiAction,
     pub on_open_match: UiCallback<Uuid>,
     pub on_open_player: UiCallback<String>,
@@ -1353,9 +1353,7 @@ fn render_group_inspector(
             panel = panel.child(ctx_strip);
         }
         let active_ref = q.reference.clone();
-        let match_uuid = q.position.match_uuid;
-        let gno = Some(q.reference.game_no);
-        let dno = Some(q.reference.decision_no);
+        let link = AnalysisLink::from_mistake(q);
         panel = panel
             .child(
                 div()
@@ -1432,7 +1430,7 @@ fn render_group_inspector(
                                         on_add_refs(vec![active_ref.clone()], window, cx)
                                     }),
                             )
-                            .when(!match_uuid.is_nil(), |row| {
+                            .when(!link.match_id.is_nil(), |row| {
                                 row.child(
                                     ActionButton::new("mistakes-inspector-open-match")
                                         .icon(ActionIconName::Open)
@@ -1440,7 +1438,7 @@ fn render_group_inspector(
                                         .variant(ActionButtonVariant::Ghost)
                                         .palette(palette)
                                         .on_click(move |_, window, cx| {
-                                            on_open_analysis(match_uuid, gno, dno, window, cx)
+                                            on_open_analysis(link, window, cx)
                                         }),
                                 )
                             }),
@@ -1759,7 +1757,7 @@ pub struct MistakePracticeCallbacks {
     pub on_reveal: UiCallback<Entity<MistakePracticeModalState>>,
     pub on_next: UiCallback<Entity<MistakePracticeModalState>>,
     pub on_add_references_to_deck: UiCallback<Vec<MistakeReference>>,
-    pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
     pub on_board_width_commit: UiCallback<u32>,
     pub on_close: Option<crate::ui::modal::ModalCloseCallback>,
 }
@@ -1950,14 +1948,23 @@ pub fn open_mistake_practice_modal(
                             && !ev.keystroke.modifiers.modified()
                         {
                             st.update(cx, |s, cx| {
-                                if s.attempt.is_none()
-                                    && s.revealed.is_none()
-                                    && let Some(c) = s.checker.as_mut()
-                                    && c.swap_dice()
-                                {
-                                    s.sync_board(cx);
-                                    cx.notify();
+                                if s.current().is_none_or(|q| q.kind != "checker") {
+                                    return;
                                 }
+                                if s.attempt.is_some() || s.revealed.is_some() {
+                                    s.arrow_target = match s.arrow_target {
+                                        ArrowComparisonTarget::BestPlay => {
+                                            ArrowComparisonTarget::YourMove
+                                        }
+                                        ArrowComparisonTarget::YourMove => {
+                                            ArrowComparisonTarget::BestPlay
+                                        }
+                                    };
+                                } else if !s.checker.as_mut().is_some_and(|c| c.swap_dice()) {
+                                    return;
+                                }
+                                s.sync_board(cx);
+                                cx.notify();
                             });
                         }
                     }
@@ -2171,9 +2178,7 @@ pub fn open_mistake_practice_modal(
                     .child({
                         let ref_clone = q.reference.clone();
                         let on_add = on_add_references_to_deck.clone();
-                        let match_uuid = q.position.match_uuid;
-                        let gno = Some(q.reference.game_no);
-                        let dno = Some(q.reference.decision_no);
+                        let link = AnalysisLink::from_mistake(q);
                         let on_open = on_open_in_analysis.clone();
                         div()
                             .h_flex()
@@ -2190,7 +2195,7 @@ pub fn open_mistake_practice_modal(
                                         on_add(vec![ref_clone.clone()], window, cx)
                                     }),
                             )
-                            .when(!match_uuid.is_nil(), |row| {
+                            .when(!link.match_id.is_nil(), |row| {
                                 row.child(
                                     ActionButton::new("mistake-practice-open-analysis")
                                         .icon(ActionIconName::Open)
@@ -2200,7 +2205,7 @@ pub fn open_mistake_practice_modal(
                                         .palette(p)
                                         .on_click(move |_, window, cx| {
                                             window.close_dialog(cx);
-                                            on_open(match_uuid, gno, dno, window, cx);
+                                            on_open(link, window, cx);
                                         }),
                                 )
                             })
@@ -2569,45 +2574,80 @@ pub fn open_mistake_practice_modal(
     modal_focus_init.focus(window, cx);
 }
 
+#[derive(Default)]
+struct PracticeSummary {
+    attempted: usize,
+    best: usize,
+    practice_loss: f64,
+    original_loss: f64,
+}
+
+impl PracticeSummary {
+    fn from_outcomes(outcomes: &[MistakePracticeOutcome]) -> Self {
+        let mut stats = Self::default();
+        for outcome in outcomes {
+            let Some(loss) = outcome.practice_loss.filter(|_| !outcome.revealed_only) else {
+                continue;
+            };
+            stats.attempted += 1;
+            stats.best += usize::from(matches!(
+                outcome.verdict,
+                Some(PracticeVerdict::Best | PracticeVerdict::Forced)
+            ));
+            stats.practice_loss += loss;
+            stats.original_loss += outcome.original_loss;
+        }
+        stats
+    }
+
+    fn average_losses(&self) -> Option<(f64, f64)> {
+        let n = self.attempted as f64;
+        (self.attempted > 0).then(|| (self.original_loss / n, self.practice_loss / n))
+    }
+}
+
+#[test]
+fn revealed_answers_do_not_change_either_loss_average() {
+    let revealed = MistakePracticeOutcome {
+        reference: MistakeReference {
+            job_id: None,
+            imported_analysis_id: None,
+            game_no: 1,
+            decision_no: 1,
+        },
+        verdict: None,
+        original_loss: 0.5,
+        practice_loss: None,
+        revealed_only: true,
+    };
+    let attempted = MistakePracticeOutcome {
+        original_loss: 0.1,
+        practice_loss: Some(0.1),
+        revealed_only: false,
+        ..revealed.clone()
+    };
+    assert_eq!(
+        PracticeSummary::from_outcomes(std::slice::from_ref(&revealed)).average_losses(),
+        None
+    );
+    assert_eq!(
+        PracticeSummary::from_outcomes(&[attempted, revealed]).average_losses(),
+        Some((0.1, 0.1))
+    );
+}
+
 fn render_mistake_practice_summary(
     st: &MistakePracticeModalState,
     on_add_missed: UiCallback<Vec<MistakeReference>>,
     p: NeonPalette,
     locale: Locale,
 ) -> impl IntoElement {
-    let total = st.outcomes.len().max(1);
-    let attempted: Vec<&MistakePracticeOutcome> = st
-        .outcomes
-        .iter()
-        .filter(|o| !o.revealed_only && o.practice_loss.is_some())
-        .collect();
-    let best_count = attempted
-        .iter()
-        .filter(|o| {
-            matches!(
-                o.verdict,
-                Some(PracticeVerdict::Best | PracticeVerdict::Forced)
-            )
-        })
-        .count();
-    let accuracy = if attempted.is_empty() {
-        0.0
-    } else {
-        best_count as f64 / attempted.len() as f64
-    };
-    let avg_practice_loss = if attempted.is_empty() {
-        None
-    } else {
-        Some(
-            attempted
-                .iter()
-                .filter_map(|o| o.practice_loss)
-                .sum::<f64>()
-                / attempted.len() as f64,
-        )
-    };
-    let avg_original_loss = st.outcomes.iter().map(|o| o.original_loss).sum::<f64>() / total as f64;
-    let improvement = avg_practice_loss.map(|prac| avg_original_loss - prac);
+    let stats = PracticeSummary::from_outcomes(&st.outcomes);
+    let accuracy = stats.best as f64 / stats.attempted.max(1) as f64;
+    let averages = stats.average_losses();
+    let avg_original_loss = averages.map(|(original, _)| original);
+    let avg_practice_loss = averages.map(|(_, practice)| practice);
+    let improvement = averages.map(|(original, practice)| original - practice);
     let missed = st.missed_references();
 
     let mut card = div()
@@ -2634,8 +2674,8 @@ fn render_mistake_practice_summary(
                     I18n::t(locale, "card-practice", "correct"),
                     format!(
                         "{} / {} ({})",
-                        best_count,
-                        attempted.len(),
+                        stats.best,
+                        stats.attempted,
                         format_percent(locale, accuracy, 0)
                     ),
                     p.text,
@@ -2651,7 +2691,9 @@ fn render_mistake_practice_summary(
                 ))
                 .child(summary_stat(
                     I18n::t(locale, "study", "originalAvgLoss"),
-                    format_decimal(locale, avg_original_loss, 3, 3),
+                    avg_original_loss
+                        .map(|v| format_decimal(locale, v, 3, 3))
+                        .unwrap_or_else(|| "—".to_string()),
                     p.muted,
                     p,
                 ))

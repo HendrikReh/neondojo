@@ -298,6 +298,7 @@ pub(crate) async fn load_match_luck(
     state
         .library()
         .read(move |db| -> Result<Option<MatchLuckSummary>, DomainError> {
+            crate::play::require_review_available_sqlite(db, match_id)?;
             let exists: Option<i64> = db
                 .query_row(
                     "SELECT source_revision FROM matches WHERE id = ?1",
@@ -349,6 +350,21 @@ pub(crate) async fn load_match_luck(
         .await
 }
 
+fn commit_calculated_luck(
+    tx: &crate::sqlite_store::WriteTx<'_>,
+    match_id: Uuid,
+    revision: i64,
+    computed: MatchLuck,
+) -> Result<MatchLuck, DomainError> {
+    crate::play::require_review_available_sqlite(tx, match_id)?;
+    if !store_match_luck(tx, match_id, revision, &computed)? {
+        return Err(DomainError::conflict(
+            "Match changed while calculating luck. Reload and retry.",
+        ));
+    }
+    Ok(computed)
+}
+
 /// Calculates (and persists) roll luck for a single match using NeonGammon 1-ply.
 pub(crate) async fn calculate_match_luck_service(
     state: &AppState,
@@ -356,7 +372,10 @@ pub(crate) async fn calculate_match_luck_service(
 ) -> Result<MatchLuckSummary, DomainError> {
     let library = state.library();
     let read = library
-        .read(move |db| -> Result<_, DomainError> { Ok(rolls(db, match_id)?) })
+        .read(move |db| -> Result<_, DomainError> {
+            crate::play::require_review_available_sqlite(db, match_id)?;
+            Ok(rolls(db, match_id)?)
+        })
         .await?;
     let Some((revision, match_rolls)) = read else {
         return Err(DomainError::missing());
@@ -367,9 +386,8 @@ pub(crate) async fn calculate_match_luck_service(
         tokio::task::spawn_blocking(move || match_luck(&assets.engine(true), &match_rolls))
             .await
             .map_err(anyhow::Error::from)??;
-    let luck_for_store = computed.clone();
-    library
-        .write(move |tx| store_match_luck(tx, match_id, revision, &luck_for_store))
+    let computed = library
+        .write(move |tx| commit_calculated_luck(tx, match_id, revision, computed))
         .await?;
     Ok(MatchLuckSummary {
         match_id,
@@ -454,6 +472,19 @@ pub(crate) async fn calculate_service(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn deleted_match_cannot_publish_calculated_luck() {
+        use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let error = library
+            .store()
+            .write(|tx| commit_calculated_luck(tx, Uuid::new_v4(), 1, MatchLuck::default()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, crate::domain_error::ErrorKind::Conflict);
+        library.close().await;
+    }
 
     #[test]
     fn luck_is_the_rolled_equity_minus_the_weighted_average() {

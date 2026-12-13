@@ -1109,8 +1109,8 @@ impl LibraryFilterState {
             analysis_status: query.analysis_status.clone().unwrap_or_default(),
             has_warnings: query.has_warnings,
             format: query.format.clone().unwrap_or_default(),
-            pr_min: query.pr_min.map(|v| format!("{v:.2}")).unwrap_or_default(),
-            pr_max: query.pr_max.map(|v| format!("{v:.2}")).unwrap_or_default(),
+            pr_min: query.pr_min.map(|v| v.to_string()).unwrap_or_default(),
+            pr_max: query.pr_max.map(|v| v.to_string()).unwrap_or_default(),
             position_id: query.position_id.clone().unwrap_or_default(),
         }
     }
