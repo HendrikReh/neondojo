@@ -26,13 +26,14 @@ use neondojo::play::{
 };
 use std::future::Future;
 use std::path::PathBuf;
+use std::rc::Rc;
 use uuid::Uuid;
 
 /// Summary of an accepted session checkpoint.
 #[derive(Debug, Clone)]
 pub struct AcceptedSession {
-    pub session: PlaySession,
-    pub previous: Option<PlaySession>,
+    pub session: Rc<PlaySession>,
+    pub previous: Option<Rc<PlaySession>>,
     pub action: Option<PlayActionKind>,
     pub same_session: bool,
     pub same_game: bool,
@@ -124,7 +125,7 @@ impl InFlight {
 
 /// Single-flight session state and async command coordinator.
 pub struct PlaySessionEntity {
-    session: Option<PlaySession>,
+    session: Option<Rc<PlaySession>>,
     in_flight: InFlight,
     generation: u64,
     error: Option<PlaySessionError>,
@@ -149,7 +150,12 @@ impl PlaySessionEntity {
     }
 
     pub fn session(&self) -> Option<&PlaySession> {
-        self.session.as_ref()
+        self.session.as_deref()
+    }
+
+    /// Keep a revision alive across GPUI updates without copying its history.
+    pub(super) fn snapshot(&self) -> Option<Rc<PlaySession>> {
+        self.session.clone()
     }
 
     pub fn is_busy(&self) -> bool {
@@ -692,7 +698,8 @@ impl PlaySessionEntity {
         from_load: bool,
         cx: &mut Context<Self>,
     ) {
-        let previous = self.session.replace(next.clone());
+        let next = Rc::new(next);
+        let previous = self.session.replace(Rc::clone(&next));
         let same_session = previous.as_ref().is_some_and(|p| p.id == next.id);
         let same_game =
             same_session && previous.as_ref().is_some_and(|p| p.game_no == next.game_no);
@@ -744,6 +751,68 @@ impl PlaySessionEntity {
 mod tests {
     use super::*;
     use gpui_kit::{AppContext, Entity, IntoElement, Render, TestAppContext, WindowOptions, div};
+
+    use crate::workspaces::play::history::PlayHistoryReviewState;
+
+    fn history_fixture(count: usize) -> (PlaySessionEntity, PlayHistoryReviewState) {
+        use crate::workspaces::play::tests::make_session;
+        use neondojo::play::{PlayHistory, PlayHistorySnapshot, PlayHistorySnapshots, PlayPhase};
+        let mut current = make_session(PlayPhase::Move, PlayMode::Coach);
+        current.history = vec![
+            PlayHistory {
+                player: 0,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            };
+            count
+        ];
+        let mut review = PlayHistoryReviewState::default();
+        assert!(review.select(&current, 0));
+        review.set_snapshots(PlayHistorySnapshots {
+            session_id: current.id,
+            version: current.version,
+            items: (0..count)
+                .map(|index| PlayHistorySnapshot {
+                    index,
+                    game_no: 1,
+                    move_no: index as i32 + 1,
+                    kind: "checker".into(),
+                    before: current.position.clone(),
+                    after: current.position.clone(),
+                })
+                .collect(),
+        });
+        let mut owner = PlaySessionEntity::new(None);
+        owner.session = Some(Rc::new(current));
+        (owner, review)
+    }
+
+    #[test]
+    fn phase6_stage_shares_immutable_data_and_keeps_selection_local() {
+        let (owner, mut review) = history_fixture(2);
+        let stage = owner.snapshot().unwrap();
+        let live = owner.session().unwrap();
+        let copy = review.clone();
+        assert_eq!(stage.history.as_ptr(), live.history.as_ptr());
+        assert!(std::ptr::eq(
+            copy.entry(Some(&stage)).unwrap(),
+            review.entry(Some(live)).unwrap()
+        ));
+        assert!(review.select(live, 1));
+        assert_eq!(copy.selected_index(Some(&stage)), Some(0));
+        assert_eq!(review.selected_index(Some(live)), Some(1));
+        let mut next = live.clone();
+        next.version += 1;
+        assert!(copy.entry(Some(&next)).is_none());
+        assert!(!copy.has_cached_for(&next));
+    }
+
+    #[test]
+    #[ignore = "requires a local timing run with cached history"]
+    fn phase6_play_benchmark() {
+        let (owner, review) = history_fixture(512);
+        crate::workspaces::measure_workspace("play", 100, || (owner.snapshot(), review.clone()));
+    }
 
     struct TestHost {
         session: Entity<PlaySessionEntity>,

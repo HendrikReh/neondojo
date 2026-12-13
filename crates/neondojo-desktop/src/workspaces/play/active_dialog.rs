@@ -14,7 +14,7 @@ impl PlayWorkspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let locale = current_locale(cx);
-        let session = self.session(cx).cloned();
+        let session = self.session_entity.read(cx).snapshot();
         let ui_busy = self.is_ui_busy(cx);
         let weak_drag_start = cx.weak_entity();
         let weak_drag_move = cx.weak_entity();
@@ -174,7 +174,7 @@ impl PlayWorkspace {
                 &self.setup_name_input,
                 &self.setup_opponent_name_input,
                 &self.engines,
-                session.as_ref(),
+                session.as_deref(),
                 error_banner,
                 ui_busy,
                 p,

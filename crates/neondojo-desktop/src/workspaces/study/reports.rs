@@ -29,12 +29,10 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
     prelude::FluentBuilder, px, uniform_list,
 };
-use neondojo::match_analysis::Decision;
 use neondojo::match_assessment::{
     AssessmentState, AssessmentStatus, Availability, Failure, ReasoningEffort,
 };
-use neondojo::model::Position;
-use neondojo::play::{PlayHistorySnapshots, PlayReview, PlaySession};
+use neondojo::play::PlaySession;
 use neondojo::study::StudyReportSummary;
 use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{
@@ -124,136 +122,12 @@ pub fn format_evidence_ref_chip(raw: &str) -> String {
     }
 }
 
-/// Single human decision entry inside a [`PlaySession`]'s learning review.
-#[derive(Debug, Clone)]
-pub struct ReviewDecisionEntry {
-    pub key: String,
-    pub game_no: i32,
-    pub decision: Decision,
-}
-
-/// Resolved archived position + history index for a review decision.
-#[derive(Debug, Clone)]
-pub struct ReviewDecisionPosition {
-    pub position: Position,
-    pub history_index: usize,
-}
-
-/// Extracts all human decisions from `session.review` keyed by `"game_no:decision_no"`.
-pub fn human_review_decisions(session: &PlaySession) -> Vec<ReviewDecisionEntry> {
-    let Some(review) = &session.review else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for game in &review.games {
-        for decision in &game.decisions {
-            if decision.player == session.human_player {
-                out.push(ReviewDecisionEntry {
-                    key: review_decision_key(game.game_no, decision.decision_no),
-                    game_no: game.game_no,
-                    decision: decision.clone(),
-                });
-            }
-        }
-    }
-    out
-}
-
-/// Resolves native decision ordinals against immutable archived source history.
-pub fn build_learning_review_positions(
-    review: &PlayReview,
-    history: &PlayHistorySnapshots,
-) -> BTreeMap<String, ReviewDecisionPosition> {
-    let mut result = BTreeMap::new();
-    for game in &review.games {
-        let events: Vec<_> = history
-            .items
-            .iter()
-            .filter(|item| item.game_no == game.game_no)
-            .collect();
-        let checkers: Vec<_> = events
-            .iter()
-            .copied()
-            .filter(|item| item.kind == "checker")
-            .collect();
-        let mut cursor = 0usize;
-        for decision in &game.decisions {
-            let key = review_decision_key(game.game_no, decision.decision_no);
-            let is_checker = decision.kind == "checker";
-            let is_no_double =
-                decision.kind == "cube" && decision.played.eq_ignore_ascii_case("no double");
-            if is_checker || is_no_double {
-                let Some(ordinal) = decision.checker_no.filter(|&o| o >= 1) else {
-                    break;
-                };
-                let Some(&event) = checkers.get((ordinal - 1) as usize) else {
-                    break;
-                };
-                if event.before.player != decision.player {
-                    break;
-                }
-                let Some(at) = events.iter().position(|e| e.index == event.index) else {
-                    break;
-                };
-                if at < cursor {
-                    break;
-                }
-                if is_checker {
-                    let Some([d0, d1]) = decision.dice else {
-                        break;
-                    };
-                    let mut dec_dice = [d0, d1];
-                    dec_dice.sort();
-                    let mut ev_dice = event.before.dice.clone();
-                    ev_dice.sort();
-                    if ev_dice.len() != 2 || ev_dice != dec_dice {
-                        break;
-                    }
-                    result.insert(
-                        key,
-                        ReviewDecisionPosition {
-                            position: event.before.clone(),
-                            history_index: event.index,
-                        },
-                    );
-                    cursor = at + 1;
-                } else {
-                    let mut pos = event.before.clone();
-                    pos.dice.clear();
-                    result.insert(
-                        key,
-                        ReviewDecisionPosition {
-                            position: pos,
-                            history_index: event.index,
-                        },
-                    );
-                    cursor = at;
-                }
-            } else if decision.kind == "cube" {
-                let Some(&event) = events.get(cursor) else {
-                    break;
-                };
-                if event.kind != "cube"
-                    || event.before.player != decision.player
-                    || !event.before.notation.eq_ignore_ascii_case(&decision.played)
-                {
-                    break;
-                }
-                result.insert(
-                    key,
-                    ReviewDecisionPosition {
-                        position: event.before.clone(),
-                        history_index: event.index,
-                    },
-                );
-                cursor += 1;
-            } else {
-                break;
-            }
-        }
-    }
-    result
-}
+mod decisions;
+pub(super) use decisions::review_attempts;
+pub use decisions::{
+    ReviewDecisionEntry, ReviewDecisionPosition, build_learning_review_positions,
+    human_review_decisions,
+};
 
 /// Active sub-tab inside an open point-match Study report.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -1038,7 +912,7 @@ fn render_match_assessment_panel(
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let entries: HashMap<String, ReviewDecisionEntry> = human_review_decisions(session)
+    let entries: HashMap<String, ReviewDecisionEntry<'_>> = human_review_decisions(session)
         .into_iter()
         .map(|e| (e.key.clone(), e))
         .collect();
@@ -1231,7 +1105,7 @@ fn render_match_assessment_panel(
                     let Some(details) = entries.get(&item.evidence_ref) else {
                         continue;
                     };
-                    let d = &details.decision;
+                    let d = details.decision;
                     let rk = item.evidence_ref.clone();
                     let on_ref = cb.on_select_ref.clone();
                     kd_box = kd_box.child(
@@ -1550,27 +1424,18 @@ fn render_play_learning_review(
     .row_count(entries.len() + 1)
     .column_count(columns.len())
     .child(layout.text_header("heading", palette, &columns));
-    let matching_attempts = |entry: &ReviewDecisionEntry| {
-        session.decisions.iter().find(|decision| {
-            decision.game_no == entry.game_no
-                && decision
-                    .notation
-                    .as_deref()
-                    .is_some_and(|notation| notation.eq_ignore_ascii_case(&entry.decision.played))
-                && !decision.attempts.is_empty()
-        })
-    };
-    let ordered = layout.sorted(entries.iter().enumerate(), |(_, entry), col| match col {
+    let attempts = review_attempts(session, &entries);
+    let ordered = layout.sorted(entries.iter().enumerate(), |(idx, entry), col| match col {
         0 => table::SortKey::Pair(entry.game_no, entry.decision.decision_no),
         1 => table::SortKey::text(&entry.decision.played),
         2 => table::SortKey::number(entry.decision.equity_loss),
-        3 => table::SortKey::optional(
-            matching_attempts(entry).map(|decision| decision.attempts.len() as f64),
-        ),
+        3 => {
+            table::SortKey::optional(attempts[*idx].map(|decision| decision.attempts.len() as f64))
+        }
         _ => table::SortKey::Missing,
     });
     for (row_index, (idx, entry)) in ordered.into_iter().enumerate() {
-        let d = &entry.decision;
+        let d = entry.decision;
         let is_selected = state.selected_ref_key.as_deref() == Some(entry.key.as_str());
         let sev = session.error_thresholds.classify(d.equity_loss);
         let sev_style = SeverityStyle::resolve(sev, &palette);
@@ -1578,7 +1443,7 @@ fn render_play_learning_review(
         let on_sel = cb.on_select_ref.clone();
         let hover_bg = palette.surface_alt;
 
-        let matching_attempts = matching_attempts(entry);
+        let matching_attempts = attempts[idx];
         let expanded = state.expanded_attempt_key.as_deref() == Some(entry.key.as_str());
         let rk_att = entry.key.clone();
         let on_toggle_att = cb.on_toggle_attempts.clone();
@@ -1726,13 +1591,13 @@ fn render_play_learning_review(
 fn render_archived_decision_preview(
     state: &StudyReportsState,
     session: &PlaySession,
-    entry: &ReviewDecisionEntry,
+    entry: &ReviewDecisionEntry<'_>,
     palette: NeonPalette,
     cb: &ReportsCallbacks,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let d = &entry.decision;
+    let d = entry.decision;
     let on_clear = cb.on_clear_ref.clone();
     let on_mode = cb.on_preview_mode.clone();
 

@@ -27,6 +27,7 @@ use neondojo::play::{
 use neondojo_board::BoardViewMode;
 use neondojo_i18n::{I18n, format_decimal, format_int, format_ply, localize_decision};
 use std::collections::HashMap;
+use std::rc::Rc;
 use uuid::Uuid;
 
 /// Returns the first `session.history` index shown in the live Move History panel.
@@ -101,7 +102,8 @@ pub fn should_autofocus_history(
 pub struct PlayHistoryReviewState {
     selected: Option<(Uuid, i64, usize)>,
     view: BoardViewMode,
-    cache: Option<PlayHistorySnapshots>,
+    // The board and workspace share only the immutable positions, not selection or mode.
+    cache: Option<Rc<PlayHistorySnapshots>>,
     loading_key: Option<(Uuid, i64)>,
     error: Option<(Uuid, i64, String)>,
 }
@@ -186,7 +188,7 @@ impl PlayHistoryReviewState {
     pub fn set_snapshots(&mut self, snapshots: PlayHistorySnapshots) {
         self.loading_key = None;
         self.error = None;
-        self.cache = Some(snapshots);
+        self.cache = Some(Rc::new(snapshots));
     }
 
     pub fn set_error(&mut self, session_id: Uuid, version: i64, message: String) {

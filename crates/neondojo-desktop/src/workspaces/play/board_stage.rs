@@ -62,7 +62,7 @@ pub enum PlayStageEvent {
 /// only when session, review, mode, theme, or interruption state changes.
 #[derive(Clone)]
 pub struct PlayStageSnapshot {
-    pub session: Option<PlaySession>,
+    pub session: Option<Rc<PlaySession>>,
     pub idle_human: u8,
     pub idle_direction: BearoffDirection,
     pub theme_config: BoardThemeConfig,
@@ -326,7 +326,7 @@ impl PlayBoardStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.snapshot.session.as_ref() else {
+        let Some(session) = self.snapshot.session.as_deref() else {
             return;
         };
         let review_active = self.snapshot.review.is_active(Some(session));
@@ -418,7 +418,7 @@ impl PlayBoardStage {
     }
 
     fn sync_board_view(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.snapshot.session.as_ref() else {
+        let Some(session) = self.snapshot.session.as_deref() else {
             // Idle board shown behind empty-state PlaySetupDialog.
             let idle_pos = BoardPosition {
                 board: initial_board(),
@@ -683,7 +683,7 @@ impl PlayBoardStage {
     }
 
     fn render_turn_toolbar(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.snapshot.session.as_ref()?;
+        let session = self.snapshot.session.as_deref()?;
         if !self.snapshot.show_board_actions {
             return None;
         }
@@ -1160,7 +1160,7 @@ impl PlayBoardStage {
     /// top, the scoreboard and turn status, the turn toolbar or Coach panel,
     /// and the human player at the bottom, matching their sides of the board.
     fn render_side_column(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.snapshot.session.as_ref()?;
+        let session = self.snapshot.session.as_deref()?;
         let locale = current_locale(cx);
         let human = usize::try_from(session.human_player).unwrap_or(0).min(1);
         let (sprites, [top_inset, bottom_inset]) = {
