@@ -455,15 +455,36 @@ pub struct LocalUiState {
     /// Bounds use display-local coordinates. When zoomed they describe the restore frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBoundsPref>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Applying new limits can leave a zoomed window off center or below its maximum.
+    #[serde(
+        default,
+        deserialize_with = "window_field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub window_zoomed: Option<WindowBoundsPref>,
+    #[serde(
+        default,
+        deserialize_with = "window_field",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub window_display: Option<Uuid>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "window_field")]
     pub window_size: crate::window_size::WindowSizePref,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_board_themes: Vec<SavedBoardTheme>,
 }
 
 impl Global for LocalUiState {}
+
+// A damaged monitor ID or sizing preference should not discard unrelated local settings.
+fn window_field<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
 
 impl Default for LocalUiState {
     fn default() -> Self {
@@ -488,6 +509,7 @@ impl Default for LocalUiState {
             study: StudyUiPrefs::default(),
             players: PlayersUiPrefs::default(),
             window_bounds: None,
+            window_zoomed: None,
             window_display: None,
             window_size: Default::default(),
             saved_board_themes: Vec::new(),
@@ -602,6 +624,11 @@ impl LocalUiState {
         }
         self.players.sanitize();
         self.window_bounds = self.window_bounds.and_then(WindowBoundsPref::sanitized);
+        self.window_zoomed = self
+            .window_zoomed
+            .and_then(WindowBoundsPref::sanitized)
+            .filter(|_| self.window_bounds.is_some_and(|b| b.maximized));
+        self.window_size.sanitize();
         let mut seen_ids = HashSet::new();
         let mut seen_names = HashSet::new();
         let mut sanitized_themes = Vec::with_capacity(self.saved_board_themes.len());

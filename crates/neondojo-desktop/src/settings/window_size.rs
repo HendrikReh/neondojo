@@ -26,11 +26,25 @@ use gpui_kit::{
 use neondojo_i18n::{I18n, Locale, Param};
 
 #[derive(Debug, Clone)]
+struct Dimension {
+    value: String,
+    unlimited: bool,
+}
+
+impl Dimension {
+    fn new(limit: Option<u32>) -> Self {
+        Self {
+            value: limit.map(|n| n.to_string()).unwrap_or_default(),
+            unlimited: limit.is_none(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct WindowDraft {
     saved: WindowSizePref,
     preset: Preset,
-    values: [String; 2],
-    unlimited: [bool; 2],
+    fields: [Dimension; 2],
 }
 
 impl Default for WindowDraft {
@@ -41,12 +55,10 @@ impl Default for WindowDraft {
 
 impl WindowDraft {
     pub(super) fn new(saved: WindowSizePref) -> Self {
-        let limits = saved.limits();
         Self {
             saved,
             preset: saved.preset,
-            values: limits.map(|v| v.map(|n| n.to_string()).unwrap_or_default()),
-            unlimited: limits.map(|v| v.is_none()),
+            fields: saved.limits().map(Dimension::new),
         }
     }
 
@@ -59,36 +71,43 @@ impl WindowDraft {
                 .custom
                 .unwrap_or_else(|| self.preset.dimensions().unwrap_or(actual).map(Some))
         } else {
-            preset
-                .dimensions()
-                .map(|pair| pair.map(Some))
-                .unwrap_or_default()
+            WindowSizePref {
+                preset,
+                ..self.saved
+            }
+            .limits()
         };
         self.preset = preset;
-        self.unlimited = limits.map(|v| v.is_none());
-        self.values = limits.map(|v| v.map(|n| n.to_string()).unwrap_or_default());
+        self.fields = limits.map(Dimension::new);
     }
 
     fn use_current(&mut self, actual: [u32; 2]) {
         self.preset = Preset::Custom;
-        self.values = actual.map(|n| n.to_string());
-        self.unlimited = [false; 2];
+        self.fields = actual.map(|value| Dimension::new(Some(value)));
+    }
+
+    fn edit(&mut self, axis: usize, value: String) -> bool {
+        let field = &mut self.fields[axis];
+        if field.unlimited || field.value == value {
+            return false;
+        }
+        field.value = value;
+        self.preset = Preset::Custom;
+        true
     }
 
     fn toggle(&mut self, axis: usize, unlimited: bool, actual: [u32; 2]) {
         self.preset = Preset::Custom;
-        self.unlimited[axis] = unlimited;
-        if !unlimited && self.values[axis].is_empty() {
-            self.values[axis] = actual[axis].to_string();
+        let field = &mut self.fields[axis];
+        field.unlimited = unlimited;
+        if !unlimited && field.value.is_empty() {
+            field.value = actual[axis].to_string();
         }
     }
 
     fn step(&mut self, axis: usize, delta: i32) {
-        if !self.unlimited[axis]
-            && let Ok(value) = self.values[axis].parse::<u32>()
-        {
-            self.values[axis] = value.saturating_add_signed(delta).to_string();
-            self.preset = Preset::Custom;
+        if let Ok(value) = self.fields[axis].value.parse::<u32>() {
+            self.edit(axis, value.saturating_add_signed(delta).to_string());
         }
     }
 
@@ -100,8 +119,9 @@ impl WindowDraft {
         if self.preset == Preset::Custom {
             let mut limits = [None; 2];
             let minimum = dimensions(minimum_frame());
-            for (i, value) in self.values.iter().enumerate() {
-                if !self.unlimited[i] {
+            for (i, field) in self.fields.iter().enumerate() {
+                if !field.unlimited {
+                    let value = &field.value;
                     let n = value.parse::<u32>().ok()?;
                     if n < minimum[i] || !value.bytes().all(|c| c.is_ascii_digit()) {
                         return None;
@@ -169,18 +189,16 @@ impl SettingsDialogView {
         cx: &mut Context<Self>,
     ) -> [Entity<InputState>; 2] {
         std::array::from_fn(|axis| {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).default_value(draft.values[axis].clone()));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).default_value(draft.fields[axis].value.clone())
+            });
             subscriptions.push(cx.subscribe_in(
                 &input,
                 window,
                 move |view, input, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change) {
                         let value = input.read(cx).value().to_string();
-                        let draft = &mut view.draft.window_size;
-                        if draft.values[axis] != value && !draft.unlimited[axis] {
-                            draft.values[axis] = value;
-                            draft.preset = Preset::Custom;
+                        if view.draft.window_size.edit(axis, value) {
                             cx.notify();
                         }
                     }
@@ -191,13 +209,15 @@ impl SettingsDialogView {
     }
 
     pub(super) fn sync_window_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
-        for (input, value) in self
+        for (input, field) in self
             .window_inputs
             .iter()
-            .zip(&self.draft.window_size.values)
+            .zip(&self.draft.window_size.fields)
         {
-            if input.read(cx).value().as_ref() != value {
-                input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            if input.read(cx).value().as_ref() != field.value {
+                input.update(cx, |input, cx| {
+                    input.set_value(field.value.clone(), window, cx)
+                });
             }
         }
         cx.notify();
@@ -253,67 +273,69 @@ impl SettingsDialogView {
         .search_placeholder(text("preset"))
         .disabled(disabled);
 
-        let axes = ["width", "height"]
-            .into_iter()
-            .enumerate()
-            .map(|(axis, key)| {
-                let input_id = ["window-max-width", "window-max-height"][axis];
-                let unlimited_id = ["window-unlimited-width", "window-unlimited-height"][axis];
-                let label = text(key);
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().w(px(156.)).text_label().child(label))
-                    .child(
-                        div()
-                            .w(px(120.))
-                            .tabular_nums()
-                            .capture_key_down(cx.listener(
-                                move |view, event: &KeyDownEvent, window, cx| {
-                                    if disabled {
-                                        return;
-                                    }
-                                    let direction = match event.keystroke.key.as_str() {
-                                        "up" => 1,
-                                        "down" => -1,
-                                        _ => return,
-                                    };
-                                    cx.stop_propagation();
-                                    let step = if event.keystroke.modifiers.shift {
-                                        10
-                                    } else {
-                                        1
-                                    };
-                                    view.draft.window_size.step(axis, direction * step);
-                                    view.sync_window_inputs(window, cx);
-                                },
-                            ))
-                            .child(
-                                Input::new(&self.window_inputs[axis])
-                                    .id(input_id)
-                                    .aria_label(label)
-                                    .disabled(disabled || draft.unlimited[axis]),
-                            ),
-                    )
-                    .child(div().text_meta().text_color(p.muted).child("pt"))
-                    .child(
-                        Checkbox::new(unlimited_id)
-                            .label(text("unlimited"))
-                            .accessibility_label(format!("{} · {}", label, text("unlimited")))
-                            .checked(draft.unlimited[axis])
-                            .disabled(disabled)
-                            .on_change(cx.listener(move |view, &checked, window, cx| {
-                                view.draft.window_size.toggle(
-                                    axis,
-                                    checked,
-                                    dimensions(current(window).size),
-                                );
+        let axes = [
+            ("width", "window-max-width", "window-unlimited-width"),
+            ("height", "window-max-height", "window-unlimited-height"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(axis, (key, input_id, unlimited_id))| {
+            let field = &draft.fields[axis];
+            let label = text(key);
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().w(px(156.)).text_label().child(label))
+                .child(
+                    div()
+                        .w(px(120.))
+                        .tabular_nums()
+                        .capture_key_down(cx.listener(
+                            move |view, event: &KeyDownEvent, window, cx| {
+                                if disabled {
+                                    return;
+                                }
+                                let direction = match event.keystroke.key.as_str() {
+                                    "up" => 1,
+                                    "down" => -1,
+                                    _ => return,
+                                };
+                                cx.stop_propagation();
+                                let step = if event.keystroke.modifiers.shift {
+                                    10
+                                } else {
+                                    1
+                                };
+                                view.draft.window_size.step(axis, direction * step);
                                 view.sync_window_inputs(window, cx);
-                            })),
-                    )
-            })
-            .collect::<Vec<_>>();
+                            },
+                        ))
+                        .child(
+                            Input::new(&self.window_inputs[axis])
+                                .id(input_id)
+                                .aria_label(label)
+                                .disabled(disabled || field.unlimited),
+                        ),
+                )
+                .child(div().text_meta().text_color(p.muted).child("pt"))
+                .child(
+                    Checkbox::new(unlimited_id)
+                        .label(text("unlimited"))
+                        .accessibility_label(format!("{} · {}", label, text("unlimited")))
+                        .checked(field.unlimited)
+                        .disabled(disabled)
+                        .on_change(cx.listener(move |view, &checked, window, cx| {
+                            view.draft.window_size.toggle(
+                                axis,
+                                checked,
+                                dimensions(current(window).size),
+                            );
+                            view.sync_window_inputs(window, cx);
+                        })),
+                )
+        })
+        .collect::<Vec<_>>();
 
         div()
             .id("settings-window-size")
@@ -453,7 +475,7 @@ mod tests {
             draft.step(axis, 1);
             assert!(draft.parsed().is_some());
             for invalid in ["", "-5", "1520.5", "1520,5", "10pt", "999999999999"] {
-                draft.values[axis] = invalid.into();
+                draft.edit(axis, invalid.into());
                 assert!(draft.dirty());
                 assert!(draft.parsed().is_none());
             }

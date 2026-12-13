@@ -116,19 +116,90 @@ fn zoom_persists_restore_frame_and_independent_custom_limits() {
 }
 
 #[test]
-fn native_rounding_does_not_drop_the_zoom_restore_frame() {
+fn applying_limits_keeps_the_restore_frame_across_bounds_events_and_relaunch() {
     let usable = rect(0., 30., 3007., 1639.);
-    let maximum = size(px(1800.), px(1000.));
-    assert!(matches_zoom(
-        rect(604., 349., 1800., 1000.),
-        usable,
-        maximum
-    ));
-    assert!(!matches_zoom(
-        rect(430., 100., 1800., 1000.),
-        usable,
-        maximum
-    ));
+    let original = rect(50., 112., 1480., 900.);
+    let (zoomed, restore) = toggle_zoom(original, None, usable, size(px(1920.), px(1080.)));
+    let mut state = LocalUiState {
+        window_bounds: Some(restore),
+        window_zoomed: Some(preference(zoomed, false)),
+        window_size: WindowSizePref {
+            preset: Preset::Desktop24,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let maximum = state.window_size.effective(usable.size);
+    let (reduced, normal) = next_frame(Change::Apply, zoomed, &state, usable, maximum, false);
+    assert_eq!(reduced.origin, zoomed.origin);
+    assert_eq!(reduced.size, maximum);
+    assert_eq!(normal, restore);
+    state.window_zoomed = Some(preference(reduced, false));
+    let rounded = rect(544., 309., 1600., 900.);
+    for event in [Change::Bounds, Change::ExitFullscreen] {
+        assert_eq!(
+            next_frame(event, rounded, &state, usable, maximum, false).1,
+            restore
+        );
+    }
+    state.window_size = WindowSizePref::default();
+    assert_eq!(
+        next_frame(Change::Apply, reduced, &state, usable, usable.size, false),
+        (reduced, restore)
+    );
+    assert_eq!(initial_frame(&state, usable, false), reduced);
+    assert_eq!(
+        toggle_zoom(reduced, state.window_bounds, usable, usable.size).0,
+        original
+    );
+    let moved = rect(430., 100., 1600., 900.);
+    assert!(
+        !next_frame(Change::Bounds, moved, &state, usable, usable.size, false)
+            .1
+            .maximized
+    );
+}
+
+#[test]
+fn applying_a_larger_limit_leaves_a_window_spanning_displays_in_place() {
+    let usable = rect(0., 30., 3008., 1640.);
+    let actual = rect(-100., 100., 1600., 900.);
+    let state = LocalUiState::default();
+    assert_eq!(
+        next_frame(Change::Apply, actual, &state, usable, usable.size, false).0,
+        actual
+    );
+    assert_eq!(
+        next_frame(Change::Bounds, actual, &state, usable, usable.size, false).0,
+        actual
+    );
+    assert_eq!(
+        next_frame(
+            Change::Apply,
+            actual,
+            &state,
+            usable,
+            size(px(1440.), px(900.)),
+            false
+        )
+        .0,
+        rect(0., 100., 1440., 900.)
+    );
+}
+
+#[test]
+fn invalid_window_preferences_do_not_reset_other_local_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ui-state.json");
+    let mut json = serde_json::to_value(LocalUiState::default()).unwrap();
+    json["locale"] = "de".into();
+    json["window_display"] = "invalid".into();
+    json["window_size"] = serde_json::json!({"preset": "custom", "custom": [-1, null]});
+    std::fs::write(&path, json.to_string()).unwrap();
+    let loaded = LocalUiState::load_or_default(&path);
+    assert_eq!(loaded.locale, "de");
+    assert_eq!(loaded.window_display, None);
+    assert_eq!(loaded.window_size, WindowSizePref::default());
 }
 
 #[test]

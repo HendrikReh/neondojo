@@ -63,6 +63,16 @@ pub struct WindowSizePref {
 }
 
 impl WindowSizePref {
+    pub fn sanitize(&mut self) {
+        if let Some(limits) = &mut self.custom {
+            for (limit, minimum) in limits.iter_mut().zip(dimensions(minimum_frame())) {
+                *limit = limit.map(|value| value.max(minimum));
+            }
+        } else if self.preset == Preset::Custom {
+            self.preset = Preset::Unlimited;
+        }
+    }
+
     pub fn limits(self) -> [Option<u32>; 2] {
         if self.preset == Preset::Custom {
             self.custom.unwrap_or_default()
@@ -120,9 +130,11 @@ fn fit(frame: Frame, usable: Frame, maximum: Size<Pixels>, center: bool) -> Fram
 }
 
 /// AppKit may round a centered origin to the closest device pixel.
-fn matches_zoom(frame: Frame, usable: Frame, maximum: Size<Pixels>) -> bool {
-    let offset = frame.center() - usable.center();
-    frame.size == maximum && f32::from(offset.x).abs() <= 0.5 && f32::from(offset.y).abs() <= 0.5
+fn matches_zoom(actual: Frame, expected: Frame) -> bool {
+    let offset = actual.origin - expected.origin;
+    actual.size == expected.size
+        && f32::from(offset.x).abs() <= 0.5
+        && f32::from(offset.y).abs() <= 0.5
 }
 
 fn frame(pref: WindowBoundsPref) -> Frame {
@@ -146,6 +158,9 @@ fn initial_frame(state: &LocalUiState, usable: Frame, disconnected: bool) -> Fra
     let maximum = state.window_size.effective(usable.size);
     if let Some(saved) = state.window_bounds.and_then(WindowBoundsPref::sanitized) {
         if saved.maximized && !disconnected {
+            if let Some(zoomed) = state.window_zoomed {
+                return fit(frame(zoomed), usable, maximum, false);
+            }
             return Bounds::centered_at(usable.center(), maximum);
         }
         fit(frame(saved), usable, maximum, disconnected)
@@ -224,6 +239,41 @@ enum Change {
     ExitFullscreen,
 }
 
+fn next_frame(
+    change: Change,
+    actual: Frame,
+    state: &LocalUiState,
+    usable: Frame,
+    maximum: Size<Pixels>,
+    disconnected: bool,
+) -> (Frame, WindowBoundsPref) {
+    if change == Change::Zoom {
+        return toggle_zoom(actual, state.window_bounds, usable, maximum);
+    }
+    // Keep an in-progress drag across displays free. Raising a limit must also
+    // leave a window spanning two displays exactly where the user placed it.
+    let oversized = actual.size.width > maximum.width || actual.size.height > maximum.height;
+    let target = if !disconnected && !oversized && matches!(change, Change::Bounds | Change::Apply)
+    {
+        actual
+    } else {
+        fit(actual, usable, maximum, disconnected)
+    };
+    // An Apply may change both the size and the center of the zoomed frame.
+    // Only a subsequent manual move or resize cancels the return trip.
+    let zoomed = state.window_bounds.filter(|saved| {
+        saved.maximized
+            && !disconnected
+            && (matches!(
+                change,
+                Change::Open | Change::Apply | Change::ExitFullscreen
+            ) || state
+                .window_zoomed
+                .is_some_and(|expected| matches_zoom(actual, frame(expected))))
+    });
+    (target, zoomed.unwrap_or_else(|| preference(target, false)))
+}
+
 pub fn install(window: &mut Window, path: PathBuf, cx: &mut Context<crate::AppShell>) {
     let changing = Rc::new(Cell::new(false));
     cx.set_global(WindowSession {
@@ -231,7 +281,7 @@ pub fn install(window: &mut Window, path: PathBuf, cx: &mut Context<crate::AppSh
         changing: changing.clone(),
     });
     #[cfg(target_os = "macos")]
-    let observers = macos::observe_fullscreen(window, changing, cx);
+    let observers = macos::observe_window(window, changing, cx);
     let handle = window.window_handle();
     let displays = cx.observe_displays(move |event, cx| {
         if matches!(event, gpui_kit::DisplayEvent::Removed(_)) {
@@ -285,35 +335,23 @@ fn sync(window: &mut Window, change: Change, cx: &mut App) {
     let usable = display.visible_bounds();
     let maximum = state.window_size.effective(usable.size);
     let actual = current(window);
-    let (target, normal) = if change == Change::Zoom {
-        toggle_zoom(actual, saved, usable, maximum)
-    } else {
-        // Never pin a dragged window to its old display while crossing the boundary.
-        let target = if change == Change::Bounds && !disconnected {
-            actual
-        } else {
-            fit(actual, usable, maximum, disconnected)
-        };
-        let zoomed =
-            saved.filter(|p| p.maximized && !disconnected && matches_zoom(target, usable, maximum));
-        (target, zoomed.unwrap_or_else(|| preference(target, false)))
-    };
+    let (target, normal) = next_frame(change, actual, state, usable, maximum, disconnected);
+    let zoomed = normal.maximized.then(|| preference(target, false));
 
-    if change != Change::Bounds || disconnected {
-        #[cfg(target_os = "macos")]
-        macos::enforce(
-            window,
-            maximum,
-            target,
-            disconnected,
-            session.changing.clone(),
-            cx,
-        );
-    }
-    if saved != Some(normal) || previous != id {
+    #[cfg(target_os = "macos")]
+    macos::enforce(
+        window,
+        maximum,
+        (target != actual || disconnected).then_some(target),
+        disconnected,
+        session.changing.clone(),
+        cx,
+    );
+    if saved != Some(normal) || previous != id || state.window_zoomed != zoomed {
         let path = session.path.clone();
         cx.update_global::<LocalUiState, _>(|state, _| {
             state.window_bounds = normal.sanitized();
+            state.window_zoomed = zoomed;
             state.window_display = id;
             state.save_debounced(path);
         });

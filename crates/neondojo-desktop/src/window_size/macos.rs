@@ -4,8 +4,9 @@ use block2::RcBlock;
 use gpui_kit::{App, Pixels, Size, Window, px, size};
 use objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
-    NSView, NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
-    NSWindowWillEnterFullScreenNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSView, NSWindow,
+    NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -46,12 +47,16 @@ fn native(window: &Window) -> Option<Retained<NSWindow>> {
 pub(super) fn enforce(
     window: &Window,
     maximum: Size<Pixels>,
-    target: Frame,
+    target: Option<Frame>,
     move_to_primary: bool,
     changing: Rc<Cell<bool>>,
     cx: &App,
 ) {
     let Some(native) = native(window) else { return };
+    let maximum = ns_size(maximum);
+    if target.is_none() && native.maxSize() == maximum {
+        return;
+    }
     // setFrame synchronously calls GPUI's move and resize handlers. Run it outside
     // the current App borrow, and ignore intermediate frames during the change.
     cx.foreground_executor()
@@ -59,31 +64,34 @@ pub(super) fn enforce(
             if changing.get() || native.styleMask().contains(NSWindowStyleMask::FullScreen) {
                 return;
             }
-            let screen = if move_to_primary {
-                MainThreadMarker::new()
-                    .and_then(|mtm| objc2_app_kit::NSScreen::screens(mtm).firstObject())
-            } else {
-                native.screen()
-            };
-            let Some(screen) = screen else {
-                return;
-            };
-            let screen = screen.frame();
-            let rect = NSRect::new(
-                NSPoint::new(
-                    screen.origin.x + f64::from(f32::from(target.origin.x)),
-                    screen.origin.y + screen.size.height - f64::from(f32::from(target.bottom())),
-                ),
-                ns_size(target.size),
-            );
             changing.set(true);
-            native.setMaxSize(ns_size(maximum));
-            if native.frame() != rect {
-                native.setFrame_display(rect, true);
+            native.setMaxSize(maximum);
+            if let Some(target) = target {
+                set_frame(&native, target, move_to_primary);
             }
             changing.set(false);
         })
         .detach();
+}
+
+fn set_frame(native: &NSWindow, target: Frame, move_to_primary: bool) {
+    let screen = if move_to_primary {
+        MainThreadMarker::new().and_then(|mtm| objc2_app_kit::NSScreen::screens(mtm).firstObject())
+    } else {
+        native.screen()
+    };
+    let Some(screen) = screen else { return };
+    let screen = screen.frame();
+    let rect = NSRect::new(
+        NSPoint::new(
+            screen.origin.x + f64::from(f32::from(target.origin.x)),
+            screen.origin.y + screen.size.height - f64::from(f32::from(target.bottom())),
+        ),
+        ns_size(target.size),
+    );
+    if native.frame() != rect {
+        native.setFrame_display(rect, true);
+    }
 }
 
 pub(super) struct Observers(Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>);
@@ -97,48 +105,63 @@ impl Drop for Observers {
     }
 }
 
-pub(super) fn observe_fullscreen(window: &Window, changing: Rc<Cell<bool>>, cx: &App) -> Observers {
+pub(super) fn observe_window(window: &Window, changing: Rc<Cell<bool>>, cx: &App) -> Observers {
     let mut observers = Observers(Vec::new());
     let Some(native) = native(window) else {
         return observers;
     };
-    let default_maximum = native.maxSize();
+    // Keep fullscreen independent from the maximum for ordinary windows.
+    native.setMaxFullScreenContentSize(native.contentMaxSize());
     let handle = window.window_handle();
-    // SAFETY: both names are process-lifetime AppKit constants.
+    // SAFETY: these names are process-lifetime AppKit constants.
     let events = unsafe {
         [
-            (NSWindowWillEnterFullScreenNotification, true),
-            (NSWindowDidExitFullScreenNotification, false),
+            (NSWindowDidEnterFullScreenNotification, None),
+            (
+                NSWindowDidExitFullScreenNotification,
+                Some(Change::ExitFullscreen),
+            ),
+            (
+                NSApplicationDidChangeScreenParametersNotification,
+                Some(Change::Display),
+            ),
         ]
     };
-    for (event, entering) in events {
+    for (event, change) in events {
         let changing = changing.clone();
         let executor = cx.foreground_executor().clone();
         let app = cx.to_async();
-        let ns_window = native.clone();
         let callback = RcBlock::new(move |_: NonNull<NSNotification>| {
-            if entering {
+            // GPUI detects fullscreen during entry. Guard intermediate exit
+            // frames only once entry has succeeded, since entry can be canceled.
+            let Some(change) = change else {
                 changing.set(true);
-                ns_window.setMaxSize(default_maximum);
-            } else {
-                let mut app = app.clone();
-                let changing = changing.clone();
-                executor
-                    .spawn(async move {
+                return;
+            };
+            let mut app = app.clone();
+            let changing = changing.clone();
+            executor
+                .spawn(async move {
+                    if change == Change::ExitFullscreen {
                         changing.set(false);
-                        let _ = handle.update(&mut app, |_, window, cx| {
-                            super::sync(window, Change::ExitFullscreen, cx);
-                        });
-                    })
-                    .detach();
-            }
+                    }
+                    let _ = handle.update(&mut app, |_, window, cx| {
+                        super::sync(window, change, cx);
+                        window.refresh();
+                    });
+                })
+                .detach();
         });
-        // SAFETY: observe only this window's main-thread notifications, delivered
-        // synchronously on the posting thread. The shell owns and removes the tokens.
+        // SAFETY: these window and app notifications run on the main thread.
+        // The shell owns and removes the tokens.
         observers.0.push(unsafe {
             NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
                 Some(event),
-                Some(&native),
+                if change == Some(Change::Display) {
+                    None
+                } else {
+                    Some(&native)
+                },
                 None,
                 &callback,
             )
