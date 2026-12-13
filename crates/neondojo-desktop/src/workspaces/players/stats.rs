@@ -568,6 +568,7 @@ impl PlayerStatsView {
             .test_support()
             .h_flex()
             .flex_wrap()
+            .items_stretch()
             .gap(px(8.0))
             .child(figure(
                 I18n::t(locale, "player-directory", "matches"),
@@ -689,7 +690,7 @@ impl PlayerStatsView {
             p,
         )
         .flex_1()
-        .min_w(px(420.0));
+        .min_w(px(560.0));
         if stats.lengths.is_empty() {
             return section.child(note(t(locale, "noMatches"), p));
         }
@@ -835,7 +836,7 @@ impl PlayerStatsView {
             p,
         )
         .flex_1()
-        .min_w(px(420.0));
+        .min_w(px(560.0));
         if stats.rivals.is_empty() {
             return section.child(note(t(locale, "noRivals"), p));
         }

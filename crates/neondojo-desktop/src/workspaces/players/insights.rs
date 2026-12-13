@@ -1541,7 +1541,7 @@ impl PlayerInsightsView {
             p,
         )
         .flex_1()
-        .min_w(px(300.0));
+        .min_w(px(460.0));
 
         if entries.is_empty() {
             return list.child(
@@ -1679,7 +1679,7 @@ impl PlayerInsightsView {
             p,
         )
         .flex_1()
-        .min_w(px(300.0));
+        .min_w(px(460.0));
 
         if notes.is_empty() {
             return list.child(div().py(px(8.0)).child(note(t(locale, "noneYet"), p)));
@@ -2023,13 +2023,13 @@ impl PlayerInsightsView {
             div()
                 .v_flex()
                 .flex_1()
-                .min_w(px(340.0))
+                .min_w(px(440.0))
                 .gap(px(2.0))
                 .child(Self::table_header(
                     &[
                         (t(locale, "cubeError"), None, false),
-                        (t(locale, "ownShare"), Some(112.0), true),
-                        (&cmp_col_label, Some(112.0), true),
+                        (t(locale, "ownShare"), Some(96.0), true),
+                        (&cmp_col_label, Some(96.0), true),
                         (t(locale, "prCostColumn"), Some(64.0), true),
                         (t(locale, "trendDeltaColumn"), Some(48.0), true),
                     ],
@@ -2060,8 +2060,8 @@ impl PlayerInsightsView {
                         None,
                         false,
                     ),
-                    (fmt_share(&own), p.accent, Some(112.0), true),
-                    (second_cell.0, second_cell.1, Some(112.0), true),
+                    (fmt_share(&own), p.accent, Some(96.0), true),
+                    (second_cell.0, second_cell.1, Some(96.0), true),
                     (
                         pr_cost.map_or_else(|| "—".to_owned(), |v| format_decimal(locale, v, 2, 2)),
                         if own.loss > 0.001 {

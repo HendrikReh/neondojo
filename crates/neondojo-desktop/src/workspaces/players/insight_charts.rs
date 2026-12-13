@@ -230,17 +230,21 @@ fn hover_strip(
         .id(id)
         .h_flex()
         .items_center()
-        .min_h(px(24.0))
+        .min_h(px(22.0))
         .px(px(8.0))
-        .py(px(3.0))
+        .py(px(2.0))
         .rounded(px(5.0))
         .border_1()
         .border_color(if active {
             p.accent.opacity(0.65)
         } else {
-            p.border.opacity(0.6)
+            Hsla::transparent_black()
         })
-        .bg(p.surface_alt)
+        .bg(if active {
+            p.surface_alt
+        } else {
+            Hsla::transparent_black()
+        })
         .text_meta()
         .tabular_nums()
         .text_color(if active { p.text } else { p.muted })
