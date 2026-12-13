@@ -151,43 +151,33 @@ fn local_midnight_utc(date: NaiveDate) -> DateTime<Utc> {
         })
 }
 
-fn review_streak(db: &Connection, today: NaiveDate) -> ApiResult<u64> {
-    let mut statement = db.prepare(
-        "SELECT DISTINCT CAST(julianday(?1) -
-           julianday(date(reviewed_at / 1000000, 'unixepoch', 'localtime')) AS INTEGER) AS days_ago
-         FROM card_reviews WHERE days_ago >= 0 ORDER BY days_ago",
-    )?;
-    let mut rows = statement.query([today.to_string()])?;
-    let mut expected = 0;
-    let mut streak = 0;
-    while let Some(row) = rows.next()? {
-        let days_ago: i64 = row.get(0)?;
-        if streak == 0 && days_ago == 1 {
-            expected = 1;
-        }
-        if days_ago != expected {
-            break;
-        }
-        streak += 1;
-        expected += 1;
-    }
-    Ok(streak)
-}
+#[cfg(test)]
+mod streak_tests;
 
-#[test]
-fn streak_spans_more_than_a_year_and_stops_at_a_gap() {
-    let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE card_reviews(reviewed_at INTEGER)")
-        .unwrap();
-    let today = Local::now().date_naive();
-    for n in (1..=400).chain([1, 402]) {
-        db.execute(
-            "INSERT INTO card_reviews VALUES (?1)",
-            [Micros(local_midnight_utc(today - Duration::days(n)))],
+// The seed is a boundary. Count consecutive reviewed days before today, then
+// include today only if reviewed. Convert each local midnight separately so
+// the indexed ranges can span 23 or 25 hours.
+const REVIEW_STREAK_SQL: &str = "
+    WITH RECURSIVE streak(day) AS (
+        VALUES(?1)
+        UNION ALL
+        SELECT date(day, '-1 day') FROM streak
+        WHERE EXISTS (
+            SELECT 1 FROM card_reviews
+            WHERE reviewed_at >= unixepoch(day, '-1 day', 'utc') * 1000000
+              AND reviewed_at <  unixepoch(day, 'utc') * 1000000
         )
-        .unwrap();
-    }
-    assert_eq!(review_streak(&db, today).unwrap(), 400);
+    )
+    SELECT count(*) - 1 + EXISTS (
+        SELECT 1 FROM card_reviews
+        WHERE reviewed_at >= unixepoch(?1, 'utc') * 1000000
+          AND reviewed_at <  unixepoch(?1, '+1 day', 'utc') * 1000000
+    ) FROM streak";
+
+fn review_streak(db: &Connection, today: NaiveDate) -> ApiResult<u64> {
+    Ok(db
+        .prepare_cached(REVIEW_STREAK_SQL)?
+        .query_row([today.to_string()], |row| row.get(0))?)
 }
 
 fn review_log_summary(db: &Connection) -> ApiResult<(u64, Option<f64>, u64, [u64; 7])> {

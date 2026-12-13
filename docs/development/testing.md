@@ -204,6 +204,26 @@ Local measurements with bundled SQLite 3.51.3 and the debug Rust profile compare
 
 The decision test runs the source queries on the writer connection to collect their counters together. It stops before SGF replay and index publication. The bookmark test saves an existing bookmark with a missing plan and rolls back a savepoint inside each sample so the next run sees the same data. The assessment worker walks the partial index of active requests, which is empty in this fixture. Timings vary with machine load and statement cache state.
 
+#### Study Overview review streak
+
+Run the regression tests and the opt-in benchmark from the repository root.
+
+```sh
+cargo test --locked --release -p neondojo --lib learning::reviews::sqlite::streak_tests -- --test-threads=1
+cargo test --locked --release -p neondojo --lib study_streak_benchmark -- --ignored --nocapture --test-threads=1
+```
+
+The benchmark creates a temporary library with 1,000 cards in one deck and 100,000 reviews. The three-day streak contains 300 reviews (0.3%), split evenly across today and the previous two local days. The other 99,700 reviews are at least 30 days old.
+
+| Measurement | Before | After | Time saved |
+|---|---:|---:|---:|
+| Streak lookup on an open reader | 57.452 ms | 0.011 ms | 99.98% |
+| Complete Study summary through the SQLite store | 81.878 ms | 8.779 ms | 89.3% |
+
+The Phase 7 comparison used release builds on Apple Silicon with bundled SQLite 3.51.3. The baseline at `251c5730` included the same timing harness. Values are medians of ten paired runs with alternating execution order. Each run discarded one warm-up and took the median of seven samples. Both measurements improved in all ten pairs. The streak timer includes statement preparation or cache lookup and decoding. The summary timer also includes reader dispatch, the snapshot, the queue, the daily allowance and the other summary queries. Fixture setup, query plans, counters and UI rendering are outside both timers.
+
+The original plan scanned a covering index and built a temporary B-tree for distinct local dates. The new query checks today separately and searches `card_reviews_by_day` for each preceding local day until the first gap. Computing both midnight boundaries independently accommodates daylight saving changes. The work grows with the length of the streak. A separate run of the SQL to completion recorded 99,999 → 0 full-scan steps and 2,612,067 → 137 SQLite VM steps. The regression test adds duplicate reviews and older history and checks the work counts without a timing threshold.
+
 #### Study browser and queue query plans
 
 Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.
