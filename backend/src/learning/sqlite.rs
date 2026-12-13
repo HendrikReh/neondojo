@@ -75,7 +75,14 @@ fn read_decks(db: &Connection, only: Option<Uuid>, now: DateTime<Utc>) -> ApiRes
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if !native.is_empty() || !preset.is_empty() {
-        super::reviews::sqlite::fill_deck_counts(db, &mut decks, &native, &preset, Micros(now))?;
+        super::reviews::sqlite::fill_deck_counts(
+            db,
+            &mut decks,
+            &native,
+            &preset,
+            only,
+            Micros(now),
+        )?;
     }
     Ok(decks)
 }

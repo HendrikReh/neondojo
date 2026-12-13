@@ -1,21 +1,6 @@
--- scope(deck_id,card_id) contains one row per membership, or one per
--- card with a NULL deck for Overview. Limits apply independently per deck.
-), cards AS MATERIALIZED (
-    SELECT scope.deck_id,c.id,c.version,c.study_due_at AS due,c.study_is_new AS is_new,
-           h.package,h.source_id,h.source_card_id,f.template_number,
-           coalesce(h.source_new_position,CASE WHEN i.type=0 THEN
-               CASE WHEN i.odid!=0 AND i.odue>0 THEN i.odue WHEN i.due>=0 THEN i.due END
-           END) AS source_position,
-           CASE WHEN c.study_is_new THEN 0
-                WHEN s.kind IS NOT NULL THEN s.kind
-                WHEN c.review_count=0 AND i.type BETWEEN 1 AND 3 THEN i.type
-                ELSE 2 END AS kind
-    FROM scope JOIN study_card_availability c ON c.id=scope.card_id
-    LEFT JOIN anki_card_homes h ON h.card_id=c.id
-    LEFT JOIN anki_card_faces f ON f.card_id=h.card_id AND c.study_is_new
-    LEFT JOIN anki_local_card_schedules s ON s.card_id=c.id
-    LEFT JOIN anki_imported_progress a ON a.card_id=c.id
-    LEFT JOIN anki_card_schedules i ON (i.package,i.id)=(a.package,a.source_id)
+    JOIN anki_package_decks d ON (d.package,d.source_id)=(c.package,c.source_id)
+    WHERE ?1 IS NULL AND c.due<=?2 AND c.kind=2
+    GROUP BY d.name
 ), homes AS (
     SELECT DISTINCT package,source_id FROM cards WHERE package IS NOT NULL
 ), policies AS MATERIALIZED (
@@ -27,11 +12,6 @@
            coalesce(p.settings->>'$.new_card_sort_order',p.settings->>'$.newSortOrder',0) AS new_sort,
            date(?2/1000000,'unixepoch','localtime',printf('-%d hours',p.rollover)) AS today
     FROM homes JOIN anki_home_presets p ON (p.home_package,p.home_id)=(homes.package,homes.source_id)
-), overview_reviews AS (
-    SELECT d.name AS home_name,count(*) AS waiting FROM cards c
-    JOIN anki_package_decks d ON (d.package,d.source_id)=(c.package,c.source_id)
-    WHERE ?1 IS NULL AND c.due<=?2 AND c.kind=2
-    GROUP BY d.name
 ), budget AS MATERIALIZED (
     SELECT p.home_name,p.home_package,p.home_id,p.new_minimum,p.ignore_review_limit,p.new_gather,p.new_sort,
            max(0,iif(p.new_override_date=p.today,p.new_override_limit,p.new_limit) - iif(p.new_today_date=p.today,p.new_today_count,0) -

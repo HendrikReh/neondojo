@@ -233,7 +233,7 @@ cargo test --locked --release -p neondojo --lib learning::sqlite::deck_tests -- 
 cargo test --locked --release -p neondojo --lib deck_picker_benchmark -- --ignored --nocapture --test-threads=1
 ```
 
-The Phase 8 benchmark generates a temporary library with 64 decks and 32,768 cards. Each deck holds 128 due reviews, 128 due new cards and 256 future reviews. Half the cards are due. Each Anki home permits 64 reviews a day. The native run removes the home assignments and uses the same cards with an allowance of ten new cards per day. Each run checks deck order and all five counts, including 256 due cards per deck and 64 available today with Anki limits or 138 with native limits.
+The Phase 8 benchmark generates a temporary library with 64 decks and 32,768 cards. Each deck holds 128 due reviews, 128 due new cards and 256 future reviews. Half the cards are due. Each Anki home permits 64 reviews a day. The native run uses the same card distribution without home assignments and allows ten new cards per day. Each run checks deck order and all five counts, including 256 due cards per deck and 64 available today with Anki limits or 138 with native limits.
 
 | Complete deck list | Before | After | Time saved |
 |---|---:|---:|---:|
@@ -245,6 +245,31 @@ The comparison used Apple Silicon release binaries with bundled SQLite 3.51.3 an
 The metadata query now counts memberships and checks for Anki homes using covering indexes. The native query groups due cards once. The existing preset query also returns the raw due total for Anki and mixed decks. Both count queries seek memberships by deck ID and cards by primary key. Empty decks and decks with no due cards keep zero due counts.
 
 On a separate fixture, reading one of eight native decks (512 of 4,096 cards) took 47,995 → 23,190 SQLite VM steps. On the [48,000-card fixture](#study-browser-and-queue-query-plans) with shared memberships, the combined metadata and preset statements took 15,427,371 → 11,390,654 VM steps. These counts exclude the separate daily allowance query on that fixture. The Mac was under load, and individual timings varied during concurrent compilation. The paired comparison ran before workspace compilation.
+
+#### Anki and mixed deck counts
+
+Phase 10 reuses the [deck picker benchmark](#deck-picker-counts) and the [mixed-library query fixture](#study-browser-and-queue-query-plans). Run both from the repository root.
+
+```sh
+cargo test --locked --release -p neondojo --lib preset_counts_ -- --nocapture --test-threads=1
+cargo test --locked --release -p neondojo --lib deck_picker_benchmark -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p neondojo --lib study_query_plans -- --ignored --nocapture --test-threads=1
+```
+
+The picker uses separate 64-deck libraries of 32,768 cards. The half-due workloads have 256 due cards in each 512-card deck. The sparse workload has four due reviews and four due new cards per deck (1.56% due). The mixed library has 48,000 cards (40% due), 1,548 shared memberships and 230,400 reviews.
+
+| Operation | Before | After | Latency reduction | SQLite VM steps before → after |
+|---|---:|---:|---:|---:|
+| Anki deck list, half due | 60.398 ms | 45.021 ms | 25.5% | 8,534,839 → 5,946,836 |
+| Anki deck list, eight due per deck | 35.411 ms | 9.535 ms | 73.1% | 4,885,551 → 972,236 |
+| Mixed library, batched count SQL | 92.180 ms | 66.700 ms | 27.6% | 11,239,342 → 7,210,865 |
+| Native deck list, half due (control) | 10.042 ms | 10.106 ms | −0.6% | 1,479,505 → 1,479,505 |
+
+Apple Silicon release builds with bundled SQLite 3.51.3 used the same harness on baseline `e711bc73` and Phase 10. Each value is the median of ten run medians, alternating which build ran first. After one warm-up, each run timed seven complete `list_decks` calls through the store or five executions of the prepared mixed-library statement. VM counts for deck lists cover `read_decks` inside the snapshot. Setup, tracing, plans, assertions and UI rendering are outside the timers. All three targeted workloads improved in every pair.
+
+The native list, mixed overview and selected-deck queue served as controls. Their SQLite instruction counts were unchanged. The mixed overview median went from 82.955 to 83.105 ms and the selected queue from 2.350 to 2.380 ms. A separate 100-pair comparison of the selected queue on one connection measured 2.329 and 2.333 ms. These controls showed no speedup.
+
+The picker filters on the effective due time before preparing Anki schedules. A full list contains every deck with an Anki home, so it can count distinct waiting reviews from the due memberships. A single deck still checks for reviews in other decks that share the same home budget. `EXPLAIN QUERY PLAN` shows indexed membership and card lookups and a temporary B-tree for distinct waiting reviews. The sparse regression on 4,096 cards fell from 635,389 to 146,250 VM steps.
 
 #### Native Study queues
 

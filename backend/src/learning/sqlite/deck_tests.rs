@@ -1,4 +1,4 @@
-use super::{Deck, Store, Uuid, list_decks, read_deck};
+use super::{Deck, Store, Uuid, list_decks, read_deck, read_decks};
 use crate::{
     learning::reviews::sqlite::{Queue, queue, queue_sql, summary},
     sqlite_store::codec::{Id, Micros},
@@ -157,22 +157,93 @@ async fn deck_picker_reads_native_card_availability_once() -> anyhow::Result<()>
 }
 
 #[tokio::test]
-#[ignore = "generates a temporary library with 64 decks and 32,768 cards"]
+async fn preset_counts_reserve_each_waiting_review_once_across_decks() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("shared.sqlite")).await?;
+    seed(&store, 1, 1).await?;
+    // Two reviews use two of the three slots. One is shared, one is only
+    // in the original deck. A third has no memberships and takes no slot.
+    store
+        .write(|tx| -> anyhow::Result<()> {
+            tx.execute_batch(
+                "UPDATE anki_package_decks SET review_limit=3;
+                UPDATE learning_cards SET due_at=4102444800000000 WHERE rowid>131;
+                DELETE FROM deck_cards WHERE card_id=(SELECT id FROM learning_cards WHERE rowid=131);
+                INSERT INTO decks(id,name,created_at) VALUES
+                   (unhex(printf('%032x',2)),'Shared',0),(unhex(printf('%032x',3)),'New only',0);
+                INSERT INTO deck_cards SELECT d.id,c.id FROM decks d CROSS JOIN learning_cards c
+                WHERE (d.name IN ('Shared','New only') AND c.rowid<=3)
+                   OR (d.name='Shared' AND c.rowid=129);",
+            )?;
+            Ok(())
+        })
+        .await?;
+    let decks = list_decks(&store).await.unwrap();
+    let expected = [(511, 130, 2, 128, 3), (4, 4, 1, 3, 2), (3, 3, 0, 3, 1)];
+    assert_eq!(decks.len(), expected.len());
+    store
+        .read(move |db| -> anyhow::Result<()> {
+            for (deck, want) in decks.iter().zip(expected) {
+                assert_eq!(counts(deck), want, "{}", deck.name);
+                let one = read_deck(db, deck.id, Utc::now()).unwrap();
+                assert_eq!(counts(&one), want, "{}", deck.name);
+            }
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+async fn sparse_due_cards(store: &Store) -> anyhow::Result<()> {
+    // Keep four new cards and four reviews due per deck.
+    store
+        .write(|tx| -> anyhow::Result<()> {
+            tx.execute_batch(
+                "UPDATE learning_cards SET due_at=4102444800000000
+                 WHERE (rowid-1)%128>=4; ANALYZE",
+            )?;
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn preset_counts_skip_future_cards_before_applying_limits() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("sparse.sqlite")).await?;
+    seed(&store, 8, 8).await?;
+    sparse_due_cards(&store).await?;
+    store
+        .read(|db| -> anyhow::Result<()> {
+            let (decks, steps) = measure_steps(db, || read_decks(db, None, Utc::now()).unwrap());
+            assert_eq!(decks.len(), 8);
+            for deck in decks {
+                assert_eq!(counts(&deck), (512, 8, 4, 4, 8));
+            }
+            println!("Sparse preset counts: {steps} VM steps");
+            assert!(
+                (1..300_000).contains(&steps),
+                "sparse deck list took {steps} VM steps"
+            );
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+#[tokio::test]
+#[ignore = "generates temporary libraries with 64 decks and 32,768 cards"]
 async fn deck_picker_benchmark() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let store = crate::library::open(dir.path().join("picker.sqlite")).await?;
-    seed(&store, 64, 64).await?;
     for (label, expected) in [
         ("anki", (512, 256, 64, 128, 64)),
+        ("sparse", (512, 8, 4, 4, 8)),
         ("native", (512, 256, 128, 128, 138)),
     ] {
-        if label == "native" {
-            store
-                .write(|tx| -> anyhow::Result<()> {
-                    tx.execute_batch("DELETE FROM anki_card_homes; ANALYZE")?;
-                    Ok(())
-                })
-                .await?;
+        let store = crate::library::open(dir.path().join(format!("{label}.sqlite"))).await?;
+        seed(&store, 64, if label == "native" { 0 } else { 64 }).await?;
+        if label == "sparse" {
+            sparse_due_cards(&store).await?;
         }
         store
             .read(move |db| -> anyhow::Result<()> {
@@ -183,9 +254,17 @@ async fn deck_picker_benchmark() -> anyhow::Result<()> {
                 } else {
                     DECK_COUNTS_SQL
                 };
+                let (_, steps) = measure_steps(db, || read_decks(db, None, Utc::now()).unwrap());
+                println!("{label} {steps} VM steps");
                 let ids: Vec<_> = (1..=64).map(Uuid::from_u128).collect();
                 let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-                let args = rusqlite::params![Ids(&ids), Micros(Utc::now()), 10];
+                let now = Micros(Utc::now());
+                let ids = Ids(&ids);
+                let args = if label == "native" {
+                    rusqlite::params![ids, now, 10]
+                } else {
+                    rusqlite::params![None::<Id>, now, 10, ids]
+                };
                 for line in plan.query_map(args, |r| r.get::<_, String>(3))? {
                     println!("{label} {}", line?);
                 }
@@ -205,8 +284,9 @@ async fn deck_picker_benchmark() -> anyhow::Result<()> {
         }
         samples[1..].sort();
         println!("{label}_ns={}", samples[4].as_nanos());
+        store.close().await?;
     }
-    store.close().await
+    Ok(())
 }
 
 fn queue_counts(q: &Queue) -> (i64, i64, i64, i64, i64) {

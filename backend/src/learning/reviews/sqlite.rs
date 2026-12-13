@@ -85,6 +85,10 @@ const PRESET_QUEUE_SQL: &str = concat!(
         UNION ALL
         SELECT DISTINCT NULL,card_id FROM deck_cards WHERE ?1 IS NULL
 ",
+    include_str!("preset_cards.sql"),
+    "), overview_reviews AS (
+        SELECT d.name AS home_name,count(*) AS waiting FROM cards c
+",
     include_str!("preset_eligibility.sql"),
     include_str!("preset_queue.sql")
 );
@@ -128,10 +132,19 @@ pub(in crate::learning) fn queue_sql(db: &Connection) -> rusqlite::Result<&'stat
     })
 }
 
+// The picker already knows total membership and needs no future due date.
+// As in the queue, ?1 holds the selected deck ID or NULL for a complete list.
+// Only the picker repeats cards across memberships. Count each review once
+// against its home budget, even when it appears in more than one deck.
 pub(in crate::learning) const DECK_COUNTS_SQL: &str = concat!(
     "WITH scope AS (
         SELECT deck_id,card_id FROM deck_cards
-        WHERE deck_id IN (SELECT unhex(value) FROM json_each(?1))
+        WHERE deck_id IN (SELECT unhex(value) FROM json_each(?4))
+",
+    include_str!("preset_cards.sql"),
+    "    WHERE c.study_due_at<=?2
+    ), overview_reviews AS (
+        SELECT d.name AS home_name,count(DISTINCT c.id) AS waiting FROM cards c
 ",
     include_str!("preset_eligibility.sql"),
     "SELECT deck_id, count(*) FILTER(WHERE NOT is_new AND available),
@@ -158,16 +171,14 @@ pub(in crate::learning) fn fill_deck_counts(
     decks: &mut [Deck],
     native: &[Uuid],
     preset: &[Uuid],
+    only: Option<Uuid>,
     now: Micros,
 ) -> ApiResult<()> {
     let remaining = allowance(db)?.remaining();
     let mut by_id: std::collections::HashMap<_, _> = decks.iter_mut().map(|d| (d.id, d)).collect();
-    for (sql, ids) in [(NATIVE_DECK_COUNTS_SQL, native), (DECK_COUNTS_SQL, preset)] {
-        if ids.is_empty() {
-            continue;
-        }
+    let mut fill = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> ApiResult<()> {
         let mut statement = db.prepare_cached(sql)?;
-        let mut rows = statement.query(params![Ids(ids), now, remaining])?;
+        let mut rows = statement.query(args)?;
         while let Some(row) = rows.next()? {
             let id = row.get::<_, Id>(0)?.0;
             if let Some(deck) = by_id.get_mut(&id) {
@@ -177,6 +188,16 @@ pub(in crate::learning) fn fill_deck_counts(
                 deck.due_count = row.get(4)?;
             }
         }
+        Ok(())
+    };
+    if !native.is_empty() {
+        fill(NATIVE_DECK_COUNTS_SQL, params![Ids(native), now, remaining])?;
+    }
+    if !preset.is_empty() {
+        fill(
+            DECK_COUNTS_SQL,
+            params![only.map(Id), now, remaining, Ids(preset)],
+        )?;
     }
     Ok(())
 }

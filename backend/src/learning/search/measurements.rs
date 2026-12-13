@@ -274,7 +274,12 @@ fn metrics(db: &Connection) -> Result<()> {
         db,
         "All deck queue counts",
         crate::learning::reviews::sqlite::DECK_COUNTS_SQL,
-        &[serde_json::to_string(&ids)?.into(), NOW.into(), 10.into()],
+        &[
+            Value::Null,
+            NOW.into(),
+            10.into(),
+            serde_json::to_string(&ids)?.into(),
+        ],
     )?;
     let selected = batch.iter().find(|row| row[0] == uuid(deck)).unwrap();
     let start = (now - chrono::Duration::hours(8)).timestamp_micros();
