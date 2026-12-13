@@ -27,7 +27,8 @@ pub(crate) mod sqlite;
 use actions::*;
 use browse::*;
 pub(crate) use browse::{
-    DATE_FIELDS, MATCH_TYPES, RESULT_STATES, library_matches, sort_spec, valid_match_points_range,
+    ANALYSIS_STATUS_FILTERS, DATE_FIELDS, MATCH_TYPES, RESULT_STATES, library_matches, sort_spec,
+    valid_match_points_range, valid_pr_range,
 };
 use repo::*;
 pub(crate) use routes::{
@@ -44,12 +45,23 @@ pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<Libra
     browse_library(state.library(), query).await
 }
 
+pub use crate::position_browser::{
+    CreateLibraryFilter, LibraryFilterDefinition, SavedLibraryFilter, UpdateLibraryFilter,
+};
+
 pub(crate) async fn unrated_match_ids_in(
     state: &AppState,
     player_id: Uuid,
     virtual_profile: bool,
 ) -> ApiResult<Vec<Uuid>> {
     unrated_match_ids_on_library(state.library(), player_id, virtual_profile).await
+}
+
+pub(crate) async fn unanalyzed_match_ids_in(
+    state: &AppState,
+    database_id: Option<Uuid>,
+) -> ApiResult<Vec<Uuid>> {
+    unanalyzed_match_ids_on_library(state.library(), database_id).await
 }
 
 pub(crate) async fn library_analysis_statuses_in(
@@ -130,6 +142,8 @@ pub struct Database {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub match_count: i64,
+    #[serde(default)]
+    pub analyzed_count: i64,
 }
 #[derive(Deserialize)]
 pub struct DatabaseWrite {
@@ -158,6 +172,7 @@ pub struct LibraryBulkJobStatus {
     pub progress: i32,
     pub completed_games: i32,
     pub total_games: i32,
+    pub error: Option<String>,
 }
 
 impl From<&crate::model::Job> for LibraryBulkJobStatus {
@@ -169,6 +184,7 @@ impl From<&crate::model::Job> for LibraryBulkJobStatus {
             progress: job.progress,
             completed_games: job.completed_games,
             total_games: job.total_games,
+            error: job.error.clone(),
         }
     }
 }
@@ -211,6 +227,10 @@ pub struct DatabaseMatch {
     pub format: String,
     pub white: String,
     pub black: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_player_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub black_player_id: Option<Uuid>,
     pub match_length: i32,
     pub position_count: i32,
     pub created_at: DateTime<Utc>,
@@ -229,6 +249,10 @@ pub struct DatabaseMatch {
     pub white_pr_override: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub black_pr_override: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_net_luck: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub black_net_luck: Option<f64>,
     pub pr_method: Option<String>,
     pub pr_profile: Option<String>,
     pub analysis_status: Option<String>,
@@ -249,7 +273,7 @@ pub struct LibraryPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
 }
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct LibraryQuery {
     pub database_id: Option<Uuid>,
     pub q: Option<String>,
@@ -275,6 +299,21 @@ pub struct LibraryQuery {
     pub result: Option<String>,
     pub match_points_min: Option<i32>,
     pub match_points_max: Option<i32>,
+    /// Filter by analysis status: `none`, `imported`, `partial`, `completed`, `failed`, or `active`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis_status: Option<String>,
+    /// Filter by presence of import warnings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_warnings: Option<bool>,
+    /// Filter by match file format (case-insensitive, e.g. `xg`, `sgf`, `mat`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// Filter matches where at least one side's visible PR is at least `pr_min`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_min: Option<f64>,
+    /// Filter matches where at least one side's visible PR is at most `pr_max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_max: Option<f64>,
     /// Sort field: id (or match_no), created_at, played_at, name, white, black,
     /// white_pr, black_pr, match_length, score, result, tournament, place, format,
     /// position_count, analysis_status, tags, comment, or play_mode. With position_id, also
@@ -349,6 +388,8 @@ impl LibraryAction {
 pub enum LibraryActionErrorCode {
     TooManyTags,
     PausedMatch,
+    /// Engine duel matches belong exclusively to the Engine Duels system database.
+    EngineDuelMatch,
     /// A copy of a Competition match still being played would escape the
     /// review gate and count toward the performance rating.
     RunningCompetitionMatch,

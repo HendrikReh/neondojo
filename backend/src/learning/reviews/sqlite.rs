@@ -18,16 +18,16 @@ use crate::{
     practice::evaluation::{PracticeAnswer, PracticeEvaluation},
     sqlite_store::{
         Store,
-        codec::{Id, Json, Micros},
+        codec::{Id, Ids, Json, Micros},
     },
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 /// Count an Anki review when its ID, expressed in milliseconds, is at or before the review
 /// time.
-fn allowance(db: &Connection) -> ApiResult<NewCardAllowance> {
+pub(in crate::learning) fn allowance(db: &Connection) -> ApiResult<NewCardAllowance> {
     let (per_day, introduced_today) = db.query_row(
         include_str!("daily_allowance.sql"),
         [Micros(local_day_start())],
@@ -69,24 +69,62 @@ pub(in crate::learning) async fn set_new_cards_per_day(
         .await
 }
 
-struct Queue {
-    total: i64,
-    raw_due: i64,
-    reviews: i64,
-    new: i64,
-    new_available: i64,
-    next_due: Option<Micros>,
-    first: Option<Id>,
+pub(in crate::learning) struct Queue {
+    pub(in crate::learning) total: i64,
+    pub(in crate::learning) raw_due: i64,
+    pub(in crate::learning) reviews: i64,
+    pub(in crate::learning) new: i64,
+    pub(in crate::learning) new_available: i64,
+    pub(in crate::learning) next_due: Option<Micros>,
+    pub(in crate::learning) first: Option<Id>,
 }
 
-fn queue(
+pub(in crate::learning) const QUEUE_SQL: &str = concat!(
+    "WITH scope AS (
+        SELECT deck_id,card_id FROM deck_cards WHERE deck_id=?1
+        UNION ALL
+        SELECT DISTINCT NULL,card_id FROM deck_cards WHERE ?1 IS NULL
+",
+    include_str!("preset_eligibility.sql"),
+    include_str!("preset_queue.sql")
+);
+
+pub(in crate::learning) const DECK_COUNTS_SQL: &str = concat!(
+    "WITH scope AS (
+        SELECT deck_id,card_id FROM deck_cards
+        WHERE deck_id IN (SELECT unhex(value) FROM json_each(?1))
+",
+    include_str!("preset_eligibility.sql"),
+    "SELECT deck_id, count(*) FILTER(WHERE NOT is_new AND available),
+            count(*) FILTER(WHERE is_new), count(*) FILTER(WHERE available)
+     FROM eligible GROUP BY deck_id"
+);
+
+pub(in crate::learning) fn deck_counts(
+    db: &Connection,
+    ids: &[Uuid],
+    now: Micros,
+    native_remaining: i64,
+) -> ApiResult<std::collections::HashMap<Uuid, [u64; 3]>> {
+    Ok(db
+        .prepare_cached(DECK_COUNTS_SQL)?
+        .query_map(params![Ids(ids), now, native_remaining], |row| {
+            Ok((
+                row.get::<_, Id>(0)?.0,
+                [row.get(1)?, row.get(2)?, row.get(3)?],
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(in crate::learning) fn queue(
     db: &Connection,
     deck: Option<Id>,
     now: Micros,
     native_remaining: i64,
 ) -> ApiResult<Queue> {
     Ok(db
-        .prepare_cached(include_str!("preset_queue.sql"))?
+        .prepare_cached(QUEUE_SQL)?
         .query_row(params![deck, now, native_remaining], |r| {
             Ok(Queue {
                 total: r.get(0)?,
@@ -100,6 +138,117 @@ fn queue(
         })?)
 }
 
+fn local_midnight_utc(date: NaiveDate) -> DateTime<Utc> {
+    use chrono::TimeZone;
+    Local
+        .from_local_datetime(&date.and_time(NaiveTime::MIN))
+        .earliest()
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|| {
+            let today = Local::now().date_naive();
+            let offset_days = (date - today).num_days();
+            local_day_start() + Duration::days(offset_days)
+        })
+}
+
+fn review_streak(db: &Connection, today: NaiveDate) -> ApiResult<u64> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT CAST(julianday(?1) -
+           julianday(date(reviewed_at / 1000000, 'unixepoch', 'localtime')) AS INTEGER) AS days_ago
+         FROM card_reviews WHERE days_ago >= 0 ORDER BY days_ago",
+    )?;
+    let mut rows = statement.query([today.to_string()])?;
+    let mut expected = 0;
+    let mut streak = 0;
+    while let Some(row) = rows.next()? {
+        let days_ago: i64 = row.get(0)?;
+        if streak == 0 && days_ago == 1 {
+            expected = 1;
+        }
+        if days_ago != expected {
+            break;
+        }
+        streak += 1;
+        expected += 1;
+    }
+    Ok(streak)
+}
+
+#[test]
+fn streak_spans_more_than_a_year_and_stops_at_a_gap() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE card_reviews(reviewed_at INTEGER)")
+        .unwrap();
+    let today = Local::now().date_naive();
+    for n in (1..=400).chain([1, 402]) {
+        db.execute(
+            "INSERT INTO card_reviews VALUES (?1)",
+            [Micros(local_midnight_utc(today - Duration::days(n)))],
+        )
+        .unwrap();
+    }
+    assert_eq!(review_streak(&db, today).unwrap(), 400);
+}
+
+fn review_log_summary(db: &Connection) -> ApiResult<(u64, Option<f64>, u64, [u64; 7])> {
+    let today = Local::now().date_naive();
+    let day0 = local_day_start();
+    let reviews_today: i64 = db.query_row(
+        "SELECT count(*) FROM card_reviews WHERE reviewed_at >= ?1",
+        [Micros(day0)],
+        |r| r.get(0),
+    )?;
+    let start_7d = local_midnight_utc(today - Duration::days(6));
+    let (total_7d, passed_7d): (i64, i64) = db.query_row(
+        "SELECT count(*), count(*) FILTER (WHERE rating != 'again')
+         FROM card_reviews WHERE reviewed_at >= ?1",
+        [Micros(start_7d)],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let retention_7d = (total_7d > 0).then(|| passed_7d as f64 / total_7d as f64);
+
+    let streak_days = review_streak(db, today)?;
+
+    let bounds: [Micros; 7] =
+        std::array::from_fn(|i| Micros(local_midnight_utc(today + Duration::days((i + 1) as i64))));
+    let upcoming_raw: [i64; 7] = db.query_row(
+        "SELECT
+             count(*) FILTER (WHERE c.study_due_at < ?1),
+             count(*) FILTER (WHERE c.study_due_at >= ?1 AND c.study_due_at < ?2),
+             count(*) FILTER (WHERE c.study_due_at >= ?2 AND c.study_due_at < ?3),
+             count(*) FILTER (WHERE c.study_due_at >= ?3 AND c.study_due_at < ?4),
+             count(*) FILTER (WHERE c.study_due_at >= ?4 AND c.study_due_at < ?5),
+             count(*) FILTER (WHERE c.study_due_at >= ?5 AND c.study_due_at < ?6),
+             count(*) FILTER (WHERE c.study_due_at >= ?6 AND c.study_due_at < ?7)
+         FROM study_card_availability c
+         WHERE NOT c.study_is_new
+           AND c.study_due_at IS NOT NULL
+           AND c.study_due_at < ?7
+           AND EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = c.id)",
+        params![
+            bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5], bounds[6]
+        ],
+        |r| {
+            Ok([
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ])
+        },
+    )?;
+    let upcoming_7d = upcoming_raw.map(|n| u64::try_from(n).unwrap_or(0));
+    Ok((
+        u64::try_from(reviews_today).unwrap_or(0),
+        retention_7d,
+        streak_days,
+        upcoming_7d,
+    ))
+}
+
 /// [`summary`](super::super::queue::summary) on a library.
 pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningSummary> {
     library
@@ -107,6 +256,7 @@ pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningS
             let allowance = allowance(db)?;
             let now = Micros(Utc::now());
             let q = queue(db, None, now, allowance.remaining())?;
+            let (reviews_today, retention_7d, streak_days, upcoming_7d) = review_log_summary(db)?;
             let next_deck = if let Some(first) = q.first {
                 db.query_row(
                     "SELECT d.id,d.name FROM decks d JOIN deck_cards dc ON dc.deck_id=d.id
@@ -133,6 +283,10 @@ pub(in crate::learning) async fn summary(library: &Store) -> ApiResult<LearningS
                 today_count: q.reviews + q.new_available,
                 next_due_at: q.next_due.map(|m| m.0),
                 next_deck,
+                reviews_today,
+                retention_7d,
+                streak_days,
+                upcoming_7d,
             })
         })
         .await

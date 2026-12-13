@@ -39,7 +39,7 @@ use std::rc::Rc;
 mod cloud;
 
 use cloud::{TagCloud, TagCloudItem, tag_cloud, tag_color_swatches};
-pub(crate) use cloud::{edit_tag_cloud, tag_badge, tag_color, tag_dot};
+pub(crate) use cloud::{edit_tag_cloud, edit_tag_cloud_with_filter, tag_badge, tag_color, tag_dot};
 
 pub(crate) fn lowercase_tag(text: &str) -> String {
     text.trim().to_lowercase()
@@ -302,6 +302,7 @@ impl Render for TagManager {
                 selected: self.selected.as_slice(),
                 disabled: busy || confirm,
                 max_height: px(230.),
+                external_query: None,
             },
             |view, name, window, cx| view.select(Some(name.to_owned()), window, cx),
             Some(|view: &mut Self, name, cx| {

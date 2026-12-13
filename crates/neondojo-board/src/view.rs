@@ -486,6 +486,10 @@ impl BoardView {
         cx.notify();
     }
 
+    pub fn cube_offer_pending(&self) -> bool {
+        self.cube_offer_pending
+    }
+
     pub fn set_cube_offer_pending(&mut self, pending: bool, cx: &mut Context<Self>) {
         if self.cube_offer_pending == pending {
             return;

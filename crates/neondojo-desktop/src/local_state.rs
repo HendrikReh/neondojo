@@ -135,9 +135,18 @@ pub struct LibraryUiPrefs {
     /// Map of tracked bulk-analysis job IDs to their database UUID (or `None` for all).
     #[serde(default)]
     pub bulk_analysis_jobs: BTreeMap<Uuid, Option<Uuid>>,
+    /// Persisted sidebar width in logical pixels (`200..=360`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<u32>,
+    /// Whether the right-hand Match Quick Inspector pane is open.
+    #[serde(default)]
+    pub inspector_open: bool,
+    /// Persisted Match Quick Inspector width in logical pixels (`240..=480`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_width: Option<u32>,
 }
 
-/// Local Saved Positions / Decisions table preferences.
+/// Local Saved Positions / Decisions table and workspace preferences.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PositionsUiPrefs {
     #[serde(default)]
@@ -146,6 +155,15 @@ pub struct PositionsUiPrefs {
     pub column_widths: BTreeMap<String, u32>,
     #[serde(default)]
     pub show_played: bool,
+    /// Active Positions sub-view (`"saved"`, `"decisions"`, or `"similar"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_sub_view: Option<String>,
+    /// Persisted visible column IDs for the All Analyzed Decisions table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decision_visible_columns: Vec<String>,
+    /// Shared preview pane width in logical pixels across Saved, Decisions, and Similar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_width: Option<u32>,
 }
 
 /// The library that owns a queued round.
@@ -274,6 +292,16 @@ pub struct StudyUiPrefs {
     pub independent_only: bool,
     #[serde(default)]
     pub pending_similar_practice: Vec<PendingSimilarPractice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_player: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mistakes_database_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mistakes_min_loss: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mistakes_game_plan: Option<String>,
 }
 
 impl Default for StudyUiPrefs {
@@ -283,6 +311,11 @@ impl Default for StudyUiPrefs {
             practice_round_id: None,
             independent_only: false,
             pending_similar_practice: Vec::new(),
+            active_tab: None,
+            selected_player: None,
+            mistakes_database_id: None,
+            mistakes_min_loss: None,
+            mistakes_game_plan: None,
         }
     }
 }
@@ -524,8 +557,22 @@ impl LocalUiState {
         for width in self.library.column_widths.values_mut() {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
         }
+        if let Some(width) = &mut self.library.sidebar_width {
+            *width = (*width).clamp(200, 360);
+        }
+        if let Some(width) = &mut self.library.inspector_width {
+            *width = (*width).clamp(240, 480);
+        }
         for width in self.positions.column_widths.values_mut() {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
+        }
+        if let Some(sub_view) = self.positions.active_sub_view.as_deref()
+            && !matches!(sub_view, "saved" | "decisions" | "similar")
+        {
+            self.positions.active_sub_view = None;
+        }
+        if let Some(width) = &mut self.positions.preview_width {
+            *width = (*width).clamp(300, 960);
         }
         for width in self
             .tables
@@ -815,11 +862,17 @@ mod tests {
                 column_order: vec!["white".into(), "black".into()],
                 column_widths: BTreeMap::from([("white".into(), 220), ("huge".into(), 9000)]),
                 bulk_analysis_jobs: BTreeMap::from([(job_id, Some(db_id))]),
+                sidebar_width: Some(280),
+                inspector_open: true,
+                inspector_width: Some(320),
             },
             positions: PositionsUiPrefs {
                 visible_columns: vec!["origin".into(), "loss".into()],
                 column_widths: BTreeMap::from([("origin".into(), 140)]),
                 show_played: true,
+                active_sub_view: Some("decisions".into()),
+                decision_visible_columns: vec!["match".into(), "loss".into(), "theme".into()],
+                preview_width: Some(480),
             },
             tables: BTreeMap::from([(
                 "library-matches".into(),
@@ -842,6 +895,11 @@ mod tests {
                     id: pending_id,
                     payload_json: "{\"ok\":true}".into(),
                 }],
+                active_tab: Some("mistakes".into()),
+                selected_player: Some("Alice".into()),
+                mistakes_database_id: Some("db-1".into()),
+                mistakes_min_loss: Some("0.12".into()),
+                mistakes_game_plan: Some("holding".into()),
             },
             ..LocalUiState::default()
         };
@@ -1127,5 +1185,47 @@ mod tests {
         };
         invalid.sanitize();
         assert_eq!(invalid, PlayersUiPrefs::default());
+    }
+
+    #[test]
+    fn legacy_study_prefs_without_new_fields_deserialize_and_round_trip() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("legacy_study_ui_state.json");
+        std::fs::write(
+            &path,
+            r#"{"study":{"deck_id":"all","independent_only":true}}"#,
+        )
+        .expect("write legacy study json");
+
+        let legacy = LocalUiState::load_or_default(&path);
+        assert_eq!(legacy.study.deck_id, "all");
+        assert!(legacy.study.independent_only);
+        assert_eq!(legacy.study.active_tab, None);
+        assert_eq!(legacy.study.selected_player, None);
+        assert_eq!(legacy.study.mistakes_database_id, None);
+        assert_eq!(legacy.study.mistakes_min_loss, None);
+        assert_eq!(legacy.study.mistakes_game_plan, None);
+
+        let updated = LocalUiState {
+            study: StudyUiPrefs {
+                deck_id: "all".into(),
+                practice_round_id: None,
+                independent_only: false,
+                pending_similar_practice: Vec::new(),
+                active_tab: Some("mistakes".into()),
+                selected_player: Some("Alice".into()),
+                mistakes_database_id: Some("db-7".into()),
+                mistakes_min_loss: Some("0.10".into()),
+                mistakes_game_plan: Some("race".into()),
+            },
+            ..LocalUiState::default()
+        };
+        updated.save_atomic(&path).expect("save study prefs");
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.study.active_tab.as_deref(), Some("mistakes"));
+        assert_eq!(loaded.study.selected_player.as_deref(), Some("Alice"));
+        assert_eq!(loaded.study.mistakes_database_id.as_deref(), Some("db-7"));
+        assert_eq!(loaded.study.mistakes_min_loss.as_deref(), Some("0.10"));
+        assert_eq!(loaded.study.mistakes_game_plan.as_deref(), Some("race"));
     }
 }

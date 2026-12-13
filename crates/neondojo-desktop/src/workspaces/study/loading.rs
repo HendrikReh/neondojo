@@ -11,7 +11,6 @@ impl StudyWorkspace {
             let mut overview = self.overview.as_mut(cx);
             overview.summary_loading = true;
             overview.mistakes_loading = true;
-            overview.mistakes = None;
             overview.summary_error = None;
             overview.mistakes_error = None;
         }
@@ -39,12 +38,37 @@ impl StudyWorkspace {
                 player: (!player.is_empty()).then_some(player),
                 database_id: None,
                 game_plan: None,
-                min_loss: Some(0.08),
+                min_loss: Some(DEFAULT_MIN_LOSS),
                 independent_only: Some(indep),
                 resolve: (!cfg_player.is_empty()).then_some(cfg_player.clone()),
+                theme: None,
+                score_situation: None,
             };
             let mistakes = facade.list_recurring_mistakes(query).await;
-            (summary, prefs, cfg_player, mistakes)
+            let recent_reports = facade
+                .list_study_reports(ReportQuery {
+                    limit: Some(3),
+                    after: None,
+                    group_by: None,
+                })
+                .await
+                .ok()
+                .map(|p| p.items)
+                .unwrap_or_default();
+            let recent_practice = facade
+                .list_mistake_practice_history()
+                .await
+                .ok()
+                .map(|h| h.items.into_iter().take(3).collect::<Vec<_>>())
+                .unwrap_or_default();
+            (
+                summary,
+                prefs,
+                cfg_player,
+                mistakes,
+                recent_reports,
+                recent_practice,
+            )
         });
 
         self.overview_read = Some(cx.spawn(async move |this, cx| {
@@ -55,25 +79,28 @@ impl StudyWorkspace {
                     overview.summary_loading = false;
                     overview.mistakes_loading = false;
                 }
-                let (summary, prefs, cfg_player, mistakes) = match result {
-                    Ok(data) => data,
-                    Err(error) => {
-                        let message = format_task_interruption(locale, &error);
-                        let mut overview = ws.overview.as_mut(cx);
-                        overview.summary_error = Some(message.clone());
-                        overview.mistakes_error = Some(message);
-                        drop(overview);
-                        cx.notify();
-                        return;
-                    }
-                };
+                let (summary, prefs, cfg_player, mistakes, recent_reports, recent_practice) =
+                    match result {
+                        Ok(data) => data,
+                        Err(error) => {
+                            let message = format_task_interruption(locale, &error);
+                            let mut overview = ws.overview.as_mut(cx);
+                            overview.summary_error = Some(message.clone());
+                            overview.mistakes_error = Some(message);
+                            drop(overview);
+                            cx.notify();
+                            return;
+                        }
+                    };
                 if !cfg_player.is_empty() {
                     ws.configured_player = cfg_player.clone();
                 }
+                let mut synced_limit = None;
                 match summary {
                     Ok(s) => {
-                        ws.overview.as_mut(cx).new_cards_per_day =
-                            clamp_new_cards_per_day(s.new_cards_per_day);
+                        let clamped = clamp_new_cards_per_day(s.new_cards_per_day);
+                        synced_limit = Some(clamped);
+                        ws.overview.as_mut(cx).new_cards_per_day = clamped;
                         ws.overview.as_mut(cx).summary = Some(s);
                     }
                     Err(err) => {
@@ -82,8 +109,17 @@ impl StudyWorkspace {
                     }
                 }
                 if let Ok(p) = prefs {
-                    ws.overview.as_mut(cx).new_cards_per_day =
-                        clamp_new_cards_per_day(p.new_cards_per_day);
+                    let clamped = clamp_new_cards_per_day(p.new_cards_per_day);
+                    synced_limit = Some(clamped);
+                    ws.overview.as_mut(cx).new_cards_per_day = clamped;
+                }
+                if let Some(val) = synced_limit {
+                    ws.overview.as_mut(cx).pending_input_sync = Some(val);
+                }
+                {
+                    let mut ov = ws.overview.as_mut(cx);
+                    ov.recent_reports = recent_reports;
+                    ov.recent_practice_days = recent_practice;
                 }
                 match mistakes {
                     Ok(mut m) => {
@@ -176,9 +212,13 @@ impl StudyWorkspace {
             return;
         }
         self.player_chosen_manually = true;
-        self.selected_player = player;
+        self.selected_player = player.clone();
+        update_local_ui_state(cx, |s| {
+            s.study.selected_player = (!player.trim().is_empty()).then_some(player);
+        });
         self.load_overview(cx);
         self.load_mistakes(cx);
+        self.reload_mistake_inspector_if_open(cx);
         cx.notify();
     }
 
@@ -187,6 +227,7 @@ impl StudyWorkspace {
         update_local_ui_state(cx, |s| s.study.independent_only = checked);
         self.load_overview(cx);
         self.load_mistakes(cx);
+        self.reload_mistake_inspector_if_open(cx);
         cx.notify();
     }
 
@@ -296,7 +337,9 @@ impl StudyWorkspace {
             use neondojo::learning::CardTableSort;
             match column {
                 1 => Some((CardTableSort::Question, descending)),
-                2 => Some((CardTableSort::Tags, descending)),
+                2 => Some((CardTableSort::DueAt, descending)),
+                3 => Some((CardTableSort::ReviewCount, descending)),
+                4 => Some((CardTableSort::Tags, descending)),
                 _ => None,
             }
         });

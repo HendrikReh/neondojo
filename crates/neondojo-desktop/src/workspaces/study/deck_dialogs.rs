@@ -612,4 +612,328 @@ impl StudyWorkspace {
         })
         .detach();
     }
+
+    pub(super) fn create_deck_from_input(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        let locale = current_locale(cx);
+        let task = TokioBridge::write(cx, move || async move { facade.create_deck(name).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                match res {
+                    Ok(Ok(deck)) => {
+                        w.flashcards.as_mut(cx).show_create_deck = false;
+                        w.flashcards
+                            .read(cx)
+                            .new_deck_input
+                            .clone()
+                            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+                        w.flashcards.as_mut(cx).selected_deck = deck.id.to_string();
+                        update_local_ui_state(cx, |s| s.study.deck_id = deck.id.to_string());
+                        w.load_decks_and_cards(cx);
+                    }
+                    Ok(Err(err)) => {
+                        w.flashcards.as_mut(cx).transfer_error =
+                            Some(format_domain_error(locale, &err));
+                    }
+                    Err(err) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn save_topic_from_input(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        self.flashcards
+            .update(cx, |state, cx| state.sync_filters_from_inputs(cx));
+        let sel = self.flashcards.read(cx).selected_deck.clone();
+        let mut query = self.flashcards.read(cx).filters.to_query(&sel, 1, None);
+        query.page = None;
+        let locale = current_locale(cx);
+        let task = TokioBridge::write(cx, move || async move {
+            facade
+                .save_card_topic(SaveCardTopic {
+                    name,
+                    filter: query,
+                })
+                .await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                match res {
+                    Ok(Ok(topic)) => {
+                        w.flashcards.as_mut(cx).saved_topics.push(topic);
+                        w.flashcards
+                            .read(cx)
+                            .topic_name_input
+                            .clone()
+                            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+                    }
+                    Ok(Err(err)) => {
+                        w.flashcards.as_mut(cx).transfer_error =
+                            Some(format_domain_error(locale, &err));
+                    }
+                    Err(err) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_tag_to_selection(
+        &mut self,
+        add_flag: bool,
+        tag: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(facade) = Self::facade(cx) else {
+            return;
+        };
+        let cards: Vec<TagCard> = self
+            .flashcards
+            .read(cx)
+            .selection
+            .metas()
+            .into_iter()
+            .map(|m| TagCard {
+                id: m.id,
+                tags_version: m.tags_version,
+            })
+            .collect();
+        if cards.is_empty() {
+            return;
+        }
+        let req = EditCardTags {
+            cards,
+            add: if add_flag {
+                vec![tag.clone()]
+            } else {
+                Vec::new()
+            },
+            remove: if !add_flag { vec![tag] } else { Vec::new() },
+        };
+        let locale = current_locale(cx);
+        let task = TokioBridge::write(
+            cx,
+            move || async move { facade.update_card_tags(req).await },
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        w.flashcards
+                            .read(cx)
+                            .edit_tag_input
+                            .clone()
+                            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+                        w.load_cards_only(cx);
+                    }
+                    Ok(Err(err)) => {
+                        w.flashcards.as_mut(cx).transfer_error =
+                            Some(format_domain_error(locale, &err));
+                    }
+                    Err(err) => {
+                        w.flashcards.as_mut(cx).transfer_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn open_single_card_tags_modal(
+        &mut self,
+        card_id: Uuid,
+        tags_version: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = current_locale(cx);
+        let tag_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(I18n::t(locale, "learning", "tags")));
+        let status: Entity<Option<String>> = cx.new(|_| None);
+        let version_holder: Entity<i64> = cx.new(|_| tags_version);
+        let ws_weak = cx.weak_entity();
+        let apply_tag = move |add_flag: bool,
+                              input: Entity<InputState>,
+                              status: Entity<Option<String>>,
+                              ver: Entity<i64>,
+                              ws: gpui_kit::WeakEntity<StudyWorkspace>,
+                              window: &mut Window,
+                              cx: &mut App| {
+            let tag = input.read(cx).value().trim().to_string();
+            if tag.is_empty() {
+                return;
+            }
+            let Some(facade) = StudyWorkspace::facade(cx) else {
+                return;
+            };
+            let current_ver = *ver.read(cx);
+            let req = EditCardTags {
+                cards: vec![TagCard {
+                    id: card_id,
+                    tags_version: current_ver,
+                }],
+                add: if add_flag {
+                    vec![tag.clone()]
+                } else {
+                    Vec::new()
+                },
+                remove: if !add_flag { vec![tag] } else { Vec::new() },
+            };
+            let locale = current_locale(cx);
+            let task = TokioBridge::write(
+                cx,
+                move || async move { facade.update_card_tags(req).await },
+            );
+            let input_c = input.clone();
+            let status_c = status.clone();
+            let ver_c = ver.clone();
+            let ws_c = ws.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    let res = task.await;
+                    let _ = cx.update(|window, cx| match res {
+                        Ok(Ok(updated)) => {
+                            if let Some(first) = updated.first() {
+                                ver_c.update(cx, |v, _| *v = first.tags_version);
+                            }
+                            input_c.update(cx, |i, cx| i.set_value(String::new(), window, cx));
+                            status_c.update(cx, |s, cx| {
+                                *s = Some(I18n::t(locale, "study", "tagsUpdated").to_string());
+                                cx.notify();
+                            });
+                            let _ = ws_c.update(cx, |w, cx| {
+                                w.load_cards_only(cx);
+                                if w.fsrs.read(cx).active {
+                                    w.load_next_fsrs_card(cx);
+                                }
+                            });
+                        }
+                        Ok(Err(err)) => {
+                            status_c.update(cx, |s, cx| {
+                                *s = Some(format_domain_error(locale, &err));
+                                cx.notify();
+                            });
+                        }
+                        Err(err) => {
+                            status_c.update(cx, |s, cx| {
+                                *s = Some(err.to_string());
+                                cx.notify();
+                            });
+                        }
+                    });
+                })
+                .detach();
+        };
+
+        let input_body = tag_input.clone();
+        let status_body = status.clone();
+        let ver_body = version_holder.clone();
+        let ws_body = ws_weak.clone();
+        open_modal_dialog(
+            window,
+            cx,
+            ModalConfig::new(I18n::t(locale, "study", "editTags")).size(ModalSize::Compact),
+            move |_window, cx| {
+                let p = NeonTheme::current_palette(cx);
+                let locale = current_locale(cx);
+                let notice = status_body.read(cx).clone();
+                let inp_add = input_body.clone();
+                let st_add = status_body.clone();
+                let ver_add = ver_body.clone();
+                let ws_add = ws_body.clone();
+                let inp_rm = input_body.clone();
+                let st_rm = status_body.clone();
+                let ver_rm = ver_body.clone();
+                let ws_rm = ws_body.clone();
+                div()
+                    .id("study-single-card-tags-modal")
+                    .test_support()
+                    .v_flex()
+                    .gap(px(10.0))
+                    .child(
+                        gpui_kit::component::input::Input::new(&input_body)
+                            .id("single-card-tag-input"),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap(px(8.0))
+                            .child(
+                                ActionButton::new("single-card-tag-add")
+                                    .label(I18n::t(locale, "card-practice", "addTag"))
+                                    .primary()
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        apply_tag(
+                                            true,
+                                            inp_add.clone(),
+                                            st_add.clone(),
+                                            ver_add.clone(),
+                                            ws_add.clone(),
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("single-card-tag-remove")
+                                    .label(I18n::t(locale, "card-practice", "removeTag"))
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        apply_tag(
+                                            false,
+                                            inp_rm.clone(),
+                                            st_rm.clone(),
+                                            ver_rm.clone(),
+                                            ws_rm.clone(),
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when_some(notice, |this, msg| {
+                        this.child(div().text_meta().text_color(p.muted).child(msg))
+                    })
+                    .into_any_element()
+            },
+            Some(move |_: &mut Window, cx: &mut App| {
+                let p = NeonTheme::current_palette(cx);
+                let locale = current_locale(cx);
+                ActionButton::new("single-card-tags-close")
+                    .label(I18n::t(locale, "library", "close"))
+                    .palette(p)
+                    .on_click(|_, window, cx| window.close_dialog(cx))
+                    .into_any_element()
+            }),
+            None,
+        );
+    }
 }

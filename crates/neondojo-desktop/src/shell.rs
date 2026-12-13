@@ -26,15 +26,19 @@ use crate::exit_guard::{self, ExitIntent, RecoveredNotesChoice, UnsavedNotesChoi
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
-    FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
-    NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
-    OpenDiagnostics, OpenLibraryFile, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
-    PlayersNavigateBack, PlayersNavigateForward, PlayersRefresh, PlayersTabInsights,
-    PlayersTabProfile, PlayersTabStats, PrevError, PrevPosition, ResetPaneWidths, RolloutChecker,
-    RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras, SelectWorkspaceLibrary,
-    SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions, SelectWorkspaceStudy,
-    SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub, SetPaletteGraphite, SetPaletteLeonie,
-    SetPaletteOcean, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, LibraryDismiss,
+    LibraryOpenFocusedMatch, LibraryRefresh, LibraryRowNext, LibraryRowPrev, LibrarySelectPage,
+    LibraryToggleInspector, LibraryToggleRowSelection, ManageProfiles, MenuState, NewPlayMatch,
+    NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup, OpenDiagnostics,
+    OpenLibraryFile, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PlayersNavigateBack,
+    PlayersNavigateForward, PlayersRefresh, PlayersTabInsights, PlayersTabProfile, PlayersTabStats,
+    PositionsNewPosition, PositionsRefresh, PositionsTabDecisions, PositionsTabSaved,
+    PositionsTabSimilar, PositionsToggleBookmark, PrevError, PrevPosition, ResetPaneWidths,
+    RolloutChecker, RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
+    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
+    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
+    SetPaletteGraphite, SetPaletteLeonie, SetPaletteOcean, SetPalettePaper, ShowProfileChanges,
+    ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -62,7 +66,7 @@ use crate::workspaces::extras::versions::listed_engine_diagnostics;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::play::PlayWorkspace;
 use crate::workspaces::players::PlayersWorkspace;
-use crate::workspaces::positions::PositionsWorkspace;
+use crate::workspaces::positions::{PositionsSubView, PositionsWorkspace};
 use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity,
@@ -292,7 +296,10 @@ impl WorkspaceId {
 
     /// Whether **Reset Pane Widths** has resizable panes to reset here.
     pub const fn has_resizable_panes(self) -> bool {
-        matches!(self, Self::Analysis | Self::Study)
+        matches!(
+            self,
+            Self::Analysis | Self::Study | Self::Positions | Self::Library
+        )
     }
 
     pub const fn index(self) -> usize {
@@ -325,7 +332,9 @@ impl WorkspaceId {
             Self::Analysis => Some(crate::keybindings::CTX_ANALYSIS),
             Self::Study => Some(crate::keybindings::CTX_STUDY_EXERCISE),
             Self::Players => Some(crate::keybindings::CTX_PLAYERS),
-            Self::Positions | Self::Library | Self::Extras => None,
+            Self::Positions => Some(crate::keybindings::CTX_POSITIONS),
+            Self::Library => Some(crate::keybindings::CTX_LIBRARY),
+            Self::Extras => None,
         }
     }
 
@@ -1615,8 +1624,13 @@ impl AppShell {
         cx.subscribe_in(
             entity,
             window,
-            |shell, _emitter, event: &WorkspaceEvent, window, cx| {
-                shell.handle_workspace_event(event.clone(), window, cx);
+            |shell, emitter, event: &WorkspaceEvent, window, cx| {
+                shell.handle_workspace_event_from(
+                    event.clone(),
+                    Some(emitter.entity_id()),
+                    window,
+                    cx,
+                );
             },
         )
         .detach();
@@ -1700,6 +1714,16 @@ impl AppShell {
     pub fn handle_workspace_event(
         &mut self,
         event: WorkspaceEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_workspace_event_from(event, None, window, cx);
+    }
+
+    fn handle_workspace_event_from(
+        &mut self,
+        event: WorkspaceEvent,
+        origin: Option<gpui_kit::EntityId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1823,9 +1847,17 @@ impl AppShell {
                 if let Some(players) = self.workspaces.players.clone() {
                     players.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
+                if let Some(study) = self.workspaces.study.clone() {
+                    study.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
             }
             WorkspaceEvent::LibraryMutated { changed } => {
-                if let Some(library) = self.workspaces.library.clone() {
+                if let Some(library) = self.workspaces.library.clone()
+                    && origin != Some(library.entity_id())
+                {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }
                 if let Some(analysis) = self.workspaces.analysis.clone() {
@@ -1834,10 +1866,19 @@ impl AppShell {
                 if let Some(players) = self.workspaces.players.clone() {
                     players.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
+                if let Some(study) = self.workspaces.study.clone() {
+                    study.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
+                }
             }
             WorkspaceEvent::AnnotationSaved { .. } => {
                 if let Some(library) = self.workspaces.library.clone() {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
+                }
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| ws.mark_dirty_or_refresh(cx));
                 }
             }
             WorkspaceEvent::PlaySwitchedToCompetition { match_id } => {
@@ -1942,6 +1983,11 @@ impl AppShell {
             AppView::Workspace(WorkspaceId::Players) => self
                 .workspaces
                 .players
+                .as_ref()
+                .map(|ws| ws.read(cx).focus_handle(cx)),
+            AppView::Workspace(WorkspaceId::Library) => self
+                .workspaces
+                .library
                 .as_ref()
                 .map(|ws| ws.read(cx).focus_handle(cx)),
             _ => None,
@@ -2636,6 +2682,14 @@ impl AppShell {
                     && let Some(study) = self.workspaces.study.clone()
                 {
                     study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                } else if self.view == AppView::Workspace(WorkspaceId::Positions)
+                    && let Some(positions) = self.workspaces.positions.clone()
+                {
+                    positions.update(cx, |ws, cx| ws.reset_preview_width(cx));
+                } else if self.view == AppView::Workspace(WorkspaceId::Library)
+                    && let Some(library) = self.workspaces.library.clone()
+                {
+                    library.update(cx, |ws, cx| ws.reset_pane_widths(cx));
                 } else if self.view == AppView::Workspace(WorkspaceId::Analysis)
                     && let Some(analysis) = self.workspaces.analysis.clone()
                 {
@@ -2643,6 +2697,33 @@ impl AppShell {
                         ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
                     });
                 }
+            }
+            PaletteCommand::PositionsSubView(sub_view) => {
+                self.select_workspace(WorkspaceId::Positions, window, cx);
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| ws.select_sub_view(sub_view, cx));
+                }
+            }
+            PaletteCommand::PositionsNewPosition => {
+                self.select_workspace(WorkspaceId::Positions, window, cx);
+                if let Some(positions) = self.workspaces.positions.clone() {
+                    positions.update(cx, |ws, cx| ws.open_new_position_editor(window, cx));
+                }
+            }
+            PaletteCommand::PositionsRefresh => {
+                self.forward_positions_action(window, cx, |ws, _, cx| {
+                    ws.mark_dirty_or_refresh(cx);
+                });
+            }
+            PaletteCommand::LibraryRefresh => {
+                self.forward_library_action(window, cx, |ws, _, cx| {
+                    ws.refresh_from_shortcut(cx);
+                });
+            }
+            PaletteCommand::LibraryToggleInspector => {
+                self.forward_library_action(window, cx, |ws, _, cx| {
+                    ws.toggle_inspector(cx);
+                });
             }
             PaletteCommand::PlayersTab(tab) => {
                 self.select_workspace(WorkspaceId::Players, window, cx);
@@ -2665,6 +2746,34 @@ impl AppShell {
                     ws.mark_dirty_or_refresh(cx);
                 });
             }
+        }
+    }
+
+    fn forward_positions_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut PositionsWorkspace, &mut Window, &mut Context<PositionsWorkspace>),
+    ) {
+        if self.view != AppView::Workspace(WorkspaceId::Positions) || window.has_active_dialog(cx) {
+            return;
+        }
+        if let Some(positions) = self.workspaces.positions.clone() {
+            positions.update(cx, |ws, cx| action(ws, window, cx));
+        }
+    }
+
+    fn forward_library_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut LibraryWorkspace, &mut Window, &mut Context<LibraryWorkspace>),
+    ) {
+        if self.view != AppView::Workspace(WorkspaceId::Library) || window.has_active_dialog(cx) {
+            return;
+        }
+        if let Some(library) = self.workspaces.library.clone() {
+            library.update(cx, |ws, cx| action(ws, window, cx));
         }
     }
 
@@ -3577,6 +3686,8 @@ impl Render for AppShell {
         let analysis_active =
             active == Some(WorkspaceId::Analysis) && self.analysis_shows_match(cx);
         let players_active = active == Some(WorkspaceId::Players);
+        let positions_active = active == Some(WorkspaceId::Positions);
+        let library_active = active == Some(WorkspaceId::Library);
 
         let db_failure = cx
             .try_global::<DesktopAppContext>()
@@ -3953,6 +4064,88 @@ impl Render for AppShell {
                     },
                 ))
             })
+            .when(positions_active, |el| {
+                el.on_action(cx.listener(|this, _: &PositionsTabSaved, window, cx| {
+                    this.forward_positions_action(window, cx, |ws, _, cx| {
+                        ws.select_sub_view(PositionsSubView::SavedPositions, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PositionsTabDecisions, window, cx| {
+                    this.forward_positions_action(window, cx, |ws, _, cx| {
+                        ws.select_sub_view(PositionsSubView::DecisionSearch, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PositionsTabSimilar, window, cx| {
+                    this.forward_positions_action(window, cx, |ws, _, cx| {
+                        ws.select_sub_view(PositionsSubView::SimilarPositions, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PositionsRefresh, window, cx| {
+                    this.forward_positions_action(window, cx, |ws, _, cx| {
+                        ws.mark_dirty_or_refresh(cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &PositionsNewPosition, window, cx| {
+                    this.forward_positions_action(window, cx, |ws, window, cx| {
+                        ws.open_new_position_editor(window, cx);
+                    });
+                }))
+                .on_action(cx.listener(
+                    |this, _: &PositionsToggleBookmark, window, cx| {
+                        this.forward_positions_action(window, cx, |ws, _, cx| {
+                            ws.toggle_selected_bookmark(cx);
+                        });
+                    },
+                ))
+            })
+            .when(library_active, |el| {
+                el.on_action(cx.listener(|this, _: &LibraryRefresh, window, cx| {
+                    this.forward_library_action(window, cx, |ws, _, cx| {
+                        ws.refresh_from_shortcut(cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &LibrarySelectPage, window, cx| {
+                    this.forward_library_action(window, cx, |ws, _, cx| {
+                        ws.select_current_page(cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &LibraryToggleInspector, window, cx| {
+                    this.forward_library_action(window, cx, |ws, _, cx| {
+                        ws.toggle_inspector(cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &LibraryRowNext, window, cx| {
+                    this.forward_library_action(window, cx, |ws, _, cx| {
+                        ws.move_focus_row(1, cx);
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &LibraryRowPrev, window, cx| {
+                    this.forward_library_action(window, cx, |ws, _, cx| {
+                        ws.move_focus_row(-1, cx);
+                    });
+                }))
+                .on_action(
+                    cx.listener(|this, _: &LibraryToggleRowSelection, window, cx| {
+                        this.forward_library_action(window, cx, |ws, _, cx| {
+                            ws.toggle_focused_row_selection(cx);
+                        });
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &LibraryOpenFocusedMatch, window, cx| {
+                        this.forward_library_action(window, cx, |ws, _, cx| {
+                            ws.open_focused_row(cx);
+                        });
+                    }),
+                )
+                .on_action(cx.listener(
+                    |this, _: &LibraryDismiss, window, cx| {
+                        this.forward_library_action(window, cx, |ws, _, cx| {
+                            ws.handle_escape(cx);
+                        });
+                    },
+                ))
+            })
             .when(active.is_some_and(WorkspaceId::has_resizable_panes), |el| {
                 el.on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
                     if this.view == AppView::Workspace(WorkspaceId::Study)
@@ -3960,6 +4153,20 @@ impl Render for AppShell {
                         && let Some(study) = this.workspaces.study.clone()
                     {
                         study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                        return;
+                    }
+                    if this.view == AppView::Workspace(WorkspaceId::Positions)
+                        && !window.has_active_dialog(cx)
+                        && let Some(positions) = this.workspaces.positions.clone()
+                    {
+                        positions.update(cx, |ws, cx| ws.reset_preview_width(cx));
+                        return;
+                    }
+                    if this.view == AppView::Workspace(WorkspaceId::Library)
+                        && !window.has_active_dialog(cx)
+                        && let Some(library) = this.workspaces.library.clone()
+                    {
+                        library.update(cx, |ws, cx| ws.reset_pane_widths(cx));
                         return;
                     }
                     this.forward_analysis_action(window, cx, |ws, window, cx| {

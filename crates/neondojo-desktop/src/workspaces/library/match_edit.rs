@@ -645,10 +645,24 @@ impl Render for MatchEditorView {
 
 impl LibraryWorkspace {
     pub(super) fn open_match_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows: Vec<_> = self
+            .selection
+            .items()
+            .iter()
+            .map(super::state::clone_database_match)
+            .collect();
+        self.open_match_editor_for_matches(rows, window, cx);
+    }
+
+    pub(super) fn open_match_editor_for_matches(
+        &mut self,
+        rows: Vec<DatabaseMatch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
-        let rows = self.selection.items();
         if rows.is_empty() || rows.iter().any(|row| !row.source_available) {
             return;
         }

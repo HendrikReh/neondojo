@@ -38,18 +38,44 @@ use uuid::Uuid;
 pub(in crate::learning) const DECK: &str = "SELECT d.id, d.name, d.version, d.created_at,
         (SELECT count(*) FROM deck_cards dc WHERE dc.deck_id = d.id),
         (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
-            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1)
+            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1),
+        (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
+            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1 AND NOT c.study_is_new),
+        (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
+            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1 AND c.study_is_new),
+        EXISTS (SELECT 1 FROM deck_cards dc JOIN anki_card_homes h ON h.card_id = dc.card_id
+            WHERE dc.deck_id = d.id)
     FROM decks d";
 
-fn deck(row: &Row<'_>) -> rusqlite::Result<Deck> {
-    Ok(Deck {
-        id: row.get::<_, Id>(0)?.into(),
-        name: row.get(1)?,
-        version: row.get(2)?,
-        created_at: row.get::<_, Micros>(3)?.0,
-        card_count: row.get(4)?,
-        due_count: row.get(5)?,
-    })
+fn deck_row(row: &Row<'_>) -> rusqlite::Result<(Deck, bool)> {
+    let review_due = u64::try_from(row.get::<_, i64>(6)?).unwrap_or(0);
+    let new_count = u64::try_from(row.get::<_, i64>(7)?).unwrap_or(0);
+    let has_anki_home: bool = row.get(8)?;
+    Ok((
+        Deck {
+            id: row.get::<_, Id>(0)?.into(),
+            name: row.get(1)?,
+            version: row.get(2)?,
+            created_at: row.get::<_, Micros>(3)?.0,
+            card_count: row.get(4)?,
+            due_count: row.get(5)?,
+            review_due_count: review_due,
+            new_count,
+            today_due_count: review_due + new_count,
+        },
+        has_anki_home,
+    ))
+}
+
+fn set_today_count(deck: &mut Deck, counts: Option<[u64; 3]>, native_remaining: i64) {
+    if let Some([reviews, new, available]) = counts {
+        deck.review_due_count = reviews;
+        deck.new_count = new;
+        deck.today_due_count = available;
+    } else {
+        let remaining = u64::try_from(native_remaining).unwrap_or(0);
+        deck.today_due_count = deck.review_due_count + deck.new_count.min(remaining);
+    }
 }
 
 /// The columns [`card_row`] reads, of `learning_cards` aliased `c`.
@@ -82,13 +108,28 @@ fn card_tags(row: &Row<'_>) -> rusqlite::Result<CardTags> {
 }
 
 fn read_deck(db: &Connection, id: Uuid, now: DateTime<Utc>) -> ApiResult<Deck> {
-    db.query_row(
-        &format!("{DECK} WHERE d.id = ?2"),
-        params![Micros(now), Id(id)],
-        deck,
-    )
-    .optional()?
-    .ok_or_else(ApiError::missing)
+    let Some((mut deck, has_anki_home)) = db
+        .query_row(
+            &format!("{DECK} WHERE d.id = ?2"),
+            params![Micros(now), Id(id)],
+            deck_row,
+        )
+        .optional()?
+    else {
+        return Err(ApiError::missing());
+    };
+    let remaining = super::reviews::sqlite::allowance(db)?.remaining();
+    let counts = if has_anki_home {
+        Some(
+            super::reviews::sqlite::deck_counts(db, &[id], Micros(now), remaining)?
+                .remove(&id)
+                .unwrap_or_default(),
+        )
+    } else {
+        None
+    };
+    set_today_count(&mut deck, counts, remaining);
+    Ok(deck)
 }
 
 pub(super) async fn require_deck(library: &Store, id: Uuid) -> ApiResult<()> {
@@ -150,10 +191,29 @@ pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResu
 pub(super) async fn list_decks(library: &Store) -> ApiResult<Vec<Deck>> {
     library
         .read(|db| {
-            Ok(db
+            let now = Utc::now();
+            let remaining = super::reviews::sqlite::allowance(db)?.remaining();
+            let rows = db
                 .prepare(&format!("{DECK} ORDER BY d.created_at, d.id"))?
-                .query_map([Micros(Utc::now())], deck)?
-                .collect::<rusqlite::Result<_>>()?)
+                .query_map([Micros(now)], deck_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let ids: Vec<_> = rows
+                .iter()
+                .filter(|(_, has_anki)| *has_anki)
+                .map(|(deck, _)| deck.id)
+                .collect();
+            let counts = if ids.is_empty() {
+                HashMap::new()
+            } else {
+                super::reviews::sqlite::deck_counts(db, &ids, Micros(now), remaining)?
+            };
+            let mut decks = Vec::with_capacity(rows.len());
+            for (mut deck, has_anki_home) in rows {
+                let anki = has_anki_home.then(|| counts.get(&deck.id).copied().unwrap_or_default());
+                set_today_count(&mut deck, anki, remaining);
+                decks.push(deck);
+            }
+            Ok(decks)
         })
         .await
 }
@@ -745,4 +805,353 @@ pub(super) async fn delete_topic(library: &Store, id: Uuid) -> ApiResult<()> {
             Ok(())
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backgammon::initial_board;
+    use crate::game_plan::GamePlan;
+    use crate::learning::{CardQuery, CardTableSort, LearningPreferences};
+    use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
+    use chrono::Duration;
+
+    fn sample_checker_payload(sig: &str) -> String {
+        serde_json::json!({
+            "kind": "checker",
+            "position": {
+                "id": Uuid::new_v4(),
+                "match_uuid": Uuid::new_v4(),
+                "ordinal": 1,
+                "game_no": 1,
+                "ply": 1,
+                "player": 0,
+                "dice": [3, 1],
+                "board": initial_board().to_vec(),
+                "position_id": "4HPwATDgc/ABMA",
+                "gnubg_match_id": "cAgAAAAAAAAA",
+                "cube_enabled": true,
+                "notation": ""
+            },
+            "players": ["Alice", "Bob"],
+            "prompt": format!("Prompt {sig}"),
+            "solution": {
+                "engine": "neongammon",
+                "plies": 2,
+                "candidates": [],
+                "decision": null
+            },
+            "played": "8/5 6/5",
+            "source": {
+                "kind": "match",
+                "job_id": null,
+                "analysis_id": null,
+                "imported_analysis_id": null,
+                "match_id": Uuid::new_v4(),
+                "position_id": null,
+                "game_no": 1,
+                "decision_no": 1
+            }
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn deck_due_split_reconciles_review_due_new_and_daily_cap() {
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let store = library.store();
+        let deck = library
+            .facade
+            .create_deck("Opening Drills".into())
+            .await
+            .unwrap();
+        let now = Utc::now();
+
+        store
+            .write(move |tx| -> ApiResult<()> {
+                let insert = |sig: &str,
+                              review_count: i64,
+                              due_at: DateTime<Utc>,
+                              stability: Option<f64>|
+                 -> rusqlite::Result<()> {
+                    let id = Uuid::new_v4();
+                    let (stab, diff, last_rev) = if let Some(s) = stability {
+                        (
+                            Some(s),
+                            Some(5.0_f64),
+                            Some(Micros(now - Duration::days(1))),
+                        )
+                    } else {
+                        (None, None, None)
+                    };
+                    tx.execute(
+                        "INSERT INTO learning_cards
+                         (id, signature, payload, stability, difficulty, last_review, due_at,
+                          review_count, created_at, updated_at, tags)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, '[]')",
+                        params![
+                            Id(id),
+                            sig,
+                            sample_checker_payload(sig),
+                            stab,
+                            diff,
+                            last_rev,
+                            Micros(due_at),
+                            review_count,
+                            Micros(now),
+                        ],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2)",
+                        params![Id(deck.id), Id(id)],
+                    )?;
+                    Ok(())
+                };
+                // 2 due review cards
+                insert("rev-due-1", 3, now - Duration::hours(2), Some(4.2))?;
+                insert("rev-due-2", 2, now - Duration::minutes(10), Some(3.1))?;
+                // 1 future review card
+                insert("rev-future", 4, now + Duration::days(3), Some(10.0))?;
+                // 5 new cards
+                for i in 0..5 {
+                    insert(&format!("new-{i}"), 0, now - Duration::minutes(1), None)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        library
+            .facade
+            .update_learning_preferences(LearningPreferences {
+                new_cards_per_day: 3,
+            })
+            .await
+            .unwrap();
+        let decks = library.facade.list_decks().await.unwrap();
+        let got = decks.iter().find(|d| d.id == deck.id).unwrap();
+        assert_eq!(got.card_count, 8);
+        assert_eq!(got.review_due_count, 2);
+        assert_eq!(got.new_count, 5);
+        assert_eq!(got.due_count, 7);
+        assert_eq!(got.today_due_count, 5, "2 review due + 3 capped new");
+
+        library
+            .facade
+            .update_learning_preferences(LearningPreferences {
+                new_cards_per_day: 1,
+            })
+            .await
+            .unwrap();
+        let decks2 = library.facade.list_decks().await.unwrap();
+        let single = decks2.iter().find(|d| d.id == deck.id).unwrap();
+        assert_eq!(single.review_due_count, 2);
+        assert_eq!(single.new_count, 5);
+        assert_eq!(single.today_due_count, 3, "2 review due + 1 capped new");
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn learning_summary_computes_fsrs_retention_streak_and_upcoming_7d() {
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let store = library.store();
+        let deck = library
+            .facade
+            .create_deck("Retention Deck".into())
+            .await
+            .unwrap();
+        let now = Utc::now();
+
+        store
+            .write(move |tx| -> ApiResult<()> {
+                let make_card = |sig: &str, due_at: DateTime<Utc>, reviews: i64| -> Uuid {
+                    let id = Uuid::new_v4();
+                    tx.execute(
+                        "INSERT INTO learning_cards
+                         (id, signature, payload, stability, difficulty, last_review, due_at,
+                          review_count, created_at, updated_at, tags)
+                         VALUES (?1, ?2, ?3, 5.0, 4.5, ?4, ?5, ?6, ?4, ?4, '[]')",
+                        params![
+                            Id(id),
+                            sig,
+                            sample_checker_payload(sig),
+                            Micros(now - Duration::days(2)),
+                            Micros(due_at),
+                            reviews,
+                        ],
+                    )
+                    .unwrap();
+                    tx.execute(
+                        "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2)",
+                        params![Id(deck.id), Id(id)],
+                    )
+                    .unwrap();
+                    id
+                };
+
+                let c_today = make_card("due-today", now - Duration::minutes(5), 2);
+                let _c_d1 = make_card("due-d1", now + Duration::days(1), 2);
+                let _c_d3 = make_card("due-d3", now + Duration::days(3), 2);
+                let _c_d10 = make_card("due-d10", now + Duration::days(10), 2);
+
+                let add_review = |rating: &str, at: DateTime<Utc>| {
+                    let sess = Uuid::new_v4();
+                    let req = Uuid::new_v4();
+                    tx.execute(
+                        "INSERT INTO review_sessions (id, card_id, card_version, expires_at)
+                         VALUES (?1, ?2, 0, ?3)",
+                        params![Id(sess), Id(c_today), Micros(at + Duration::hours(1))],
+                    )
+                    .unwrap();
+                    tx.execute(
+                        "INSERT INTO card_reviews
+                         (card_id, request_id, session_id, rating, result, reviewed_at)
+                         VALUES (?1, ?2, ?3, ?4, '{}', ?5)",
+                        params![Id(c_today), Id(req), Id(sess), rating, Micros(at)],
+                    )
+                    .unwrap();
+                };
+
+                // 3 reviews today (2 good, 1 again), 1 yesterday (hard), 1 two days ago (easy),
+                // and 1 ten days ago (outside 7-day window).
+                add_review("good", now - Duration::minutes(30));
+                add_review("good", now - Duration::minutes(20));
+                add_review("again", now - Duration::minutes(10));
+                add_review("hard", now - Duration::days(1));
+                add_review("easy", now - Duration::days(2));
+                add_review("again", now - Duration::days(10));
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let sum = library.facade.study_overview().await.unwrap();
+        assert_eq!(sum.reviews_today, 3);
+        assert_eq!(sum.streak_days, 3);
+        let retention = sum.retention_7d.expect("7d retention present");
+        assert!(
+            (retention - 0.8).abs() < 1e-9,
+            "expected 4/5 = 0.8, got {retention}"
+        );
+        assert_eq!(sum.upcoming_7d[0], 1, "1 due today");
+        assert_eq!(sum.upcoming_7d.iter().sum::<u64>(), 3, "today + d1 + d3");
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn card_search_sorted_supports_due_review_count_and_created_at_and_exposes_fsrs_fields() {
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let store = library.store();
+        let deck = library
+            .facade
+            .create_deck("Sort Deck".into())
+            .await
+            .unwrap();
+        let now = Utc::now();
+
+        let (id_a, id_b, id_c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        store
+            .write(move |tx| -> ApiResult<()> {
+                let rows = [
+                    (
+                        id_a,
+                        "card-a",
+                        5_i64,
+                        now + Duration::days(5),
+                        now - Duration::days(3),
+                        Some(12.5_f64),
+                        Some(4.2_f64),
+                    ),
+                    (
+                        id_b,
+                        "card-b",
+                        1_i64,
+                        now - Duration::hours(1),
+                        now - Duration::days(1),
+                        Some(2.0_f64),
+                        Some(6.1_f64),
+                    ),
+                    (
+                        id_c,
+                        "card-c",
+                        9_i64,
+                        now + Duration::days(1),
+                        now - Duration::days(2),
+                        Some(20.0_f64),
+                        Some(3.4_f64),
+                    ),
+                ];
+                for (id, sig, rev, due, created, stab, diff) in rows {
+                    tx.execute(
+                        "INSERT INTO learning_cards
+                         (id, signature, payload, stability, difficulty, last_review, due_at,
+                          review_count, created_at, updated_at, tags)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, '[\"blitz\"]')",
+                        params![
+                            Id(id),
+                            sig,
+                            sample_checker_payload(sig),
+                            stab,
+                            diff,
+                            Micros(created),
+                            Micros(due),
+                            rev,
+                            Micros(created),
+                        ],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO deck_cards (deck_id, card_id) VALUES (?1, ?2)",
+                        params![Id(deck.id), Id(id)],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let by_due = library
+            .facade
+            .search_cards_sorted(
+                Some(deck.id),
+                CardQuery::default(),
+                Some((CardTableSort::DueAt, false)),
+            )
+            .await
+            .unwrap();
+        let due_ids: Vec<Uuid> = by_due.items.iter().map(|i| i.card.id).collect();
+        assert_eq!(due_ids, vec![id_b, id_c, id_a]);
+
+        // Verify FSRS metadata + classified game_plan are exposed on CardQuestion
+        let first = &by_due.items[0].card;
+        assert_eq!(first.stability, Some(2.0));
+        assert_eq!(first.difficulty, Some(6.1));
+        assert!(first.last_review.is_some());
+        assert_eq!(first.game_plan, Some(GamePlan::Opening));
+
+        let by_reviews = library
+            .facade
+            .search_cards_sorted(
+                Some(deck.id),
+                CardQuery::default(),
+                Some((CardTableSort::ReviewCount, true)),
+            )
+            .await
+            .unwrap();
+        let rev_ids: Vec<Uuid> = by_reviews.items.iter().map(|i| i.card.id).collect();
+        assert_eq!(rev_ids, vec![id_c, id_a, id_b]);
+
+        let by_created = library
+            .facade
+            .search_cards_sorted(
+                Some(deck.id),
+                CardQuery::default(),
+                Some((CardTableSort::CreatedAt, true)),
+            )
+            .await
+            .unwrap();
+        let created_ids: Vec<Uuid> = by_created.items.iter().map(|i| i.card.id).collect();
+        assert_eq!(created_ids, vec![id_b, id_c, id_a]);
+
+        library.close().await;
+    }
 }

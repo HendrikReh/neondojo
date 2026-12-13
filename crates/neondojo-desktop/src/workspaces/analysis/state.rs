@@ -296,9 +296,11 @@ pub fn build_interleaved_move_rows(
     assessments: &HashMap<Uuid, MoveAssessmentSnapshot>,
     cube_reviews: &[&ReviewDecision],
     filter: MoveHistoryFilter,
+    player_filter: Option<i32>,
 ) -> Vec<InterleavedMoveRow> {
     let mut rows = Vec::new();
     let pos_by_id: HashMap<Uuid, &Position> = positions.iter().map(|p| (p.id, p)).collect();
+    let matches_player = |player: i32| player_filter.is_none_or(|wanted| wanted == player);
 
     let match_cube_review = |mv: &StoredMove| -> Option<&ReviewDecision> {
         cube_reviews
@@ -329,7 +331,7 @@ pub fn build_interleaved_move_rows(
                     let assessment = assessments.get(&pid).cloned();
                     let sev = assessment.as_ref().map(|a| a.severity);
                     last_checker_id = Some(pid);
-                    if filter.matches_severity(sev) {
+                    if filter.matches_severity(sev) && matches_player(pos.player) {
                         rows.push(InterleavedMoveRow::Checker {
                             position: pos.clone(),
                             assessment,
@@ -339,7 +341,7 @@ pub fn build_interleaved_move_rows(
             } else if mv.kind == "cube" {
                 let review = match_cube_review(mv).filter(|r| r.review_position.is_some());
                 let sev = review.and_then(|r| parse_severity(&r.decision.severity));
-                if filter.matches_severity(sev) {
+                if filter.matches_severity(sev) && matches_player(mv.player) {
                     rows.push(InterleavedMoveRow::CubeAction {
                         move_id: Some(mv.id),
                         game_no: mv.game_no,
@@ -363,7 +365,7 @@ pub fn build_interleaved_move_rows(
     if positions.is_empty() {
         for review in cube_reviews {
             let sev = parse_severity(&review.decision.severity);
-            if filter.matches_severity(sev) {
+            if filter.matches_severity(sev) && matches_player(review.decision.player) {
                 rows.push(InterleavedMoveRow::CubeAction {
                     move_id: review.move_id,
                     game_no: review.game_no,
@@ -385,7 +387,7 @@ pub fn build_interleaved_move_rows(
     for pos in positions {
         let assessment = assessments.get(&pos.id).cloned();
         let sev = assessment.as_ref().map(|a| a.severity);
-        if filter.matches_severity(sev) {
+        if filter.matches_severity(sev) && matches_player(pos.player) {
             rows.push(InterleavedMoveRow::Checker {
                 position: pos.clone(),
                 assessment,
@@ -1262,26 +1264,74 @@ impl MonotonicRemainingTimer {
     }
 }
 
-// ── 3-Engine Candidate Comparison Model ──────────────────────────────────────
+// ── 5-Engine Candidate Comparison Model ──────────────────────────────────────
 
-/// Slot index in the 3-engine comparison matrix: XG (imported), GNUbg, NeonGammon.
+/// Slot index in the 5-engine comparison matrix: XG (imported), GNUbg,
+/// NeonGammon, TachiAI, and PureTD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompareEngineSlot {
     Xg,
     Gnubg,
     NeonGammon,
+    Tachiai,
+    Puretd,
 }
 
 impl CompareEngineSlot {
-    pub const ALL: [Self; 3] = [Self::Xg, Self::Gnubg, Self::NeonGammon];
+    pub const COUNT: usize = 5;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Xg,
+        Self::Gnubg,
+        Self::NeonGammon,
+        Self::Tachiai,
+        Self::Puretd,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Xg => "XG",
             Self::Gnubg => "GNUbg",
             Self::NeonGammon => "NeonGammon",
+            Self::Tachiai => "TachiAI",
+            Self::Puretd => "PureTD",
         }
     }
+
+    pub const fn sort_column(self) -> &'static str {
+        match self {
+            Self::Xg => "delta:xg",
+            Self::Gnubg => "delta:gnubg",
+            Self::NeonGammon => "delta:neongammon",
+            Self::Tachiai => "delta:tachiai",
+            Self::Puretd => "delta:puretd",
+        }
+    }
+
+    pub fn from_sort_column(column: &str) -> Option<Self> {
+        match column {
+            "delta:gnubg" => Some(Self::Gnubg),
+            "delta:neongammon" => Some(Self::NeonGammon),
+            "delta:tachiai" => Some(Self::Tachiai),
+            "delta:puretd" => Some(Self::Puretd),
+            _ => None,
+        }
+    }
+}
+
+/// Optional user override for displaying match-play equities as EMG or MWC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EquityDisplayMode {
+    Emg,
+    Mwc,
+}
+
+/// Compact match-wide checker error reference for cross-game `E`/`Shift+E` stepping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchErrorRef {
+    pub game_no: i32,
+    pub position_id: Uuid,
+    pub player: i32,
+    pub severity: MoveSeverity,
 }
 
 /// Filter criteria for the Cube tab decision list.

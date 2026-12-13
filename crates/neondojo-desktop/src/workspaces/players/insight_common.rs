@@ -841,58 +841,16 @@ pub(super) fn category_label(locale: Locale, category: InsightCategory) -> &'sta
 }
 
 pub(super) fn theme_label(locale: Locale, theme: CheckerTheme) -> &'static str {
-    t(
-        locale,
-        match theme {
-            CheckerTheme::Hitting => "themeHitting",
-            CheckerTheme::MakingPoints => "themeMakingPoints",
-            CheckerTheme::BackCheckers => "themeBackCheckers",
-            CheckerTheme::Safety => "themeSafety",
-            CheckerTheme::Flexibility => "themeFlexibility",
-            CheckerTheme::Race => "themeRace",
-            CheckerTheme::Bearoff => "bearoffTheme",
-            CheckerTheme::Other => "themeOther",
-        },
-    )
+    crate::review::checker_theme_label(locale, theme)
 }
 
 pub(super) fn note_label(locale: Locale, note: CoachNote) -> &'static str {
-    t(
-        locale,
-        match note {
-            CoachNote::MissedHit => "noteMissedHit",
-            CoachNote::MissedLooseHit => "noteMissedLooseHit",
-            CoachNote::NeedlessHit => "noteNeedlessHit",
-            CoachNote::MissedPoint => "noteMissedPoint",
-            CoachNote::TooBold => "noteTooBold",
-            CoachNote::TooSafe => "noteTooSafe",
-            CoachNote::RanTooSoon => "noteRanTooSoon",
-            CoachNote::StayedBack => "noteStayedBack",
-            CoachNote::BrokeAnchor => "noteBrokeAnchor",
-            CoachNote::Stacking => "noteStacking",
-            CoachNote::MissedPrime => "noteMissedPrime",
-        },
-    )
+    crate::review::coach_note_label(locale, note)
 }
 
 /// What a coach's note advises.
 pub(super) fn note_advice(locale: Locale, note: CoachNote) -> &'static str {
-    t(
-        locale,
-        match note {
-            CoachNote::MissedHit => "adviceMissedHit",
-            CoachNote::MissedLooseHit => "adviceMissedLooseHit",
-            CoachNote::NeedlessHit => "adviceNeedlessHit",
-            CoachNote::MissedPoint => "adviceMissedPoint",
-            CoachNote::TooBold => "adviceTooBold",
-            CoachNote::TooSafe => "adviceTooSafe",
-            CoachNote::RanTooSoon => "adviceRanTooSoon",
-            CoachNote::StayedBack => "adviceStayedBack",
-            CoachNote::BrokeAnchor => "adviceBrokeAnchor",
-            CoachNote::Stacking => "adviceStacking",
-            CoachNote::MissedPrime => "adviceMissedPrime",
-        },
-    )
+    crate::review::coach_note_advice(locale, note)
 }
 
 pub(super) fn cube_kind_label(locale: Locale, kind: MistakeKind) -> &'static str {
@@ -900,18 +858,7 @@ pub(super) fn cube_kind_label(locale: Locale, kind: MistakeKind) -> &'static str
 }
 
 pub(super) fn score_situation_label(locale: Locale, situation: ScoreSituation) -> &'static str {
-    t(
-        locale,
-        match situation {
-            ScoreSituation::Money => "scoreMoney",
-            ScoreSituation::Dmp => "scoreDmp",
-            ScoreSituation::GammonGo => "scoreGammonGo",
-            ScoreSituation::GammonSave => "scoreGammonSave",
-            ScoreSituation::Trailing => "scoreTrailing",
-            ScoreSituation::Even => "scoreEven",
-            ScoreSituation::Leading => "scoreLeading",
-        },
-    )
+    crate::review::score_situation_label(locale, situation)
 }
 
 #[cfg(test)]

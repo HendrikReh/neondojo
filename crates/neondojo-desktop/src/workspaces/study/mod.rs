@@ -31,9 +31,10 @@ use tab_view::StudyTabView;
 use self::common::{
     ALL_CARDS_DECK, DEFAULT_CARD_PREVIEW_WIDTH, DEFAULT_STUDY_BOARD_WIDTH, MAX_CARD_PREVIEW_WIDTH,
     MAX_STUDY_BOARD_WIDTH, MIN_CARD_PREVIEW_WIDTH, MIN_STUDY_BOARD_WIDTH, StudyTab,
-    clamp_new_cards_per_day, clamp_preview_width, clamp_preview_width_for_viewport,
-    clamp_study_board_width, clamp_study_board_width_for_viewport, game_plan_label,
-    mistake_kind_label, update_local_ui_state,
+    WITHOUT_DECK_ID, clamp_new_cards_per_day, clamp_preview_width,
+    clamp_preview_width_for_viewport, clamp_study_board_width,
+    clamp_study_board_width_for_viewport, game_plan_from_str, game_plan_label, game_plan_slug,
+    mistake_kind_label, parse_and_clamp_new_cards_per_day, update_local_ui_state,
 };
 use self::flashcards::{
     AnkiSyncOverviewCallbacks, AnkiSyncOverviewModalState, BatchCardAction, BatchDeckPicker,
@@ -52,8 +53,9 @@ use self::history::{
     HistoryCallbacks, PracticeHistoryState, SelectedHistoryEntry, render_practice_history,
 };
 use self::mistakes::{
-    MistakePracticeCallbacks, MistakePracticeModalState, MistakesCallbacks, RecurringMistakesState,
-    open_mistake_practice_modal, render_recurring_mistakes,
+    DEFAULT_MIN_LOSS, InspectorHit, MistakePracticeCallbacks, MistakePracticeModalState,
+    MistakesCallbacks, RecurringMistakesState, open_mistake_practice_modal,
+    render_recurring_mistakes,
 };
 use self::overview::{
     OverviewCallbacks, StudyOverviewState, default_study_player, render_study_overview,
@@ -64,7 +66,7 @@ use self::reports::{
 };
 use super::scope_picker::{PlayerPicker, database_scope_picker};
 use crate::app_context::{DesktopAppContext, themed_board};
-use crate::events::WorkspaceEvent;
+use crate::events::{DecisionSearchPreset, WorkspaceEvent};
 use crate::i18n::{
     current_locale, format_domain_error, format_facade_task_result, format_task_interruption,
 };
@@ -87,6 +89,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     base::StyledExt, component::WindowExt, component::input::InputState, div, px,
 };
+use neondojo::checker_themes::CheckerTheme;
 use neondojo::configuration::ConfigurationLocale;
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
@@ -97,8 +100,12 @@ use neondojo::learning::{
     RoundAnswer, SaveCardTopic, ScoreAnswer, SyncAction, SyncActionRequest, TagCard,
     TransferRequest,
 };
+use neondojo::player_insights::ScoreSituation;
 use neondojo::practice::evaluation::{CubeOfferAction, CubeResponseAction, PracticeAnswer};
-use neondojo::recurring_mistakes::{MistakeAttemptRequest, MistakeKind, MistakePracticeRequest};
+use neondojo::recurring_mistakes::{
+    DecisionSearchQuery, LossDirection, MistakeAttemptRequest, MistakeKind, MistakePracticeRequest,
+    MistakeReference,
+};
 use neondojo::study::ReportQuery;
 use neondojo_board::themes::ThemeAtlasCache;
 use neondojo_board::{BoardEvent, BoardView};
@@ -113,6 +120,29 @@ fn locale_to_config_locale(locale: Locale) -> ConfigurationLocale {
     match locale {
         Locale::De => ConfigurationLocale::De,
         Locale::En => ConfigurationLocale::En,
+    }
+}
+
+/// Explicit scope passed into `launch_mistake_practice_scoped` so Overview never
+/// inherits hidden filters from the Recurring Mistakes tab.
+#[derive(Debug, Clone)]
+pub(super) struct MistakePracticeScope {
+    pub player: String,
+    pub database_id: Option<Uuid>,
+    pub min_loss: Option<f64>,
+    pub theme: Option<CheckerTheme>,
+    pub score_situation: Option<ScoreSituation>,
+}
+
+impl MistakePracticeScope {
+    pub fn overview_default(player: &str) -> Self {
+        Self {
+            player: player.to_string(),
+            database_id: None,
+            min_loss: Some(DEFAULT_MIN_LOSS),
+            theme: None,
+            score_situation: None,
+        }
     }
 }
 
@@ -165,6 +195,7 @@ pub struct StudyWorkspace {
     // Broadcast dirty flags set while workspace is hidden and flushed on set_visible(true)
     assessment_dirty_while_hidden: bool,
     anki_sync_dirty_while_hidden: bool,
+    library_dirty_while_hidden: bool,
 
     // Abortable read/write task slots, monotonic generation counters & live push tasks
     _board_subs: Vec<Subscription>,
@@ -181,6 +212,9 @@ pub struct StudyWorkspace {
     assessment_task: Option<Task<()>>,
     assessment_gen: u64,
     mistakes_read: Option<Task<()>>,
+    min_loss_debounce_task: Option<Task<()>>,
+    inspector_load_task: Option<Task<()>>,
+    inspector_load_gen: u64,
     unanalyzed_read: Option<Task<()>>,
     history_load_task: Option<Task<()>>,
     pub(super) fsrs_next_task: Option<Task<()>>,
@@ -237,6 +271,12 @@ impl StudyWorkspace {
         });
         let report_board = cx.new(|cx| {
             let mut bv = BoardView::new("study-report-board", Arc::clone(&atlas));
+            bv.set_theme_config(initial_board_cfg.clone(), cx);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
+            bv
+        });
+        let inspector_board = cx.new(|cx| {
+            let mut bv = BoardView::new("study-mistakes-inspector-board", Arc::clone(&atlas));
             bv.set_theme_config(initial_board_cfg, cx);
             crate::app_context::bind_localized_board_labels(&mut bv, cx);
             bv
@@ -385,10 +425,123 @@ impl StudyWorkspace {
         .detach();
         let practice_round = PracticeRoundState::new(round_board, window, cx);
         let reports = StudyReportsState::new(report_board);
-        let mistakes = RecurringMistakesState::new(window, cx);
+        let ws_weak = cx.weak_entity();
+        let on_min_loss_change: mistakes::MinLossChangeCallback =
+            Rc::new(move |canonical: &str, _, cx| {
+                let next_val = canonical.to_string();
+                let _ = ws_weak.update(cx, |this, cx| {
+                    this.on_mistake_min_loss_changed(next_val, cx);
+                });
+            });
+        let mut mistakes = RecurringMistakesState::new(
+            inspector_board,
+            Some(on_min_loss_change),
+            local.study.mistakes_min_loss.as_deref(),
+            window,
+            cx,
+        );
+        if let Some(db_str) = local.study.mistakes_database_id.as_deref()
+            && let Ok(db_id) = Uuid::parse_str(db_str)
+        {
+            mistakes.database_id = Some(db_id);
+        }
+        if let Some(plan_str) = local.study.mistakes_game_plan.as_deref() {
+            mistakes.game_plan = game_plan_from_str(plan_str);
+        }
         let history = PracticeHistoryState::new(cx);
 
         use gpui_kit::component::input::{InputEvent, InputState};
+        // PressEnter handlers across Overview and Flashcards inputs
+        cx.subscribe_in(
+            &overview.new_cards_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let raw = input.read(cx).value();
+                    if let Some(val) = parse_and_clamp_new_cards_per_day(raw.as_ref()) {
+                        this.save_new_cards_per_day(val, window, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+        for filter_input in [
+            &flashcards.q_input,
+            &flashcards.player_input,
+            &flashcards.tag_input,
+            &flashcards.topics_input,
+            &flashcards.comment_input,
+            &flashcards.position_id_input,
+        ] {
+            cx.subscribe_in(
+                filter_input,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.flashcards
+                            .update(cx, |state, cx| state.sync_filters_from_inputs(cx));
+                        this.flashcards.as_mut(cx).page = 1;
+                        this.load_cards_only(cx);
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+        }
+        cx.subscribe_in(
+            &flashcards.new_deck_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let name = input.read(cx).value().trim().to_string();
+                    if !name.is_empty() {
+                        this.create_deck_from_input(name, window, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &flashcards.topic_name_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let name = input.read(cx).value().trim().to_string();
+                    if !name.is_empty() {
+                        this.save_topic_from_input(name, window, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &flashcards.edit_tag_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let tag = input.read(cx).value().trim().to_string();
+                    if !tag.is_empty() {
+                        this.apply_tag_to_selection(true, tag, window, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &mistakes.min_loss_input,
+            window,
+            |this, _, event: &crate::ui::decimal_input::DecimalInputCommit, _, cx| {
+                this.min_loss_debounce_task = None;
+                let canonical = event.0.clone();
+                this.mistakes.as_mut(cx).min_loss_canonical = canonical.clone();
+                update_local_ui_state(cx, |s| s.study.mistakes_min_loss = Some(canonical));
+                this.load_mistakes(cx);
+                this.reload_mistake_inspector_if_open(cx);
+                cx.notify();
+            },
+        )
+        .detach();
+
         let report_find_input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(
             &report_find_input,
@@ -415,14 +568,23 @@ impl StudyWorkspace {
         )
         .detach();
 
+        let restored_tab = local
+            .study
+            .active_tab
+            .as_deref()
+            .and_then(StudyTab::from_id)
+            .unwrap_or(StudyTab::Overview);
+        let restored_player = local.study.selected_player.clone().unwrap_or_default();
+        let player_chosen_manually = !restored_player.trim().is_empty();
+
         let mut ws = Self {
             visible: true,
             tab_views: Default::default(),
-            active_tab: StudyTab::Overview,
+            active_tab: restored_tab,
             focus_handle: cx.focus_handle(),
             configured_player: String::new(),
-            selected_player: String::new(),
-            player_chosen_manually: false,
+            selected_player: restored_player,
+            player_chosen_manually,
             overview_player_picker: {
                 let picker = PlayerPicker::new(window, cx, Self::set_selected_player);
                 cx.new(|_| picker)
@@ -461,6 +623,7 @@ impl StudyWorkspace {
             last_viewport_width: 0.0,
             assessment_dirty_while_hidden: false,
             anki_sync_dirty_while_hidden: false,
+            library_dirty_while_hidden: false,
             _board_subs: vec![fsrs_sub, round_sub],
             _push_tasks: Vec::new(),
             overview_read: None,
@@ -475,6 +638,9 @@ impl StudyWorkspace {
             assessment_task: None,
             assessment_gen: 0,
             mistakes_read: None,
+            min_loss_debounce_task: None,
+            inspector_load_task: None,
+            inspector_load_gen: 0,
             unanalyzed_read: None,
             history_load_task: None,
             fsrs_next_task: None,
@@ -503,12 +669,13 @@ impl StudyWorkspace {
                     self.study_board_width = clamp_study_board_width(saved_width);
                 }
                 if self.initialized_backend {
-                    match self.active_tab {
-                        StudyTab::Flashcards => self.load_decks_and_cards(cx),
-                        StudyTab::Overview => self.load_overview(cx),
-                        _ => {}
-                    }
+                    self.library_dirty_while_hidden = false;
+                    self.refresh_active_tab(cx);
                 }
+            } else if std::mem::take(&mut self.library_dirty_while_hidden)
+                && self.initialized_backend
+            {
+                self.refresh_active_tab(cx);
             }
             if std::mem::take(&mut self.assessment_dirty_while_hidden)
                 && self.reports.read(cx).open_report_id.is_some()
@@ -524,6 +691,32 @@ impl StudyWorkspace {
             }
         }
         cx.notify();
+    }
+
+    /// Marks the Study workspace dirty after library or analysis job mutations,
+    /// refreshing immediately when visible or deferring until next `set_visible(true)`.
+    pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.initialized_backend {
+            return;
+        }
+        if self.visible {
+            self.refresh_active_tab(cx);
+        } else {
+            self.library_dirty_while_hidden = true;
+        }
+    }
+
+    pub(super) fn refresh_active_tab(&mut self, cx: &mut Context<Self>) {
+        match self.active_tab {
+            StudyTab::Overview => self.load_overview(cx),
+            StudyTab::Flashcards => self.load_decks_and_cards(cx),
+            StudyTab::Reports => self.load_reports(false, cx),
+            StudyTab::Mistakes => {
+                self.load_mistakes(cx);
+                self.reload_mistake_inspector_if_open(cx);
+            }
+            StudyTab::History => self.load_history(cx),
+        }
     }
 
     /// Updates all Study workspace boards with a new board/checker/cube/dice theme.
@@ -550,6 +743,11 @@ impl StudyWorkspace {
         self.reports
             .read(cx)
             .preview_board_view
+            .clone()
+            .update(cx, |bv, cx| bv.set_theme_config(config.clone(), cx));
+        self.mistakes
+            .read(cx)
+            .inspector_board_view
             .clone()
             .update(cx, |bv, cx| bv.set_theme_config(config, cx));
         cx.notify();
@@ -709,6 +907,10 @@ impl Render for StudyWorkspace {
         }
         self.last_viewport_width = f32::from(window.bounds().size.width);
         self.try_init_backend(cx);
+        if let Some(sync_val) = self.overview.read(cx).pending_input_sync {
+            self.overview
+                .update(cx, |ov, cx| ov.sync_new_cards_input(sync_val, window, cx));
+        }
 
         let palette = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);

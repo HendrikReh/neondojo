@@ -4,7 +4,7 @@ mod sqlite;
 pub(crate) use sqlite::{
     analysis_statuses as library_analysis_statuses_on_connection, browse_library,
     library_analysis_statuses_on_library, library_match, library_matches,
-    unrated_match_ids_on_library,
+    unanalyzed_match_ids_on_library, unrated_match_ids_on_library,
 };
 
 // Select the PR source independently of any active whole-match job.
@@ -20,10 +20,24 @@ pub(crate) const RESULT_STATES: &[&str] = &[
     "black_won",
     "draw",
 ];
+pub(crate) const ANALYSIS_STATUS_FILTERS: &[&str] = &[
+    "none",
+    "imported",
+    "partial",
+    "completed",
+    "failed",
+    "active",
+];
 
 pub(crate) fn valid_match_points_range(min: Option<i32>, max: Option<i32>) -> bool {
     min.is_none_or(|v| v >= 0)
         && max.is_none_or(|v| v >= 0)
+        && min.zip(max).is_none_or(|(a, b)| a <= b)
+}
+
+pub(crate) fn valid_pr_range(min: Option<f64>, max: Option<f64>) -> bool {
+    min.is_none_or(|v| v.is_finite() && v >= 0.0)
+        && max.is_none_or(|v| v.is_finite() && v >= 0.0)
         && min.zip(max).is_none_or(|(a, b)| a <= b)
 }
 
@@ -43,10 +57,14 @@ pub(crate) fn sort_spec(sort: &str) -> Option<(&'static str, &'static str)> {
         "black" => ("lower(m.black)", "text"),
         "match_length" => ("m.match_length", "integer"),
         "tournament" => ("lower(nullif(m.tournament,''))", "text"),
+        "round" => ("lower(nullif(m.round,''))", "text"),
         "place" => ("lower(nullif(m.place,''))", "text"),
         "play_mode" => ("m.play_mode", "text"),
         "format" => ("lower(m.format)", "text"),
         "position_count" => ("m.position_count", "integer"),
+        "game_count" => ("game_count", "bigint"),
+        "white_net_luck" => ("ml.white_luck - ml.black_luck", "float8"),
+        "black_net_luck" => ("ml.black_luck - ml.white_luck", "float8"),
         "analysis_status" => ("analysis.status", "text"),
         "tags" => ("lower(nullif(array_to_string(a.tags,', '),''))", "text"),
         "comment" => ("lower(nullif(a.comment,''))", "text"),
@@ -116,7 +134,8 @@ struct BrowsePlan {
     scope: String,
     occurrences: bool,
     compact: bool,
-    sort_uses_analysis: bool,
+    uses_analysis: bool,
+    sort_uses_luck: bool,
 }
 
 impl BrowsePlan {
@@ -140,6 +159,7 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
         &p.round,
         &p.place,
         &p.match_name,
+        &p.format,
     ] {
         bounded_text(v)?;
     }
@@ -177,6 +197,15 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     if !valid_match_points_range(p.match_points_min, p.match_points_max) {
         return Err(ApiError::invalid("Invalid match points range"));
     }
+    if !valid_pr_range(p.pr_min, p.pr_max) {
+        return Err(ApiError::invalid("Invalid PR range"));
+    }
+    if p.analysis_status
+        .as_deref()
+        .is_some_and(|v| !ANALYSIS_STATUS_FILTERS.contains(&v))
+    {
+        return Err(ApiError::invalid("Invalid analysis_status filter"));
+    }
     if p.match_type
         .as_deref()
         .is_some_and(|v| !MATCH_TYPES.contains(&v))
@@ -204,6 +233,9 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     let compact = ["tags", "comment"].contains(&sort.as_str());
     let sort_uses_analysis =
         ["white_pr", "black_pr", "analysis_status", "player_pr"].contains(&sort.as_str());
+    let filters_use_analysis =
+        p.analysis_status.is_some() || p.pr_min.is_some() || p.pr_max.is_some();
+    let sort_uses_luck = ["white_net_luck", "black_net_luck"].contains(&sort.as_str());
     Ok((
         BrowsePlan {
             sort,
@@ -215,7 +247,8 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
             scope,
             occurrences,
             compact,
-            sort_uses_analysis,
+            uses_analysis: sort_uses_analysis || filters_use_analysis,
+            sort_uses_luck,
         },
         after,
     ))
@@ -226,7 +259,11 @@ const NULLABLE_SORTS: &[&str] = &[
     "played_at",
     "white_pr",
     "black_pr",
+    "white_net_luck",
+    "black_net_luck",
     "tournament",
+    "round",
+    "place",
     "analysis_status",
     "tags",
     "comment",

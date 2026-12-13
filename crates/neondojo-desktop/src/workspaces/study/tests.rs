@@ -499,6 +499,9 @@ fn groups_decks_hierarchically_and_filters_preserving_active_deck() {
         version: 1,
         card_count: 5,
         due_count: 2,
+        review_due_count: 1,
+        new_count: 1,
+        today_due_count: 2,
         created_at: now,
     };
     let decks = vec![
@@ -644,6 +647,9 @@ fn attempted_move(game: i32, notation: &str) -> neondojo::play::PlayDecision {
     let mut decision =
         crate::workspaces::play::tests::make_pending_decision("move", false, "error");
     decision.game_no = game;
+    if notation.eq_ignore_ascii_case("no double") {
+        decision.action = Some("roll".into());
+    }
     decision.notation = Some(notation.to_owned());
     decision.attempts.push(neondojo::play::PlayAttempt {
         rating_decisions: None,
@@ -667,7 +673,40 @@ fn phase6_attempts_match_the_first_nonempty_record_by_game_and_ascii_notation() 
     let expected = [Some(first.id), None, Some(other.id), None];
     session.decisions = vec![other, empty, first, attempted_move(1, "no double")];
     let entries = reports::human_review_decisions(&session);
-    let attempts = reports::review_attempts(&session, &entries);
+    let attempts = reports::review_attempts(&session, &entries, &Default::default());
+    assert_eq!(
+        attempts
+            .iter()
+            .map(|d| d.map(|record| record.id))
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn phase6_attempts_prefer_archived_turns_and_consume_repeated_moves_once() {
+    let (mut session, history) = archived_match(1, 5);
+    let mut positions = build_learning_review_positions(session.review.as_ref().unwrap(), &history);
+    // Only the first turn has resolved positions. Later rows must fall back
+    // to the next unused occurrence of the same kind and notation.
+    positions.retain(|_, pos| pos.history_index == 0);
+    let mut later = attempted_move(1, "13/10 24/23");
+    later.history_index = 2;
+    let mut first = attempted_move(1, "13/10 24/23");
+    first.history_index = 0;
+    let mut cube = attempted_move(1, "no double");
+    cube.history_index = 0;
+    let expected = [
+        Some(cube.id),
+        Some(first.id),
+        None,
+        Some(later.id),
+        None,
+        None,
+    ];
+    session.decisions = vec![later, first, cube];
+    let entries = reports::human_review_decisions(&session);
+    let attempts = reports::review_attempts(&session, &entries, &positions);
     assert_eq!(
         attempts
             .iter()
@@ -683,25 +722,26 @@ fn phase6_study_benchmark() {
     use crate::workspaces::measure_workspace;
     let (mut session, history) = archived_match(24, 80);
     for game in 1..=24 {
-        for _ in 0..40 {
-            session.decisions.push(attempted_move(game, "no double"));
-            session.decisions.push(attempted_move(game, "13/10 24/23"));
+        for turn in (0..80).step_by(2) {
+            for notation in ["no double", "13/10 24/23"] {
+                let mut record = attempted_move(game, notation);
+                record.history_index = (game as usize - 1) * 80 + turn;
+                session.decisions.push(record);
+            }
         }
     }
     let entries = reports::human_review_decisions(&session);
+    let review = session.review.as_ref().unwrap();
+    let positions = build_learning_review_positions(review, &history);
+    assert_eq!(positions.len(), 3840);
     assert!(
-        reports::review_attempts(&session, &entries)
+        reports::review_attempts(&session, &entries, &positions)
             .iter()
             .all(Option::is_some)
     );
     measure_workspace("attempts", 10, || {
-        reports::review_attempts(&session, &entries)
+        reports::review_attempts(&session, &entries, &positions)
     });
-    let review = session.review.as_ref().unwrap();
-    assert_eq!(
-        build_learning_review_positions(review, &history).len(),
-        3840
-    );
     assert_eq!(reports::human_review_decisions(&session).len(), 1920);
     measure_workspace("archive", 12, || {
         build_learning_review_positions(review, &history)
@@ -741,6 +781,7 @@ fn parses_assessment_evidence_refs_and_groups_money_sessions() {
         first_attempt_rating: Some(5.2),
         assisted: false,
         analysis_plies: 3,
+        has_assessment: false,
     };
     let list = vec![
         mk_rep(money_session, 0, Some(2)),
@@ -771,7 +812,42 @@ fn study_card_question(kind: &str) -> CardQuestion {
         due_at: Utc::now(),
         review_count: 0,
         tags_version: 1,
+        stability: None,
+        difficulty: None,
+        last_review: None,
+        game_plan: None,
     }
+}
+
+#[test]
+fn study_analysis_links_distinguish_checker_and_cube_on_the_same_move() {
+    let mut card = study_card_question("checker");
+    let pid = Uuid::new_v4();
+    card.source = Some(neondojo::learning::CardSource {
+        xg2anki: None,
+        kind: "native".into(),
+        job_id: None,
+        analysis_id: None,
+        imported_analysis_id: None,
+        match_id: Uuid::new_v4(),
+        position_id: Some(pid),
+        game_no: 3,
+        decision_no: Some(5),
+    });
+    assert!(
+        matches!(common::AnalysisLink::from_card(&card).unwrap().event(),
+        WorkspaceEvent::OpenMatchInAnalysis {position_id:Some(id), decision_no:None, game_no:Some(3),..} if id == pid)
+    );
+    card.kind = "cube_offer".into();
+    assert!(matches!(
+        common::AnalysisLink::from_card(&card).unwrap().event(),
+        WorkspaceEvent::OpenMatchInAnalysis {
+            position_id: None,
+            decision_no: Some(5),
+            game_no: Some(3),
+            ..
+        }
+    ));
 }
 
 fn cube_practice_round(kind: &str) -> neondojo::learning::PracticeRound {
@@ -1122,6 +1198,9 @@ async fn manage_deck_picker_updates_rename_and_disarms_delete(cx: &mut gpui_kit:
                     version: 1,
                     card_count: 1,
                     due_count: 0,
+                    review_due_count: 0,
+                    new_count: 0,
+                    today_due_count: 0,
                     created_at: Utc::now(),
                 })
                 .into();
@@ -1174,6 +1253,9 @@ async fn batch_deck_picker_uses_eligible_destinations(cx: &mut gpui_kit::TestApp
                     version: 1,
                     card_count: 1,
                     due_count: 0,
+                    review_due_count: 0,
+                    new_count: 0,
+                    today_due_count: 0,
                     created_at: Utc::now(),
                 })
                 .into();
@@ -1484,6 +1566,13 @@ fn independent_only_checkboxes_share_the_saved_study_filter(cx: &mut gpui_kit::T
         window.render_frame(cx);
         assert!(window.find(remove).visible());
         assert!(cx.global::<LocalUiState>().study.independent_only);
+        assert_eq!(
+            study
+                .read(cx)
+                .mistake_group_query(GamePlan::Opening, MistakeKind::Checker, cx)
+                .independent_only,
+            Some(true)
+        );
         window.click("study-tab-overview", cx);
         window.render_frame(cx);
         assert_eq!(window.find(overview).checked(), Some(true));
@@ -1525,6 +1614,7 @@ async fn headless_study_searches_all_players_and_databases(cx: &mut gpui_kit::Te
                         created_at: Utc::now(),
                         updated_at: Utc::now(),
                         match_count: 0,
+                        analyzed_count: 0,
                     })
                     .collect();
                 ws.selected_player = players[0].clone();
@@ -1757,6 +1847,9 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
                     version: 1,
                     card_count: 10,
                     due_count: 2,
+                    review_due_count: 2,
+                    new_count: 0,
+                    today_due_count: 2,
                     created_at: now,
                 })
                 .collect();
@@ -1774,6 +1867,10 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
                     id: deck.id,
                     name: deck.name.clone(),
                 }),
+                reviews_today: 0,
+                retention_7d: None,
+                streak_days: 0,
+                upcoming_7d: [0; 7],
             });
             cx.notify();
         });
@@ -1809,6 +1906,10 @@ async fn headless_study_renders_all_5_tabs_anki_scoping_and_assessment_ref_chips
                             due_at: Utc::now(),
                             review_count: 0,
                             tags_version: 1,
+                            stability: None,
+                            difficulty: None,
+                            last_review: None,
+                            game_plan: None,
                         }),
                         counts: ReviewCounts {
                             total: 1,
@@ -2207,6 +2308,10 @@ async fn fsrs_conflict_reload_clears_active_card_and_switches_anki_scoping(
                     due_at: Utc::now(),
                     review_count: 0,
                     tags_version: 1,
+                    stability: None,
+                    difficulty: None,
+                    last_review: None,
+                    game_plan: None,
                 }),
                 counts: ReviewCounts {
                     total: 1,
@@ -2258,6 +2363,10 @@ async fn fsrs_conflict_reload_clears_active_card_and_switches_anki_scoping(
                     due_at: Utc::now(),
                     review_count: 2,
                     tags_version: 1,
+                    stability: None,
+                    difficulty: None,
+                    last_review: None,
+                    game_plan: None,
                 }),
                 counts: ReviewCounts {
                     total: 1,
@@ -2332,6 +2441,10 @@ async fn flashcards_preview_splitter_drag_grows_board_proportionally_and_persist
                             due_at: Utc::now(),
                             review_count: 0,
                             tags_version: 1,
+                            stability: None,
+                            difficulty: None,
+                            last_review: None,
+                            game_plan: None,
                         },
                         browse: CardBrowseContext::default(),
                     }],
@@ -2456,6 +2569,10 @@ async fn fsrs_and_practice_round_board_splitter_drag_grows_board_and_resets(
         due_at: Utc::now(),
         review_count: 1,
         tags_version: 1,
+        stability: None,
+        difficulty: None,
+        last_review: None,
+        game_plan: None,
     };
 
     cx.update_window(window, |_, window, cx| {
@@ -3085,4 +3202,241 @@ fn anki_history_failures_end_loading_and_ignore_other_decks() {
     state.finish_history_load(retry, Ok(Vec::new()));
     state.finish_history_load(current, Err("stale failure".into()));
     assert!(!state.history_loading && state.history_error.is_none());
+}
+
+#[test]
+fn native_match_context_decodes_match_score_crawford_money_cube_and_dice() {
+    use neondojo::backgammon::ids::{Field, MatchId};
+
+    // 7-point match, 2-away vs 3-away, Crawford, 2-cube owned by player 0, dice 6-1
+    let mut match_bits = MatchId::decode("AAAAAAAAAAAA").unwrap();
+    match_bits.set(Field::LENGTH, 7);
+    match_bits.set(Field::SCORE_0, 5); // 2-away
+    match_bits.set(Field::SCORE_1, 4); // 3-away
+    match_bits.set(Field::CRAWFORD, 1);
+    match_bits.set(Field::CUBE_LOG2, 1); // 2-cube
+    match_bits.set(Field::CUBE_OWNER, 0);
+    match_bits.set(Field::TURN, 0);
+    match_bits.set(Field::DIE_0, 6);
+    match_bits.set(Field::DIE_1, 1);
+
+    let pos = Position {
+        cube_enabled: Some(true),
+        id: Uuid::new_v4(),
+        match_uuid: Uuid::new_v4(),
+        ordinal: 1,
+        game_no: 1,
+        ply: 1,
+        player: 0,
+        dice: vec![6, 1],
+        board: initial_board().to_vec(),
+        position_id: "4HPwATDgc/ABMA".into(),
+        gnubg_match_id: match_bits.encode(),
+        notation: String::new(),
+    };
+    let ctx = common::decode_match_context(&pos, None).expect("decoded point match");
+    assert_eq!(ctx.match_length, 7);
+    assert_eq!(ctx.away, Some([2, 3]));
+    assert!(ctx.crawford);
+    assert_eq!(ctx.cube_value, 2);
+    assert_eq!(ctx.cube_owner, Some(0));
+    assert_eq!(ctx.dice, Some([6, 1]));
+
+    let badges = common::format_match_context_badges(
+        &ctx,
+        &["Alice".into(), "Bob".into()],
+        "checker",
+        Locale::En,
+    );
+    let joined = badges.join(" | ");
+    assert!(joined.contains("7-point"), "missing match length: {joined}");
+    assert!(joined.contains("2a / 3a"), "missing away scores: {joined}");
+    assert!(joined.contains("Crawford"), "missing Crawford: {joined}");
+    assert!(joined.contains("Cube 2"), "missing cube: {joined}");
+    assert!(joined.contains("6-1"), "missing roll: {joined}");
+
+    // Money game (match_length == 0), centered 1-cube, cube offer
+    let mut money_bits = MatchId::decode("AAAAAAAAAAAA").unwrap();
+    money_bits.set(Field::LENGTH, 0);
+    money_bits.set(Field::CUBE_LOG2, 0);
+    money_bits.set(Field::CUBE_OWNER, 3);
+    let money_pos = Position {
+        dice: vec![],
+        gnubg_match_id: money_bits.encode(),
+        ..pos
+    };
+    let money_ctx = common::decode_match_context(&money_pos, None).expect("decoded money");
+    assert_eq!(money_ctx.match_length, 0);
+    assert_eq!(money_ctx.away, None);
+    assert_eq!(money_ctx.cube_owner, None);
+    let money_badges = common::format_match_context_badges(
+        &money_ctx,
+        &["Alice".into(), "Bob".into()],
+        "cube_offer",
+        Locale::En,
+    );
+    let money_joined = money_badges.join(" | ");
+    assert!(
+        money_joined.contains("Money"),
+        "expected Money label: {money_joined}"
+    );
+    assert!(
+        !money_joined.contains("0 pt") && !money_joined.contains("0-point"),
+        "must never render 0-point: {money_joined}"
+    );
+}
+
+#[test]
+fn engine_display_name_maps_puretd_and_tachiai_cleanly() {
+    assert_eq!(common::engine_display_name("neongammon"), "NeonGammon");
+    assert_eq!(common::engine_display_name("gnubg"), "GNUbg");
+    assert_eq!(common::engine_display_name("puretd"), "PureTD");
+    assert_eq!(common::engine_display_name("tachiai"), "TachiAI");
+}
+
+#[gpui_kit::test]
+fn flashcards_table_and_preview_render_merged_user_card_tags_and_match_context(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use neondojo::learning::{CardBrowseContext, CardBrowseItem, CardDeck, CardPage};
+
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+
+    let card_id = Uuid::new_v4();
+    cx.update_window(window, |_, window, cx| {
+        study.update(cx, |ws, cx| {
+            ws.select_tab(StudyTab::Flashcards, window, cx);
+            ws.flashcards.update(cx, |fc, cx| {
+                let browse = CardBrowseContext {
+                    decks: vec![CardDeck {
+                        id: Uuid::new_v4(),
+                        name: "Opening Drills".into(),
+                    }],
+                    tags: vec!["opening".into()],
+                    card_tags: vec!["user-blitz".into(), "opening".into()],
+                    comment_excerpt: "Remember to slot the 5-point".into(),
+                    ..Default::default()
+                };
+                let mut card = study_card_question("checker");
+                card.id = card_id;
+                card.position = Some(opening_checker_position());
+                card.players = ["Alice".into(), "Bob".into()];
+                let item = CardBrowseItem { card, browse };
+                assert_eq!(
+                    common::merged_card_tags(&item),
+                    vec!["opening".to_string(), "user-blitz".to_string()]
+                );
+                fc.card_page = Some(CardPage {
+                    items: vec![item],
+                    next_cursor: None,
+                    total: 1,
+                });
+                fc.preview_card_id = Some(card_id);
+                fc.sync_preview_visuals(true, cx);
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("study-card-preview-pane").visible());
+        assert!(
+            window.find("study-preview-match-context").visible(),
+            "native card preview must render match context badge strip"
+        );
+        assert!(
+            window.find("study-preview-tags").visible(),
+            "native card preview must render merged user card_tags + tags"
+        );
+        assert!(
+            window.find("study-preview-metadata").visible(),
+            "native card preview must render metadata including browse.decks"
+        );
+        assert!(
+            window.find("study-preview-comment-excerpt").visible(),
+            "native card preview must render browse.comment_excerpt"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn overview_new_cards_input_defaults_to_10_and_syncs_from_summary(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, study) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| StudyWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            study
+                .read(cx)
+                .overview
+                .read(cx)
+                .new_cards_input
+                .read(cx)
+                .value()
+                .as_ref(),
+            "10",
+            "default new_cards_per_day input must match backend default (10)"
+        );
+        // Simulate backend returning new_cards_per_day = 25
+        study.update(cx, |ws, cx| {
+            {
+                let mut ov = ws.overview.as_mut(cx);
+                ov.summary = Some(neondojo::learning::LearningSummary {
+                    card_count: 5,
+                    due_count: 2,
+                    review_due_count: 1,
+                    new_count: 1,
+                    new_cards_per_day: 25,
+                    new_available_today: 1,
+                    today_count: 2,
+                    next_due_at: None,
+                    next_deck: None,
+                    reviews_today: 4,
+                    retention_7d: Some(0.85),
+                    streak_days: 3,
+                    upcoming_7d: [2, 1, 0, 1, 0, 0, 0],
+                });
+                ov.pending_input_sync = Some(25);
+            }
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            study
+                .read(cx)
+                .overview
+                .read(cx)
+                .new_cards_input
+                .read(cx)
+                .value()
+                .as_ref(),
+            "25",
+            "new_cards_input must sync to backend summary value on render"
+        );
+        assert_eq!(
+            window.find("study-save-new-cards-per-day").disabled(),
+            Some(true),
+            "Save limit must remain disabled once input matches backend value"
+        );
+        assert!(
+            window.find("study-overview-retention-strip").visible(),
+            "FSRS retention & forecast strip must render when summary has retention/upcoming data"
+        );
+    })
+    .unwrap();
 }

@@ -19,7 +19,13 @@ use uuid::Uuid;
 
 const DB_SELECT: &str = "SELECT d.id, d.name, d.description, d.version, d.is_default,
     d.is_system, d.created_at, d.updated_at,
-    (SELECT count(*) FROM matches m WHERE m.database_id = d.id)
+    (SELECT count(*) FROM matches m WHERE m.database_id = d.id),
+    (SELECT count(*) FROM matches m WHERE m.database_id = d.id AND NOT m.collection_only
+        AND (EXISTS (SELECT 1 FROM jobs j WHERE j.match_uuid = m.id
+                AND j.source_revision = m.source_revision
+                AND j.kind = 'match' AND j.game_no IS NULL AND j.status = 'completed')
+            OR EXISTS (SELECT 1 FROM imported_analyses a WHERE a.match_uuid = m.id
+                AND a.kind IN ('checker', 'cube') AND nd_analysis_has_values(a.data))))
     FROM databases d";
 
 fn database(row: &Row<'_>) -> rusqlite::Result<Database> {
@@ -33,6 +39,7 @@ fn database(row: &Row<'_>) -> rusqlite::Result<Database> {
         created_at: row.get::<_, Micros>(6)?.0,
         updated_at: row.get::<_, Micros>(7)?.0,
         match_count: row.get(8)?,
+        analyzed_count: row.get(9)?,
     })
 }
 
@@ -274,7 +281,7 @@ pub(super) fn bulk_job_statuses_in(
     let sql = format!(
         "SELECT unhex(r.value), j.match_uuid, coalesce(j.status, 'missing'),
              coalesce(j.progress, 0), coalesce(j.completed_games, 0),
-             coalesce(j.total_games, 0)
+             coalesce(j.total_games, 0), j.error
          FROM json_each(?1) r
          LEFT JOIN jobs j ON j.id = unhex(r.value) AND j.kind = 'match'
              AND j.game_no IS NULL
@@ -292,6 +299,7 @@ pub(super) fn bulk_job_statuses_in(
                 progress: row.get(3)?,
                 completed_games: row.get(4)?,
                 total_games: row.get(5)?,
+                error: row.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

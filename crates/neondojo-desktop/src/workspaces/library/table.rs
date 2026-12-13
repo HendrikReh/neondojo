@@ -11,11 +11,12 @@ use crate::ui::pagination::{NumberedSearchPagination, rows_per_page};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::dialogs::BatchDialogKind;
 use crate::workspaces::library::state::{
-    ColumnLayoutState, clone_database_match, database_display_name, resumable_session_id,
+    ColumnLayoutState, clone_database_match, database_display_name, format_library_analysis_status,
+    resumable_session_id,
 };
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, TestSupportExt,
+    StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
     component::{Disableable, checkbox::Checkbox},
     div,
@@ -34,7 +35,7 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
-        let has_occurrences = self.filters.has_position_filter();
+        let has_occurrences = self.applied_filters.has_position_filter();
         let active_db_label = self
             .selected_database_id
             .and_then(|id| self.databases.iter().find(|d| d.id == id))
@@ -133,7 +134,8 @@ impl LibraryWorkspace {
                     })
                     .when_some(bulk_progress_badge, |el, (badge, has_errors)| {
                         let finished = !self.bulk_tracker.has_active_jobs();
-                        let ent = entity.clone();
+                        let ent_toggle = entity.clone();
+                        let ent_dismiss = entity.clone();
                         el.child(
                             div()
                                 .id("library-bulk-progress-pill")
@@ -152,7 +154,11 @@ impl LibraryWorkspace {
                                     p.selected
                                 })
                                 .border_1()
-                                .border_color(p.border)
+                                .border_color(if self.show_bulk_queue_popover {
+                                    p.accent
+                                } else {
+                                    p.border
+                                })
                                 .text_meta()
                                 .text_color(if has_errors {
                                     p.warning_text
@@ -161,7 +167,18 @@ impl LibraryWorkspace {
                                 } else {
                                     p.accent
                                 })
-                                .child(badge)
+                                .child(
+                                    gpui_kit::base::Button::new("library-bulk-progress-toggle")
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            ent_toggle.update(cx, |this, cx| {
+                                                this.show_bulk_queue_popover =
+                                                    !this.show_bulk_queue_popover;
+                                                cx.notify();
+                                            });
+                                        })
+                                        .child(badge),
+                                )
                                 .when(finished, |inner| {
                                     inner.child(
                                         gpui_kit::base::Button::new(
@@ -170,7 +187,8 @@ impl LibraryWorkspace {
                                         .accessibility_label(I18n::t(locale, "library", "close"))
                                         .cursor_pointer()
                                         .on_click(move |_, _, cx| {
-                                            ent.update(cx, |this, cx| {
+                                            ent_dismiss.update(cx, |this, cx| {
+                                                this.show_bulk_queue_popover = false;
                                                 this.bulk_tracker.dismiss_if_finished();
                                                 this.persist_library_prefs(cx);
                                                 cx.notify();
@@ -245,9 +263,21 @@ impl LibraryWorkspace {
                     })
                     .child({
                         let ent = entity.clone();
+                        crate::ui::panel_toggle(
+                            "library-inspector-toggle-btn",
+                            I18n::t(locale, "library", "matchInspector"),
+                            Some(ActionIconName::View),
+                            self.inspector_open,
+                        )
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |this, cx| this.toggle_inspector(cx));
+                        })
+                    })
+                    .child({
+                        let ent = entity.clone();
                         ActionButton::new("library-refresh-btn")
                             .icon(ActionIconName::Refresh)
-                            .tooltip(I18n::t(locale, "workspace", "retry"))
+                            .tooltip(I18n::t(locale, "library", "refresh"))
                             .dense_nav()
                             .palette(p)
                             .disabled(self.facade.is_none() || self.loading_matches)
@@ -263,11 +293,11 @@ impl LibraryWorkspace {
             .v_flex()
             .gap(px(8.0))
             .child(toolbar)
+            .when(self.show_bulk_queue_popover, |el| {
+                el.child(self.render_bulk_queue_popover(p, locale, cx))
+            })
             .when(self.show_column_picker, |el| {
                 el.child(self.render_column_picker_popover(p, locale, cx))
-            })
-            .when(!self.selection.is_empty(), |el| {
-                el.child(self.render_batch_bar(p, locale, cx))
             })
             .when_some(self.last_batch_banner.as_ref(), |el, result| {
                 let (kind, msg) = match result {
@@ -300,6 +330,218 @@ impl LibraryWorkspace {
                         }),
                 )
             })
+    }
+
+    fn render_bulk_queue_popover(
+        &self,
+        p: NeonPalette,
+        locale: Locale,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entity = cx.entity();
+        let jobs = self.bulk_tracker.jobs_in_scope(self.selected_database_id);
+        let active_ids = self
+            .bulk_tracker
+            .active_jobs_in_scope(self.selected_database_id);
+        let failed_match_ids = self
+            .bulk_tracker
+            .failed_match_ids(self.selected_database_id);
+
+        let mut rows = div()
+            .id("library-bulk-queue-rows")
+            .v_flex()
+            .gap(px(4.0))
+            .max_h(px(220.0))
+            .overflow_y_scroll();
+
+        for (idx, job) in jobs.iter().enumerate() {
+            let job_id = job.id;
+            let is_active = matches!(job.status.as_str(), "queued" | "running" | "loading");
+            let match_title = job
+                .match_id
+                .and_then(|mid| {
+                    self.bulk_tracker
+                        .match_label(mid)
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            self.matches
+                                .iter()
+                                .find(|m| m.id == mid)
+                                .map(|m| format!("#{} · {} — {}", m.match_no, m.white, m.black))
+                        })
+                })
+                .unwrap_or_else(|| job.id.to_string());
+            let status_text = if job.status == "running" {
+                format!(
+                    "{} · {}% ({}/{})",
+                    format_library_analysis_status(Some(&job.status), locale),
+                    job.progress,
+                    job.completed_games,
+                    job.total_games
+                )
+            } else {
+                format_library_analysis_status(Some(&job.status), locale).to_string()
+            };
+            let status_color = match job.status.as_str() {
+                "completed" => p.success_text,
+                "failed" => p.danger_text,
+                "running" | "queued" => p.accent,
+                _ => p.muted,
+            };
+            let ent_cancel = entity.clone();
+
+            rows = rows.child(
+                div()
+                    .id(SharedString::from(format!("library-bulk-job-row-{idx}")))
+                    .v_flex()
+                    .gap(px(2.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(5.0))
+                    .bg(p.surface_alt)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(match_title),
+                            )
+                            .child(
+                                div()
+                                    .text_micro()
+                                    .tabular_nums()
+                                    .text_color(status_color)
+                                    .child(status_text),
+                            )
+                            .when(is_active && self.facade.is_some(), |el| {
+                                el.child(
+                                    ActionButton::new(SharedString::from(format!(
+                                        "library-bulk-cancel-job-{idx}"
+                                    )))
+                                    .icon(ActionIconName::Cancel)
+                                    .tooltip(I18n::t(locale, "library", "cancelJob"))
+                                    .variant(ActionButtonVariant::Danger)
+                                    .dense_nav()
+                                    .palette(p)
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            ent_cancel.update(cx, |this, cx| {
+                                                this.cancel_bulk_jobs(vec![job_id], cx);
+                                            });
+                                        },
+                                    ),
+                                )
+                            }),
+                    )
+                    .when_some(
+                        job.error.as_deref().filter(|s| !s.trim().is_empty()),
+                        |el, err| {
+                            el.child(
+                                div()
+                                    .text_micro()
+                                    .text_color(p.danger_text)
+                                    .whitespace_normal()
+                                    .child(err.to_string()),
+                            )
+                        },
+                    ),
+            );
+        }
+
+        div()
+            .id("library-bulk-queue-popover")
+            .test_support()
+            .v_flex()
+            .gap(px(8.0))
+            .p(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(p.border_strong)
+            .bg(p.surface)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(I18n::t(locale, "library", "bulkAnalysisQueue")),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when(
+                                !failed_match_ids.is_empty() && self.facade.is_some(),
+                                |el| {
+                                    let ent = entity.clone();
+                                    let ids = failed_match_ids.clone();
+                                    el.child(
+                                        ActionButton::new("library-bulk-queue-retry-failed")
+                                            .icon(ActionIconName::Refresh)
+                                            .label(I18n::t(locale, "library", "retryAnalysis"))
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                let ids = ids.clone();
+                                                ent.update(cx, |this, cx| {
+                                                    this.show_bulk_queue_popover = false;
+                                                    this.start_bulk_analysis(ids, cx);
+                                                });
+                                            }),
+                                    )
+                                },
+                            )
+                            .when(!active_ids.is_empty() && self.facade.is_some(), |el| {
+                                let ent = entity.clone();
+                                let ids = active_ids.clone();
+                                el.child(
+                                    ActionButton::new("library-bulk-queue-cancel-all")
+                                        .icon(ActionIconName::Cancel)
+                                        .label(I18n::t(locale, "library", "cancelAllJobs"))
+                                        .variant(ActionButtonVariant::Danger)
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| {
+                                            let ids = ids.clone();
+                                            ent.update(cx, |this, cx| {
+                                                this.cancel_bulk_jobs(ids, cx);
+                                            });
+                                        }),
+                                )
+                            })
+                            .child({
+                                let ent = entity.clone();
+                                ActionButton::new("library-bulk-queue-close")
+                                    .icon(ActionIconName::Close)
+                                    .tooltip(I18n::t(locale, "library", "close"))
+                                    .variant(ActionButtonVariant::Ghost)
+                                    .dense_nav()
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent.update(cx, |this, cx| {
+                                            this.show_bulk_queue_popover = false;
+                                            cx.notify();
+                                        });
+                                    })
+                            }),
+                    ),
+            )
+            .child(rows)
     }
 
     fn render_column_picker_popover(
@@ -530,6 +772,7 @@ impl LibraryWorkspace {
         let resume_session = single.as_ref().and_then(resumable_session_id);
         let (analyzable, unavailable_count) = self.selection.partition_analyzable();
         let can_mutate = self.selection.can_mutate_membership() && self.facade.is_some();
+        let can_delete = self.selection.can_delete() && self.facade.is_some();
         let can_copy = self.selection.can_copy() && self.facade.is_some();
         let can_export = self.selection.can_export() && self.facade.is_some();
         let can_tags = self.facade.is_some();
@@ -737,7 +980,7 @@ impl LibraryWorkspace {
                             .icon(ActionIconName::Delete)
                             .label(I18n::t(locale, "library", "delete"))
                             .variant(ActionButtonVariant::Danger)
-                            .disabled(!can_mutate)
+                            .disabled(!can_delete)
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 ent.update(cx, |this, cx| {
@@ -770,7 +1013,7 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
-        let has_occurrences = self.filters.has_position_filter();
+        let has_occurrences = self.applied_filters.has_position_filter();
         let total_pages = self
             .total_matches
             .map(|t| (t.max(0) as usize).div_ceil(self.page_size))
@@ -786,10 +1029,11 @@ impl LibraryWorkspace {
                 })
                 .into_any_element()
         } else if self.matches.is_empty() && !self.loading_matches {
-            let has_filters = self.filters.has_active_filters();
+            let has_filters = self.applied_filters.has_active_filters();
             let in_single_db = self.selected_database_id.is_some();
             let ent_clear = entity.clone();
             let ent_all = entity.clone();
+            let ent_import = entity.clone();
             let actions = div()
                 .h_flex()
                 .gap(px(8.0))
@@ -806,12 +1050,25 @@ impl LibraryWorkspace {
                             }),
                     )
                 })
+                .when(!has_filters && self.facade.is_some(), |el| {
+                    el.child(
+                        ActionButton::new("library-empty-import-btn")
+                            .icon(ActionIconName::Import)
+                            .label(I18n::t(locale, "app", "app.importPlain"))
+                            .primary()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent_import.update(cx, |this, cx| {
+                                    this.prompt_import_files(cx);
+                                });
+                            }),
+                    )
+                })
                 .when(in_single_db, |el| {
                     el.child(
                         ActionButton::new("library-empty-all-dbs-btn")
                             .icon(ActionIconName::Deck)
                             .label(I18n::t(locale, "library", "searchAllDatabases"))
-                            .primary()
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 ent_all.update(cx, |this, cx| this.select_database(None, cx));
@@ -886,6 +1143,9 @@ impl LibraryWorkspace {
                 )))
             })
             .child(table_content)
+            .when(!self.selection.is_empty(), |el| {
+                el.child(self.render_batch_bar(p, locale, cx))
+            })
             .child(footer)
     }
 }

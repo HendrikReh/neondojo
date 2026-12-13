@@ -7,8 +7,9 @@ use crate::{
     model::Position,
     position_bookmarks::{self, PositionBookmark},
     position_browser::{
-        self, CreatePositionFilter, PositionAnalysisReadiness, PositionBrowserPage,
-        PositionFilterDefinition, SavedPositionFilter, UpdatePositionFilter,
+        self, CreateDecisionSearch, CreatePositionFilter, PositionAnalysisReadiness,
+        PositionBrowserPage, PositionFilterDefinition, SavedDecisionSearch, SavedPositionFilter,
+        UpdateDecisionSearch, UpdatePositionFilter,
     },
     position_editor::{self, PositionSetup},
     recurring_mistakes::{self, DecisionSearchPage, DecisionSearchQuery},
@@ -128,6 +129,47 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             position_browser::delete_saved_filter(&self.state, id, expected_version).await
+        })
+    }
+
+    // ── Saved Decision Searches ──────────────────────────────────────────────
+
+    pub fn list_saved_decision_searches(&self) -> FacadeFuture<'_, Vec<SavedDecisionSearch>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::list_saved_decision_searches(&self.state).await
+        })
+    }
+
+    pub fn save_decision_search(
+        &self,
+        input: CreateDecisionSearch,
+    ) -> FacadeFuture<'_, SavedDecisionSearch> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::create_saved_decision_search(&self.state, input).await
+        })
+    }
+
+    pub fn update_saved_decision_search(
+        &self,
+        id: Uuid,
+        input: UpdateDecisionSearch,
+    ) -> FacadeFuture<'_, SavedDecisionSearch> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::update_saved_decision_search(&self.state, id, input).await
+        })
+    }
+
+    pub fn delete_saved_decision_search(
+        &self,
+        id: Uuid,
+        expected_version: i64,
+    ) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_browser::delete_saved_decision_search(&self.state, id, expected_version).await
         })
     }
 

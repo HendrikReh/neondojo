@@ -38,32 +38,102 @@ impl DecisionKind {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CubeStage {
+    InitialDouble,
+    Redouble,
+    InitialTake,
+    RecubeTake,
+}
+
+impl CubeStage {
+    pub const ALL: [Self; 4] = [
+        Self::InitialDouble,
+        Self::Redouble,
+        Self::InitialTake,
+        Self::RecubeTake,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::InitialDouble => "initial_double",
+            Self::Redouble => "redouble",
+            Self::InitialTake => "initial_take",
+            Self::RecubeTake => "recube_take",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|stage| stage.label() == label)
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionSearchQuery {
     /// Exact player name, ignoring case and surrounding spaces.
-    pub player: String,
+    /// Omit or leave blank to search across all players in scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<DecisionKind>,
     /// Only errors of this type; implies a positive loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mistake_kind: Option<MistakeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_plan: Option<GamePlan>,
     /// Minimum normalized equity loss; 0 includes correct decisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_loss: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_loss: Option<f64>,
     /// Points the deciding player still needs; match play only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away: Option<i32>,
     /// Points the opponent still needs; match play only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opponent_away: Option<i32>,
     /// Cube value before the decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cube_value: Option<i32>,
     /// self, opponent or centered, relative to the deciding player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cube_owner: Option<CubeOwnerFilter>,
     /// Order by equity loss; the largest loss comes first by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<LossDirection>,
     /// One-based page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    /// Optional checker tactical theme filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::checker_themes::CheckerTheme>,
+    /// Optional checker coach-note bit filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coach_note: Option<crate::checker_themes::CoachNote>,
+    /// Optional match-score situation filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_situation: Option<crate::player_insights::ScoreSituation>,
+    /// Inclusive lower bound on `decision_index.played_on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played_from: Option<chrono::NaiveDate>,
+    /// Inclusive upper bound on `decision_index.played_on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played_to: Option<chrono::NaiveDate>,
+    /// When true, exclude assisted/bot-assisted matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independent_only: Option<bool>,
+    /// Optional Crawford-game filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crawford: Option<bool>,
+    /// Optional cube-stage filter (initial double / redouble / initial take / recube take).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cube_stage: Option<CubeStage>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -102,6 +172,9 @@ pub enum DecisionSearchSort {
     #[default]
     Loss,
     Source,
+    GamePlan,
+    Theme,
+    PlayedOn,
 }
 
 impl DecisionSearchSort {}
@@ -205,10 +278,10 @@ impl DecisionHit {
     }
 }
 
-/// One validated decision search: $1 the player's lowercase names, $2 the
+/// One validated decision search: $1 the player's lowercase names (optional), $2 the
 /// database, then the filters.
 pub(super) struct Search {
-    pub(super) player: Vec<String>,
+    pub(super) player: Option<Vec<String>>,
     pub(super) database: Option<Uuid>,
     pub(super) kind: Option<&'static str>,
     pub(super) mistake: Option<&'static str>,
@@ -219,6 +292,14 @@ pub(super) struct Search {
     pub(super) opponent_away: Option<i32>,
     pub(super) cube_value: Option<i32>,
     pub(super) owner: Option<&'static str>,
+    pub(super) theme: Option<&'static str>,
+    pub(super) score_situation: Option<&'static str>,
+    pub(super) coach_note_bit: Option<i64>,
+    pub(super) played_from: Option<String>,
+    pub(super) played_to: Option<String>,
+    pub(super) independent_only: bool,
+    pub(super) crawford: Option<bool>,
+    pub(super) cube_stage: Option<&'static str>,
     pub(super) direction: LossDirection,
     pub(super) sort: DecisionSearchSort,
     pub(super) page: usize,
@@ -226,18 +307,28 @@ pub(super) struct Search {
 }
 
 impl Search {
-    /// A validated request whose `player` holds the one validated name it
-    /// asks for; the caller resolves it to the profile's names, then checks
-    /// the database. Name resolution cannot refuse, so the refusals keep
-    /// their order.
+    /// A validated request whose `player` (when supplied) holds the one
+    /// validated name it asks for; the caller resolves it to the profile's
+    /// names, then checks the database. Name resolution cannot refuse, so the
+    /// refusals keep their order.
     pub(super) fn validated(q: DecisionSearchQuery) -> ApiResult<Self> {
-        let player = validate_player(&q.player)?;
+        let player = match q.player.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(vec![validate_player(raw)?]),
+            _ => None,
+        };
         let min_loss = validate_loss(q.min_loss.or(Some(0.0)))?;
         if q.max_loss
             .is_some_and(|max| !max.is_finite() || max < min_loss)
         {
             return Err(ApiError::invalid(
                 "max_loss must be finite and at least min_loss",
+            ));
+        }
+        if let (Some(from), Some(to)) = (q.played_from, q.played_to)
+            && from > to
+        {
+            return Err(ApiError::invalid(
+                "played_from must be on or before played_to",
             ));
         }
         if [q.away, q.opponent_away]
@@ -263,7 +354,7 @@ impl Search {
             )));
         }
         Ok(Self {
-            player: vec![player],
+            player,
             database: q.database_id,
             kind: q.kind.map(DecisionKind::name),
             mistake: q.mistake_kind.map(super::history::kind_name),
@@ -274,6 +365,16 @@ impl Search {
             opponent_away: q.opponent_away,
             cube_value: q.cube_value,
             owner: q.cube_owner.map(CubeOwnerFilter::name),
+            theme: q.theme.map(crate::checker_themes::CheckerTheme::label),
+            score_situation: q
+                .score_situation
+                .map(crate::player_insights::ScoreSituation::label),
+            coach_note_bit: q.coach_note.map(crate::checker_themes::CoachNote::bit),
+            played_from: q.played_from.map(|d| d.format("%Y-%m-%d").to_string()),
+            played_to: q.played_to.map(|d| d.format("%Y-%m-%d").to_string()),
+            independent_only: q.independent_only.unwrap_or(false),
+            crawford: q.crawford,
+            cube_stage: q.cube_stage.map(CubeStage::label),
             direction: q.direction.unwrap_or_default(),
             sort: DecisionSearchSort::Loss,
             page,
@@ -284,6 +385,14 @@ impl Search {
     pub(super) fn offset(&self) -> usize {
         (self.page - 1) * self.limit
     }
+}
+
+pub(crate) fn validate_search_query(q: &DecisionSearchQuery) -> ApiResult<()> {
+    let mut probe = q.clone();
+    probe.page = None;
+    probe.limit = None;
+    let _ = Search::validated(probe)?;
+    Ok(())
 }
 
 pub(crate) async fn search_decisions_sorted_service(

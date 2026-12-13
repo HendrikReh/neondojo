@@ -434,18 +434,28 @@ cargo test --release --locked -p neondojo-desktop --lib -- workspaces::study:: w
 cargo test --release --locked -p neondojo-desktop --lib phase6_ -- --ignored --nocapture --test-threads=1
 ```
 
-The Phase 6 comparison used Apple Silicon release binaries with identical fixtures. The baseline at `69e8fb08` included the test harness and the original clone and linear search operations extracted into helpers. Each value is the median of ten run medians. Each run warmed up once and measured seven batches. The builds alternated first position across pairs.
+The original Phase 6 comparison at `83158e6f` used Apple Silicon release binaries with identical fixtures. The baseline at `69e8fb08` included the test harness and the original clone and linear search operations extracted into helpers. Each value is the median of ten run medians. Each run warmed up once and measured seven batches. The builds alternated first position across pairs.
 
 | Operation | Before | After | Time saved | Faster pairs |
 |---|---:|---:|---:|---:|
 | Resolve archived positions | 5.300 ms | 3.814 ms | 28.0% | 7/10 |
 | Collect human review decisions | 1.585 ms | 0.159 ms | 89.9% | 10/10 |
-| Match attempts to report rows | 0.623 ms | 0.140 ms | 77.5% | 10/10 |
+| Match attempts by notation (original fixture) | 0.623 ms | 0.140 ms | 77.5% | 10/10 |
 | Copy Play session and cached review handles | 309.1 µs | <0.1 µs | >99.9% | 10/10 |
 
 Study uses 24 games with 80 checker turns each, a no-double before each turn, 3,840 decisions, 1,920 human rows and 1,920 attempt records with repeating notation. Batches run 12 archive resolutions, 40 decision collections or 10 attempt lookups over all rows. Play copies the session and review state 100 times per batch with 512 turns and cached before/after boards. Sharing that data reduced the copy to a few nanoseconds in this fixture, so the table reports a bound. Regression tests check buffer identity, revision isolation, game ordering, dice, mismatched history and repeated notation.
 
 The Mac was under load. Median whole-process CPU time for the combined fixtures fell from 423 ms to 170 ms. These timings cover in-memory operations only. They exclude fixture setup from the individual measurements, and exclude rendering, SQLite and engine work throughout.
+
+#### Matching attempts after the Study update
+
+The current benchmark includes archived turn indices. It compares the lookup added in `6fb7a71b` with the Phase 6 index. The timing run used a temporary copy of the linear search with the same action classification as the index. Both returned the same decision IDs for all 1,920 rows. The committed benchmark runs the indexed lookup.
+
+| Operation | Linear search | Indexed lookup | Time saved | Faster pairs |
+|---|---:|---:|---:|---:|
+| Match by game, turn and decision kind | 15.381 ms | 0.426 ms | 97.2% | 10/10 |
+
+The ten pairs alternated execution order within one release binary and used the same batch sizes and median calculation as above. The updated lookup consumes each attempt record once and distinguishes a no-double from a checker move on the same turn. The original notation-only timings describe a different operation.
 
 ### Native play tests
 

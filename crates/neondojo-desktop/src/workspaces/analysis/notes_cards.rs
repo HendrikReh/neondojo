@@ -415,6 +415,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                             if props.saving { "saving" } else { "save" },
                         ))
                         .icon(ActionIconName::Save)
+                        .shortcut("Cmd+S")
                         .primary()
                         .disabled(
                             props.saving
@@ -1276,6 +1277,8 @@ pub struct CardsCallbacks {
     pub on_refresh_suggestions: ClickCb,
     pub on_toggle_suggestion: ActionCb<SuggestionReference>,
     pub on_save_selected_suggestions: ClickCb,
+    pub on_toggle_hide_in_deck: ActionCb<bool>,
+    pub on_open_suggestion: ActionCb<SuggestionReference>,
 }
 
 pub struct CardsViewProps<'a> {
@@ -1290,6 +1293,7 @@ pub struct CardsViewProps<'a> {
     pub suggestions_loading: bool,
     pub selected_suggestions: &'a BTreeSet<SuggestionReference>,
     pub suggestion_boards: &'a HashMap<SuggestionReference, Entity<BoardView>>,
+    pub hide_in_deck: bool,
     pub callbacks: CardsCallbacks,
     pub palette: NeonPalette,
 }
@@ -1408,7 +1412,16 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .child(
                     div()
                         .h_flex()
-                        .gap(px(6.0))
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child({
+                            let on_hide = props.callbacks.on_toggle_hide_in_deck.clone();
+                            gpui_kit::component::switch::Switch::new("cards-hide-in-deck-toggle")
+                                .label(I18n::t(locale, "card-suggestion", "hideInDeck"))
+                                .checked(props.hide_in_deck)
+                                .on_change(move |&checked, w, cx| on_hide(checked, w, cx))
+                        })
                         .child(
                             ActionButton::new("cards-refresh-suggestions")
                                 .label(I18n::t(locale, "card-suggestion", "refresh"))
@@ -1459,18 +1472,33 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                     "empty",
                 )));
         } else {
-            suggestions_box =
-                suggestions_box.children(sug.items.iter().enumerate().map(|(ix, item)| {
-                    render_suggestion_card_row(
-                        ix,
-                        item,
-                        props.selected_suggestions.contains(&item.reference),
-                        props.suggestion_boards.get(&item.reference),
-                        &props.callbacks,
-                        p,
-                        cx,
-                    )
-                }));
+            let visible_items: Vec<&CardSuggestion> = sug
+                .items
+                .iter()
+                .filter(|item| !props.hide_in_deck || !item.in_deck)
+                .collect();
+            if visible_items.is_empty() {
+                suggestions_box =
+                    suggestions_box.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "card-suggestion",
+                        "allInDeck",
+                    )));
+            } else {
+                suggestions_box = suggestions_box.children(
+                    visible_items.into_iter().enumerate().map(|(ix, item)| {
+                        render_suggestion_card_row(
+                            ix,
+                            item,
+                            props.selected_suggestions.contains(&item.reference),
+                            props.suggestion_boards.get(&item.reference),
+                            &props.callbacks,
+                            p,
+                            cx,
+                        )
+                    }),
+                );
+            }
         }
     } else {
         suggestions_box =
@@ -1502,6 +1530,7 @@ fn render_suggestion_card_row(
     let locale = current_locale(cx);
     let r = item.reference;
     let on_toggle = callbacks.on_toggle_suggestion.clone();
+    let on_open = callbacks.on_open_suggestion.clone();
 
     let caption = format!(
         "{} · {}",
@@ -1571,6 +1600,16 @@ fn render_suggestion_card_row(
                     }
                     labels.join(" · ")
                 })),
+        )
+        .child(
+            ActionButton::new(SharedString::from(format!("card-suggestion-open-{ix}")))
+                .label(I18n::t(locale, "card-suggestion", "openOnBoard"))
+                .icon(ActionIconName::Open)
+                .palette(p)
+                .on_click(move |_, w, cx| {
+                    cx.stop_propagation();
+                    on_open(r, w, cx);
+                }),
         );
     gpui_kit::component::checkbox::Checkbox::new(SharedString::from(format!(
         "card-suggestion-{ix}"

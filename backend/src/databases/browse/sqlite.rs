@@ -143,6 +143,9 @@ const BLACK_PR: &str = concat!(
     " THEN coalesce(pr.black_pr, CAST(x.pr_result->>'$.performance_rating.players[1].value' AS REAL)) END"
 );
 
+const WHITE_NET_LUCK: &str = "(ml.white_luck - ml.black_luck)";
+const BLACK_NET_LUCK: &str = "(ml.black_luck - ml.white_luck)";
+
 /// `MATCH_COLUMNS` on a library, for an analyzed row `x`, its match `m`, its
 /// session `ps` and its match note `a`. Read by [`database_match`].
 fn match_columns() -> String {
@@ -162,16 +165,22 @@ fn match_columns() -> String {
          CAST(x.pr_result->>'$.performance_rating.profile' AS TEXT), x.analysis_status,
          (SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id),
          json_array_length(m.import_warnings), coalesce(a.tags, '[]'), coalesce(a.comment, ''),
-         m.metadata_version, pr.white_pr, pr.black_pr, coalesce(a.version, 0)"
+         m.metadata_version, pr.white_pr, pr.black_pr, coalesce(a.version, 0),
+         (SELECT a.profile_id FROM match_players mp JOIN player_aliases a ON a.id = mp.alias_id
+              WHERE mp.match_id = m.id AND mp.side = 0 LIMIT 1),
+         (SELECT a.profile_id FROM match_players mp JOIN player_aliases a ON a.id = mp.alias_id
+              WHERE mp.match_id = m.id AND mp.side = 1 LIMIT 1),
+         {WHITE_NET_LUCK}, {BLACK_NET_LUCK}"
     )
 }
 
-const MATCH_COLUMN_COUNT: usize = 38;
+const MATCH_COLUMN_COUNT: usize = 42;
 
 const SHOWN_JOINS: &str = " FROM shown x JOIN matches m ON m.id = x.id
     LEFT JOIN play_sessions ps ON ps.library_match_id = m.id
     LEFT JOIN annotations a ON a.match_uuid = m.id
-    LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id";
+    LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id
+    LEFT JOIN match_luck ml ON ml.match_id = m.id AND ml.source_revision = m.source_revision";
 
 fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
     let play_mode = row
@@ -203,6 +212,8 @@ fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
         format: row.get(10)?,
         white: row.get(11)?,
         black: row.get(12)?,
+        white_player_id: row.get::<_, Option<Id>>(38)?.map(|id| id.0),
+        black_player_id: row.get::<_, Option<Id>>(39)?.map(|id| id.0),
         match_length: row.get(13)?,
         position_count: row.get(14)?,
         created_at: row.get::<_, Micros>(15)?.0,
@@ -227,6 +238,8 @@ fn database_match(row: &Row<'_>) -> rusqlite::Result<DatabaseMatch> {
         version: row.get(34)?,
         white_pr_override: row.get(35)?,
         black_pr_override: row.get(36)?,
+        white_net_luck: row.get(40)?,
+        black_net_luck: row.get(41)?,
         annotation_version: row.get(37)?,
     })
 }
@@ -312,6 +325,47 @@ pub(crate) async fn unrated_match_ids_on_library(
         .await
 }
 
+/// Matches in `database_id` (or all collections when `None`) that can be
+/// analyzed and have no queued, running, or completed whole-match analysis
+/// for their current source revision and no reviewable imported analysis.
+/// Newest played/imported first.
+pub(crate) async fn unanalyzed_match_ids_on_library(
+    library: &Store,
+    database_id: Option<Uuid>,
+) -> ApiResult<Vec<Uuid>> {
+    library
+        .read(move |db| -> ApiResult<_> {
+            let mut q = Sql::default();
+            q.push(concat!(
+                "SELECT m.id FROM matches m",
+                " LEFT JOIN play_sessions ps ON ps.library_match_id = m.id",
+                " WHERE NOT m.collection_only",
+                "   AND ps.paused_from_database_id IS NULL",
+                "   AND (ps.id IS NULL OR NOT ",
+                active_competition_sqlite!("ps"),
+                ")",
+                "   AND NOT EXISTS (SELECT 1 FROM jobs j",
+                "       WHERE j.match_uuid = m.id AND j.source_revision = m.source_revision",
+                "         AND j.kind = 'match' AND j.game_no IS NULL",
+                "         AND j.status IN ('queued', 'running', 'completed'))",
+                "   AND NOT EXISTS (SELECT 1 FROM imported_analyses a",
+                "       WHERE a.match_uuid = m.id AND a.kind IN ('checker', 'cube')",
+                "         AND nd_analysis_has_values(a.data))",
+            ));
+            if let Some(id) = database_id {
+                let id = q.bind(uuid(id));
+                q.push(&format!(" AND m.database_id = {id}"));
+            }
+            q.push(" ORDER BY m.played_on DESC NULLS LAST, m.created_at DESC, m.id");
+            let mut statement = db.prepare(&q.text)?;
+            let rows = statement.query_map(rusqlite::params_from_iter(&q.params), |row| {
+                Ok(row.get::<_, Id>(0)?.0)
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+}
+
 /// [`library_analysis_statuses_on_library`] inside a read the caller holds.
 pub(crate) fn analysis_statuses(
     db: &Connection,
@@ -356,10 +410,13 @@ fn sides_expr(virtual_profile: bool, player: &str) -> String {
 
 /// The SQLite expression of a plan's sort. Analysis sorts read the analyzed
 /// row `x`; player sorts read `sides`.
-fn sort_expr(sort: &str, sides: &str) -> String {
+fn sort_expr(sort: &str, sides: &str, rated: bool) -> String {
     const SCORE: &str = "CASE WHEN m.white_score IS NOT NULL AND m.black_score IS NOT NULL
         THEN (m.white_score << 32) + m.black_score END";
     match sort {
+        "occurrence_database" if rated => "nd_lower(x.occurrence_database_name)".into(),
+        "occurrence_game" if rated => "x.occurrence_game_no".into(),
+        "occurrence_move" if rated => "x.occurrence_move_no".into(),
         "occurrence_database" => "nd_lower(occurrence_db.name)".into(),
         "occurrence_game" => "hit.game_no".into(),
         "occurrence_move" => "hit.ply".into(),
@@ -371,10 +428,14 @@ fn sort_expr(sort: &str, sides: &str) -> String {
         "black" => "nd_lower(m.black)".into(),
         "match_length" => "m.match_length".into(),
         "tournament" => "nd_lower(nullif(m.tournament, ''))".into(),
+        "round" => "nd_lower(nullif(m.round, ''))".into(),
         "place" => "nd_lower(nullif(m.place, ''))".into(),
         "play_mode" => "m.play_mode".into(),
         "format" => "nd_lower(m.format)".into(),
         "position_count" => "m.position_count".into(),
+        "game_count" => "(SELECT count(*) FROM match_games g WHERE g.match_uuid = m.id)".into(),
+        "white_net_luck" => WHITE_NET_LUCK.into(),
+        "black_net_luck" => BLACK_NET_LUCK.into(),
         "analysis_status" => "x.analysis_status".into(),
         "tags" => "nd_lower(nullif((SELECT group_concat(t.value, ', ' ORDER BY t.key)
             FROM json_each(a.tags) t), ''))"
@@ -600,7 +661,51 @@ fn filters(
         let v = q.bind(i64::from(v));
         q.push(&format!(" AND m.match_length <= {v}"));
     }
+    if let Some(has_warnings) = p.has_warnings {
+        if has_warnings {
+            q.push(" AND json_array_length(m.import_warnings) > 0");
+        } else {
+            q.push(" AND json_array_length(m.import_warnings) = 0");
+        }
+    }
+    if let Some(v) = p.format.as_deref().filter(|v| !v.trim().is_empty()) {
+        let v = q.bind(v.trim().to_string());
+        q.push(&format!(" AND nd_lower(m.format) = nd_lower({v})"));
+    }
     Ok(())
+}
+
+/// Filters that depend on resolved analysis status or visible PR values,
+/// applied to the `rated x JOIN matches m LEFT JOIN match_pr_overrides pr
+/// LEFT JOIN play_sessions ps` relation.
+fn analysis_filters(q: &mut Sql, p: &LibraryQuery) {
+    if let Some(status) = p.analysis_status.as_deref() {
+        match status {
+            "none" => q.push(" AND x.analysis_status IS NULL"),
+            "active" => q.push(" AND x.analysis_status IN ('queued', 'running')"),
+            other => {
+                let v = q.bind(other.to_string());
+                q.push(&format!(" AND x.analysis_status = {v}"))
+            }
+        };
+    }
+    if p.pr_min.is_some() || p.pr_max.is_some() {
+        let min_param = p.pr_min.map(|v| q.bind(v));
+        let max_param = p.pr_max.map(|v| q.bind(v));
+        let side_cond = |expr: &str| {
+            let mut cond = format!("{expr} IS NOT NULL");
+            if let Some(min_p) = &min_param {
+                cond.push_str(&format!(" AND {expr} >= {min_p}"));
+            }
+            if let Some(max_p) = &max_param {
+                cond.push_str(&format!(" AND {expr} <= {max_p}"));
+            }
+            cond
+        };
+        let white_cond = side_cond(WHITE_PR);
+        let black_cond = side_cond(BLACK_PR);
+        q.push(&format!(" AND (({white_cond}) OR ({black_cond}))"));
+    }
 }
 
 const OCCURRENCE_JOIN: &str = " JOIN positions hit ON hit.match_uuid = m.id
@@ -612,6 +717,8 @@ const CARRIED_OCCURRENCE_COLUMNS: &str = ", x.occurrence_id, x.occurrence_ordina
     x.occurrence_game_no, x.occurrence_move_no, x.occurrence_database_name";
 const PLAY_JOIN: &str = " LEFT JOIN play_sessions ps ON ps.library_match_id = m.id";
 const NOTE_JOIN: &str = " LEFT JOIN annotations a ON a.match_uuid = m.id";
+const LUCK_JOIN: &str =
+    " LEFT JOIN match_luck ml ON ml.match_id = m.id AND ml.source_revision = m.source_revision";
 
 /// The matches the filters select, before cursor and page.
 fn from_filtered(
@@ -620,6 +727,7 @@ fn from_filtered(
     p: &LibraryQuery,
     player: Option<(&str, bool)>,
     note_join: bool,
+    luck_join: bool,
 ) -> ApiResult<()> {
     q.push(" FROM matches m");
     if plan.occurrences {
@@ -627,6 +735,9 @@ fn from_filtered(
     }
     if note_join {
         q.push(NOTE_JOIN);
+    }
+    if luck_join {
+        q.push(LUCK_JOIN);
     }
     if plan.occurrences {
         q.push(OCCURRENCE_JOIN);
@@ -686,9 +797,9 @@ fn anchor_key(
         .as_ref()
         .map(|(id, virtual_profile)| (id.as_str(), *virtual_profile));
     let sides = player.map(|(id, v)| sides_expr(v, id)).unwrap_or_default();
-    let expr = sort_expr(&plan.sort, &sides);
+    let expr = sort_expr(&plan.sort, &sides, false);
     q.push(&format!("SELECT {expr}"));
-    from_filtered(&mut q, plan, p, player, true)?;
+    from_filtered(&mut q, plan, p, player, true, plan.sort_uses_luck)?;
     let id = q.bind(uuid(c.id));
     q.push(&format!(" AND m.id = {id}"));
     if let Some(o) = &c.occurrence {
@@ -736,14 +847,21 @@ fn browse_on(
         Some(_) => {
             let mut q = Sql::default();
             let player = p.player_scope().map(|(id, v)| (q.bind(uuid(id)), v));
-            q.push("SELECT count(*)");
-            from_filtered(
-                &mut q,
-                plan,
-                p,
-                player.as_ref().map(|(id, v)| (id.as_str(), *v)),
-                false,
-            )?;
+            let player_ref = player.as_ref().map(|(id, v)| (id.as_str(), *v));
+            if plan.uses_analysis {
+                q.push("WITH candidates AS MATERIALIZED (SELECT m.id AS id");
+                from_filtered(&mut q, plan, p, player_ref, false, false)?;
+                q.push(&format!(
+                    "), {} SELECT count(*) FROM rated x JOIN matches m ON m.id = x.id
+                     LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id
+                     LEFT JOIN play_sessions ps ON ps.library_match_id = m.id WHERE true",
+                    analysis_ctes("candidates", "rated")
+                ));
+                analysis_filters(&mut q, p);
+            } else {
+                q.push("SELECT count(*)");
+                from_filtered(&mut q, plan, p, player_ref, false, false)?;
+            }
             Some(
                 db.query_row(&q.text, rusqlite::params_from_iter(&q.params), |row| {
                     row.get::<_, i64>(0)
@@ -757,7 +875,7 @@ fn browse_on(
     let player = p.player_scope().map(|(id, v)| (q.bind(uuid(id)), v));
     let player = player.as_ref().map(|(id, v)| (id.as_str(), *v));
     let sides = player.map(|(id, v)| sides_expr(v, id)).unwrap_or_default();
-    let expr = sort_expr(&plan.sort, &sides);
+    let expr = sort_expr(&plan.sort, &sides, plan.uses_analysis);
     let order = plan.sort_order();
     let occurrence_columns = if plan.occurrences {
         OCCURRENCE_COLUMNS
@@ -770,19 +888,27 @@ fn browse_on(
         ""
     };
     q.push("WITH ");
-    if plan.sort_uses_analysis {
-        // Every matching row needs its analysis before the page can be sorted.
+    if plan.uses_analysis {
+        // Every matching row needs its analysis before filtering or sorting.
         q.push(&format!(
             "candidates AS MATERIALIZED (SELECT m.id AS id{occurrence_columns}"
         ));
-        from_filtered(&mut q, plan, p, player, false)?;
+        from_filtered(&mut q, plan, p, player, false, false)?;
         q.push(&format!(
             "), {}, page AS MATERIALIZED (SELECT x.id{carried}, {expr} AS page_sort
                  FROM rated x JOIN matches m ON m.id = x.id
                  LEFT JOIN match_pr_overrides pr ON pr.match_id = m.id
-                 LEFT JOIN play_sessions ps ON ps.library_match_id = m.id WHERE true",
+                 LEFT JOIN play_sessions ps ON ps.library_match_id = m.id",
             analysis_ctes("candidates", "rated")
         ));
+        if plan.compact {
+            q.push(NOTE_JOIN);
+        }
+        if plan.sort_uses_luck {
+            q.push(LUCK_JOIN);
+        }
+        q.push(" WHERE true");
+        analysis_filters(&mut q, p);
         if let Some((c, key)) = &cursor {
             after_cursor(
                 &mut q,
@@ -802,7 +928,7 @@ fn browse_on(
         q.push(&format!(
             "page AS MATERIALIZED (SELECT m.id AS id{occurrence_columns}, {expr} AS page_sort"
         ));
-        from_filtered(&mut q, plan, p, player, plan.compact)?;
+        from_filtered(&mut q, plan, p, player, plan.compact, plan.sort_uses_luck)?;
         if let Some((c, key)) = &cursor {
             after_cursor(
                 &mut q,

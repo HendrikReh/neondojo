@@ -375,17 +375,25 @@ impl SavedTableLayout {
                 .collect(),
             column_widths: self.column_widths.clone(),
             show_played: self.show_played,
+            ..PositionsUiPrefs::default()
         }
     }
 
-    /// Persists these column preferences into `state.positions` and schedules a
-    /// debounced atomic write when `path` is provided.
+    /// Persists these column preferences into `state.positions` (preserving other
+    /// workspace-level fields such as `active_sub_view`, `decision_visible_columns`,
+    /// and `preview_width`) and schedules a debounced atomic write when `path` is provided.
     pub fn save_to_local_state(
         &self,
         state: &mut LocalUiState,
         path: Option<&Path>,
     ) -> anyhow::Result<()> {
-        state.positions = self.to_prefs();
+        state.positions.visible_columns = self
+            .visible_columns
+            .iter()
+            .map(|c| c.id().to_string())
+            .collect();
+        state.positions.column_widths = self.column_widths.clone();
+        state.positions.show_played = self.show_played;
         if let Some(path) = path {
             state.save_debounced(path);
         }
@@ -511,18 +519,34 @@ pub fn toggle_position_selection(
 
 // ── All Analyzed Decisions Table Columns ─────────────────────────────────────
 
+/// Default visible columns for the All Analyzed Decisions table.
+pub const DEFAULT_DECISION_VISIBLE_COLUMNS: &[DecisionTableColumn] = &[
+    DecisionTableColumn::Match,
+    DecisionTableColumn::Move,
+    DecisionTableColumn::Kind,
+    DecisionTableColumn::Score,
+    DecisionTableColumn::Cube,
+    DecisionTableColumn::Played,
+    DecisionTableColumn::Best,
+    DecisionTableColumn::Loss,
+    DecisionTableColumn::Source,
+];
+
 /// Columns of the All Analyzed Decisions table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DecisionTableColumn {
     Match,
     Move,
     Kind,
+    GamePlan,
+    Theme,
     Score,
     Cube,
     Played,
     Best,
     Loss,
     Source,
+    PlayedOn,
 }
 
 impl DecisionTableColumn {
@@ -530,12 +554,15 @@ impl DecisionTableColumn {
         Self::Match,
         Self::Move,
         Self::Kind,
+        Self::GamePlan,
+        Self::Theme,
         Self::Score,
         Self::Cube,
         Self::Played,
         Self::Best,
         Self::Loss,
         Self::Source,
+        Self::PlayedOn,
     ];
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -548,12 +575,15 @@ impl DecisionTableColumn {
             Self::Match => Sort::Match,
             Self::Move => Sort::Move,
             Self::Kind => Sort::Kind,
+            Self::GamePlan => Sort::GamePlan,
+            Self::Theme => Sort::Theme,
             Self::Score => Sort::Score,
             Self::Cube => Sort::Cube,
             Self::Played => Sort::Played,
             Self::Best => Sort::Best,
             Self::Loss => Sort::Loss,
             Self::Source => Sort::Source,
+            Self::PlayedOn => Sort::PlayedOn,
         }
     }
 
@@ -562,47 +592,62 @@ impl DecisionTableColumn {
             Self::Match => ColumnSpec {
                 id: "match",
                 min_width: 90,
-                default_width: 190,
+                default_width: 176,
             },
             Self::Move => ColumnSpec {
                 id: "move",
-                min_width: 60,
-                default_width: 100,
+                min_width: 48,
+                default_width: 62,
             },
             Self::Kind => ColumnSpec {
                 id: "kind",
                 min_width: 80,
-                default_width: 136,
+                default_width: 124,
+            },
+            Self::GamePlan => ColumnSpec {
+                id: "plan",
+                min_width: 72,
+                default_width: 108,
+            },
+            Self::Theme => ColumnSpec {
+                id: "theme",
+                min_width: 72,
+                default_width: 112,
             },
             Self::Score => ColumnSpec {
                 id: "score",
-                min_width: 70,
-                default_width: 136,
+                min_width: 58,
+                default_width: 88,
             },
             Self::Cube => ColumnSpec {
                 id: "cube",
                 min_width: 44,
-                default_width: 84,
+                default_width: 68,
             },
             Self::Played => ColumnSpec {
                 id: "played",
                 min_width: 60,
-                default_width: 112,
+                default_width: 108,
             },
             Self::Best => ColumnSpec {
                 id: "best",
                 min_width: 60,
-                default_width: 112,
+                default_width: 108,
             },
             Self::Loss => ColumnSpec {
                 id: "loss",
-                min_width: 60,
-                default_width: 96,
+                min_width: 56,
+                default_width: 82,
             },
             Self::Source => ColumnSpec {
                 id: "source",
-                min_width: 90,
-                default_width: 180,
+                min_width: 72,
+                default_width: 104,
+            },
+            Self::PlayedOn => ColumnSpec {
+                id: "playedOn",
+                min_width: 76,
+                default_width: 96,
             },
         }
     }
@@ -612,7 +657,10 @@ impl DecisionTableColumn {
     }
 
     pub const fn is_numeric(self) -> bool {
-        matches!(self, Self::Move | Self::Score | Self::Cube | Self::Loss)
+        matches!(
+            self,
+            Self::Move | Self::Score | Self::Cube | Self::Loss | Self::PlayedOn
+        )
     }
 }
 
@@ -626,13 +674,38 @@ pub struct DecisionTableLayout {
 impl Default for DecisionTableLayout {
     fn default() -> Self {
         Self {
-            visible_columns: DecisionTableColumn::ALL.to_vec(),
+            visible_columns: DEFAULT_DECISION_VISIBLE_COLUMNS.to_vec(),
             column_widths: BTreeMap::new(),
         }
     }
 }
 
 impl DecisionTableLayout {
+    /// Restores sanitized Decision Search visible columns from [`PositionsUiPrefs`].
+    pub fn from_visible_ids(ids: &[String]) -> Vec<DecisionTableColumn> {
+        let mut seen = HashSet::new();
+        for id in ids {
+            if let Some(col) = DecisionTableColumn::from_id(id) {
+                seen.insert(col);
+            }
+        }
+        if seen.is_empty() {
+            DEFAULT_DECISION_VISIBLE_COLUMNS.to_vec()
+        } else {
+            DecisionTableColumn::ALL
+                .iter()
+                .copied()
+                .filter(|col| seen.contains(col))
+                .collect()
+        }
+    }
+
+    pub fn visible_column_ids(&self) -> Vec<String> {
+        self.visible_columns
+            .iter()
+            .map(|c| c.id().to_string())
+            .collect()
+    }
     pub fn width_for(&self, column: DecisionTableColumn) -> u32 {
         let spec = column.spec();
         self.column_widths

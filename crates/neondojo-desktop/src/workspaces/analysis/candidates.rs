@@ -16,7 +16,7 @@ use super::candidate_data::{
 };
 use super::state::{
     Action2Cb, ActionCb, CheckerSubTab, ClickCb, CompareEngineSlot, DiceDistributionSnapshot,
-    DiceRollEntry, DiceTabState, same_roll,
+    DiceRollEntry, DiceTabState, EquityDisplayMode, same_roll,
 };
 use super::{AnalysisWorkspace, comparison_picker::comparison_picker};
 use crate::i18n::current_locale;
@@ -45,17 +45,18 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder,
-    px,
+    px, relative,
 };
 use neondojo::{
     analysis_catalog::{AnalysisCatalogEntry, SelectedPositionAnalysis},
     api::MatchAnalysisEngine,
+    cube_context::MatchEquityConversion,
     model::{DiceStats, Position},
     opening_book::{BookLookup, BookLookupStatus},
 };
 use neondojo_i18n::{
-    I18n, Locale, Param, format_decimal, format_equity, format_percent, format_ply,
-    localize_decision,
+    I18n, Locale, Param, format_decimal, format_equity, format_equity_digits, format_percent,
+    format_ply, localize_decision,
 };
 use uuid::Uuid;
 
@@ -68,6 +69,10 @@ pub struct CheckerCallbacks {
     pub on_recalculate_position: ClickCb,
     pub on_toggle_opening_book: ClickCb,
     pub on_toggle_compare_sort_delta: ActionCb<CompareEngineSlot>,
+    pub on_toggle_compare_precision: ClickCb,
+    pub on_select_equity_display: ActionCb<EquityDisplayMode>,
+    pub on_toggle_hover_preview: ActionCb<bool>,
+    pub on_hover_candidate: ActionCb<Option<String>>,
     pub on_retry_comparison: ClickCb,
     pub on_dice_cell_click: Action2Cb<[u8; 2], Option<String>>,
     pub on_dice_manual_retry: ClickCb,
@@ -90,11 +95,15 @@ pub struct CheckerViewProps<'a> {
     pub opening_book: Option<&'a BookLookup>,
     pub opening_book_expanded: bool,
     pub opening_book_loading: bool,
-    pub compare_slots: [&'a [CheckerCandidate]; 3],
-    pub compare_slot_ids: [&'a Option<String>; 3],
+    pub compare_slots: [&'a [CheckerCandidate]; CompareEngineSlot::COUNT],
+    pub compare_slot_ids: [&'a Option<String>; CompareEngineSlot::COUNT],
     pub catalog_items: &'a [AnalysisCatalogEntry],
     pub catalog_selected: Option<&'a AnalysisCatalogEntry>,
     pub compare_sort_delta: Option<CompareEngineSlot>,
+    pub compare_full_precision: bool,
+    pub equity_display_mode: Option<EquityDisplayMode>,
+    pub hover_preview_enabled: bool,
+    pub checker_rollout_count: usize,
     pub comparison_loading: bool,
     pub comparison_error: Option<&'a str>,
     pub dice_state: &'a DiceTabState,
@@ -103,6 +112,7 @@ pub struct CheckerViewProps<'a> {
     pub observed_rolls_game_only: bool,
     pub has_current_game: bool,
     pub observed_rolls_error: Option<&'a str>,
+    pub players: [SharedString; 2],
     pub callbacks: CheckerCallbacks,
     pub palette: NeonPalette,
 }
@@ -191,12 +201,23 @@ fn checker_rollout_button(
     let mut ranked: Vec<_> = candidates.iter().collect();
     ranked.sort_by_key(|c| c.rank());
     let choices = ranked.into_iter().map(|c| c.preview().to_owned()).collect();
-    super::rollouts::checker_button(
+    let mut btn = super::rollouts::checker_button(
         pos,
         choices,
         props.callbacks.on_preview_candidate.clone(),
         locale,
-    )
+    );
+    if props.checker_rollout_count > 0 {
+        btn = btn
+            .label(I18n::format(
+                locale,
+                "rollouts",
+                "savedCount",
+                &[("count", Param::from(props.checker_rollout_count as i64))],
+            ))
+            .active(true);
+    }
+    btn
 }
 
 fn table_text_width(window: &Window, text: &str, size: f32, weight: FontWeight) -> Pixels {
@@ -247,56 +268,153 @@ fn render_candidates_subtab(
         .first()
         .is_some_and(|first| candidates.iter().any(|c| c.unit != first.unit));
     let played_key = board_key(pos, &pos.notation);
+    let conversion = (!mixed_units)
+        .then(|| MatchEquityConversion::for_match_id(&pos.gnubg_match_id, pos.player))
+        .flatten();
+    let native_unit = candidates.first().map(|c| c.unit.as_str());
+    let can_toggle_unit = conversion.is_some()
+        && matches!(native_unit, Some("cubeful" | "normalized_cubeful" | "mwc"));
+    let display_mode = if can_toggle_unit {
+        props
+            .equity_display_mode
+            .unwrap_or(if native_unit == Some("mwc") {
+                EquityDisplayMode::Mwc
+            } else {
+                EquityDisplayMode::Emg
+            })
+    } else if native_unit == Some("mwc") {
+        EquityDisplayMode::Mwc
+    } else {
+        EquityDisplayMode::Emg
+    };
+    let converted_display = can_toggle_unit
+        && ((display_mode == EquityDisplayMode::Mwc && native_unit != Some("mwc"))
+            || (display_mode == EquityDisplayMode::Emg && native_unit == Some("mwc")));
+
+    let raw_engine = props.position_result.map(|res| res.engine.clone());
+    let caption_text = match props.position_result {
+        Some(res) => {
+            let clean = crate::review::clean_engine_label(&res.engine);
+            let unit_text = candidates.first().map(|c| {
+                if mixed_units {
+                    I18n::t(locale, "candidate", "mixedUnits").to_string()
+                } else if converted_display {
+                    let target = if display_mode == EquityDisplayMode::Mwc {
+                        "MWC"
+                    } else {
+                        I18n::t(locale, "candidate", "normalizedCubeful")
+                    };
+                    format!(
+                        "{target} ({})",
+                        I18n::t(locale, "cube-context", "convertedUnit")
+                    )
+                } else {
+                    c.unit_label(locale).to_string()
+                }
+            });
+            format!(
+                "{clean}{}{}",
+                res.depth
+                    .as_deref()
+                    .map(|d| format!(" · {d}"))
+                    .unwrap_or_default(),
+                unit_text.map(|u| format!(" · {u}")).unwrap_or_default()
+            )
+        }
+        None if props.position_result_loading => {
+            I18n::t(locale, "analysis-catalog", "loading").to_string()
+        }
+        None => I18n::t(locale, "analysis-catalog", "missing").to_string(),
+    };
+
+    let on_unit = props.callbacks.on_select_equity_display.clone();
+    let on_hover_toggle = props.callbacks.on_toggle_hover_preview.clone();
+    let hover_enabled = props.hover_preview_enabled;
+    let caption_el = div()
+        .id("candidates-engine-caption")
+        .test_support()
+        .text_meta()
+        .text_color(p.muted)
+        .truncate()
+        .when_some(
+            raw_engine.filter(|raw| crate::review::clean_engine_label(raw) != raw.trim()),
+            |el, raw| el.tooltip(move |w, cx| Tooltip::new(raw.clone()).build(w, cx)),
+        )
+        .child(caption_text);
 
     let header = div()
+        .id("candidates-action-bar")
+        .test_support()
         .h_flex()
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(px(6.0))
+        .child(caption_el)
         .child(
             div()
-                .text_meta()
-                .text_color(p.muted)
-                .child(match props.position_result {
-                    Some(res) => format!(
-                        "{}{}{}",
-                        res.engine,
-                        res.depth
-                            .as_deref()
-                            .map(|d| format!(" · {d}"))
-                            .unwrap_or_default(),
-                        candidates
-                            .first()
-                            .map(|c| format!(
-                                " · {}",
-                                if mixed_units {
-                                    I18n::t(locale, "candidate", "mixedUnits")
-                                } else {
-                                    c.unit_label(locale)
-                                }
-                            ))
-                            .unwrap_or_default()
-                    ),
-                    None if props.position_result_loading => {
-                        I18n::t(locale, "analysis-catalog", "loading").to_string()
-                    }
-                    None => I18n::t(locale, "analysis-catalog", "missing").to_string(),
-                }),
-        )
-        .when(!candidates.is_empty(), |el| {
-            el.child(checker_rollout_button(props, pos, &candidates, locale))
-        })
-        .when_some(
-            card_action.filter(|_| !candidates.is_empty()),
-            |el, button| el.child(button),
-        )
-        .child(
-            ActionButton::new("recalculate-position-btn")
-                .label(I18n::t(locale, "app", "analysis.recalculate"))
-                .icon(ActionIconName::Refresh)
-                .palette(p)
-                .on_click(move |ev, w, cx| on_recalc(ev, w, cx)),
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.0))
+                .when(can_toggle_unit, |el| {
+                    let on_emg = on_unit.clone();
+                    let on_mwc = on_unit.clone();
+                    el.child(
+                        div()
+                            .id("candidates-unit-toggle")
+                            .test_support()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(
+                                ActionButton::new("candidates-unit-emg")
+                                    .label("EMG")
+                                    .active(display_mode == EquityDisplayMode::Emg)
+                                    .palette(p)
+                                    .on_click(move |_, w, cx| {
+                                        on_emg(EquityDisplayMode::Emg, w, cx)
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("candidates-unit-mwc")
+                                    .label("MWC")
+                                    .active(display_mode == EquityDisplayMode::Mwc)
+                                    .palette(p)
+                                    .on_click(move |_, w, cx| {
+                                        on_mwc(EquityDisplayMode::Mwc, w, cx)
+                                    }),
+                            ),
+                    )
+                })
+                .when(!candidates.is_empty(), |el| {
+                    let hover_cb = on_hover_toggle.clone();
+                    el.child(
+                        ActionButton::new("candidates-hover-preview-btn")
+                            .label(I18n::t(locale, "candidate", "hoverPreview"))
+                            .tooltip(I18n::t(locale, "candidate", "hoverPreviewHint"))
+                            .active(hover_enabled)
+                            .palette(p)
+                            .on_click(move |_, w, cx| hover_cb(!hover_enabled, w, cx)),
+                    )
+                    .child(checker_rollout_button(
+                        props,
+                        pos,
+                        &candidates,
+                        locale,
+                    ))
+                })
+                .when_some(
+                    card_action.filter(|_| !candidates.is_empty()),
+                    |el, button| el.child(button),
+                )
+                .child(
+                    ActionButton::new("recalculate-position-btn")
+                        .label(I18n::t(locale, "app", "analysis.recalculate"))
+                        .icon(ActionIconName::Refresh)
+                        .palette(p)
+                        .on_click(move |ev, w, cx| on_recalc(ev, w, cx)),
+                ),
         );
 
     let table = if candidates.is_empty() {
@@ -338,10 +456,10 @@ fn render_candidates_subtab(
         let layout = table::Layout::new("analysis-candidate-table", cx);
         let widths = layout.widths([
             Fixed(22.),
-            Fixed(move_width.into()),
-            Fixed(72.),
-            Fixed(56.),
-            Fixed(52.),
+            Fill(move_width.into()),
+            Fixed(78.),
+            Fixed(60.),
+            Fixed(58.),
             Fixed(42.),
             Fixed(40.),
             Fixed(38.),
@@ -387,6 +505,7 @@ fn render_candidates_subtab(
                     _ => Key::Missing,
                 }
             });
+        let step_tip_suffix = I18n::t(locale, "candidate", "stepShortcutHint");
         for (ix, (cand, notation, depth, is_played, weight)) in
             candidate_rows.into_iter().enumerate()
         {
@@ -396,8 +515,10 @@ fn render_candidates_subtab(
                 .preview
                 .is_some_and(|p| p.route.eq_ignore_ascii_case(cand.preview()));
             let notation_click = cand.preview().to_owned();
-            let raw_path = notation_click.clone();
+            let notation_hover = notation_click.clone();
+            let raw_path = format!("{notation_click} · {step_tip_suffix}");
             let on_preview = props.callbacks.on_preview_candidate.clone();
+            let on_hover = props.callbacks.on_hover_candidate.clone();
             let rollout_button = cand.rollout.map(|(id, slot)| {
                 super::rollouts::imported_button(id, Some(slot), notation.clone(), locale)
             });
@@ -407,6 +528,71 @@ fn render_candidates_subtab(
                 outcomes[idx]
                     .map(|v| format_percent(locale, v, 1))
                     .unwrap_or_else(|| "—".to_string())
+            };
+            let win_frac = outcomes[0].map(|w| w.clamp(0.0, 1.0) as f32);
+
+            let equity_display = if converted_display
+                && let (Some(eq), Some(conv)) = (cand.equity, conversion)
+            {
+                match display_mode {
+                    EquityDisplayMode::Mwc => format_percent(locale, conv.emg_to_mwc(eq), 2),
+                    EquityDisplayMode::Emg => format_equity_digits(locale, conv.mwc_to_emg(eq), 3),
+                }
+            } else {
+                cand.equity_text(locale, 3)
+            };
+
+            let loss_display =
+                if converted_display && let (Some(l), Some(conv)) = (loss, conversion) {
+                    match display_mode {
+                        EquityDisplayMode::Mwc => {
+                            let pp = conv.delta_emg_to_mwc(l) * 100.0;
+                            let num = if l > 0.0005 {
+                                format!("-{}", format_decimal(locale, pp, 2, 2))
+                            } else {
+                                format_decimal(locale, 0.0, 2, 2)
+                            };
+                            I18n::format(
+                                locale,
+                                "candidate",
+                                "percentagePoints",
+                                &[("value", num.into())],
+                            )
+                        }
+                        EquityDisplayMode::Emg => {
+                            let emg_l = conv.delta_mwc_to_emg(l);
+                            if emg_l > 0.0005 {
+                                format!("-{}", format_decimal(locale, emg_l, 3, 3))
+                            } else {
+                                format_decimal(locale, 0.0, 3, 3)
+                            }
+                        }
+                    }
+                } else if let Some(l) = loss {
+                    if l > 0.0005 {
+                        format!("-{}", cand.difference_text(locale, Some(l), 3, false))
+                    } else {
+                        cand.difference_text(locale, Some(0.0), 3, false)
+                    }
+                } else {
+                    "—".to_string()
+                };
+
+            // Color-coded loss severity pill
+            let loss_emg = loss.map(|l| {
+                if cand.unit == "mwc"
+                    && let Some(conv) = conversion
+                {
+                    conv.delta_mwc_to_emg(l)
+                } else {
+                    l
+                }
+            });
+            let (loss_bg, loss_fg) = match loss_emg {
+                Some(l) if l >= 0.080 => (Some(p.danger_bg), p.danger_text),
+                Some(l) if l >= 0.040 => (Some(p.warning_bg), p.warning_text),
+                Some(l) if l >= 0.020 => (Some(p.surface_alt), p.warning_text),
+                _ => (None, p.muted),
             };
 
             container = container.child(
@@ -424,6 +610,11 @@ fn render_candidates_subtab(
                     p.surface.into()
                 })
                 .cursor_pointer()
+                .on_hover(move |&hovered, w, cx| {
+                    if hover_enabled {
+                        on_hover(hovered.then(|| notation_hover.clone()), w, cx);
+                    }
+                })
                 .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
                 .child(
                     widths[0]
@@ -434,38 +625,60 @@ fn render_candidates_subtab(
                 .child(
                     widths[1]
                         .apply(table::cell(2))
-                        .h_flex()
-                        .items_center()
-                        .gap(move_gap)
-                        .flex_wrap()
+                        .v_flex()
+                        .gap(px(2.0))
+                        .min_w_0()
                         .child(
                             div()
                                 .h_flex()
-                                .flex_shrink_0()
                                 .items_center()
                                 .gap(move_gap)
-                                .whitespace_nowrap()
+                                .flex_wrap()
                                 .child(
                                     div()
-                                        .font_weight(weight)
-                                        .text_color(p.text)
-                                        .id(SharedString::from(format!("candidate-move-{ix}")))
-                                        .test_support()
-                                        .tooltip(move |w, cx| {
-                                            Tooltip::new(raw_path.clone()).build(w, cx)
-                                        })
-                                        .child(notation),
+                                        .h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap(move_gap)
+                                        .whitespace_nowrap()
+                                        .child(
+                                            div()
+                                                .font_weight(weight)
+                                                .text_color(p.text)
+                                                .id(SharedString::from(format!(
+                                                    "candidate-move-{ix}"
+                                                )))
+                                                .test_support()
+                                                .tooltip(move |w, cx| {
+                                                    Tooltip::new(raw_path.clone()).build(w, cx)
+                                                })
+                                                .child(notation),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "candidate-depth-{ix}"
+                                                )))
+                                                .test_support()
+                                                .text_micro()
+                                                .text_color(p.muted)
+                                                .child(depth.to_owned()),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("candidate-depth-{ix}")))
-                                        .test_support()
-                                        .text_micro()
-                                        .text_color(p.muted)
-                                        .child(depth.to_owned()),
-                                ),
+                                .when_some(rollout_button, |el, button| el.child(button)),
                         )
-                        .when_some(rollout_button, |el, button| el.child(button)),
+                        .when_some(win_frac, |el, wf| {
+                            el.child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(140.0))
+                                    .h(px(3.0))
+                                    .rounded(px(2.0))
+                                    .bg(p.danger_bg)
+                                    .overflow_hidden()
+                                    .child(div().h_full().w(relative(wf)).bg(p.success_text)),
+                            )
+                        }),
                 )
                 .child(
                     widths[2]
@@ -518,7 +731,7 @@ fn render_candidates_subtab(
                         .text_right()
                         .text_color(p.text)
                         .v_flex()
-                        .child(cand.equity_text(locale, 3))
+                        .child(equity_display)
                         .when(mixed_units, |el| {
                             el.child(div().text_micro().child(cand.unit_label(locale)))
                         }),
@@ -529,9 +742,17 @@ fn render_candidates_subtab(
                             SharedString::from(format!("candidate-loss-{ix}")),
                             5,
                         ))
-                        .text_right()
-                        .text_color(p.text)
-                        .child(cand.difference_text(locale, loss, 3, false)),
+                        .h_flex()
+                        .justify_end()
+                        .child(
+                            div()
+                                .px(px(if loss_bg.is_some() { 4.0 } else { 0.0 }))
+                                .py(px(if loss_bg.is_some() { 1.0 } else { 0.0 }))
+                                .rounded(px(3.0))
+                                .when_some(loss_bg, |el, bg| el.bg(bg))
+                                .text_color(loss_fg)
+                                .child(loss_display),
+                        ),
                 )
                 .children((0..outcomes.len()).map(|idx| {
                     widths[5 + idx]
@@ -545,7 +766,7 @@ fn render_candidates_subtab(
         table::scroll("candidate-scroll", container).into_any_element()
     };
 
-    // Synchronous MoveExplanationView comparing best vs played/previewed play
+    // Synchronous MoveExplanationView + Checker Themes / Coach's Notes comparing best vs played/previewed play
     let explanation_view = best.and_then(|best| {
         let compare_notation = props
             .preview
@@ -566,6 +787,13 @@ fn render_candidates_subtab(
             compare_notation,
         )
         .ok()?;
+        let classification = neondojo::checker_themes::classify(
+            &board_arr,
+            pos.player,
+            dice_arr,
+            best.preview(),
+            compare_notation,
+        );
         let best_chances = best.explanation_chances();
         let played_chances: Option<[f64; 6]> = candidates
             .iter()
@@ -584,6 +812,7 @@ fn render_candidates_subtab(
                 best_chances,
                 played_chances,
             )
+            .classification(classification)
             .palette(p),
         )
     });
@@ -914,38 +1143,77 @@ fn render_compare_subtab(
     let layout = table::Layout::new("analysis-compare-matrix", cx);
     let delta_sort = props.compare_sort_delta.filter(|_| layout.sort().is_none());
     let rows = build_candidate_compare_rows(pos, props.compare_slots, delta_sort);
-    let toolbar = div().h_flex().flex_wrap().gap(px(6.0)).children(
+
+    let slot_options: [Vec<&AnalysisCatalogEntry>; CompareEngineSlot::COUNT] =
         CompareEngineSlot::ALL
-            .into_iter()
-            .enumerate()
-            .map(|(si, slot)| {
-                let matching =
-                    comparison_options(props.catalog_items, props.catalog_selected, pos, slot);
-                let selected = props.compare_slot_ids[si]
-                    .as_deref()
-                    .and_then(|id| matching.iter().find(|e| e.id == id))
-                    .or_else(|| matching.first());
-                comparison_picker(
-                    [
-                        "compare-slot-pick-0",
-                        "compare-slot-pick-1",
-                        "compare-slot-pick-2",
-                    ][si],
-                    slot.label(),
-                    &matching,
-                    selected.map(|entry| entry.id.as_str()),
-                    move |ws, id, w, cx| {
-                        ws.compare_slot_ids[si] = Some(id);
-                        ws.preview.reset();
-                        ws.sync_board(cx);
-                        ws.load_visible_comparison(w, cx);
-                        cx.notify();
-                    },
-                    window,
-                    cx,
-                )
-            }),
-    );
+            .map(|slot| comparison_options(props.catalog_items, props.catalog_selected, pos, slot));
+
+    // Dynamically include every engine that has saved analyses (or loaded candidates) on this match.
+    let mut visible_slots: Vec<CompareEngineSlot> = CompareEngineSlot::ALL
+        .into_iter()
+        .filter(|&slot| {
+            let si = slot as usize;
+            !slot_options[si].is_empty() || !props.compare_slots[si].is_empty()
+        })
+        .collect();
+    if visible_slots.is_empty() {
+        visible_slots.extend([
+            CompareEngineSlot::Xg,
+            CompareEngineSlot::Gnubg,
+            CompareEngineSlot::NeonGammon,
+        ]);
+    }
+
+    let slot_picker_ids: [&'static str; CompareEngineSlot::COUNT] = [
+        "compare-slot-pick-0",
+        "compare-slot-pick-1",
+        "compare-slot-pick-2",
+        "compare-slot-pick-3",
+        "compare-slot-pick-4",
+    ];
+    let digits = if props.compare_full_precision { 6 } else { 3 };
+    let on_precision = props.callbacks.on_toggle_compare_precision.clone();
+
+    let toolbar = div()
+        .h_flex()
+        .flex_wrap()
+        .items_end()
+        .gap(px(6.0))
+        .children(visible_slots.iter().copied().map(|slot| {
+            let si = slot as usize;
+            let matching = &slot_options[si];
+            let selected = props.compare_slot_ids[si]
+                .as_deref()
+                .and_then(|id| matching.iter().find(|e| e.id == id))
+                .or_else(|| matching.first());
+            comparison_picker(
+                slot_picker_ids[si],
+                slot.label(),
+                matching,
+                selected.map(|entry| entry.id.as_str()),
+                move |ws, id, w, cx| {
+                    ws.compare_slot_ids[si] = Some(id);
+                    ws.preview.reset();
+                    ws.sync_board(cx);
+                    ws.load_visible_comparison(w, cx);
+                    cx.notify();
+                },
+                window,
+                cx,
+            )
+        }))
+        .child(
+            ActionButton::new("compare-precision-toggle")
+                .label(if props.compare_full_precision {
+                    I18n::t(locale, "candidate", "precision6")
+                } else {
+                    I18n::t(locale, "candidate", "precision3")
+                })
+                .tooltip(I18n::t(locale, "candidate", "precisionTooltip"))
+                .active(props.compare_full_precision)
+                .palette(p)
+                .on_click(move |ev, w, cx| on_precision(ev, w, cx)),
+        );
 
     let defaults = props
         .position_result
@@ -1043,84 +1311,90 @@ fn render_compare_subtab(
         list.first()
             .is_some_and(|first| list.iter().any(|c| c.unit != first.unit))
     });
-    let engines = props.compare_slots.map(|slot| {
-        if slot.is_empty() {
-            Fixed(130.)
+
+    let mut widths = Vec::with_capacity(1 + visible_slots.len());
+    widths.push(layout.width(0, Fixed(move_width.into())));
+    for (col_idx, &slot) in visible_slots.iter().enumerate() {
+        let si = slot as usize;
+        let default = if props.compare_slots[si].is_empty() {
+            Fixed(124.)
         } else {
-            Fill(130.)
-        }
-    });
-    let widths = layout.widths([Fixed(move_width.into()), engines[0], engines[1], engines[2]]);
+            Fill(124.)
+        };
+        widths.push(layout.width(col_idx + 1, default));
+    }
+
     let compare_rows = layout.sorted(
         rows.iter().zip(move_labels),
         |(row, label), col| match col {
             0 => table::SortKey::text(label),
-            1..=3 => row.slots[col - 1].map_or(table::SortKey::Missing, |candidate| {
-                table::SortKey::equity(&candidate.unit, candidate.equity)
-            }),
-            _ => table::SortKey::Missing,
+            c => visible_slots
+                .get(c - 1)
+                .and_then(|&slot| row.slots[slot as usize])
+                .map_or(table::SortKey::Missing, |candidate| {
+                    table::SortKey::equity(&candidate.unit, candidate.equity)
+                }),
         },
     );
-    let mut table =
-        table::sized("analysis-compare-matrix", p, widths, 6.).child(
-            table::header("headings", p)
-                .child(widths[0].apply(layout.heading_with(
-                    gpui_kit::base::TableHead::new("compare-move-header", 1),
-                    0,
-                    I18n::t(locale, "app", "common.move"),
-                    p,
-                    |_, _| {},
-                )))
-                .children(
-                    CompareEngineSlot::ALL
-                        .into_iter()
-                        .enumerate()
-                        .map(|(si, slot)| {
-                            let source = props.compare_slots[si].first().map(|c| {
-                                if mixed_units[si] {
-                                    I18n::t(locale, "candidate", "mixedUnits")
-                                } else {
-                                    c.unit_label(locale)
-                                }
-                            });
-                            let on_sort = props.callbacks.on_toggle_compare_sort_delta.clone();
-                            widths[si + 1]
-                                .apply(layout.heading(si + 1, slot.label(), p))
-                                .v_flex()
-                                .child(div().h_flex().items_center().gap(px(4.)).when(
-                                    si != 0,
-                                    |el| {
-                                        el.child(
-                                            ActionButton::new(SharedString::from(format!(
-                                                "compare-sort-delta-{si}"
-                                            )))
-                                            .label(if delta_sort == Some(slot) {
-                                                "|Δ| ↓"
-                                            } else {
-                                                "|Δ|"
-                                            })
-                                            .tooltip(I18n::format(
-                                                locale,
-                                                "candidate",
-                                                "sortByXgDifference",
-                                                &[("engine", slot.label().into())],
-                                            ))
-                                            .active(delta_sort == Some(slot))
-                                            .disabled(
-                                                !rows.iter().any(|row| row.delta(si).is_some()),
-                                            )
-                                            .palette(p)
-                                            .on_click(move |_, w, cx| on_sort(slot, w, cx)),
-                                        )
-                                    },
-                                ))
-                                .child(div().text_micro().child(match source {
-                                    Some(unit) => format!("{rank_label} · {equity_label} ({unit})"),
-                                    None => format!("{rank_label} · {equity_label}"),
-                                }))
-                        }),
-                ),
-        );
+    let mut table = table::sized("analysis-compare-matrix", p, widths.iter().copied(), 6.).child(
+        table::header("headings", p)
+            .child(widths[0].apply(layout.heading_with(
+                gpui_kit::base::TableHead::new("compare-move-header", 1),
+                0,
+                I18n::t(locale, "app", "common.move"),
+                p,
+                |_, _| {},
+            )))
+            .children(
+                visible_slots
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(col_idx, slot)| {
+                        let si = slot as usize;
+                        let source = props.compare_slots[si].first().map(|c| {
+                            if mixed_units[si] {
+                                I18n::t(locale, "candidate", "mixedUnits")
+                            } else {
+                                c.unit_label(locale)
+                            }
+                        });
+                        let on_sort = props.callbacks.on_toggle_compare_sort_delta.clone();
+                        widths[col_idx + 1]
+                            .apply(layout.heading(col_idx + 1, slot.label(), p))
+                            .v_flex()
+                            .child(div().h_flex().items_center().gap(px(4.)).when(
+                                slot != CompareEngineSlot::Xg,
+                                |el| {
+                                    el.child(
+                                        ActionButton::new(SharedString::from(format!(
+                                            "compare-sort-delta-{si}"
+                                        )))
+                                        .label(if delta_sort == Some(slot) {
+                                            "|Δ| ↓"
+                                        } else {
+                                            "|Δ|"
+                                        })
+                                        .tooltip(I18n::format(
+                                            locale,
+                                            "candidate",
+                                            "sortByXgDifference",
+                                            &[("engine", slot.label().into())],
+                                        ))
+                                        .active(delta_sort == Some(slot))
+                                        .disabled(!rows.iter().any(|row| row.delta(si).is_some()))
+                                        .palette(p)
+                                        .on_click(move |_, w, cx| on_sort(slot, w, cx)),
+                                    )
+                                },
+                            ))
+                            .child(div().text_micro().child(match source {
+                                Some(unit) => format!("{rank_label} · {equity_label} ({unit})"),
+                                None => format!("{rank_label} · {equity_label}"),
+                            }))
+                    }),
+            ),
+    );
 
     for (ix, (row, label)) in compare_rows.into_iter().enumerate() {
         let on_prev = props.callbacks.on_compare_preview.clone();
@@ -1173,140 +1447,185 @@ fn render_compare_subtab(
                             )
                         }),
                 )
-                .children(row.slots.iter().enumerate().map(|(si, slot)| {
-                    let column = widths[si + 1]
-                        .apply(table::cell(si + 2))
-                        .v_flex()
-                        .self_stretch();
-                    let cell_id = SharedString::from(format!("compare-cell-{ix}-{si}"));
-                    let Some(candidate) = slot else {
-                        return column.child(
-                            div()
-                                .id(cell_id)
-                                .test_support()
+                .children(
+                    visible_slots
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .map(|(col_idx, slot)| {
+                            let si = slot as usize;
+                            let column = widths[col_idx + 1]
+                                .apply(table::cell(col_idx + 2))
                                 .v_flex()
-                                .w_full()
-                                .flex_1()
-                                .text_color(p.muted)
-                                .child("—")
-                                .on_click(|_, _, cx| cx.stop_propagation()),
-                        );
-                    };
-                    let field = |name: &str, text: String| {
-                        div()
-                            .id(SharedString::from(format!("compare-{name}-{ix}-{si}")))
-                            .test_support()
-                            .child(text)
-                    };
-                    let preview = candidate.comparison_preview(CompareEngineSlot::ALL[si]);
-                    let selected = props.preview == Some(&preview);
-                    let rank = preview.comparison.and_then(|(_, rank)| rank);
-                    let arrow = match (si, ref_rank) {
-                        (1 | 2, Some(xg)) if candidate.rank < xg => " ↑",
-                        (1 | 2, Some(xg)) if candidate.rank > xg => " ↓",
-                        _ => "",
-                    };
-                    let rank_text = rank.map_or_else(|| "—".into(), |r| format!("#{r}{arrow}"));
-                    let on_preview = props.callbacks.on_compare_preview.clone();
-                    let raw_path = preview.route.clone();
-                    let metrics = div()
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(8.))
-                        .child(
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .flex_shrink_0()
-                                .child(field("rank", rank_text).text_color(p.muted))
-                                .child(
-                                    field("equity", candidate.equity_text(locale, 6))
-                                        .font_weight(FontWeight::MEDIUM),
+                                .self_stretch();
+                            let cell_id = SharedString::from(format!("compare-cell-{ix}-{si}"));
+                            let Some(candidate) = row.slots[si] else {
+                                return column.child(
+                                    div()
+                                        .id(cell_id)
+                                        .test_support()
+                                        .v_flex()
+                                        .w_full()
+                                        .flex_1()
+                                        .text_color(p.muted)
+                                        .child("—")
+                                        .on_click(|_, _, cx| cx.stop_propagation()),
+                                );
+                            };
+                            let field = |name: &str, text: String| {
+                                div()
+                                    .id(SharedString::from(format!("compare-{name}-{ix}-{si}")))
+                                    .test_support()
+                                    .child(text)
+                            };
+                            let preview = candidate.comparison_preview(slot);
+                            let selected = props.preview == Some(&preview);
+                            let rank = preview.comparison.and_then(|(_, rank)| rank);
+                            let arrow = match (slot != CompareEngineSlot::Xg, ref_rank) {
+                                (true, Some(xg)) if candidate.rank < xg => " ↑",
+                                (true, Some(xg)) if candidate.rank > xg => " ↓",
+                                _ => "",
+                            };
+                            let rank_text =
+                                rank.map_or_else(|| "—".into(), |r| format!("#{r}{arrow}"));
+                            let on_preview = props.callbacks.on_compare_preview.clone();
+                            let delta_val = row.delta(si);
+                            let delta_significant = delta_val.is_some_and(|d| d.abs() >= 0.020);
+                            let full_precision_tip = format!(
+                                "{} · {} {} · {loss_label} {}{}",
+                                preview.route,
+                                equity_label,
+                                candidate.equity_text(locale, 6),
+                                candidate.difference_text(
+                                    locale,
+                                    candidate.loss(best[si]),
+                                    6,
+                                    false
                                 ),
-                        )
-                        .child(
-                            field(
-                                "loss",
-                                format!(
-                                    "{loss_label} {}",
-                                    candidate.difference_text(
-                                        locale,
-                                        candidate.loss(best[si]),
-                                        6,
-                                        false
-                                    )
-                                ),
-                            )
-                            .text_micro()
-                            .whitespace_nowrap()
-                            .text_color(p.muted),
-                        )
-                        .child(
-                            field(
-                                "depth",
-                                candidate.depth.clone().unwrap_or_else(|| "—".into()),
-                            )
-                            .text_micro()
-                            .tooltip(move |w, cx| Tooltip::new(depth_label).build(w, cx)),
-                        )
-                        .when(si != 0 && has_xg_comparison, |el| {
-                            el.child(
-                                field(
-                                    "delta",
+                                if slot != CompareEngineSlot::Xg && has_xg_comparison {
                                     format!(
-                                        "Δ {}",
-                                        candidate.difference_text(locale, row.delta(si), 6, true)
-                                    ),
-                                )
-                                .text_micro()
-                                .whitespace_nowrap()
-                                .text_color(p.muted),
-                            )
-                        });
-                    column
-                        .child(
-                            gpui_kit::base::Button::new(cell_id)
-                                .v_flex()
-                                .w_full()
-                                .flex_1()
-                                .items_stretch()
-                                .justify_start()
-                                .accessibility_label(preview.caption())
-                                .aria_selected(selected)
-                                .border_1()
-                                .border_color(if selected { p.accent } else { p.surface })
-                                .focus_visible(move |style| style.border_2().border_color(p.accent))
-                                .cursor_pointer()
-                                .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
-                                .on_click(move |_, w, cx| {
-                                    cx.stop_propagation();
-                                    on_preview(preview.clone(), w, cx)
-                                })
-                                .child(metrics)
-                                .when(selected, |el| {
-                                    el.bg(p.selected).child(
-                                        div().text_micro().text_color(p.accent).child(I18n::t(
-                                            locale,
-                                            "candidate",
-                                            "preview",
-                                        )),
+                                        " · Δ {}",
+                                        candidate.difference_text(locale, delta_val, 6, true)
                                     )
+                                } else {
+                                    String::new()
+                                }
+                            );
+                            let metrics = div()
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_x(px(8.))
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .flex_shrink_0()
+                                        .child(field("rank", rank_text).text_color(p.muted))
+                                        .child(
+                                            field("equity", candidate.equity_text(locale, digits))
+                                                .font_weight(FontWeight::MEDIUM),
+                                        ),
+                                )
+                                .child(
+                                    field(
+                                        "loss",
+                                        format!(
+                                            "{loss_label} {}",
+                                            candidate.difference_text(
+                                                locale,
+                                                candidate.loss(best[si]),
+                                                digits,
+                                                false
+                                            )
+                                        ),
+                                    )
+                                    .text_micro()
+                                    .whitespace_nowrap()
+                                    .text_color(p.muted),
+                                )
+                                .child(
+                                    field(
+                                        "depth",
+                                        candidate.depth.clone().unwrap_or_else(|| "—".into()),
+                                    )
+                                    .text_micro()
+                                    .tooltip(move |w, cx| Tooltip::new(depth_label).build(w, cx)),
+                                )
+                                .when(slot != CompareEngineSlot::Xg && has_xg_comparison, |el| {
+                                    el.child(
+                                        field(
+                                            "delta",
+                                            format!(
+                                                "Δ {}",
+                                                candidate.difference_text(
+                                                    locale, delta_val, digits, true
+                                                )
+                                            ),
+                                        )
+                                        .text_micro()
+                                        .whitespace_nowrap()
+                                        .when(delta_significant, |el| {
+                                            el.px(px(4.0))
+                                                .rounded(px(3.0))
+                                                .bg(p.warning_bg)
+                                                .text_color(p.warning_text)
+                                                .font_weight(FontWeight::MEDIUM)
+                                        })
+                                        .when(!delta_significant, |el| el.text_color(p.muted)),
+                                    )
+                                });
+                            column
+                                .child(
+                                    gpui_kit::base::Button::new(cell_id)
+                                        .v_flex()
+                                        .w_full()
+                                        .flex_1()
+                                        .items_stretch()
+                                        .justify_start()
+                                        .accessibility_label(preview.caption())
+                                        .aria_selected(selected)
+                                        .border_1()
+                                        .border_color(if selected { p.accent } else { p.surface })
+                                        .focus_visible(move |style| {
+                                            style.border_2().border_color(p.accent)
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(full_precision_tip.clone()).build(w, cx)
+                                        })
+                                        .on_click(move |_, w, cx| {
+                                            cx.stop_propagation();
+                                            on_preview(preview.clone(), w, cx)
+                                        })
+                                        .child(metrics)
+                                        .when(selected, |el| {
+                                            el.bg(p.selected).child(
+                                                div()
+                                                    .text_micro()
+                                                    .text_color(p.accent)
+                                                    .child(I18n::t(locale, "candidate", "preview")),
+                                            )
+                                        })
+                                        .when(mixed_units[si], |el| {
+                                            el.child(
+                                                div()
+                                                    .text_micro()
+                                                    .child(candidate.unit_label(locale)),
+                                            )
+                                        }),
+                                )
+                                .when_some(candidate.rollout, |el, (id, slot)| {
+                                    el.child(super::rollouts::imported_button(
+                                        id,
+                                        Some(slot),
+                                        candidate_notation(locale, pos, &candidate.notation),
+                                        locale,
+                                    ))
                                 })
-                                .when(mixed_units[si], |el| {
-                                    el.child(div().text_micro().child(candidate.unit_label(locale)))
-                                }),
-                        )
-                        .when_some(candidate.rollout, |el, (id, slot)| {
-                            el.child(super::rollouts::imported_button(
-                                id,
-                                Some(slot),
-                                candidate_notation(locale, pos, &candidate.notation),
-                                locale,
-                            ))
-                        })
-                })),
+                        }),
+                ),
         );
     }
 
@@ -2067,101 +2386,226 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
             .into_any_element();
     };
 
-    let max_count = stats
+    let max_observed = stats
         .rolls
         .iter()
+        .map(|r| r.count as f64)
+        .fold(0.0_f64, f64::max);
+    let max_expected = stats
+        .rolls
+        .iter()
+        .map(|r| (stats.total as f64) * r.expected_probability)
+        .fold(0.0_f64, f64::max);
+    let scale_max = max_observed.max(max_expected).max(1.0) as f32;
+
+    let doubles_count: i64 = stats
+        .rolls
+        .iter()
+        .filter(|r| r.dice[0] == r.dice[1])
         .map(|r| r.count)
-        .max()
-        .unwrap_or(1)
-        .max(1) as f32;
+        .sum();
+    let doubles_pct = if stats.total > 0 {
+        doubles_count as f64 / stats.total as f64
+    } else {
+        0.0
+    };
+    let total_pips: i64 = stats
+        .rolls
+        .iter()
+        .map(|r| {
+            let pips = if r.dice[0] == r.dice[1] {
+                r.dice[0] * 4
+            } else {
+                r.dice[0] + r.dice[1]
+            };
+            i64::from(pips) * r.count
+        })
+        .sum();
+    let avg_pips = if stats.total > 0 {
+        total_pips as f64 / stats.total as f64
+    } else {
+        0.0
+    };
+    let has_player_split = stats.player_totals[0] > 0 || stats.player_totals[1] > 0;
+    let summary_strip = div()
+        .id("analysis-observed-rolls-summary")
+        .test_support()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .text_micro()
+        .tabular_nums()
+        .child(div().text_color(p.text).child(I18n::format(
+            locale,
+            "candidate",
+            "rollsDoublesSummary",
+            &[
+                ("count", Param::from(doubles_count)),
+                ("pct", Param::from(format_percent(locale, doubles_pct, 1))),
+            ],
+        )))
+        .child(div().text_color(p.muted).child(I18n::format(
+            locale,
+            "candidate",
+            "rollsPipSummary",
+            &[("avg", Param::from(format_decimal(locale, avg_pips, 2, 2)))],
+        )))
+        .when(has_player_split, |el| {
+            el.child(div().text_color(p.muted).child(format!(
+                "{}: {} · {}: {}",
+                props.players[0], stats.player_totals[0], props.players[1], stats.player_totals[1]
+            )))
+        });
 
-    let bars =
-        div()
-            .id("analysis-observed-rolls-bars")
-            .test_support()
-            .v_flex()
-            .gap(px(3.0))
-            .p(px(8.0))
-            .rounded(px(6.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .children(stats.rolls.iter().map(|r| {
-                let is_double = r.dice[0] == r.dice[1];
-                let weight = if is_double { 1 } else { 2 };
-                let expected_count = (stats.total as f64) * r.expected_probability;
-                let bar_frac = (r.count as f32 / max_count).clamp(0.0, 1.0);
-                let bar_width = (bar_frac * 180.0).max(if r.count > 0 { 4.0 } else { 0.0 });
-                let actual_pct = if stats.total > 0 {
-                    r.count as f64 / stats.total as f64
-                } else {
-                    0.0
-                };
+    let bars = div()
+        .id("analysis-observed-rolls-bars")
+        .test_support()
+        .v_flex()
+        .gap(px(3.0))
+        .p(px(8.0))
+        .rounded(px(6.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .children(stats.rolls.iter().map(|r| {
+            let is_double = r.dice[0] == r.dice[1];
+            let weight = if is_double { 1 } else { 2 };
+            let expected_count = (stats.total as f64) * r.expected_probability;
+            let bar_frac = (r.count as f32 / scale_max).clamp(0.0, 1.0);
+            let exp_frac = (expected_count as f32 / scale_max).clamp(0.0, 1.0);
+            let actual_pct = if stats.total > 0 {
+                r.count as f64 / stats.total as f64
+            } else {
+                0.0
+            };
+            // Highlight noticeable over/under-representation when sample is meaningful
+            let delta_ratio = if expected_count >= 1.0 {
+                (r.count as f64 - expected_count) / expected_count.sqrt()
+            } else {
+                0.0
+            };
+            let bar_color = if delta_ratio >= 1.5 {
+                p.success_text
+            } else if delta_ratio <= -1.5 {
+                p.warning_text
+            } else if is_double {
+                p.accent
+            } else {
+                p.control_border
+            };
 
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_table()
-                    .tabular_nums()
-                    .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_table()
+                .tabular_nums()
+                .child(
+                    div()
+                        .w(px(32.0))
+                        .flex_shrink_0()
+                        .font_weight(if is_double {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(p.text)
+                        .child(format!("{}–{}", r.dice[0], r.dice[1])),
+                )
+                .child(
+                    div()
+                        .w(px(28.0))
+                        .flex_shrink_0()
+                        .text_micro()
+                        .text_color(p.muted)
+                        .child(format!("{weight}/36")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(90.0))
+                        .h(px(12.0))
+                        .relative()
+                        .rounded(px(3.0))
+                        .bg(p.surface_alt)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(bar_frac))
+                                .rounded(px(3.0))
+                                .bg(bar_color),
+                        )
+                        .when(expected_count > 0.0, |track| {
+                            track.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(exp_frac))
+                                    .w(px(1.5))
+                                    .bg(p.text),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .w(px(26.0))
+                        .flex_shrink_0()
+                        .text_right()
+                        .font_weight(if delta_ratio.abs() >= 1.5 {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if delta_ratio >= 1.5 {
+                            p.success_text
+                        } else if delta_ratio <= -1.5 {
+                            p.warning_text
+                        } else {
+                            p.text
+                        })
+                        .child(format!("{}", r.count)),
+                )
+                .when(has_player_split, |row| {
+                    row.child(
                         div()
-                            .w(px(34.0))
-                            .font_weight(if is_double {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(p.text)
-                            .child(format!("{}–{}", r.dice[0], r.dice[1])),
-                    )
-                    .child(
-                        div()
-                            .w(px(28.0))
+                            .w(px(42.0))
+                            .flex_shrink_0()
+                            .text_right()
                             .text_micro()
                             .text_color(p.muted)
-                            .child(format!("{weight}/36")),
+                            .child(format!("{}/{}", r.player_counts[0], r.player_counts[1])),
                     )
-                    .child(
-                        div()
-                            .w(px(180.0))
-                            .h(px(10.0))
-                            .rounded(px(3.0))
-                            .bg(p.surface_alt)
-                            .overflow_hidden()
-                            .child(div().h_full().w(px(bar_width)).rounded(px(3.0)).bg(
-                                if is_double {
-                                    p.accent
-                                } else {
-                                    p.control_border
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .w(px(28.0))
-                            .text_right()
-                            .text_color(p.text)
-                            .child(format!("{}", r.count)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_right()
-                            .text_micro()
-                            .text_color(p.muted)
-                            .child(format!(
-                                "{} (exp {:.1})",
-                                format_percent(locale, actual_pct, 1),
-                                expected_count
-                            )),
-                    )
-            }));
+                })
+                .child(
+                    div()
+                        .w(px(86.0))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_micro()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{} (exp {:.1})",
+                            format_percent(locale, actual_pct, 1),
+                            expected_count
+                        )),
+                )
+        }));
 
     div()
         .v_flex()
         .gap(px(8.0))
         .child(scope_bar)
+        .child(summary_strip)
         .child(bars)
         .into_any_element()
 }

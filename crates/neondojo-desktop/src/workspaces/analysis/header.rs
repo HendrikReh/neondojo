@@ -176,7 +176,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .cursor_pointer()
-                        .hover(move |s| s.text_color(p.accent))
+                        .hover(move |s| s.text_color(p.accent).underline())
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
                         })
@@ -191,7 +191,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .cursor_pointer()
-                        .hover(move |s| s.text_color(p.accent))
+                        .hover(move |s| s.text_color(p.accent).underline())
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
                         })
@@ -344,16 +344,19 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             } else {
                 I18n::t(locale, "analysis-catalog", "analyze").to_string()
             };
-            el.child(
-                ActionButton::new("analysis-start-btn")
-                    .label(label)
-                    .icon(ActionIconName::Analysis)
-                    .primary()
-                    .disabled(!can_start)
-                    .palette(p)
-                    .on_click(move |_, w, cx| start_cb(launch_opts.scope_current_game, w, cx)),
-            )
-            .child(
+            let has_complete_analysis = props
+                .catalog_selected
+                .is_some_and(|entry| entry.status == "completed");
+            let mut analyze_btn = ActionButton::new("analysis-start-btn")
+                .label(label)
+                .icon(ActionIconName::Analysis)
+                .disabled(!can_start)
+                .palette(p)
+                .on_click(move |_, w, cx| start_cb(launch_opts.scope_current_game, w, cx));
+            if !has_complete_analysis {
+                analyze_btn = analyze_btn.primary();
+            }
+            el.child(analyze_btn).child(
                 gpui_kit::component::button::Toggle::new("analysis-options-btn")
                     .icon(ActionIconName::Settings)
                     .checked(props.options_popover_open)
@@ -610,7 +613,7 @@ fn render_catalog_selector(
         (None, Some(eff)) => format!(
             "{} ({}{})",
             I18n::t(locale, "analysis-catalog", "automatic"),
-            eff.engine,
+            crate::review::clean_engine_label(&eff.engine),
             eff.depth
                 .as_deref()
                 .map(|d| format!(" · {d}"))
@@ -623,7 +626,7 @@ fn render_catalog_selector(
         ),
         (Some(_), Some(eff)) => format!(
             "{}{}",
-            eff.engine,
+            crate::review::clean_engine_label(&eff.engine),
             eff.depth
                 .as_deref()
                 .map(|d| format!(" · {d}"))
@@ -631,6 +634,9 @@ fn render_catalog_selector(
         ),
         (Some(id), None) => id.to_string(),
     };
+    let raw_engine_tooltip = selected
+        .map(|eff| eff.engine.clone())
+        .filter(|raw| crate::review::clean_engine_label(raw) != raw.trim());
 
     let on_toggle = callbacks.on_toggle_catalog_menu.clone();
     let on_select_auto = callbacks.on_select_analysis.clone();
@@ -640,12 +646,16 @@ fn render_catalog_selector(
         .anchor(gpui_kit::Anchor::TopLeft)
         .open(menu_open)
         .on_open_change(move |&open, w, cx| on_toggle(open, w, cx))
-        .trigger(
-            ActionButton::new("catalog-dropdown-trigger")
+        .trigger({
+            let mut btn = ActionButton::new("catalog-dropdown-trigger")
                 .label(current_label)
                 .icon(ActionIconName::Filter)
-                .palette(p),
-        )
+                .palette(p);
+            if let Some(tip) = raw_engine_tooltip {
+                btn = btn.tooltip(tip);
+            }
+            btn
+        })
         .appearance(false)
         .when(menu_open, |el| {
             el.child(
@@ -678,7 +688,8 @@ fn render_catalog_selector(
                     .children(items.iter().map(|entry| {
                         let eid = entry.id.clone();
                         let del_id = entry.id.clone();
-                        let engine = entry.engine.clone();
+                        let engine = crate::review::clean_engine_label(&entry.engine);
+                        let raw_engine = entry.engine.clone();
                         let depth = entry.depth.clone().unwrap_or_else(|| "—".into());
                         let scope = entry.scope.clone();
                         let game = entry.game_no;
@@ -717,16 +728,22 @@ fn render_catalog_selector(
                             .items_center()
                             .justify_between()
                             .gap(px(6.0))
-                            .child(
-                                ActionButton::new(SharedString::from(format!(
+                            .child({
+                                let mut btn = ActionButton::new(SharedString::from(format!(
                                     "catalog-pick-{eid}"
                                 )))
                                 .label(label)
                                 .wrap_label()
                                 .active(is_sel)
                                 .palette(p)
-                                .on_click(move |_, w, cx| on_pick(Some(eid.clone()), w, cx)),
-                            )
+                                .on_click(move |_, w, cx| on_pick(Some(eid.clone()), w, cx));
+                                if raw_engine.trim()
+                                    != crate::review::clean_engine_label(&raw_engine)
+                                {
+                                    btn = btn.tooltip(raw_engine);
+                                }
+                                btn
+                            })
                             .when(can_delete, |row| {
                                 row.child(
                                     ActionButton::new(SharedString::from(format!(
@@ -935,6 +952,7 @@ fn render_options_popover(
                     )
                     .disabled(jobs.busy_submitting),
                 )
+                .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
                 .child(
                     div()
                         .text_meta()
@@ -962,6 +980,7 @@ fn render_options_popover(
                     )
                     .disabled(jobs.busy_submitting),
                 )
+                .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
                 .child(
                     div()
                         .text_meta()

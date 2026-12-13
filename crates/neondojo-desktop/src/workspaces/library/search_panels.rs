@@ -12,9 +12,10 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
-    LibraryFilterState, MATCH_TYPE_OPTIONS, NOTES_PAGE_SIZE, RESULT_OPTIONS, SearchPanelKind,
-    clone_database_match, database_display_name, format_match_date, format_utc_date,
-    is_valid_position_id,
+    ANALYSIS_STATUS_OPTIONS, FORMAT_OPTIONS, LibraryFilterState, MATCH_TYPE_OPTIONS,
+    NOTES_PAGE_SIZE, RESULT_OPTIONS, SearchPanelKind, can_show_match_pr, clone_database_match,
+    database_display_name, format_library_analysis_status, format_match_date, format_pr,
+    format_utc_date, is_valid_position_id,
 };
 use gpui_kit::{
     Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -92,7 +93,31 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
-        let chips = self.filters.applied_chips(locale);
+        let chips = self.applied_filters.applied_chips(locale);
+        let has_pending_draft = self.has_unapplied_filter_drafts();
+        let can_save_smart = self.facade.is_some()
+            && (self.applied_filters.has_active_filters() || self.selected_database_id.is_some());
+
+        let unanalyzed_active = self.applied_filters.analysis_status == "none";
+        let warnings_active = self.applied_filters.has_warnings == Some(true);
+        let high_pr_active = self.applied_filters.pr_min.trim() == "8"
+            || self.applied_filters.pr_min.trim() == "8.0"
+            || self.applied_filters.pr_min.trim() == "8.00";
+
+        let quick_pill = |id: &'static str, label: &'static str, active: bool| {
+            gpui_kit::base::Button::new(id)
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(if active { p.accent } else { p.border })
+                .bg(if active { p.selected } else { p.surface_alt })
+                .text_meta()
+                .text_color(if active { p.accent } else { p.muted })
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.selected))
+                .child(label)
+        };
 
         let search_bar = div()
             .id("library-search-bar")
@@ -100,10 +125,10 @@ impl LibraryWorkspace {
             .h_flex()
             .items_center()
             .flex_wrap()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(
                 div()
-                    .w(px(260.0))
+                    .w(px(240.0))
                     .child(Input::new(&self.inputs.q).id("library-search-q-input")),
             )
             .child({
@@ -112,10 +137,27 @@ impl LibraryWorkspace {
                     .icon(ActionIconName::Search)
                     .label(I18n::t(locale, "app", "app.searchMatches"))
                     .primary()
+                    .disabled(self.draft_filters.has_validation_errors())
                     .palette(p)
                     .on_click(move |_, _, cx| {
                         ent.update(cx, |this, cx| this.apply_current_filters(cx));
                     })
+            })
+            .when(has_pending_draft, |el| {
+                el.child(
+                    div()
+                        .id("library-filters-pending-badge")
+                        .test_support()
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(p.warning_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_micro()
+                        .text_color(p.warning_text)
+                        .child(I18n::t(locale, "library", "filtersPending")),
+                )
             })
             .children(
                 [
@@ -154,7 +196,80 @@ impl LibraryWorkspace {
                     )
                     .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_panel(panel, cx)))
                 }),
-            );
+            )
+            .child({
+                let ent = entity.clone();
+                quick_pill(
+                    "library-quick-filter-unanalyzed",
+                    I18n::t(locale, "library", "noAnalysis"),
+                    unanalyzed_active,
+                )
+                .on_click(move |_, window, cx| {
+                    ent.update(cx, |this, cx| {
+                        let next = if this.applied_filters.analysis_status == "none" {
+                            String::new()
+                        } else {
+                            "none".to_string()
+                        };
+                        this.draft_filters.analysis_status = next;
+                        this.apply_current_filters(cx);
+                        this.sync_filter_inputs_to_window(window, cx);
+                    });
+                })
+            })
+            .child({
+                let ent = entity.clone();
+                quick_pill(
+                    "library-quick-filter-warnings",
+                    I18n::t(locale, "library", "withWarnings"),
+                    warnings_active,
+                )
+                .on_click(move |_, window, cx| {
+                    ent.update(cx, |this, cx| {
+                        this.draft_filters.has_warnings =
+                            if this.applied_filters.has_warnings == Some(true) {
+                                None
+                            } else {
+                                Some(true)
+                            };
+                        this.apply_current_filters(cx);
+                        this.sync_filter_inputs_to_window(window, cx);
+                    });
+                })
+            })
+            .child({
+                let ent = entity.clone();
+                quick_pill(
+                    "library-quick-filter-high-pr",
+                    I18n::t(locale, "library", "highPrQuick"),
+                    high_pr_active,
+                )
+                .on_click(move |_, window, cx| {
+                    ent.update(cx, |this, cx| {
+                        if high_pr_active {
+                            this.draft_filters.pr_min.clear();
+                        } else {
+                            this.draft_filters.pr_min = "8.0".to_string();
+                        }
+                        this.apply_current_filters(cx);
+                        this.sync_filter_inputs_to_window(window, cx);
+                    });
+                })
+            })
+            .when(can_save_smart, |el| {
+                let ent = entity.clone();
+                el.child(
+                    ActionButton::new("library-save-smart-collection-btn")
+                        .icon(ActionIconName::Save)
+                        .label(I18n::t(locale, "library", "saveSmartCollection"))
+                        .palette(p)
+                        .on_click(move |_, window, cx| {
+                            ent.update(cx, |this, cx| {
+                                this.open_save_filter_modal(window, cx);
+                            });
+                        }),
+                )
+            });
 
         let mut section = div()
             .id("library-search-section")
@@ -209,7 +324,10 @@ impl LibraryWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let text_columns = if window.viewport_size().width > px(760.) {
+        let viewport_w = window.viewport_size().width;
+        let text_columns = if viewport_w >= px(1200.) {
+            4
+        } else if viewport_w > px(760.) {
             3
         } else {
             2
@@ -217,9 +335,10 @@ impl LibraryWorkspace {
         // GPUI keeps a 10 px margin after the caret when typing in a left-aligned input.
         let edit_width = |sample: &str| fitted_input_width(sample, window) + px(10.);
         let date_width = edit_width("YYYY-MM-DD");
-        let points_width = edit_width(&i32::MAX.to_string());
+        let points_width = edit_width("9999").max(px(74.));
+        let pr_width = edit_width("99.99").max(px(74.));
         // Numbered rounds use a short box. A named stage gets more room within the same grid cell.
-        let round = &self.filters.round;
+        let round = &self.draft_filters.round;
         let round_width = if round.len() <= 4 && round.bytes().all(|b| b.is_ascii_digit()) {
             px(64.)
         } else {
@@ -253,7 +372,7 @@ impl LibraryWorkspace {
                 cx.subscribe_self(move |_, event, cx| {
                     if let SelectEvent::Confirm(Some(value)) = event {
                         let _ = workspace.update(cx, |ws, cx| {
-                            set(&mut ws.filters, String::from(*value));
+                            set(&mut ws.draft_filters, String::from(*value));
                             ws.apply_current_filters(cx);
                         });
                     }
@@ -296,7 +415,7 @@ impl LibraryWorkspace {
         let text_fields = div()
             .grid()
             .grid_cols(text_columns)
-            .gap(px(11.))
+            .gap(px(10.))
             .child(input(
                 "player",
                 "library-filter-player-input",
@@ -321,7 +440,12 @@ impl LibraryWorkspace {
                 &self.inputs.place,
                 None,
             ))
-            .child(input("tag", "library-filter-tag-input", &self.inputs.tag, None).max_w(px(240.)))
+            .child(input(
+                "tag",
+                "library-filter-tag-input",
+                &self.inputs.tag,
+                None,
+            ))
             .child(input(
                 "comment",
                 "library-filter-comment-input",
@@ -340,7 +464,7 @@ impl LibraryWorkspace {
                 "dateField",
                 "library-filter-date-field",
                 &[("played", "played"), ("imported", "imported")],
-                &self.filters.date_field,
+                &self.draft_filters.date_field,
                 |filters, v| filters.date_field = v,
             ))
             .child(
@@ -358,20 +482,56 @@ impl LibraryWorkspace {
                         Some(date_width),
                     )),
             );
+        let warnings_selected = match self.draft_filters.has_warnings {
+            None => "",
+            Some(true) => "with",
+            Some(false) => "without",
+        };
         let match_options = group()
             .child(choice(
                 "type",
                 "library-filter-type",
                 MATCH_TYPE_OPTIONS,
-                &self.filters.match_type,
+                &self.draft_filters.match_type,
                 |filters, v| filters.match_type = v,
             ))
             .child(choice(
                 "result",
                 "library-filter-result",
                 RESULT_OPTIONS,
-                &self.filters.result,
+                &self.draft_filters.result,
                 |filters, v| filters.result = v,
+            ))
+            .child(choice(
+                "analysis",
+                "library-filter-analysis-status",
+                ANALYSIS_STATUS_OPTIONS,
+                &self.draft_filters.analysis_status,
+                |filters, v| filters.analysis_status = v,
+            ))
+            .child(choice(
+                "format",
+                "library-filter-format",
+                FORMAT_OPTIONS,
+                &self.draft_filters.format,
+                |filters, v| filters.format = v,
+            ))
+            .child(choice(
+                "warningsFilter",
+                "library-filter-warnings",
+                &[
+                    ("", "any"),
+                    ("with", "withWarnings"),
+                    ("without", "withoutWarnings"),
+                ],
+                warnings_selected,
+                |filters, v| {
+                    filters.has_warnings = match v.as_str() {
+                        "with" => Some(true),
+                        "without" => Some(false),
+                        _ => None,
+                    };
+                },
             ));
         let points = group()
             .child(input(
@@ -385,6 +545,18 @@ impl LibraryWorkspace {
                 "library-filter-max-points-input",
                 &self.inputs.match_points_max,
                 Some(points_width),
+            ))
+            .child(input(
+                "minPr",
+                "library-filter-pr-min-input",
+                &self.inputs.pr_min,
+                Some(pr_width),
+            ))
+            .child(input(
+                "maxPr",
+                "library-filter-pr-max-input",
+                &self.inputs.pr_max,
+                Some(pr_width),
             ));
         let actions = group()
             .ml_auto()
@@ -393,6 +565,7 @@ impl LibraryWorkspace {
                     .icon(ActionIconName::Search)
                     .label(I18n::t(locale, "app", "app.searchMatches"))
                     .primary()
+                    .disabled(self.draft_filters.has_validation_errors())
                     .palette(p)
                     .on_click(cx.listener(|this, _, _, cx| this.apply_current_filters(cx))),
             )
@@ -410,8 +583,8 @@ impl LibraryWorkspace {
             .id("library-panel-filters")
             .test_support()
             .v_flex()
-            .gap(px(12.))
-            .p(px(16.))
+            .gap(px(10.))
+            .p(px(12.))
             .rounded(px(10.))
             .border_1()
             .border_color(p.border)
@@ -422,21 +595,40 @@ impl LibraryWorkspace {
                     .h_flex()
                     .items_end()
                     .flex_wrap()
-                    .gap_x(px(24.))
-                    .gap_y(px(11.))
+                    .gap_x(px(18.))
+                    .gap_y(px(10.))
                     .child(dates)
                     .child(match_options)
                     .child(points)
                     .child(actions),
             )
-            // An unreadable date is left out of the query, so say why it has no effect.
-            .when(self.filters.has_invalid_date(), |el| {
+            .when(self.draft_filters.has_invalid_date(), |el| {
                 el.child(
                     div()
                         .id("library-filter-invalid-date")
                         .text_meta()
                         .text_color(p.warning_text)
                         .child(I18n::t(locale, "library", "invalidDate")),
+                )
+            })
+            .when(self.draft_filters.has_invalid_points(), |el| {
+                el.child(
+                    div()
+                        .id("library-filter-invalid-points")
+                        .test_support()
+                        .text_meta()
+                        .text_color(p.warning_text)
+                        .child(I18n::t(locale, "library", "invalidPointsRange")),
+                )
+            })
+            .when(self.draft_filters.has_invalid_pr(), |el| {
+                el.child(
+                    div()
+                        .id("library-filter-invalid-pr")
+                        .test_support()
+                        .text_meta()
+                        .text_color(p.warning_text)
+                        .child(I18n::t(locale, "library", "invalidPrRange")),
                 )
             })
     }
@@ -698,7 +890,10 @@ impl LibraryWorkspace {
                             locale,
                             "annotation",
                             "resultCount",
-                            &[("count", Param::from(notes.hits.len() as i64))],
+                            &[(
+                                "count",
+                                Param::from(notes.total.unwrap_or(notes.hits.len() as i64)),
+                            )],
                         );
                         let ent_page = entity.clone();
                         el.child(
@@ -738,7 +933,7 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
-        let active_pos = self.filters.has_position_filter();
+        let active_pos = self.applied_filters.has_position_filter();
 
         div()
             .id("library-panel-position")
@@ -909,6 +1104,21 @@ impl LibraryWorkspace {
                     .map(|d| database_display_name(d, locale))
                     .unwrap_or_else(|| "—".to_string());
 
+                let status_label =
+                    format_library_analysis_status(item.analysis_status.as_deref(), locale);
+                let pr_summary = (can_show_match_pr(item)
+                    && (item.white_pr.is_some() || item.black_pr.is_some()))
+                .then(|| {
+                    format!(
+                        "PR {}/{}",
+                        format_pr(item.white_pr, locale),
+                        format_pr(item.black_pr, locale)
+                    )
+                });
+                let has_comment = !item.comment.trim().is_empty();
+                let tag_count = item.tags.len();
+                let warn_count = item.import_warning_count;
+
                 card = card.child(
                     div()
                         .id(SharedString::from(format!(
@@ -926,7 +1136,8 @@ impl LibraryWorkspace {
                             div()
                                 .h_flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .flex_wrap()
+                                .gap(px(6.0))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .child(self.match_row_checkbox(
@@ -940,6 +1151,7 @@ impl LibraryWorkspace {
                                 .child(
                                     div()
                                         .text_table()
+                                        .tabular_nums()
                                         .text_color(p.muted)
                                         .child(format!("#{}", item.match_no)),
                                 )
@@ -948,13 +1160,83 @@ impl LibraryWorkspace {
                                         .text_table()
                                         .text_color(p.text)
                                         .flex_1()
-                                        .min_w(px(0.0))
+                                        .min_w(px(120.0))
                                         .truncate()
                                         .child(format!(
                                             "{} — {} ({})",
                                             item.white, item.black, item.display_name
                                         )),
                                 )
+                                .child(
+                                    div()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(4.0))
+                                        .bg(match item.analysis_status.as_deref() {
+                                            Some("completed") => p.success_bg,
+                                            Some("imported") => p.selected,
+                                            Some("partial") => p.warning_bg,
+                                            _ => p.surface_alt,
+                                        })
+                                        .text_micro()
+                                        .text_color(match item.analysis_status.as_deref() {
+                                            Some("completed") => p.success_text,
+                                            Some("imported") => p.info_text,
+                                            Some("partial") => p.warning_text,
+                                            _ => p.muted,
+                                        })
+                                        .child(status_label),
+                                )
+                                .when_some(pr_summary, |el, pr| {
+                                    el.child(
+                                        div()
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(p.text)
+                                            .child(pr),
+                                    )
+                                })
+                                .when(tag_count > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(p.surface_alt)
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(p.muted)
+                                            .child(format!(
+                                                "{}: {tag_count}",
+                                                I18n::t(locale, "library", "tags")
+                                            )),
+                                    )
+                                })
+                                .when(has_comment, |el| {
+                                    el.child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(p.surface_alt)
+                                            .text_micro()
+                                            .text_color(p.accent)
+                                            .child(I18n::t(locale, "library", "comment")),
+                                    )
+                                })
+                                .when(warn_count > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(p.warning_bg)
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(p.warning_text)
+                                            .child(format!("⚠ {warn_count}")),
+                                    )
+                                })
                                 .child(div().text_meta().text_color(p.muted).child(format!(
                                     "{} · {} · {}",
                                     db_name,
@@ -1030,6 +1312,24 @@ impl LibraryWorkspace {
                                     .on_click(move |_, _, cx| {
                                         ent.update(cx, |this, cx| {
                                             this.select_duplicate_copies(cx);
+                                        });
+                                    })
+                            })
+                            .child({
+                                let ent = entity.clone();
+                                ActionButton::new("library-duplicates-select-smart-btn")
+                                    .icon(ActionIconName::Filter)
+                                    .label(I18n::t(locale, "library", "selectUnanalyzedCopies"))
+                                    .tooltip(I18n::t(
+                                        locale,
+                                        "library",
+                                        "selectUnanalyzedCopiesHelp",
+                                    ))
+                                    .disabled(dups.groups.is_empty())
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent.update(cx, |this, cx| {
+                                            this.select_duplicate_copies_smart(cx);
                                         });
                                     })
                             })

@@ -232,9 +232,17 @@ fn sort_key(sort: CardTableSort) -> String {
                     || coalesce(c.payload ->> '$.players[1]', '')))"
             .into(),
         CardTableSort::Tags => format!(
-            "(SELECT nd_lower(group_concat(tag, ', ' ORDER BY tag)) FROM (SELECT DISTINCT
-                 t.value AS tag FROM annotations a, json_each(a.tags) t WHERE {NOTE_SCOPE}))"
+            "(SELECT nd_lower(group_concat(tag, ', ' ORDER BY tag)) FROM (
+                SELECT DISTINCT tag FROM (
+                    SELECT t.value AS tag FROM json_each(c.tags) t
+                    UNION
+                    SELECT t.value AS tag FROM annotations a, json_each(a.tags) t WHERE {NOTE_SCOPE}
+                )
+            ))"
         ),
+        CardTableSort::DueAt => "c.due_at".into(),
+        CardTableSort::ReviewCount => "(c.review_count + c.anki_review_count)".into(),
+        CardTableSort::CreatedAt => "c.created_at".into(),
     }
 }
 

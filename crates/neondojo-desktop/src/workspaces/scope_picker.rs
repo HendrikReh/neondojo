@@ -69,6 +69,28 @@ impl PlayerPicker {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
+        self.render_with_placeholder(
+            id,
+            selected,
+            I18n::t(locale, "recurring-mistakes", "choose"),
+            locale,
+            palette,
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_with_placeholder(
+        &mut self,
+        id: &'static str,
+        selected: &str,
+        placeholder: &'static str,
+        locale: Locale,
+        palette: NeonPalette,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
         if self.items_changed {
             self.select.update(cx, |select, cx| {
                 select.set_items(SearchableVec::new(self.players.clone()), window, cx);
@@ -90,15 +112,15 @@ impl PlayerPicker {
         let label = I18n::t(locale, "recurring-mistakes", "player");
         div()
             .v_flex()
-            .gap(px(4.))
+            .gap(px(2.))
             .min_w_0()
-            .child(div().text_label().text_color(palette.muted).child(label))
+            .child(div().text_meta().text_color(palette.muted).child(label))
             .child(
-                div().w(px(275.)).max_w_full().h(px(32.)).child(
+                div().w(px(220.)).max_w_full().h(px(32.)).child(
                     Select::new(&self.select)
                         .id(id)
                         .accessibility_label(label)
-                        .placeholder(I18n::t(locale, "recurring-mistakes", "choose"))
+                        .placeholder(placeholder)
                         .search_placeholder(I18n::t(locale, "player-directory", "search"))
                         .cleanable(true)
                         .disabled(self.players.is_empty()),
@@ -230,5 +252,6 @@ pub(super) fn test_database(name: &str) -> Database {
         created_at: now,
         updated_at: now,
         match_count: 0,
+        analyzed_count: 0,
     }
 }

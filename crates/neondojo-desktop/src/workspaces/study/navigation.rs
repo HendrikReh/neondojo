@@ -8,16 +8,13 @@ impl StudyWorkspace {
             return;
         }
         self.active_tab = tab;
+        update_local_ui_state(cx, |s| s.study.active_tab = Some(tab.id().to_string()));
         self.sync_anki_webview_visibility(cx);
         self.try_init_backend(cx);
         match tab {
             StudyTab::Overview => self.load_overview(cx),
             StudyTab::Flashcards => self.load_decks_and_cards(cx),
-            StudyTab::Reports => {
-                if self.reports.read(cx).reports.is_empty() {
-                    self.load_reports(false, cx);
-                }
-            }
+            StudyTab::Reports => self.load_reports(false, cx),
             StudyTab::Mistakes => self.load_mistakes(cx),
             StudyTab::History => self.load_history(cx),
         }
@@ -222,6 +219,61 @@ impl StudyWorkspace {
                     cx.notify();
                 }
                 _ => {}
+            }
+            return;
+        }
+        let root_focused = window.focused(cx).is_none() || self.focus_handle.is_focused(window);
+        // `Cmd+R` or plain `R` (when no child input/picker is focused) refreshes the active tab.
+        if event.keystroke.key.eq_ignore_ascii_case("r")
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && (event.keystroke.modifiers.platform
+                || (root_focused
+                    && !event.keystroke.modifiers.modified()
+                    && !self.is_review_board_active(cx)))
+        {
+            self.refresh_active_tab(cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // `j`/`k`/`↑`/`↓` row navigation in Flashcards browser and Recurring Mistakes table
+        if root_focused && !event.keystroke.modifiers.modified() && !self.is_review_board_active(cx)
+        {
+            let delta = match event.keystroke.key.as_str() {
+                "j" | "down" => Some(1_isize),
+                "k" | "up" => Some(-1_isize),
+                _ => None,
+            };
+            if let Some(delta) = delta {
+                match self.active_tab {
+                    StudyTab::Flashcards => {
+                        let stepped = self
+                            .flashcards
+                            .update(cx, |state, _| state.step_preview_row(delta));
+                        if stepped.is_some() {
+                            self.flashcards.update(cx, |state, cx| {
+                                state.sync_preview_visuals(
+                                    self.visible && self.active_tab == StudyTab::Flashcards,
+                                    cx,
+                                )
+                            });
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }
+                    StudyTab::Mistakes => {
+                        let stepped = self
+                            .mistakes
+                            .update(cx, |state, _| state.step_selected_group(delta));
+                        if let Some((gp, mk)) = stepped {
+                            self.select_mistake_group(gp, mk, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }

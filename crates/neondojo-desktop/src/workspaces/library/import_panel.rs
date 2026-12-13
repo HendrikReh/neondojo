@@ -12,8 +12,8 @@ use crate::ui::drop_zone::MatchDropZone;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
-    ImportFileStatus, ImportRunState, accepts_library_matches, database_display_name,
-    format_import_warning,
+    ImportFileStatus, ImportRowFilter, ImportRunState, accepts_library_matches, can_empty_database,
+    database_display_name, format_import_warning,
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement,
@@ -21,6 +21,7 @@ use gpui_kit::{
     list, prelude::FluentBuilder, px,
 };
 use neondojo::model::ImportWarning;
+use neondojo::play::PAUSED_MATCHES_DATABASE_ID;
 use neondojo_i18n::{I18n, Locale, Param};
 use std::rc::Rc;
 
@@ -102,74 +103,211 @@ impl LibraryWorkspace {
             );
         }
 
-        div()
-            .id("library-import-header")
-            .test_support()
-            .v_flex()
+        let active_db = self
+            .selected_database_id
+            .and_then(|id| self.databases.iter().find(|d| d.id == id))
+            .cloned();
+        let active_db_label = active_db
+            .as_ref()
+            .map(|db| database_display_name(db, locale))
+            .unwrap_or_else(|| I18n::t(locale, "library", "allDatabases").to_string());
+        let active_db_desc = active_db
+            .as_ref()
+            .map(|db| db.description.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let (scope_total, scope_analyzed) = match &active_db {
+            Some(db) => (db.match_count, db.analyzed_count),
+            None => (
+                self.databases.iter().map(|d| d.match_count).sum(),
+                self.databases.iter().map(|d| d.analyzed_count).sum(),
+            ),
+        };
+        let unanalyzed_count = (scope_total - scope_analyzed).max(0);
+        let can_analyze_unanalyzed = self.facade.is_some()
+            && unanalyzed_count > 0
+            && self.selected_database_id != Some(PAUSED_MATCHES_DATABASE_ID);
+
+        let title_bar = div()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
             .gap(px(8.0))
             .child(
                 div()
                     .h_flex()
                     .items_center()
-                    .justify_between()
                     .flex_wrap()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .flex_wrap()
-                            .child({
-                                let ent = entity.clone();
-                                ActionButton::new("library-import-files-btn")
-                                    .icon(ActionIconName::Import)
-                                    .label(I18n::t(locale, "app", "app.importPlain"))
-                                    .primary()
-                                    .palette(p)
-                                    .disabled(running || self.facade.is_none())
-                                    .on_click(move |_, _, cx| {
-                                        ent.update(cx, |this, cx| {
-                                            this.prompt_import_files(cx);
-                                        });
-                                    })
-                            })
-                            .child({
-                                let ent = entity.clone();
-                                ActionButton::new("library-import-folder-btn")
-                                    .icon(ActionIconName::ImportFolder)
-                                    .label(I18n::t(locale, "library", "importFolder"))
-                                    .tooltip(I18n::t(locale, "library", "importFolderHelp"))
-                                    .palette(p)
-                                    .disabled(running || self.facade.is_none())
-                                    .on_click(move |_, _, cx| {
-                                        ent.update(cx, |this, cx| {
-                                            this.prompt_import_folder(cx);
-                                        });
-                                    })
-                            })
-                            .child({
-                                let ent = entity.clone();
-                                crate::ui::panel_toggle(
-                                    "library-toggle-dropzone-btn",
-                                    I18n::t(locale, "app", "app.dropZoneTitle"),
-                                    Some(if self.show_drop_zone {
-                                        ActionIconName::Collapse
-                                    } else {
-                                        ActionIconName::Expand
-                                    }),
-                                    self.show_drop_zone,
+                    .gap(px(8.0))
+                    .child(div().text_panel().text_color(p.text).child(active_db_label))
+                    .when(scope_total > 0, |el| {
+                        el.child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(p.surface_alt)
+                                .border_1()
+                                .border_color(p.border)
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(p.muted)
+                                .child(I18n::format(
+                                    locale,
+                                    "library",
+                                    "analyzedCoverageTooltip",
+                                    &[
+                                        ("analyzed", Param::from(scope_analyzed)),
+                                        ("total", Param::from(scope_total)),
+                                    ],
+                                )),
+                        )
+                    })
+                    .when_some(active_db_desc, |el, desc| {
+                        el.child(div().text_meta().text_color(p.muted).truncate().child(desc))
+                    })
+                    .when_some(active_db, |el, db| {
+                        let edit_db = db.clone();
+                        let remove_db = db.clone();
+                        let ent_edit = entity.clone();
+                        let ent_remove = entity.clone();
+                        let show_remove = db.id != PAUSED_MATCHES_DATABASE_ID;
+                        let remove_disabled =
+                            self.facade.is_none() || (db.is_system && !can_empty_database(&db));
+                        let remove_label = if db.is_system {
+                            I18n::t(locale, "library", "clearDatabase")
+                        } else {
+                            I18n::t(locale, "library", "deleteDatabase")
+                        };
+                        el.child(
+                            div()
+                                .id("library-active-db-actions")
+                                .test_support()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(
+                                    ActionButton::new("library-edit-db-btn")
+                                        .icon(ActionIconName::Edit)
+                                        .tooltip(I18n::t(locale, "library", "editDatabase"))
+                                        .dense_nav()
+                                        .palette(p)
+                                        .disabled(self.facade.is_none())
+                                        .on_click(move |_, window, cx| {
+                                            let db_clone = edit_db.clone();
+                                            ent_edit.update(cx, |this, cx| {
+                                                this.open_database_form_modal(
+                                                    Some(db_clone),
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        }),
                                 )
+                                .when(show_remove, |inner| {
+                                    inner.child(
+                                        ActionButton::new("library-remove-db-btn")
+                                            .icon(ActionIconName::Delete)
+                                            .tooltip(remove_label)
+                                            .variant(ActionButtonVariant::Danger)
+                                            .dense_nav()
+                                            .palette(p)
+                                            .disabled(remove_disabled)
+                                            .on_click(move |_, window, cx| {
+                                                let db_clone = remove_db.clone();
+                                                ent_remove.update(cx, |this, cx| {
+                                                    this.open_confirm_database_modal(
+                                                        db_clone, window, cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(can_analyze_unanalyzed, |el| {
+                        let ent = entity.clone();
+                        let db_id = self.selected_database_id;
+                        el.child(
+                            ActionButton::new("library-analyze-unanalyzed-btn")
+                                .icon(ActionIconName::Analysis)
+                                .label(I18n::format(
+                                    locale,
+                                    "library",
+                                    "analyzeUnanalyzed",
+                                    &[("count", Param::from(unanalyzed_count))],
+                                ))
+                                .palette(p)
                                 .on_click(move |_, _, cx| {
                                     ent.update(cx, |this, cx| {
-                                        this.show_drop_zone = !this.show_drop_zone;
-                                        cx.notify();
+                                        this.analyze_unanalyzed_in_database(db_id, cx);
                                     });
-                                })
-                            }),
-                    )
-                    .child(dest_strip),
+                                }),
+                        )
+                    }),
             )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .flex_wrap()
+                    .child({
+                        let ent = entity.clone();
+                        ActionButton::new("library-import-files-btn")
+                            .icon(ActionIconName::Import)
+                            .label(I18n::t(locale, "app", "app.importPlain"))
+                            .primary()
+                            .palette(p)
+                            .disabled(running || self.facade.is_none())
+                            .on_click(move |_, _, cx| {
+                                ent.update(cx, |this, cx| {
+                                    this.prompt_import_files(cx);
+                                });
+                            })
+                    })
+                    .child({
+                        let ent = entity.clone();
+                        ActionButton::new("library-import-folder-btn")
+                            .icon(ActionIconName::ImportFolder)
+                            .label(I18n::t(locale, "library", "importFolder"))
+                            .tooltip(I18n::t(locale, "library", "importFolderHelp"))
+                            .palette(p)
+                            .disabled(running || self.facade.is_none())
+                            .on_click(move |_, _, cx| {
+                                ent.update(cx, |this, cx| {
+                                    this.prompt_import_folder(cx);
+                                });
+                            })
+                    })
+                    .child({
+                        let ent = entity.clone();
+                        crate::ui::panel_toggle(
+                            "library-toggle-dropzone-btn",
+                            I18n::t(locale, "app", "app.dropZoneTitle"),
+                            Some(if self.show_drop_zone {
+                                ActionIconName::Collapse
+                            } else {
+                                ActionIconName::Expand
+                            }),
+                            self.show_drop_zone,
+                        )
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |this, cx| {
+                                this.show_drop_zone = !this.show_drop_zone;
+                                cx.notify();
+                            });
+                        })
+                    })
+                    .child(dest_strip),
+            );
+
+        div()
+            .id("library-import-header")
+            .test_support()
+            .v_flex()
+            .gap(px(6.0))
+            .child(title_bar)
             .when(self.show_drop_zone, |this| {
                 let ent_drop = entity.clone();
                 let ent_browse = entity.clone();
@@ -260,10 +398,11 @@ impl LibraryWorkspace {
             warnings: Vec<ImportWarning>,
         }
 
+        let filtered_indices = run.filtered_row_indices();
         let prepared_rows: Rc<Vec<PreparedImportRow>> = Rc::new(
-            run.rows
-                .iter()
-                .enumerate()
+            filtered_indices
+                .into_iter()
+                .filter_map(|idx| run.rows.get(idx).map(|row| (idx, row)))
                 .map(|(idx, row)| {
                     let (badge_text, badge_fg, badge_bg, open_match_id, warnings): (
                         String,
@@ -322,10 +461,10 @@ impl LibraryWorkspace {
                 .collect(),
         );
 
+        let has_filtered_rows = !prepared_rows.is_empty();
         let listed = self.import_result_list.item_count();
-        if listed < prepared_rows.len() {
-            self.import_result_list
-                .splice(listed..listed, prepared_rows.len() - listed);
+        if listed != prepared_rows.len() {
+            self.import_result_list.reset(prepared_rows.len());
         }
         let list_entity = entity.clone();
         let rows_list = list(self.import_result_list.clone(), move |idx, _, _| {
@@ -407,6 +546,73 @@ impl LibraryWorkspace {
         .max_h(px(RESULTS_MAX_HEIGHT))
         .w_full();
 
+        let imported_ids = run.imported_match_ids();
+        let warning_rows = run.rows_with_warnings_count();
+        let filter_chips = (!run.rows.is_empty()).then(|| {
+            let filters = [
+                (
+                    ImportRowFilter::All,
+                    "library-import-filter-all",
+                    format!(
+                        "{} ({})",
+                        I18n::t(locale, "library", "importFilterAll"),
+                        run.rows.len()
+                    ),
+                ),
+                (
+                    ImportRowFilter::Failed,
+                    "library-import-filter-failed",
+                    format!("{} ({})", I18n::t(locale, "library", "failed"), run.failed),
+                ),
+                (
+                    ImportRowFilter::Warnings,
+                    "library-import-filter-warnings",
+                    format!(
+                        "{} ({})",
+                        I18n::t(locale, "library", "warningsFilter"),
+                        warning_rows
+                    ),
+                ),
+                (
+                    ImportRowFilter::Duplicates,
+                    "library-import-filter-duplicates",
+                    format!(
+                        "{} ({})",
+                        I18n::t(locale, "library", "duplicates"),
+                        run.duplicates
+                    ),
+                ),
+            ];
+            let mut strip = div().h_flex().items_center().flex_wrap().gap(px(4.0));
+            for (kind, id, label) in filters {
+                let active = run.filter == kind;
+                let ent = entity.clone();
+                strip = strip.child(
+                    gpui_kit::base::Button::new(id)
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(if active { p.accent } else { p.border })
+                        .bg(if active { p.selected } else { p.surface })
+                        .text_micro()
+                        .text_color(if active { p.accent } else { p.muted })
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |this, cx| {
+                                if let Some(run) = &mut this.import_run {
+                                    run.filter = kind;
+                                    this.import_result_list.reset(0);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(label),
+                );
+            }
+            strip
+        });
+
         div()
             .id("library-import-run-panel")
             .test_support()
@@ -441,6 +647,32 @@ impl LibraryWorkspace {
                             .h_flex()
                             .items_center()
                             .gap(px(6.0))
+                            .when(
+                                !run.running && !imported_ids.is_empty() && self.facade.is_some(),
+                                |el| {
+                                    let ent = entity.clone();
+                                    let count = imported_ids.len();
+                                    let ids = imported_ids.clone();
+                                    el.child(
+                                        ActionButton::new("library-import-analyze-btn")
+                                            .icon(ActionIconName::Analysis)
+                                            .label(I18n::format(
+                                                locale,
+                                                "library",
+                                                "analyzeImported",
+                                                &[("count", Param::from(count as i64))],
+                                            ))
+                                            .primary()
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                let ids = ids.clone();
+                                                ent.update(cx, |this, cx| {
+                                                    this.start_bulk_analysis(ids, cx);
+                                                });
+                                            }),
+                                    )
+                                },
+                            )
                             .when(run.running, |el| {
                                 let ent = entity.clone();
                                 el.child(
@@ -510,7 +742,8 @@ impl LibraryWorkspace {
                     &[("count", Param::from(skipped_total as i64))],
                 )))
             })
-            .when(!run.rows.is_empty(), |el| el.child(rows_list))
+            .when_some(filter_chips, |el, strip| el.child(strip))
+            .when(has_filtered_rows, |el| el.child(rows_list))
     }
 }
 

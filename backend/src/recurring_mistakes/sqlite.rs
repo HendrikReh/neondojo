@@ -481,23 +481,38 @@ pub(crate) async fn refresh_scope(
     names: Vec<String>,
     independent_only: bool,
 ) -> ApiResult<()> {
+    refresh_scope_opt(library, database, Some(names), independent_only).await
+}
+
+async fn refresh_scope_opt(
+    library: &Store,
+    database: Option<Uuid>,
+    names: Option<Vec<String>>,
+    independent_only: bool,
+) -> ApiResult<()> {
     let stale = library
         .read(move |db| -> ApiResult<_> {
+            let player_clause = if names.is_some() {
+                "AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
+                      OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))"
+            } else {
+                "AND (?2 IS NULL)"
+            };
             let sql = candidates_sql(
                 "",
                 &format!(
                     "AND (?1 IS NULL OR m.database_id = ?1)
-                     AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
-                          OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
+                     {player_clause}
                      AND (NOT ?3 OR {})
                      ORDER BY m.id",
                     index::INDEPENDENT_MATCH
                 ),
             );
+            let names_param = names.map(Json);
             Ok(stale_matches(
                 db,
                 &sql,
-                params![database.map(Id), Json(names), independent_only],
+                params![database.map(Id), names_param, independent_only],
             )?)
         })
         .await?;
@@ -602,26 +617,40 @@ fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResul
     Ok(Published::Current)
 }
 
-/// `?1` names as JSON, `?2` database, `?3` game plan, `?4` independent only.
+const SCORE_SITUATION_EXPR: &str = "CASE
+    WHEN d.match_length = 0 THEN 'money'
+    WHEN d.away_own IS NULL OR d.away_opponent IS NULL THEN NULL
+    WHEN d.away_own = 1 AND d.away_opponent = 1 THEN 'dmp'
+    WHEN d.away_own = 2 AND d.away_opponent > 2 THEN 'gammon_go'
+    WHEN d.away_own > 2 AND d.away_opponent = 2 THEN 'gammon_save'
+    WHEN d.away_own > d.away_opponent THEN 'trailing'
+    WHEN d.away_own = d.away_opponent THEN 'even'
+    ELSE 'leading'
+END";
+
+/// `?1` names as JSON, `?2` database, `?3` game plan, `?4` independent only, `?5` score situation.
 fn scoped_sql() -> String {
     format!(
         "WITH scoped AS (
              SELECT d.match_id, d.game_plan, d.opportunity, d.mistake_kind, d.equity_loss,
-                 d.played_on
+                 d.theme, d.played_on
              FROM decision_index d JOIN matches m ON m.id = d.match_id
              WHERE d.player_name IN (SELECT value FROM json_each(?1))
                AND (?2 IS NULL OR m.database_id = ?2)
                AND (?3 IS NULL OR d.game_plan = ?3)
                AND (NOT ?4 OR {})
+               AND (?5 IS NULL OR ({}) = ?5)
          ), halves AS (
              SELECT match_id, ntile(2) OVER (ORDER BY min(played_on), match_id) AS half
              FROM scoped GROUP BY match_id
          )",
-        index::INDEPENDENT_MATCH
+        index::INDEPENDENT_MATCH,
+        SCORE_SITUATION_EXPR
     )
 }
 
 /// `index::groups`.
+#[allow(clippy::too_many_arguments)]
 fn groups(
     db: &Connection,
     database: Option<Uuid>,
@@ -629,9 +658,19 @@ fn groups(
     plan: Option<crate::game_plan::GamePlan>,
     min_loss: f64,
     independent_only: bool,
+    theme: Option<crate::checker_themes::CheckerTheme>,
+    score_situation: Option<crate::player_insights::ScoreSituation>,
 ) -> ApiResult<(Vec<super::MistakeGroup>, usize, usize)> {
     let plan = plan.map(crate::position_game_plans::label);
-    let scope = params![Json(names), database.map(Id), plan, independent_only];
+    let theme = theme.map(crate::checker_themes::CheckerTheme::label);
+    let score_situation = score_situation.map(crate::player_insights::ScoreSituation::label);
+    let scope = params![
+        Json(names),
+        database.map(Id),
+        plan,
+        independent_only,
+        score_situation
+    ];
     let (decisions, matches): (i64, i64) = db.query_row(
         &format!(
             "{} SELECT count(*), count(DISTINCT match_id) FROM scoped",
@@ -644,7 +683,7 @@ fn groups(
         .prepare(&format!(
             "{}, {}",
             scoped_sql(),
-            index::GROUP_SQL.replace("$5", "?5")
+            index::GROUP_SQL.replace("$6", "?6").replace("$7", "?7")
         ))?
         .query_map(
             params![
@@ -652,7 +691,9 @@ fn groups(
                 database.map(Id),
                 plan,
                 independent_only,
-                min_loss
+                score_situation,
+                min_loss,
+                theme
             ],
             |row| {
                 Ok(GroupRow {
@@ -748,10 +789,20 @@ pub(super) async fn mistakes(
     let names = names(library, player).await?;
     refresh_scope(library, database, names.clone(), independent_only).await?;
     let plan = query.game_plan;
+    let theme = query.theme;
+    let score_situation = query.score_situation;
     let (groups, decisions, matches, coverage) = library
         .read(move |db| -> ApiResult<_> {
-            let (groups, decisions, matches) =
-                groups(db, database, &names, plan, loss, independent_only)?;
+            let (groups, decisions, matches) = groups(
+                db,
+                database,
+                &names,
+                plan,
+                loss,
+                independent_only,
+                theme,
+                score_situation,
+            )?;
             let coverage = coverage(db, database, &names, independent_only)?;
             Ok((groups, decisions, matches, coverage))
         })
@@ -954,8 +1005,56 @@ pub(super) async fn history(library: &Store) -> ApiResult<MistakePracticeHistory
 
 // The decision search.
 
-/// `search::FILTER` with SQLite parameters.
-const FILTER: &str = "(?3 IS NULL OR d.question_kind = ?3)
+const CUBE_STAGE_EXPR: &str = "CASE
+    WHEN d.question_kind = 'cube_offer' AND d.cube_owner = 'centered' THEN 'initial_double'
+    WHEN d.question_kind = 'cube_offer' AND d.cube_owner = 'self' THEN 'redouble'
+    WHEN d.question_kind = 'cube_response' AND d.cube_value = 1 THEN 'initial_take'
+    WHEN d.question_kind = 'cube_response' AND d.cube_value >= 2 THEN 'recube_take'
+    ELSE NULL
+END";
+
+/// `search::FILTER` with SQLite parameters. Only references non-covering columns
+/// (`d.theme`, `d.theme_notes`, `d.played_on`, `d.match_length`, `d.hit`) when those
+/// filters are active so unfiltered loss queries keep using `decision_index_player_loss`
+/// and theme-filtered queries use the `decision_index_player_theme` partial index.
+fn filter_sql(search: &Search) -> String {
+    let theme_clause = if search.theme.is_some() {
+        "d.theme IS NOT NULL AND d.theme = ?12"
+    } else {
+        "?12 IS NULL"
+    };
+    let score_clause = if search.score_situation.is_some() {
+        format!("({SCORE_SITUATION_EXPR}) = ?13")
+    } else {
+        "?13 IS NULL".to_string()
+    };
+    let note_clause = if search.coach_note_bit.is_some() {
+        "(d.theme_notes & ?14) <> 0"
+    } else {
+        "?14 IS NULL"
+    };
+    let played_from_clause = if search.played_from.is_some() {
+        "d.played_on >= ?15"
+    } else {
+        "?15 IS NULL"
+    };
+    let played_to_clause = if search.played_to.is_some() {
+        "d.played_on <= ?16"
+    } else {
+        "?16 IS NULL"
+    };
+    let crawford_clause = if search.crawford.is_some() {
+        "CAST(d.hit ->> '$.crawford' AS INTEGER) = ?17"
+    } else {
+        "?17 IS NULL"
+    };
+    let cube_stage_clause = if search.cube_stage.is_some() {
+        format!("({CUBE_STAGE_EXPR}) = ?18")
+    } else {
+        "?18 IS NULL".to_string()
+    };
+    format!(
+        "(?3 IS NULL OR d.question_kind = ?3)
    AND (?4 IS NULL OR (d.equity_loss > 0 AND d.mistake_kind = ?4))
    AND (?5 IS NULL OR d.game_plan = ?5)
    AND d.equity_loss >= ?6
@@ -963,9 +1062,18 @@ const FILTER: &str = "(?3 IS NULL OR d.question_kind = ?3)
    AND (?8 IS NULL OR d.away_own = ?8)
    AND (?9 IS NULL OR d.away_opponent = ?9)
    AND (?10 IS NULL OR d.cube_value = ?10)
-   AND (?11 IS NULL OR d.cube_owner = ?11)";
+   AND (?11 IS NULL OR d.cube_owner = ?11)
+   AND ({theme_clause})
+   AND ({score_clause})
+   AND ({note_clause})
+   AND ({played_from_clause})
+   AND ({played_to_clause})
+   AND ({crawford_clause})
+   AND ({cube_stage_clause})"
+    )
+}
 
-/// `DecisionSearchSort::keys` on the hit's JSON text.
+/// `DecisionSearchSort::keys` on the hit's JSON text or indexed columns.
 fn sort_keys(sort: DecisionSearchSort) -> &'static [&'static str] {
     match sort {
         DecisionSearchSort::Match => &[
@@ -988,37 +1096,60 @@ fn sort_keys(sort: DecisionSearchSort) -> &'static [&'static str] {
             "CAST(d.hit ->> '$.plies' AS INTEGER)",
             "d.hit ->> '$.depth'",
         ],
+        DecisionSearchSort::GamePlan => &["d.game_plan"],
+        DecisionSearchSort::Theme => &["d.theme"],
+        DecisionSearchSort::PlayedOn => &["d.played_on"],
     }
 }
 
 /// The count and the page statement of `search`. Bind [`search_values`],
-/// and for the page also `?12` limit and `?13` offset.
+/// and for the page also `?20` limit and `?21` offset.
 ///
 /// A single name is compared with `=`, so the loss order is read from
-/// `decision_index_player_loss` without sorting. For several names the
-/// index is still read for each, and the page is chosen from its keys
-/// before any hit is read.
+/// `decision_index_player_loss` without sorting (or `decision_index_player_theme`
+/// when `theme` is filtered). For several names the index is still read for each,
+/// and the page is chosen from its keys before any hit is read.
 fn search_sql(search: &Search) -> (String, String) {
-    let (join, scope) = if search.database.is_some() {
-        ("JOIN matches m ON m.id = d.match_id", "m.database_id = ?2")
+    let needs_match_join = search.database.is_some() || search.independent_only;
+    let join = if needs_match_join {
+        "JOIN matches m ON m.id = d.match_id"
     } else {
-        ("", "?2 IS NULL")
+        ""
     };
-    let names = if search.player.len() == 1 {
-        "d.player_name = (?1 ->> '$[0]')"
+    let db_scope = if search.database.is_some() {
+        "m.database_id = ?2"
     } else {
-        "d.player_name IN (SELECT value FROM json_each(?1))"
+        "?2 IS NULL"
     };
-    let filtered = format!("FROM decision_index d {join} WHERE {names} AND {scope} AND {FILTER}");
+    let indep_scope = if search.independent_only {
+        format!("(?19 = 0 OR {})", index::INDEPENDENT_MATCH)
+    } else {
+        "?19 = 0".to_string()
+    };
+    let names = match search.player.as_deref() {
+        Some(list) if list.len() == 1 => "d.player_name = (?1 ->> '$[0]')",
+        Some(_) => "d.player_name IN (SELECT value FROM json_each(?1))",
+        None => "?1 IS NULL",
+    };
+    let index_hint =
+        if search.theme.is_some() && search.player.as_ref().is_some_and(|list| list.len() == 1) {
+            "INDEXED BY decision_index_player_theme"
+        } else {
+            ""
+        };
+    let filter = filter_sql(search);
+    let filtered = format!(
+        "FROM decision_index d {index_hint} {join} WHERE {names} AND {db_scope} AND {indep_scope} AND {filter}"
+    );
     let count = format!("SELECT count(*) {filtered}");
     if search.sort == DecisionSearchSort::Loss {
         let order = search.direction.order_by();
         return (
             count,
             format!(
-                "SELECT hit.hit FROM (
+                "SELECT hit.hit, hit.theme, hit.theme_notes, hit.played_on FROM (
                      SELECT d.match_id, d.seq, d.equity_loss, d.game_no, d.decision_no
-                     {filtered} ORDER BY {order} LIMIT ?12 OFFSET ?13
+                     {filtered} ORDER BY {order} LIMIT ?20 OFFSET ?21
                  ) d JOIN decision_index hit ON hit.match_id = d.match_id AND hit.seq = d.seq
                  ORDER BY {order}"
             ),
@@ -1036,16 +1167,16 @@ fn search_sql(search: &Search) -> (String, String) {
     (
         count,
         format!(
-            "SELECT d.hit {filtered}
-             ORDER BY {keys}, d.match_id, d.seq LIMIT ?12 OFFSET ?13"
+            "SELECT d.hit, d.theme, d.theme_notes, d.played_on {filtered}
+             ORDER BY {keys}, d.match_id, d.seq LIMIT ?20 OFFSET ?21"
         ),
     )
 }
 
-/// The values of `search`'s filters, `?1` to `?11`.
-fn search_values(search: &Search) -> [Box<dyn ToSql + '_>; 11] {
+/// The values of `search`'s filters, `?1` to `?19`.
+fn search_values(search: &Search) -> [Box<dyn ToSql + '_>; 19] {
     [
-        Box::new(Json(&search.player)),
+        Box::new(search.player.as_ref().map(Json)),
         Box::new(search.database.map(Id)),
         Box::new(search.kind),
         Box::new(search.mistake),
@@ -1056,6 +1187,14 @@ fn search_values(search: &Search) -> [Box<dyn ToSql + '_>; 11] {
         Box::new(search.opponent_away),
         Box::new(search.cube_value),
         Box::new(search.owner),
+        Box::new(search.theme),
+        Box::new(search.score_situation),
+        Box::new(search.coach_note_bit),
+        Box::new(search.played_from.as_deref()),
+        Box::new(search.played_to.as_deref()),
+        Box::new(search.crawford.map(i64::from)),
+        Box::new(search.cube_stage),
+        Box::new(i64::from(search.independent_only)),
     ]
 }
 
@@ -1073,26 +1212,56 @@ fn search_read(db: &Connection, search: &Search) -> ApiResult<(Vec<serde_json::V
     values.extend([&limit as &dyn ToSql, &offset]);
     let items = db
         .prepare(&page)?
-        .query_map(values.as_slice(), |row| row.get::<_, String>(0))?
-        .map(|hit| -> ApiResult<serde_json::Value> {
-            Ok(serde_json::from_str(&hit?).context("Invalid indexed decision")?)
+        .query_map(values.as_slice(), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .map(|row| -> ApiResult<serde_json::Value> {
+            let (hit_str, theme, theme_notes, played_on) = row?;
+            let mut val: serde_json::Value =
+                serde_json::from_str(&hit_str).context("Invalid indexed decision")?;
+            if let Some(obj) = val.as_object_mut() {
+                if let Some(theme_str) = theme {
+                    obj.insert("theme".to_owned(), serde_json::Value::String(theme_str));
+                }
+                let notes = crate::checker_themes::CoachNote::from_bits(theme_notes);
+                if !notes.is_empty() {
+                    obj.insert(
+                        "theme_notes".to_owned(),
+                        serde_json::to_value(notes).context("Serialize theme_notes")?,
+                    );
+                }
+                obj.insert("played_on".to_owned(), serde_json::Value::String(played_on));
+            }
+            Ok(val)
         })
         .collect::<ApiResult<_>>()?;
     Ok((items, total))
 }
 
 /// [`search_decisions_sorted_service`](super::search_decisions_sorted_service)
-/// on a library, for a validated search whose player is not yet resolved.
+/// on a library, for a validated search whose player (when supplied) is not yet resolved.
 pub(super) async fn search(
     library: &Store,
     mut search: Search,
 ) -> ApiResult<(Vec<serde_json::Value>, usize, Search)> {
-    let player = search.player[0].clone();
-    search.player = names(library, player).await?;
+    if let Some(raw_players) = search.player.take() {
+        search.player = Some(names(library, raw_players[0].clone()).await?);
+    }
     if let Some(id) = search.database {
         library.read(move |db| require_database(db, id)).await?;
     }
-    refresh_scope(library, search.database, search.player.clone(), false).await?;
+    refresh_scope_opt(
+        library,
+        search.database,
+        search.player.clone(),
+        search.independent_only,
+    )
+    .await?;
     library
         .read(move |db| -> ApiResult<_> {
             let (items, total) = search_read(db, &search)?;
@@ -1178,7 +1347,7 @@ mod tests {
     ) -> ApiResult<[Vec<String>; 2]> {
         let mut search = Search::validated(query)?;
         search.sort = sort;
-        search.player = names;
+        search.player = (!names.is_empty()).then_some(names);
         let (count, page) = search_sql(&search);
         let filters = search_values(&search);
         let mut values: Vec<&dyn ToSql> =
@@ -1393,6 +1562,406 @@ mod tests {
             })
             .await
             .unwrap();
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn mistakes_query_and_search_filter_by_theme_and_score_situation() {
+        use crate::checker_themes::CheckerTheme;
+        use crate::game_plan::GamePlan;
+        use crate::player_insights::ScoreSituation;
+        use crate::recurring_mistakes::{DecisionSearchQuery, MistakesQuery};
+        use chrono::Utc;
+
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let store = library.store();
+        let match_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        store
+            .write(move |tx| -> ApiResult<()> {
+                tx.execute(
+                    "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
+                         position_count, created_at, match_no, original, sgf)
+                     VALUES (?1, 'theme-score.sgf', 'sgf', '0123456789abcdef', 'Alice', 'Bob', 5, 3, ?2, 1, X'', '')",
+                    params![Id(match_id), Micros(now)],
+                )?;
+                tx.execute(
+                    "INSERT INTO decision_index_matches (match_id, fingerprint, indexed_at)
+                     VALUES (?1, 'test-fp', ?2)",
+                    params![Id(match_id), Micros(now)],
+                )?;
+                let hit = serde_json::json!({
+                    "reference": {"job_id": null, "imported_analysis_id": null, "game_no": 1, "decision_no": 1},
+                    "kind": "checker",
+                    "position": {
+                        "id": Uuid::new_v4(),
+                        "match_uuid": match_id,
+                        "ordinal": 1,
+                        "game_no": 1,
+                        "ply": 1,
+                        "player": 0,
+                        "dice": [6, 1],
+                        "board": crate::backgammon::initial_board().to_vec(),
+                        "position_id": "4HPwATDgc/ABMA",
+                        "gnubg_match_id": "cAgAAAAAAAAA",
+                        "cube_enabled": true,
+                        "notation": ""
+                    },
+                    "players": ["Alice", "Bob"],
+                    "engine": "neongammon",
+                    "plies": 2,
+                    "played": "13/7 8/7",
+                    "best": "13/7 8/7",
+                    "equity_loss": 0.15,
+                    "mistake_kind": "checker",
+                    "game_plan": "racing",
+                    "away": [1, 1],
+                    "cube_value": 1,
+                    "cube_owner": "centered",
+                    "played_on": "2026-04-01"
+                })
+                .to_string();
+
+                // Row 1: Bearoff theme at DMP (away 1-1, match_length 5)
+                tx.execute(
+                    "INSERT INTO decision_index
+                     (match_id, seq, game_no, decision_no, player_name, question_kind,
+                      game_plan, opportunity, mistake_kind, equity_loss, match_length,
+                      away_own, away_opponent, cube_value, cube_owner, theme, theme_notes,
+                      played_on, hit)
+                     VALUES (?1, 1, 1, 1, 'alice', 'checker', 'racing', 'checker', 'checker',
+                             0.15, 5, 1, 1, 1, 'centered', 'bearoff', 0, '2026-04-01', ?2)",
+                    params![Id(match_id), &hit],
+                )?;
+                // Row 2: Hitting theme at DMP
+                tx.execute(
+                    "INSERT INTO decision_index
+                     (match_id, seq, game_no, decision_no, player_name, question_kind,
+                      game_plan, opportunity, mistake_kind, equity_loss, match_length,
+                      away_own, away_opponent, cube_value, cube_owner, theme, theme_notes,
+                      played_on, hit)
+                     VALUES (?1, 2, 1, 2, 'alice', 'checker', 'attacking', 'checker', 'checker',
+                             0.20, 5, 1, 1, 1, 'centered', 'hitting', 0, '2026-04-01', ?2)",
+                    params![Id(match_id), &hit],
+                )?;
+                // Row 3: Bearoff theme at Money (match_length 0)
+                tx.execute(
+                    "INSERT INTO decision_index
+                     (match_id, seq, game_no, decision_no, player_name, question_kind,
+                      game_plan, opportunity, mistake_kind, equity_loss, match_length,
+                      away_own, away_opponent, cube_value, cube_owner, theme, theme_notes,
+                      played_on, hit)
+                     VALUES (?1, 3, 2, 1, 'alice', 'checker', 'racing', 'checker', 'checker',
+                             0.12, 0, NULL, NULL, 1, 'centered', 'bearoff', 0, '2026-04-01', ?2)",
+                    params![Id(match_id), &hit],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        // Validate serde round-trip on MistakesQuery with theme + score_situation
+        let query_json = serde_json::json!({
+            "player": "Alice",
+            "min_loss": 0.08,
+            "theme": "bearoff",
+            "score_situation": "dmp"
+        });
+        let parsed_q: MistakesQuery = serde_json::from_value(query_json).unwrap();
+        assert_eq!(parsed_q.theme, Some(CheckerTheme::Bearoff));
+        assert_eq!(parsed_q.score_situation, Some(ScoreSituation::Dmp));
+
+        store
+            .read(|db| -> ApiResult<()> {
+                let names = vec!["alice".to_owned()];
+
+                // Filter by Bearoff theme only -> matches rows 1 & 3 (racing/checker count = 2)
+                let (bearoff_groups, _, _) = groups(
+                    db,
+                    None,
+                    &names,
+                    None,
+                    0.08,
+                    false,
+                    Some(CheckerTheme::Bearoff),
+                    None,
+                )?;
+                assert_eq!(bearoff_groups.len(), 1);
+                assert_eq!(bearoff_groups[0].game_plan, GamePlan::Racing);
+                assert_eq!(bearoff_groups[0].count, 2);
+
+                // Filter by Bearoff + DMP -> matches only row 1 (count = 1, total_loss = 0.15)
+                let (dmp_groups, _, _) = groups(
+                    db,
+                    None,
+                    &names,
+                    None,
+                    0.08,
+                    false,
+                    Some(CheckerTheme::Bearoff),
+                    Some(ScoreSituation::Dmp),
+                )?;
+                assert_eq!(dmp_groups.len(), 1);
+                assert_eq!(dmp_groups[0].count, 1);
+                assert!((dmp_groups[0].total_loss - 0.15).abs() < 1e-9);
+
+                // DecisionSearchQuery with theme + score_situation returns exact 1 hit
+                let mut search = Search::validated(DecisionSearchQuery {
+                    player: Some("Alice".into()),
+                    min_loss: Some(0.08),
+                    theme: Some(CheckerTheme::Bearoff),
+                    score_situation: Some(ScoreSituation::Money),
+                    ..Default::default()
+                })?;
+                search.player = Some(names);
+                let (items, total) = search_read(db, &search)?;
+                assert_eq!(total, 1);
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0]["theme"], "bearoff");
+                assert_eq!(items[0]["played_on"], "2026-04-01");
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn theme_search_uses_player_theme_partial_index() {
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        library
+            .store()
+            .read(|db| -> ApiResult<()> {
+                let query = serde_json::from_value(serde_json::json!({
+                    "player": "Alice",
+                    "theme": "bearoff"
+                }))
+                .unwrap();
+                let [count, page] = search_plans(
+                    db,
+                    query,
+                    DecisionSearchSort::Loss,
+                    vec!["alice".to_owned()],
+                )?;
+                let partial = "decision_index_player_theme";
+                assert!(count.iter().any(|step| step.contains(partial)), "{count:?}");
+                assert!(page.iter().any(|step| step.contains(partial)), "{page:?}");
+                Ok(())
+            })
+            .await
+            .unwrap();
+        library.close().await;
+    }
+
+    #[tokio::test]
+    async fn decision_search_supports_coach_note_cube_stage_period_crawford_optional_player_and_saved_searches()
+     {
+        use crate::checker_themes::{CheckerTheme, CoachNote};
+        use crate::position_browser::{
+            CreateDecisionSearch, DecisionFilterDefinition, UpdateDecisionSearch,
+        };
+        use crate::recurring_mistakes::{CubeStage, DecisionSearchQuery};
+        use chrono::{NaiveDate, Utc};
+
+        let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+        let store = library.store();
+        let match_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        store
+            .write(move |tx| -> ApiResult<()> {
+                tx.execute(
+                    "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
+                         position_count, created_at, match_no, original, sgf)
+                     VALUES (?1, 'wave3-search.sgf', 'sgf', 'abcdef0123456789', 'Alice', 'Bob', 7, 3, ?2, 1, X'', '')",
+                    params![Id(match_id), Micros(now)],
+                )?;
+                tx.execute(
+                    "INSERT INTO decision_index_matches (match_id, fingerprint, indexed_at)
+                     VALUES (?1, 'wave3-fp', ?2)",
+                    params![Id(match_id), Micros(now)],
+                )?;
+                let make_hit = |crawford: bool| {
+                    serde_json::json!({
+                        "reference": {"job_id": null, "imported_analysis_id": null, "game_no": 1, "decision_no": 1},
+                        "kind": "checker",
+                        "position": {
+                            "id": Uuid::new_v4(),
+                            "match_uuid": match_id,
+                            "ordinal": 1,
+                            "game_no": 1,
+                            "ply": 1,
+                            "player": 0,
+                            "dice": [6, 1],
+                            "board": crate::backgammon::initial_board().to_vec(),
+                            "position_id": "4HPwATDgc/ABMA",
+                            "gnubg_match_id": "cAgAAAAAAAAA",
+                            "cube_enabled": true,
+                            "notation": ""
+                        },
+                        "players": ["Alice", "Bob"],
+                        "engine": "neongammon",
+                        "plies": 2,
+                        "played": "13/7 8/7",
+                        "best": "24/18 13/12",
+                        "equity_loss": 0.14,
+                        "mistake_kind": "checker",
+                        "game_plan": "attacking",
+                        "away": [3, 4],
+                        "crawford": crawford,
+                        "cube_value": 1,
+                        "cube_owner": null,
+                        "practicable": true
+                    })
+                    .to_string()
+                };
+                let hit_non_crawford = make_hit(false);
+                let hit_crawford = make_hit(true);
+
+                // Row 1: Alice, checker, MissedLooseHit bit, 2026-04-01, crawford = false
+                tx.execute(
+                    "INSERT INTO decision_index
+                     (match_id, seq, game_no, decision_no, player_name, question_kind,
+                      game_plan, opportunity, mistake_kind, equity_loss, match_length,
+                      away_own, away_opponent, cube_value, cube_owner, theme, theme_notes,
+                      played_on, hit)
+                     VALUES (?1, 1, 1, 1, 'alice', 'checker', 'attacking', 'checker', 'checker',
+                             0.14, 7, 3, 4, 1, 'centered', 'hitting', ?2, '2026-04-01', ?3)",
+                    params![
+                        Id(match_id),
+                        CoachNote::MissedLooseHit.bit() | CoachNote::MissedHit.bit(),
+                        &hit_non_crawford
+                    ],
+                )?;
+                // Row 2: Bob, cube_offer redouble (cube_owner='self', cube_value=2), 2026-01-15, crawford = true
+                tx.execute(
+                    "INSERT INTO decision_index
+                     (match_id, seq, game_no, decision_no, player_name, question_kind,
+                      game_plan, opportunity, mistake_kind, equity_loss, match_length,
+                      away_own, away_opponent, cube_value, cube_owner, theme, theme_notes,
+                      played_on, hit)
+                     VALUES (?1, 2, 1, 2, 'bob', 'cube_offer', 'racing', 'missed_double', 'missed_double',
+                             0.18, 7, 1, 4, 2, 'self', NULL, 0, '2026-01-15', ?2)",
+                    params![Id(match_id), &hit_crawford],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        store
+            .read(|db| -> ApiResult<()> {
+                // Optional player: None returns both Alice & Bob
+                let search = Search::validated(DecisionSearchQuery {
+                    player: None,
+                    min_loss: Some(0.05),
+                    ..Default::default()
+                })?;
+                let (items, total) = search_read(db, &search)?;
+                assert_eq!(total, 2);
+                assert_eq!(items.len(), 2);
+
+                // CoachNote filter + projected theme_notes array
+                let search = Search::validated(DecisionSearchQuery {
+                    player: None,
+                    coach_note: Some(CoachNote::MissedLooseHit),
+                    ..Default::default()
+                })?;
+                let (items, total) = search_read(db, &search)?;
+                assert_eq!(total, 1);
+                assert_eq!(items[0]["theme"], "hitting");
+                let notes: Vec<CoachNote> =
+                    serde_json::from_value(items[0]["theme_notes"].clone()).unwrap();
+                assert!(notes.contains(&CoachNote::MissedLooseHit));
+                assert!(notes.contains(&CoachNote::MissedHit));
+
+                // CubeStage::Redouble + Crawford + played_to
+                let search = Search::validated(DecisionSearchQuery {
+                    player: None,
+                    cube_stage: Some(CubeStage::Redouble),
+                    crawford: Some(true),
+                    played_to: Some(NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()),
+                    ..Default::default()
+                })?;
+                let (items, total) = search_read(db, &search)?;
+                assert_eq!(total, 1);
+                assert_eq!(items[0]["played_on"], "2026-01-15");
+
+                // played_from excludes Row 2 (2026-01-15), keeps Row 1 (2026-04-01)
+                let search = Search::validated(DecisionSearchQuery {
+                    player: None,
+                    played_from: Some(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()),
+                    ..Default::default()
+                })?;
+                let (_, total) = search_read(db, &search)?;
+                assert_eq!(total, 1);
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        // Saved Decision Searches CRUD inside existing `position_filters` table
+        let def = DecisionFilterDefinition::from_query(
+            DecisionSearchQuery {
+                player: Some("Alice".into()),
+                theme: Some(CheckerTheme::Bearoff),
+                min_loss: Some(0.05),
+                ..Default::default()
+            },
+            Some("quarter".into()),
+        );
+        let created = library
+            .facade
+            .save_decision_search(CreateDecisionSearch {
+                name: "90-day Bearoff".into(),
+                definition: def.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(created.name, "90-day Bearoff");
+        assert_eq!(created.definition.period.as_deref(), Some("quarter"));
+        // Must NOT leak into Saved Positions list_saved_searches!
+        assert!(
+            library
+                .facade
+                .list_saved_searches()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let list = library.facade.list_saved_decision_searches().await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, created.id);
+
+        let updated = library
+            .facade
+            .update_saved_decision_search(
+                created.id,
+                UpdateDecisionSearch {
+                    name: "90-day Bearoff Updated".into(),
+                    definition: def,
+                    expected_version: created.version,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.version, created.version + 1);
+        library
+            .facade
+            .delete_saved_decision_search(updated.id, updated.version)
+            .await
+            .unwrap();
+        assert!(
+            library
+                .facade
+                .list_saved_decision_searches()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
         library.close().await;
     }
 }

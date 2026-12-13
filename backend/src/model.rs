@@ -246,16 +246,20 @@ pub struct PositionPage {
     pub next_cursor: Option<Uuid>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiceCount {
     pub dice: [i32; 2],
     pub count: i64,
+    #[serde(default)]
+    pub player_counts: [i64; 2],
     pub expected_probability: f64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiceStats {
     pub total: i64,
+    #[serde(default)]
+    pub player_totals: [i64; 2],
     pub rolls: Vec<DiceCount>,
 }
 

@@ -637,3 +637,334 @@ async fn match_edits_preserve_unselected_fields_and_commit_as_a_batch() {
     assert!(catalogued);
     library.close().await;
 }
+
+#[tokio::test]
+async fn wave4_library_filters_coverage_player_ids_luck_and_engine_duel_error_code() {
+    use crate::databases::{LibraryActionErrorCode, MatchEdit, MatchEditTarget};
+    use crate::engine_matches::ENGINE_DUELS_DATABASE_ID;
+    use crate::sqlite_store::codec::Id;
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+
+    let xg = facade
+        .import_match_path(&fixture("WC2014.xg"), None)
+        .await
+        .unwrap()
+        .r#match;
+    let bgf = facade
+        .import_match_path(&fixture("tutorial.bgf"), None)
+        .await
+        .unwrap()
+        .r#match;
+
+    // 1. Per-database analyzed_count & unanalyzed_match_ids
+    let dbs = facade.list_databases().await.unwrap();
+    let unsorted = dbs.iter().find(|d| d.is_default).expect("default db");
+    assert_eq!(unsorted.match_count, 2);
+    assert_eq!(unsorted.analyzed_count, 1);
+
+    let unanalyzed = facade
+        .unanalyzed_match_ids(Some(unsorted.id))
+        .await
+        .unwrap();
+    assert_eq!(unanalyzed, vec![bgf.id]);
+    let all_unanalyzed = facade.unanalyzed_match_ids(None).await.unwrap();
+    assert_eq!(all_unanalyzed, vec![bgf.id]);
+
+    // 2. Exact player IDs & match_luck projection
+    let xg_row = facade.get_match_metadata(xg.id).await.unwrap();
+    assert!(xg_row.white_player_id.is_some());
+    assert!(xg_row.black_player_id.is_some());
+    assert_eq!(xg_row.white_net_luck, None);
+    assert_eq!(xg_row.black_net_luck, None);
+
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            let rev: i64 = tx.query_row(
+                "SELECT source_revision FROM matches WHERE id = ?1",
+                [Id(xg.id)],
+                |row| row.get(0),
+            )?;
+            tx.execute(
+                "INSERT INTO match_luck (match_id, source_revision, method, engine_fingerprint,
+                     white_rolls, black_rolls, skipped_rolls, white_luck, black_luck, computed_at, games)
+                 VALUES (?1, ?2, 'm', 'fp', 10, 10, 0, 1.75, -0.5, 1, '[]')",
+                rusqlite::params![Id(xg.id), rev],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let xg_with_luck = facade.get_match_metadata(xg.id).await.unwrap();
+    assert_eq!(xg_with_luck.white_net_luck, Some(2.25));
+    assert_eq!(xg_with_luck.black_net_luck, Some(-2.25));
+
+    let position_id: String = library
+        .store()
+        .read(move |db| -> anyhow::Result<_> {
+            Ok(db.query_row(
+                "SELECT position_id FROM positions WHERE match_uuid=?1 LIMIT 1",
+                [Id(bgf.id)],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    for sort in ["occurrence_database", "occurrence_game", "occurrence_move"] {
+        let page = facade
+            .search_matches(LibraryQuery {
+                position_id: Some(position_id.clone()),
+                analysis_status: Some("none".into()),
+                ..sorted(sort, "asc", 1)
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].id, bgf.id);
+    }
+
+    // 3. LibraryQuery analysis_status, format, has_warnings, and pr_min/pr_max filters
+    let unanalyzed_page = facade
+        .search_matches(LibraryQuery {
+            analysis_status: Some("none".into()),
+            page: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(unanalyzed_page.total, Some(1));
+    assert_eq!(unanalyzed_page.items.len(), 1);
+    assert_eq!(unanalyzed_page.items[0].id, bgf.id);
+
+    let imported_page = facade
+        .search_matches(LibraryQuery {
+            analysis_status: Some("imported".into()),
+            page: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(imported_page.total, Some(1));
+    assert_eq!(imported_page.items[0].id, xg.id);
+
+    let format_page = facade
+        .search_matches(LibraryQuery {
+            format: Some("BGF".into()),
+            page: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(format_page.total, Some(1));
+    assert_eq!(format_page.items[0].id, bgf.id);
+
+    let no_warn_page = facade
+        .search_matches(LibraryQuery {
+            has_warnings: Some(false),
+            page: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(no_warn_page.total.unwrap_or(0) >= 1);
+
+    // Set PR override on bgf to test pr_min / pr_max filter
+    let bgf_row = facade.get_match_metadata(bgf.id).await.unwrap();
+    facade
+        .edit_matches(
+            vec![MatchEditTarget::from(&bgf_row)],
+            MatchEdit {
+                white_pr: Some(Some(9.25)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let high_pr = facade
+        .search_matches(LibraryQuery {
+            pr_min: Some(8.0),
+            pr_max: Some(10.0),
+            page: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(high_pr.total, Some(1));
+    assert_eq!(high_pr.items[0].id, bgf.id);
+
+    // 4. Engine Duels copy/move structured error code + delete allowed
+    library
+        .store()
+        .write(move |tx| -> anyhow::Result<()> {
+            tx.execute(
+                "UPDATE matches SET database_id = ?2 WHERE id = ?1",
+                rusqlite::params![Id(bgf.id), Id(ENGINE_DUELS_DATABASE_ID)],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let copy_resp = facade
+        .copy_matches(vec![bgf.id], Some(ENGINE_DUELS_DATABASE_ID), unsorted.id)
+        .await
+        .unwrap();
+    assert_eq!(copy_resp.results[0].status, "invalid");
+    assert_eq!(
+        copy_resp.results[0].error_code,
+        Some(LibraryActionErrorCode::EngineDuelMatch)
+    );
+
+    let move_resp = facade
+        .move_matches(vec![bgf.id], Some(ENGINE_DUELS_DATABASE_ID), unsorted.id)
+        .await
+        .unwrap();
+    assert_eq!(move_resp.results[0].status, "invalid");
+    assert_eq!(
+        move_resp.results[0].error_code,
+        Some(LibraryActionErrorCode::EngineDuelMatch)
+    );
+
+    let del_resp = facade
+        .delete_matches(vec![bgf.id], Some(ENGINE_DUELS_DATABASE_ID))
+        .await
+        .unwrap();
+    assert_eq!(del_resp.results[0].status, "deleted");
+
+    library.close().await;
+}
+
+#[tokio::test]
+async fn wave4_saved_library_filters_crud_and_isolation() {
+    use crate::databases::{CreateLibraryFilter, LibraryFilterDefinition, UpdateLibraryFilter};
+    use crate::position_browser::{
+        CreateDecisionSearch, CreatePositionFilter, DecisionFilterDefinition,
+        PositionFilterDefinition,
+    };
+    use crate::recurring_mistakes::DecisionSearchQuery;
+
+    let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let facade = &library.facade;
+
+    // Seed one filter of each scope: positions, decisions, library
+    let pos_filter = facade
+        .save_position_search(CreatePositionFilter {
+            name: "Saved Pos View".into(),
+            definition: PositionFilterDefinition {
+                schema_version: 1,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let dec_filter = facade
+        .save_decision_search(CreateDecisionSearch {
+            name: "Saved Decision View".into(),
+            definition: DecisionFilterDefinition::from_query(DecisionSearchQuery::default(), None),
+        })
+        .await
+        .unwrap();
+    let lib_filter = facade
+        .save_library_filter(CreateLibraryFilter {
+            name: "High PR Unanalyzed".into(),
+            definition: LibraryFilterDefinition::from_query(LibraryQuery {
+                analysis_status: Some("none".into()),
+                pr_min: Some(8.0),
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap();
+
+    for (id, version) in [
+        (lib_filter.id, lib_filter.version),
+        (pos_filter.id, pos_filter.version),
+    ] {
+        assert!(
+            facade
+                .delete_saved_decision_search(id, version)
+                .await
+                .is_err()
+        );
+    }
+    for (id, version) in [
+        (lib_filter.id, lib_filter.version),
+        (dec_filter.id, dec_filter.version),
+    ] {
+        assert!(facade.delete_saved_search(id, version).await.is_err());
+        assert!(
+            facade
+                .update_saved_search(
+                    id,
+                    crate::position_browser::UpdatePositionFilter {
+                        name: "Wrong scope".into(),
+                        definition: pos_filter.definition.clone(),
+                        expected_version: version,
+                    }
+                )
+                .await
+                .is_err()
+        );
+    }
+
+    // Isolation check across all 3 scopes
+    let lib_list = facade.list_saved_library_filters().await.unwrap();
+    assert_eq!(lib_list.len(), 1);
+    assert_eq!(lib_list[0].id, lib_filter.id);
+    assert_eq!(
+        lib_list[0].definition.query.analysis_status.as_deref(),
+        Some("none")
+    );
+    assert_eq!(lib_list[0].definition.query.pr_min, Some(8.0));
+
+    let pos_list = facade.list_saved_searches().await.unwrap();
+    assert_eq!(pos_list.len(), 1);
+    assert_eq!(pos_list[0].id, pos_filter.id);
+
+    let dec_list = facade.list_saved_decision_searches().await.unwrap();
+    assert_eq!(dec_list.len(), 1);
+    assert_eq!(dec_list[0].id, dec_filter.id);
+
+    // Update library filter
+    let updated = facade
+        .update_library_filter(
+            lib_filter.id,
+            UpdateLibraryFilter {
+                name: "High PR Matches".into(),
+                definition: LibraryFilterDefinition::from_query(LibraryQuery {
+                    pr_min: Some(7.5),
+                    ..Default::default()
+                }),
+                expected_version: lib_filter.version,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.name, "High PR Matches");
+    assert_eq!(updated.version, lib_filter.version + 1);
+
+    // Refuses deleting a non-library filter via delete_library_filter
+    assert!(
+        facade
+            .delete_library_filter(pos_filter.id, pos_filter.version)
+            .await
+            .is_err()
+    );
+
+    // Delete library filter cleanly
+    facade
+        .delete_library_filter(updated.id, updated.version)
+        .await
+        .unwrap();
+    assert!(
+        facade
+            .list_saved_library_filters()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    library.close().await;
+}

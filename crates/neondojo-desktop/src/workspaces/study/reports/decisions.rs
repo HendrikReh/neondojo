@@ -3,7 +3,7 @@ use super::review_decision_key;
 use neondojo::match_analysis::Decision;
 use neondojo::model::Position;
 use neondojo::play::{PlayDecision, PlayHistorySnapshots, PlayReview, PlaySession};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Single human decision entry inside a [`PlaySession`]'s learning review.
 #[derive(Debug, Clone)]
@@ -131,31 +131,64 @@ pub fn build_learning_review_positions(
     result
 }
 
-/// Match the first attempted occurrence of each notation in its game, just
-/// as the archive did with a linear search. Keep this order when sorting rows.
+/// Match in review order before sorting. A no-double and a checker move can
+/// share a history index. Each attempted decision belongs to at most one row.
 pub(in crate::workspaces::study) fn review_attempts<'a>(
     session: &'a PlaySession,
     entries: &[ReviewDecisionEntry<'_>],
+    positions: &BTreeMap<String, ReviewDecisionPosition>,
 ) -> Vec<Option<&'a PlayDecision>> {
-    let mut by_game = HashMap::<i32, HashMap<String, &PlayDecision>>::new();
-    for record in &session.decisions {
-        if let Some(notation) = &record.notation
-            && !record.attempts.is_empty()
-        {
-            by_game
-                .entry(record.game_no)
-                .or_default()
-                .entry(notation.to_ascii_lowercase())
-                .or_insert(record);
+    let mut by_history = HashMap::new();
+    let mut by_notation = HashMap::new();
+    // Pop the earliest unused occurrence first, including on legacy reports
+    // where the matching archived position is unavailable.
+    for record in session
+        .decisions
+        .iter()
+        .rev()
+        .filter(|d| !d.attempts.is_empty())
+    {
+        let cube = matches!(
+            record.action.as_deref(),
+            Some("roll" | "double" | "take" | "drop")
+        );
+        let kind = (record.game_no, cube);
+        if !positions.is_empty() {
+            by_history
+                .entry((kind, record.history_index))
+                .or_insert_with(Vec::new)
+                .push(record);
+        }
+        if let Some(notation) = &record.notation {
+            by_notation
+                .entry((kind, notation.to_ascii_lowercase()))
+                .or_insert_with(Vec::new)
+                .push(record);
         }
     }
+
+    let mut used = HashSet::new();
+    let mut take = |records: &mut Vec<&'a PlayDecision>| {
+        while let Some(record) = records.pop() {
+            if used.insert(record.id) {
+                return Some(record);
+            }
+        }
+        None
+    };
     entries
         .iter()
         .map(|entry| {
-            by_game
-                .get(&entry.game_no)?
-                .get(&entry.decision.played.to_ascii_lowercase())
-                .copied()
+            let kind = (entry.game_no, entry.decision.kind == "cube");
+            positions
+                .get(&entry.key)
+                .and_then(|pos| by_history.get_mut(&(kind, pos.history_index)))
+                .and_then(&mut take)
+                .or_else(|| {
+                    by_notation
+                        .get_mut(&(kind, entry.decision.played.to_ascii_lowercase()))
+                        .and_then(&mut take)
+                })
         })
         .collect()
 }

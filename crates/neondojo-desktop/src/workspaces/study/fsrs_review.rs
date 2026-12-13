@@ -12,11 +12,12 @@
 //! - A package card can display its original face in the scoped Anki web view.
 
 use super::common::{
-    ALL_GAME_PLANS, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction, UiCallback,
-    UiCallback2, UiCallback3, card_kind_label, clamp_study_board_width_for_viewport,
-    cube_eval_to_view_data, cube_offer_radios, cube_response_radios, format_interval,
-    game_plan_label, position_to_board_position, preview_for_notation, rating_label,
-    study_board_height_px, verdict_label,
+    ALL_GAME_PLANS, AnalysisLink, CheckerExerciseController, STUDY_BOARD_SPLITTER_WIDTH, UiAction,
+    UiCallback, UiCallback2, UiCallback3, card_kind_label, clamp_study_board_width_for_viewport,
+    cube_eval_to_view_data, cube_offer_radios, cube_response_radios, engine_display_name,
+    format_interval, game_plan_label, position_to_board_position, preview_for_notation,
+    rating_label, recommended_fsrs_rating, render_match_context_strip, study_board_height_px,
+    verdict_label,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
@@ -457,6 +458,8 @@ pub struct FsrsReviewCallbacks {
     pub on_arrow_target: UiCallback<ArrowComparisonTarget>,
     pub on_preview_mode: UiCallback<BoardViewMode>,
     pub on_reload: UiAction,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
+    pub on_edit_card_tags: UiCallback2<Uuid, i64>,
 }
 
 /// Renders the full FSRS review interface (`FsrsReviewView`).
@@ -637,7 +640,27 @@ pub fn render_fsrs_review(
         .gap(px(10.0))
         .w(px(board_width as f32))
         .flex_shrink_0();
-    if let Some(context) = card.source.as_ref().and_then(|s| s.xg2anki.as_ref()) {
+    if let Some(pos) = &card.position
+        && !state.is_anki_card()
+        && let Some(ctx_strip) = render_match_context_strip(
+            "fsrs-match-context",
+            pos,
+            &card.players,
+            &card.kind,
+            card.source.as_ref().and_then(|s| s.xg2anki.as_ref()),
+            card.game_plan,
+            locale,
+            palette,
+        )
+    {
+        left_col = left_col.child(ctx_strip);
+    }
+    if card
+        .source
+        .as_ref()
+        .and_then(|s| s.xg2anki.as_ref())
+        .is_some()
+    {
         let on_toggle = cb.on_toggle_original;
         left_col = left_col.child(
             ActionButton::new("fsrs-toggle-original")
@@ -654,36 +677,6 @@ pub fn render_fsrs_review(
                 .palette(palette)
                 .on_click(move |_, w, cx| on_toggle(w, cx)),
         );
-        let mut rules = format!(
-            "{} {}",
-            I18n::t(locale, "learning", "maximumCube"),
-            context.max_cube_value
-        );
-        if let Some(pos) = &card.position
-            && let Some(id) = neondojo_rules::backgammon::ids::MatchId::decode(&pos.gnubg_match_id)
-        {
-            use neondojo_rules::backgammon::ids::Field;
-            if id.get(Field::LENGTH) == 0 {
-                for key in [
-                    if id.get(Field::NO_JACOBY) == 0 {
-                        "withJacoby"
-                    } else {
-                        "withoutJacoby"
-                    },
-                    if context.beaver {
-                        "withBeavers"
-                    } else {
-                        "withoutBeavers"
-                    },
-                ] {
-                    rules.push_str(" · ");
-                    rules.push_str(I18n::t(locale, "learning", key));
-                }
-            } else if id.get(Field::CRAWFORD) != 0 {
-                rules.push_str(" · Crawford");
-            }
-        }
-        left_col = left_col.child(div().text_meta().text_color(palette.muted).child(rules));
     }
     if state.is_anki_card() {
         left_col = left_col.child(state.anki_face_view.clone());
@@ -729,6 +722,32 @@ pub fn render_fsrs_review(
     }
 
     // Right column: question controls, answer evaluation, explanation, and FSRS rating buttons
+    let mut card_meta_parts = vec![I18n::format(
+        locale,
+        "learning",
+        "reviewCount",
+        &[("count", Param::from(i64::from(card.review_count)))],
+    )];
+    if let Some(plan) = card.game_plan {
+        card_meta_parts.push(game_plan_label(locale, plan).to_string());
+    }
+    if let Some(stability) = card.stability
+        && stability > 0.0
+    {
+        card_meta_parts.push(format!(
+            "S {}",
+            format_interval(locale, (stability * 86_400.0).round() as i64)
+        ));
+    }
+    let show_extra_prompt = !card.prompt.trim().is_empty()
+        && card.kind != "anki"
+        && !card.prompt.trim().eq_ignore_ascii_case(question_heading);
+    let analysis_source = AnalysisLink::from_card(card);
+    let on_open_analysis = cb.on_open_in_analysis.clone();
+    let on_edit_tags = cb.on_edit_card_tags.clone();
+    let card_id_for_tags = card.id;
+    let card_tags_ver = card.tags_version;
+
     let mut right_col = div()
         .v_flex()
         .gap(px(12.0))
@@ -741,11 +760,53 @@ pub fn render_fsrs_review(
         .bg(palette.surface)
         .child(
             div()
-                .text_question()
-                .text_color(palette.text)
-                .child(question_heading.to_string()),
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_question()
+                        .text_color(palette.text)
+                        .child(question_heading.to_string()),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            ActionButton::new("fsrs-edit-tags-btn")
+                                .icon(ActionIconName::Edit)
+                                .label(I18n::t(locale, "study", "editTags"))
+                                .variant(ActionButtonVariant::Ghost)
+                                .palette(palette)
+                                .on_click(move |_, window, cx| {
+                                    on_edit_tags(card_id_for_tags, card_tags_ver, window, cx)
+                                }),
+                        )
+                        .when_some(analysis_source, |row, link| {
+                            row.child(
+                                ActionButton::new("fsrs-open-analysis-btn")
+                                    .icon(ActionIconName::Open)
+                                    .label(I18n::t(locale, "study", "openInAnalysis"))
+                                    .variant(ActionButtonVariant::Ghost)
+                                    .palette(palette)
+                                    .on_click(move |_, window, cx| {
+                                        on_open_analysis(link, window, cx)
+                                    }),
+                            )
+                        }),
+                ),
         )
-        .when(!card.prompt.is_empty() && card.kind != "anki", |this| {
+        .child(
+            div()
+                .text_micro()
+                .tabular_nums()
+                .text_color(palette.muted)
+                .child(card_meta_parts.join(" · ")),
+        )
+        .when(show_extra_prompt, |this| {
             this.child(
                 div()
                     .text_meta()
@@ -996,6 +1057,7 @@ pub fn render_fsrs_review(
         }
 
         // FSRS Rating Buttons (`1` Again, `2` Hard, `3` Good, `4` Easy) — strictly separate from Check Answer!
+        let recommended = attempt.map(|a| recommended_fsrs_rating(a.evaluation.verdict));
         let intervals = &rev.intervals;
         let ratings = [
             (
@@ -1023,6 +1085,21 @@ pub fn render_fsrs_review(
                 ActionButtonVariant::Default,
             ),
         ];
+        if let Some(rec) = recommended {
+            right_col = right_col.child(
+                div()
+                    .id("fsrs-recommended-rating-hint")
+                    .test_support()
+                    .text_micro()
+                    .text_color(palette.accent)
+                    .child(I18n::format(
+                        locale,
+                        "study",
+                        "recommendedRatingHint",
+                        &[("rating", Param::from(rating_label(locale, rec)))],
+                    )),
+            );
+        }
         let mut rating_bar = div()
             .id("fsrs-rating-bar")
             .test_support()
@@ -1034,11 +1111,20 @@ pub fn render_fsrs_review(
             .border_color(palette.border);
         for (rating, shortcut, secs, variant) in ratings {
             let on_rate = cb.on_rate.clone();
-            let label = format!(
-                "{} · {}",
-                rating_label(locale, rating),
-                format_interval(locale, secs)
-            );
+            let is_rec = recommended == Some(rating);
+            let label = if is_rec {
+                format!(
+                    "★ {} · {}",
+                    rating_label(locale, rating),
+                    format_interval(locale, secs)
+                )
+            } else {
+                format!(
+                    "{} · {}",
+                    rating_label(locale, rating),
+                    format_interval(locale, secs)
+                )
+            };
             rating_bar = rating_bar.child(
                 ActionButton::new(SharedString::from(format!("fsrs-rate-{shortcut}")))
                     .label(label)
@@ -1117,13 +1203,14 @@ pub fn render_practice_evaluation_card(
             localize_decision(locale, &eval.best),
         )))
         .when_some(eval.provenance.engine.as_ref(), |this, engine| {
+            let display = engine_display_name(engine);
             let source = if let Some(plies) = eval.provenance.plies {
                 format!(
-                    "{engine} · {}",
+                    "{display} · {}",
                     neondojo_i18n::format_ply(locale, plies.max(0) as u32)
                 )
             } else {
-                engine.clone()
+                display.to_string()
             };
             this.child(div().text_meta().child(source))
         })
@@ -1162,6 +1249,8 @@ pub struct PracticeRoundState {
     pub checker: Option<CheckerExerciseController>,
     pub selected_cube_offer: Option<CubeOfferAction>,
     pub selected_cube_response: Option<CubeResponseAction>,
+    pub arrow_target: ArrowComparisonTarget,
+    pub preview_mode: BoardViewMode,
     pub request_id: Uuid,
     pub board_view: Entity<BoardView>,
     pub anki_face_view: Entity<AnkiCardFaceView>,
@@ -1189,6 +1278,8 @@ impl PracticeRoundState {
             checker: None,
             selected_cube_offer: None,
             selected_cube_response: None,
+            arrow_target: ArrowComparisonTarget::BestPlay,
+            preview_mode: BoardViewMode::Arrows,
             request_id: Uuid::new_v4(),
             board_view,
             anki_face_view,
@@ -1215,6 +1306,8 @@ impl PracticeRoundState {
             self.diagnosis = None;
             self.selected_cube_offer = None;
             self.selected_cube_response = None;
+            self.arrow_target = ArrowComparisonTarget::BestPlay;
+            self.preview_mode = BoardViewMode::Arrows;
             self.request_id = Uuid::new_v4();
             self.lesson_input
                 .update(cx, |s, cx| s.set_value(String::new(), window, cx));
@@ -1289,22 +1382,32 @@ impl PracticeRoundState {
                 None
             };
             let preview = if round.result.is_some() && card.kind == "checker" {
-                round
-                    .result
-                    .as_ref()
-                    .and_then(|r| r.evaluation.as_ref())
-                    .and_then(|e| preview_for_notation(pos, &e.best))
+                round.result.as_ref().and_then(|r| {
+                    let eval = r.evaluation.as_ref()?;
+                    let notation = match self.arrow_target {
+                        ArrowComparisonTarget::BestPlay => eval.best.as_str(),
+                        ArrowComparisonTarget::YourMove => {
+                            if eval.chosen.is_empty() {
+                                eval.best.as_str()
+                            } else {
+                                eval.chosen.as_str()
+                            }
+                        }
+                    };
+                    preview_for_notation(pos, notation)
+                })
             } else {
                 None
             };
             let mode = if preview.is_some() {
-                BoardViewMode::Arrows
+                self.preview_mode
             } else {
                 BoardViewMode::Before
             };
             self.board_view.update(cx, |bv, cx| {
                 bv.set_players(card.players[0].clone(), card.players[1].clone(), cx);
                 bv.set_cube_offer_pending(card.kind == "cube_response", cx);
+                bv.set_show_pip_counts(true, cx);
                 bv.set_position(bp, cx);
                 bv.set_interaction(interaction, cx);
                 bv.set_preview(preview, mode, cx);
@@ -1324,6 +1427,9 @@ pub struct PracticeRoundCallbacks {
     pub on_select_cube_offer: UiCallback<CubeOfferAction>,
     pub on_select_cube_response: UiCallback<CubeResponseAction>,
     pub on_undo_checker: UiAction,
+    pub on_arrow_target: UiCallback<ArrowComparisonTarget>,
+    pub on_preview_mode: UiCallback<BoardViewMode>,
+    pub on_open_in_analysis: UiCallback<AnalysisLink>,
 }
 
 /// Renders an active non-FSRS `CardPracticeRound` (10/20 cards or Transfer Practice).
@@ -1499,28 +1605,72 @@ pub fn render_practice_round(
     let board_width =
         clamp_study_board_width_for_viewport(resize.board_width, resize.viewport_width);
     let board_h = study_board_height_px(board_width as f32);
-    let left_col = div()
+    let mut left_col = div()
         .id("round-board-pane")
         .test_support()
         .v_flex()
+        .gap(px(10.0))
         .w(px(board_width as f32))
-        .flex_shrink_0()
-        .child(if card.kind == "anki" {
-            state.anki_face_view.clone().into_any_element()
-        } else {
-            div()
-                .id("round-board-canvas-frame")
-                .test_support()
-                .h(px(board_h))
-                .w_full()
-                .rounded(px(8.0))
-                .overflow_hidden()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.surface)
-                .child(state.board_view.clone())
-                .into_any_element()
-        });
+        .flex_shrink_0();
+    if card.kind != "anki"
+        && let Some(pos) = &card.position
+        && let Some(ctx_strip) = render_match_context_strip(
+            "round-match-context",
+            pos,
+            &card.players,
+            &card.kind,
+            card.source.as_ref().and_then(|s| s.xg2anki.as_ref()),
+            card.game_plan,
+            locale,
+            palette,
+        )
+    {
+        left_col = left_col.child(ctx_strip);
+    }
+    left_col = left_col.child(if card.kind == "anki" {
+        state.anki_face_view.clone().into_any_element()
+    } else {
+        div()
+            .id("round-board-canvas-frame")
+            .test_support()
+            .h(px(board_h))
+            .w_full()
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.surface)
+            .child(state.board_view.clone())
+            .into_any_element()
+    });
+    if round.result.is_some() && card.kind == "checker" {
+        let on_target = cb.on_arrow_target;
+        let on_mode = cb.on_preview_mode.clone();
+        left_col = left_col
+            .child(move_preview_radios(
+                "round-arrow-target",
+                state.arrow_target,
+                [
+                    (
+                        ArrowComparisonTarget::BestPlay,
+                        I18n::t(locale, "learning", "best"),
+                    ),
+                    (
+                        ArrowComparisonTarget::YourMove,
+                        I18n::t(locale, "learning", "chosenAnswer"),
+                    ),
+                ],
+                move |target, window, cx| on_target(target, window, cx),
+            ))
+            .child(
+                PreviewBoardControls::new("round-preview-controls", state.preview_mode)
+                    .palette(palette)
+                    .on_mode(move |mode, window, cx| on_mode(mode, window, cx)),
+            );
+    }
+
+    let analysis_source = AnalysisLink::from_card(card);
+    let on_open_analysis = cb.on_open_in_analysis.clone();
 
     let mut right_col = div()
         .v_flex()
@@ -1531,7 +1681,19 @@ pub fn render_practice_round(
         .rounded(px(10.0))
         .border_1()
         .border_color(palette.border)
-        .bg(palette.surface);
+        .bg(palette.surface)
+        .when_some(analysis_source, |this, link| {
+            this.child(
+                div().h_flex().justify_end().child(
+                    ActionButton::new("round-open-analysis")
+                        .icon(ActionIconName::Open)
+                        .label(I18n::t(locale, "study", "openInAnalysis"))
+                        .variant(ActionButtonVariant::Ghost)
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_open_analysis(link, window, cx)),
+                ),
+            )
+        });
 
     if let Some(res) = &round.result {
         if let Some(eval) = &res.evaluation {
@@ -1541,6 +1703,57 @@ pub fn render_practice_round(
                 palette,
                 cx,
             ));
+            // In-process MoveExplanationView for checker plays
+            if card.kind == "checker"
+                && let Some(pos) = &card.position
+                && pos.board.len() == 26
+                && pos.dice.len() == 2
+                && !eval.best.is_empty()
+                && !eval.chosen.is_empty()
+                && eval.best != eval.chosen
+            {
+                let mut board = [0i32; 26];
+                board.copy_from_slice(&pos.board);
+                if let Ok(expl) = explain_checker_plays(
+                    board,
+                    pos.player,
+                    [pos.dice[0], pos.dice[1]],
+                    &eval.best,
+                    &eval.chosen,
+                ) {
+                    right_col = right_col.child(
+                        MoveExplanationView::from_explanation(
+                            "round-move-explanation",
+                            &eval.best,
+                            &eval.chosen,
+                            &expl,
+                            None,
+                            None,
+                        )
+                        .palette(palette),
+                    );
+                }
+            }
+            // CubeDecisionDetailsView for cube offers & responses
+            if matches!(card.kind.as_str(), "cube_offer" | "cube_response")
+                && let Some(pos) = &card.position
+            {
+                let cube_eval = eval.cube_evaluation.as_ref().map(cube_eval_to_view_data);
+                right_col = right_col.child(
+                    CubeDecisionDetailsView::new(
+                        "round-cube-details",
+                        usize::try_from(pos.player).unwrap_or(0),
+                        card.kind == "cube_response",
+                        [
+                            SharedString::from(card.players[0].clone()),
+                            SharedString::from(card.players[1].clone()),
+                        ],
+                    )
+                    .match_id(pos.gnubg_match_id.clone())
+                    .evaluation(cube_eval)
+                    .palette(palette),
+                );
+            }
         }
 
         let diagnoses = [

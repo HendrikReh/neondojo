@@ -57,11 +57,8 @@ pub(super) fn comparison_picker(
     let choices: Vec<_> = entries
         .iter()
         .map(|entry| {
-            let mut label = format!(
-                "{} · {}",
-                entry.engine,
-                entry.depth.as_deref().unwrap_or("—")
-            );
+            let clean_engine = crate::review::clean_engine_label(&entry.engine);
+            let mut label = format!("{clean_engine} · {}", entry.depth.as_deref().unwrap_or("—"));
             if counts[&(&entry.engine, &entry.depth)] > 1 {
                 let scope = if entry.scope == "game" {
                     I18n::format(

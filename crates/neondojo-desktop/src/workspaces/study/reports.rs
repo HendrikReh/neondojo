@@ -26,8 +26,8 @@ use crate::ui::table::{
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
     App, ClickEvent, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px, uniform_list,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt,
+    component::tooltip::Tooltip, div, prelude::FluentBuilder, px, uniform_list,
 };
 use neondojo::match_assessment::{
     AssessmentState, AssessmentStatus, Availability, Failure, ReasoningEffort,
@@ -58,10 +58,17 @@ pub enum StudyReportGroup<'a> {
 /// Groups money games (`match_length == 0`) by durable `session_id` (sorted by
 /// `game_no` ascending) while keeping point matches individual.
 pub fn group_study_reports<'a>(reports: &'a [StudyReportSummary]) -> Vec<StudyReportGroup<'a>> {
+    let refs: Vec<&'a StudyReportSummary> = reports.iter().collect();
+    group_study_report_refs(&refs)
+}
+
+pub fn group_study_report_refs<'a>(
+    reports: &[&'a StudyReportSummary],
+) -> Vec<StudyReportGroup<'a>> {
     let mut groups: Vec<StudyReportGroup<'a>> = Vec::new();
     let mut money_idx: HashMap<Uuid, usize> = HashMap::new();
 
-    for report in reports {
+    for &report in reports {
         if report.match_length == 0 {
             if let Some(&idx) = money_idx.get(&report.session_id) {
                 if let StudyReportGroup::MoneySession { reports: list, .. } = &mut groups[idx] {
@@ -146,9 +153,42 @@ impl ReportDetailTab {
     }
 }
 
+/// Archive filter pill for Study → Reports.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ReportArchiveFilter {
+    #[default]
+    All,
+    PointMatches,
+    Money,
+    Assessed,
+}
+
+impl ReportArchiveFilter {
+    pub const ALL: [Self; 4] = [Self::All, Self::PointMatches, Self::Money, Self::Assessed];
+
+    pub fn matches(self, report: &StudyReportSummary) -> bool {
+        match self {
+            Self::All => true,
+            Self::PointMatches => report.match_length > 0,
+            Self::Money => report.match_length == 0,
+            Self::Assessed => report.has_assessment,
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::All => "filterAll",
+            Self::PointMatches => "filterPointMatches",
+            Self::Money => "filterMoney",
+            Self::Assessed => "filterAssessed",
+        }
+    }
+}
+
 /// Interactive state for Study → Reports & AI Assessment.
 pub struct StudyReportsState {
     pub reports: Vec<StudyReportSummary>,
+    pub archive_filter: ReportArchiveFilter,
     pub next_cursor: Option<String>,
     pub loading: bool,
     pub loading_more: bool,
@@ -184,6 +224,7 @@ impl StudyReportsState {
     pub fn new(preview_board_view: Entity<BoardView>) -> Self {
         Self {
             reports: Vec::new(),
+            archive_filter: ReportArchiveFilter::All,
             next_cursor: None,
             loading: false,
             loading_more: false,
@@ -307,6 +348,7 @@ impl StudyReportsState {
 pub struct ReportsCallbacks {
     pub on_refresh: UiAction,
     pub on_load_more: UiAction,
+    pub on_set_filter: UiCallback<ReportArchiveFilter>,
     pub on_open_report: UiCallback<Uuid>,
     pub on_close_report: UiAction,
     pub on_select_detail_tab: UiCallback<ReportDetailTab>,
@@ -497,7 +539,69 @@ fn render_reports_archive(
         );
     }
 
-    for group in group_study_reports(&state.reports) {
+    let mut filter_bar = div()
+        .id("study-reports-filter-bar")
+        .test_support()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0));
+    for filter in ReportArchiveFilter::ALL {
+        let active = state.archive_filter == filter;
+        let on_filter = cb.on_set_filter.clone();
+        filter_bar = filter_bar.child(
+            gpui_kit::base::Button::new(SharedString::from(format!(
+                "study-reports-filter-{}",
+                filter.key()
+            )))
+            .px(px(10.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if active {
+                palette.accent
+            } else {
+                palette.border
+            })
+            .bg(if active {
+                palette.selected
+            } else {
+                palette.surface
+            })
+            .text_meta()
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if active { palette.accent } else { palette.text })
+            .cursor_pointer()
+            .on_click(move |_, window, cx| on_filter(filter, window, cx))
+            .child(I18n::t(locale, "study", filter.key())),
+        );
+    }
+    root = root.child(filter_bar);
+
+    let filtered_reports: Vec<&StudyReportSummary> = state
+        .reports
+        .iter()
+        .filter(|r| state.archive_filter.matches(r))
+        .collect();
+    if filtered_reports.is_empty() {
+        return root.child(
+            EmptyState::new(
+                "study-reports-filtered-empty",
+                I18n::t(locale, "study", "archive"),
+                I18n::t(locale, "study", "noMatchingReports"),
+            )
+            .icon(ActionIconName::Filter)
+            .palette(palette),
+        );
+    }
+
+    let filtered_owned: Vec<StudyReportSummary> = Vec::new();
+    let _ = filtered_owned;
+    for group in group_study_report_refs(&filtered_reports) {
         match group {
             StudyReportGroup::MoneySession {
                 session_id,
@@ -630,6 +734,8 @@ fn report_table(
         title: PreparedReportTextRun,
         meta: PreparedReportTextRun,
         pr: PreparedReportTextRun,
+        pr_missing: bool,
+        has_assessment: bool,
     }
     let prepared: Vec<PreparedReportRow> = layout
         .sorted(reports, |report, col| match col {
@@ -645,6 +751,7 @@ fn report_table(
                 rep.scores.first().copied().unwrap_or(0),
                 rep.scores.get(1).copied().unwrap_or(0)
             );
+            let pr_missing = rep.first_attempt_rating.is_none();
             let pr = rep
                 .first_attempt_rating
                 .map(|v| format_pr(locale, v))
@@ -652,7 +759,11 @@ fn report_table(
             let title = if let Some(g) = rep.game_no {
                 format!("{} · #{}", rep.name, g)
             } else {
-                format!("{} ({} pt)", rep.name, rep.match_length)
+                format!(
+                    "{} ({})",
+                    rep.name,
+                    I18n::match_length(locale, rep.match_length)
+                )
             };
             let meta = format!(
                 "{} · {} · {} · {} · {}",
@@ -675,6 +786,8 @@ fn report_table(
                 title: text.prepare_run(format!("report-title-{rid}"), title),
                 meta: text.prepare_run(format!("report-meta-{rid}"), meta),
                 pr: text.prepare_run(format!("report-pr-{rid}"), pr),
+                pr_missing,
+                has_assessment: rep.has_assessment,
             }
         })
         .collect();
@@ -736,11 +849,32 @@ fn report_table(
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_body()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.text)
-                                .truncate()
-                                .child(title_run),
+                                .h_flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_body()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(palette.text)
+                                        .truncate()
+                                        .child(title_run),
+                                )
+                                .when(row.has_assessment, |this| {
+                                    this.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(palette.selected)
+                                            .border_1()
+                                            .border_color(palette.accent)
+                                            .text_micro()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(palette.accent)
+                                            .child(I18n::t(locale, "study", "assessedBadge")),
+                                    )
+                                }),
                         )
                         .child(
                             div()
@@ -751,10 +885,15 @@ fn report_table(
                         ),
                 )
                 .child(
-                    cell(2)
-                        .tabular_nums()
-                        .text_color(palette.text)
-                        .child(pr_run),
+                    cell(2).tabular_nums().text_color(palette.text).child(
+                        div()
+                            .id(SharedString::from(format!("study-report-pr-{rid}")))
+                            .when(row.pr_missing, |this| {
+                                let tip = I18n::t(locale, "study", "prUnavailableHint").to_string();
+                                this.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            })
+                            .child(pr_run),
+                    ),
                 )
                 .child(
                     cell(3)
@@ -1424,7 +1563,7 @@ fn render_play_learning_review(
     .row_count(entries.len() + 1)
     .column_count(columns.len())
     .child(layout.text_header("heading", palette, &columns));
-    let attempts = review_attempts(session, &entries);
+    let attempts = review_attempts(session, &entries, &state.positions);
     let ordered = layout.sorted(entries.iter().enumerate(), |(idx, entry), col| match col {
         0 => table::SortKey::Pair(entry.game_no, entry.decision.decision_no),
         1 => table::SortKey::text(&entry.decision.played),

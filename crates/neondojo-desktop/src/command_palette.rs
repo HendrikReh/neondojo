@@ -8,6 +8,7 @@ use crate::i18n::{UiText, current_locale};
 use crate::shell::{AppShell, WorkspaceId};
 use crate::theme::{NeonPaletteId, NeonTheme, NeonTypographyExt, ThemeMode};
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
+use crate::workspaces::positions::PositionsSubView;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     Styled, TestSupportExt, Window,
@@ -49,6 +50,11 @@ pub enum PaletteCommand {
     PlayersNavigateBack,
     PlayersNavigateForward,
     PlayersRefresh,
+    PositionsSubView(PositionsSubView),
+    PositionsNewPosition,
+    PositionsRefresh,
+    LibraryRefresh,
+    LibraryToggleInspector,
 }
 
 struct PaletteEntry {
@@ -240,6 +246,102 @@ fn build_palette_sections(
         PaletteSection {
             heading: I18n::t(locale, "ui-appearance", "appearance").to_owned(),
             entries: appearance_entries,
+        },
+        PaletteSection {
+            heading: I18n::t(locale, "workspace", "positions").to_owned(),
+            entries: {
+                let mut entries = vec![
+                    PaletteEntry {
+                        label: I18n::t(locale, "position-browser", "paletteTabSaved").to_owned(),
+                        keywords: vec![
+                            "positions",
+                            "positionen",
+                            "saved",
+                            "gespeichert",
+                            "bookmarks",
+                        ],
+                        command: PaletteCommand::PositionsSubView(PositionsSubView::SavedPositions),
+                        checked: false,
+                    },
+                    PaletteEntry {
+                        label: I18n::t(locale, "position-browser", "paletteTabDecisions")
+                            .to_owned(),
+                        keywords: vec![
+                            "positions",
+                            "positionen",
+                            "decisions",
+                            "entscheidungen",
+                            "blunders",
+                            "errors",
+                        ],
+                        command: PaletteCommand::PositionsSubView(PositionsSubView::DecisionSearch),
+                        checked: false,
+                    },
+                    PaletteEntry {
+                        label: I18n::t(locale, "position-browser", "paletteTabSimilar").to_owned(),
+                        keywords: vec![
+                            "positions",
+                            "positionen",
+                            "similar",
+                            "aehnlich",
+                            "practice",
+                        ],
+                        command: PaletteCommand::PositionsSubView(
+                            PositionsSubView::SimilarPositions,
+                        ),
+                        checked: false,
+                    },
+                    PaletteEntry {
+                        label: I18n::t(locale, "position-browser", "paletteNewPosition").to_owned(),
+                        keywords: vec!["positions", "positionen", "new", "editor", "xgid", "gnubg"],
+                        command: PaletteCommand::PositionsNewPosition,
+                        checked: false,
+                    },
+                ];
+                if active_workspace == Some(WorkspaceId::Positions) {
+                    entries.push(PaletteEntry {
+                        label: I18n::t(locale, "position-browser", "paletteRefresh").to_owned(),
+                        keywords: vec![
+                            "positions",
+                            "positionen",
+                            "refresh",
+                            "aktualisieren",
+                            "reload",
+                        ],
+                        command: PaletteCommand::PositionsRefresh,
+                        checked: false,
+                    });
+                }
+                entries
+            },
+        },
+        PaletteSection {
+            heading: I18n::t(locale, "workspace", "database").to_owned(),
+            entries: if active_workspace == Some(WorkspaceId::Library) {
+                vec![
+                    PaletteEntry {
+                        label: I18n::t(locale, "library", "toggleInspector").to_owned(),
+                        keywords: vec![
+                            "library",
+                            "database",
+                            "inspector",
+                            "details",
+                            "preview",
+                            "match",
+                        ],
+                        command: PaletteCommand::LibraryToggleInspector,
+                        checked: false,
+                    },
+                    PaletteEntry {
+                        label: I18n::t(locale, "library", "refresh").to_owned(),
+                        keywords: vec!["library", "database", "refresh", "aktualisieren", "reload"],
+                        command: PaletteCommand::LibraryRefresh,
+                        checked: false,
+                    },
+                ]
+            } else {
+                Vec::new()
+            },
         },
         PaletteSection {
             heading: I18n::t(locale, "workspace", "players").to_owned(),
@@ -527,7 +629,9 @@ mod tests {
         for (workspace, expected) in [
             (Some(WorkspaceId::Study), true),
             (Some(WorkspaceId::Analysis), true),
-            (Some(WorkspaceId::Library), false),
+            (Some(WorkspaceId::Positions), true),
+            (Some(WorkspaceId::Library), true),
+            (Some(WorkspaceId::Extras), false),
             (None, false),
         ] {
             for has_open_match in [false, true] {

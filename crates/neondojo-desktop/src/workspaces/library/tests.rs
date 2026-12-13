@@ -18,6 +18,17 @@ use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
 use uuid::Uuid;
 
+#[test]
+fn smart_collection_keeps_exact_pr_limits() {
+    let filters = LibraryFilterState::from_library_query(&neondojo::databases::LibraryQuery {
+        pr_min: Some(4.125),
+        pr_max: Some(4.129),
+        ..Default::default()
+    });
+    assert_eq!(filters.pr_min, "4.125");
+    assert_eq!(filters.pr_max, "4.129");
+}
+
 fn sample_database(
     id: Uuid,
     name: &str,
@@ -36,6 +47,7 @@ fn sample_database(
         created_at: now,
         updated_at: now,
         match_count: count,
+        analyzed_count: 0,
     }
 }
 
@@ -57,7 +69,8 @@ async fn match_table_page_size_updates_navigation_and_survives_reopen(
         ws.seed_test_data(cx, Vec::new(), vec![row]);
         ws.total_matches = Some(151);
         ws.page = 3;
-        ws.filters.player = "Alice".into();
+        ws.draft_filters.player = "Alice".into();
+        ws.applied_filters.player = "Alice".into();
         cx.notify();
     });
 
@@ -82,7 +95,7 @@ async fn match_table_page_size_updates_navigation_and_survives_reopen(
             assert!(window.try_find_by_label(next_page).is_none());
             assert_eq!(workspace.read(cx).page, 1);
             assert_eq!(workspace.read(cx).selection.len(), 1);
-            assert_eq!(workspace.read(cx).filters.player, "Alice");
+            assert_eq!(workspace.read(cx).applied_filters.player, "Alice");
         }
     })
     .unwrap();
@@ -143,6 +156,8 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         format: "sgf".to_string(),
         white: format!("Alice {match_no}"),
         black: format!("Bob {match_no}"),
+        white_player_id: None,
+        black_player_id: None,
         match_length: 7,
         position_count: 142,
         created_at: Utc::now(),
@@ -159,6 +174,8 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         black_pr: Some(6.85),
         white_pr_override: None,
         black_pr_override: None,
+        white_net_luck: None,
+        black_net_luck: None,
         pr_method: Some("gnubg".to_string()),
         pr_profile: Some("3-ply".to_string()),
         analysis_status: Some("completed".to_string()),
@@ -728,8 +745,8 @@ fn row_click_routing_sends_paused_and_unfinished_competition_to_play_never_analy
 #[test]
 fn column_layout_visibility_min_one_reorder_resize_hidden_sort_and_prefs_round_trip() {
     let mut layout = ColumnLayoutState::default();
-    assert_eq!(layout.order().len(), 16);
-    assert_eq!(layout.ordered_visible().len(), 13);
+    assert_eq!(layout.order().len(), 21);
+    assert_eq!(layout.ordered_visible().len(), 12);
     assert!(!layout.is_visible(LibraryDataColumn::from_id("place").unwrap()));
     assert!(!layout.is_visible(LibraryDataColumn::Tournament));
     assert!(!layout.is_visible(LibraryDataColumn::Comment));
@@ -751,7 +768,7 @@ fn column_layout_visibility_min_one_reorder_resize_hidden_sort_and_prefs_round_t
 
     // Show all, reorder, and resize with clamping.
     layout.show_all();
-    assert_eq!(layout.ordered_visible().len(), 16);
+    assert_eq!(layout.ordered_visible().len(), 21);
     assert!(layout.move_column(LibraryDataColumn::White, -1));
     assert_eq!(layout.order()[0], LibraryDataColumn::White);
     assert_eq!(layout.order()[1], LibraryDataColumn::Id);
@@ -830,7 +847,7 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
     assert!(accepts_library_matches(unsorted.id));
     assert!(accepts_library_matches(empty_bot.id));
     assert!(!accepts_library_matches(paused.id));
-    assert!(accepts_library_matches(duels.id));
+    assert!(!accepts_library_matches(duels.id));
 
     assert!(can_empty_database(&unsorted));
     assert!(!can_empty_database(&empty_bot));
@@ -978,7 +995,7 @@ fn retention_filter_typing_reuses_match_table(cx: &mut gpui_kit::TestAppContext)
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.draw(cx).clear(cx);
-        assert_eq!(workspace.read(cx).filters.round, "RQ");
+        assert_eq!(workspace.read(cx).draft_filters.round, "RQ");
         assert!(window.layout_stats().views_reused > 0);
         assert_eq!(
             grid.read(cx).delegate().rendered_cells,
@@ -997,10 +1014,10 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
         .update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.click("library-filter-max-points-input", cx);
-            window.input(&i32::MAX.to_string(), cx);
+            window.input("9999", cx);
             window.render_frame(cx);
             let max_points = workspace.read(cx).inputs.match_points_max.read(cx);
-            assert_eq!(max_points.value().as_str(), i32::MAX.to_string());
+            assert_eq!(max_points.value().as_str(), "9999");
             assert_eq!(
                 max_points.scroll_offset().x,
                 px(0.),
@@ -1024,7 +1041,7 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
         let named = window.find(round_id).bounds();
         assert!(named.size.width > numbered.size.width);
         assert_eq!(named.left(), numbered.left());
-        assert_eq!(workspace.read(cx).filters.round, "12 - Quarterfinal");
+        assert_eq!(workspace.read(cx).draft_filters.round, "12 - Quarterfinal");
     })
     .unwrap();
     let controls = [
@@ -1043,7 +1060,7 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
         "library-filter-min-points-input",
         "library-filter-max-points-input",
     ];
-    for (width, text_columns) in [(1440., 3), (1024., 3), (760., 2)] {
+    for (width, text_columns) in [(1440., 4), (1024., 3), (760., 2)] {
         cx.simulate_window_resize(window, gpui_kit::size(px(width), px(900.)));
         cx.update_window(window, |_, window, cx| {
             for locale in Locale::LANGUAGES {
@@ -1121,7 +1138,16 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let query = workspace.read(cx).filters.to_library_query(
+        // Draft typing shows pending badge without prematurely emitting an applied chip.
+        assert!(window.find("library-filters-pending-badge").visible());
+        assert!(window.try_find("filter-chip-remove-place").is_none());
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let query = workspace.read(cx).applied_filters.to_library_query(
             None,
             "created_at",
             SortDirection::Desc,
@@ -1135,7 +1161,8 @@ async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit:
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(workspace.read(cx).filters.place.is_empty());
+        assert!(workspace.read(cx).applied_filters.place.is_empty());
+        assert!(workspace.read(cx).draft_filters.place.is_empty());
         assert_eq!(window.find(input).value(), Some(""));
     })
     .unwrap();
@@ -1164,7 +1191,7 @@ async fn match_filter_dropdowns_apply_and_clear_the_selected_values(
         cx.run_until_parked();
     }
     cx.update_window(window, |_, window, cx| {
-        let filters = &workspace.read(cx).filters;
+        let filters = &workspace.read(cx).applied_filters;
         assert_eq!(filters.date_field, "imported");
         assert_eq!(filters.match_type, "money");
         assert_eq!(filters.result, "unknown");
@@ -1184,7 +1211,10 @@ async fn match_filter_dropdowns_apply_and_clear_the_selected_values(
         }
         window.click("library-filters-clear-btn", cx);
         window.render_frame(cx);
-        assert_eq!(workspace.read(cx).filters, LibraryFilterState::default());
+        assert_eq!(
+            workspace.read(cx).applied_filters,
+            LibraryFilterState::default()
+        );
         let locale = current_locale(cx);
         assert_eq!(
             window.find("library-filter-result").value(),
@@ -1988,12 +2018,12 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
             // Invalid Position ID sets validation error without activating position filter.
             ws.apply_position_search("short".to_string(), cx);
             assert!(ws.position_error.is_some());
-            assert!(!ws.filters.has_position_filter());
+            assert!(!ws.applied_filters.has_position_filter());
 
             // Valid 14-char Position ID activates dynamic occurrence columns.
             ws.apply_position_search("4HPwATDgc/ABMA".to_string(), cx);
             assert!(ws.position_error.is_none());
-            assert!(ws.filters.has_position_filter());
+            assert!(ws.applied_filters.has_position_filter());
         });
         window.render_frame(cx);
 
@@ -2773,4 +2803,220 @@ async fn match_toolbar_saves_single_and_bulk_edits(cx: &mut gpui_kit::TestAppCon
         cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
     });
     handle.block_on(crate::app_context::shutdown_core_runtime(runtime));
+}
+
+#[test]
+fn engine_duels_excluded_from_targets_and_copy_move_disabled_while_delete_enabled() {
+    assert!(!accepts_library_matches(ENGINE_DUELS_DATABASE_ID));
+    assert!(!accepts_library_matches(PAUSED_MATCHES_DATABASE_ID));
+    assert!(accepts_library_matches(BOT_DATABASE_ID));
+
+    let duel_match = sample_match(Uuid::new_v4(), 501, ENGINE_DUELS_DATABASE_ID);
+    let mut sel = LibrarySelectionState::default();
+    sel.set_many(&[duel_match], true);
+    assert!(sel.has_engine_duel());
+    assert!(!sel.can_copy());
+    assert!(!sel.can_mutate_membership());
+    assert!(sel.can_delete());
+
+    let resp = neondojo::databases::ActionResponse {
+        results: vec![neondojo::databases::ActionItem {
+            match_id: Uuid::new_v4(),
+            status: "invalid".into(),
+            created_id: None,
+            existing_id: None,
+            error: Some("raw english".into()),
+            error_code: Some(neondojo::databases::LibraryActionErrorCode::EngineDuelMatch),
+        }],
+    };
+    let summary = sel.retain_failed(&resp);
+    let de_msg = summary.format_message(Locale::De);
+    assert!(de_msg.contains("Engine-Duell"));
+    assert!(!de_msg.contains("raw english"));
+}
+
+#[test]
+fn inline_points_and_pr_validation_block_invalid_chips_and_queries() {
+    let mut filters = LibraryFilterState {
+        match_points_min: "abc".into(),
+        ..Default::default()
+    };
+    assert!(filters.has_invalid_points());
+    assert!(filters.applied_chips(Locale::En).is_empty());
+    let q = filters.to_library_query(None, "created_at", SortDirection::Desc, 1, 50);
+    assert_eq!(q.match_points_min, None);
+
+    filters.match_points_min = "9".into();
+    filters.match_points_max = "5".into();
+    assert!(filters.has_invalid_points());
+    assert!(filters.applied_chips(Locale::En).is_empty());
+
+    filters.match_points_min = "5".into();
+    filters.match_points_max = "9".into();
+    assert!(!filters.has_invalid_points());
+    let q = filters.to_library_query(None, "created_at", SortDirection::Desc, 1, 50);
+    assert_eq!(q.match_points_min, Some(5));
+    assert_eq!(q.match_points_max, Some(9));
+    assert_eq!(filters.applied_chips(Locale::En).len(), 2);
+
+    filters.pr_min = "10.0".into();
+    filters.pr_max = "4.0".into();
+    assert!(filters.has_invalid_pr());
+    let q = filters.to_library_query(None, "created_at", SortDirection::Desc, 1, 50);
+    assert_eq!(q.pr_min, None);
+    assert_eq!(q.pr_max, None);
+
+    filters.pr_min = "4,5".into();
+    filters.pr_max = "8.0".into();
+    assert!(!filters.has_invalid_pr());
+    let q = filters.to_library_query(None, "created_at", SortDirection::Desc, 1, 50);
+    assert_eq!(q.pr_min, Some(4.5));
+    assert_eq!(q.pr_max, Some(8.0));
+}
+
+#[test]
+fn play_mode_hidden_by_default_and_auto_shown_for_bot_and_paused_databases() {
+    let layout = ColumnLayoutState::default();
+    assert!(!layout.is_visible(LibraryDataColumn::PlayMode));
+    assert!(
+        !layout
+            .ordered_visible_for_database(None)
+            .contains(&LibraryDataColumn::PlayMode)
+    );
+    assert!(
+        layout
+            .ordered_visible_for_database(Some(BOT_DATABASE_ID))
+            .contains(&LibraryDataColumn::PlayMode)
+    );
+    assert!(
+        layout
+            .ordered_visible_for_database(Some(PAUSED_MATCHES_DATABASE_ID))
+            .contains(&LibraryDataColumn::PlayMode)
+    );
+    assert_eq!(LibraryDataColumn::WhitePr.default_width(), 78);
+    assert_eq!(LibraryDataColumn::BlackPr.default_width(), 78);
+}
+
+#[test]
+fn smart_duplicate_selection_keeps_best_analyzed_annotated_copy() {
+    let db = Uuid::new_v4();
+    let mut unanalyzed = sample_match(Uuid::new_v4(), 1, db);
+    unanalyzed.analysis_status = None;
+    unanalyzed.tags.clear();
+    unanalyzed.comment.clear();
+
+    let mut analyzed = sample_match(Uuid::new_v4(), 2, db);
+    analyzed.analysis_status = Some("completed".into());
+    analyzed.tags = vec!["study".into()];
+
+    let group = neondojo::duplicate_matches::DuplicateMatchGroup {
+        kind: neondojo::duplicate_matches::DuplicateMatchKind::IdenticalFiles,
+        match_count: 2,
+        items: vec![unanalyzed, analyzed],
+    };
+    let unanalyzed_id = group.items[0].id;
+    let analyzed_id = group.items[1].id;
+
+    let mut sel = LibrarySelectionState::default();
+    assert_eq!(sel.select_duplicate_copies_smart(&[group]), 1);
+    assert!(sel.contains(unanalyzed_id));
+    assert!(!sel.contains(analyzed_id));
+}
+
+#[gpui_kit::test]
+async fn keyboard_navigation_selection_inspector_and_both_player_links_work(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let emitted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<WorkspaceEvent>::new()));
+    let emitted_sub = emitted.clone();
+    cx.update(|cx| {
+        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+            emitted_sub.lock().unwrap().push(event.clone());
+        })
+        .detach();
+    });
+
+    let db_id = Uuid::new_v4();
+    let white_pid = Uuid::new_v4();
+    let black_pid = Uuid::new_v4();
+    let mut m1 = sample_match(Uuid::new_v4(), 11, db_id);
+    m1.white_player_id = Some(white_pid);
+    m1.black_player_id = Some(black_pid);
+    let mut m2 = sample_match(Uuid::new_v4(), 12, db_id);
+    let m1_id = m1.id;
+    let m2_id = m2.id;
+    m2.white_net_luck = Some(1.25);
+    m2.black_net_luck = Some(-1.25);
+
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.seed_test_data(
+                cx,
+                vec![sample_database(db_id, "Club", false, false, 2)],
+                vec![m1, m2],
+            );
+            // Keyboard nav: move down -> focus row 0, down -> row 1, Space -> select row 1
+            ws.move_focus_row(1, cx);
+            assert_eq!(ws.focused_row, Some(0));
+            ws.move_focus_row(1, cx);
+            assert_eq!(ws.focused_row, Some(1));
+            ws.toggle_focused_row_selection(cx);
+            assert!(ws.selection.contains(m2_id));
+            // Toggle inspector on and render
+            ws.toggle_inspector(cx);
+            assert!(ws.inspector_open);
+            // Enter opens focused match (m2)
+            ws.open_focused_row(cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("library-match-inspector").visible());
+
+        // Clicking BOTH White and Black opens their exact player profiles
+        window.click(
+            SharedString::from(format!("library-row-player-white-{m1_id}")),
+            cx,
+        );
+        window.click(
+            SharedString::from(format!("library-row-player-black-{m1_id}")),
+            cx,
+        );
+        window.render_frame(cx);
+
+        // Cmd+A selects page; Esc clears selection
+        workspace.update(cx, |ws, cx| {
+            ws.select_current_page(cx);
+            assert_eq!(ws.selection.len(), 2);
+            ws.handle_escape(cx);
+            assert!(ws.selection.is_empty());
+        });
+    })
+    .unwrap();
+
+    let events = emitted.lock().unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        WorkspaceEvent::OpenMatchInAnalysis { match_id, .. } if *match_id == m2_id
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        WorkspaceEvent::OpenPlayer {
+            selection: crate::workspaces::players::summary::PlayerSelection::Real(id),
+            ..
+        } if *id == white_pid
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        WorkspaceEvent::OpenPlayer {
+            selection: crate::workspaces::players::summary::PlayerSelection::Real(id),
+            ..
+        } if *id == black_pid
+    )));
 }

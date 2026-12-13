@@ -7,7 +7,7 @@ use gpui_kit::{Context, Task, Window};
 #[derive(Default)]
 pub(super) struct ComparisonLoad {
     /// The requested sources, kept after completion to reuse the matrix when returning to the tab.
-    sources: Option<[Option<String>; 3]>,
+    sources: Option<[Option<String>; CompareEngineSlot::COUNT]>,
     pub(super) task: Option<Task<()>>,
     pub(super) error: Option<String>,
 }
@@ -37,7 +37,7 @@ impl AnalysisWorkspace {
         let (position_id, player, epoch) = (pos.id, pos.player, self.position_epoch);
         let analysis_id = self.catalog_selected_id.clone();
         let mut missing = sources.clone();
-        let mut slots: [Vec<CheckerCandidate>; 3] = Default::default();
+        let mut slots: [Vec<CheckerCandidate>; CompareEngineSlot::COUNT] = Default::default();
         if let Some(primary) = &self.position_result {
             for slot in CompareEngineSlot::ALL {
                 let i = slot as usize;

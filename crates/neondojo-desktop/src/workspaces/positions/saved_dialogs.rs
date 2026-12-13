@@ -237,7 +237,7 @@ pub(super) struct PositionDeckTransferDialog {
     position_ids: Vec<Uuid>,
     names: HashMap<Uuid, String>,
     busy: ModalBusyLock,
-    parent: Entity<SavedPositionsView>,
+    parent: Option<Entity<SavedPositionsView>>,
 
     readiness: Option<PositionAnalysisReadiness>,
     readiness_error: Option<SharedString>,
@@ -257,7 +257,7 @@ impl PositionDeckTransferDialog {
         position_ids: Vec<Uuid>,
         names: HashMap<Uuid, String>,
         busy: ModalBusyLock,
-        parent: Entity<SavedPositionsView>,
+        parent: Option<Entity<SavedPositionsView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -406,11 +406,13 @@ impl PositionDeckTransferDialog {
                 match res {
                     Ok(outcome) => {
                         let names = view.names.clone();
-                        view.parent.update(cx, |parent, cx| {
-                            parent.transfer_outcome = Some((outcome, names));
-                            parent.load_page(parent.page, cx);
-                            cx.notify();
-                        });
+                        if let Some(parent) = &view.parent {
+                            parent.update(cx, |parent, cx| {
+                                parent.transfer_outcome = Some((outcome, names));
+                                parent.load_page(parent.page, cx);
+                                cx.notify();
+                            });
+                        }
                         window.close_dialog(cx);
                     }
                     Err(err) => {
@@ -583,21 +585,26 @@ impl Render for PositionDeckTransferDialog {
                             }),
                     )
                 })
-                .when(ready == 0 && first_needed.is_some(), |this| {
-                    let pid = first_needed.unwrap();
-                    let parent = self.parent.clone();
-                    this.child(
-                        ActionButton::new("transfer-open-analysis-btn")
-                            .icon(ActionIconName::Analysis)
-                            .label(pb("openAnalysis"))
-                            .primary()
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                parent.update(cx, |p_view, cx| p_view.open_position_by_id(pid, cx));
-                            }),
-                    )
-                }),
+                .when(
+                    ready == 0 && first_needed.is_some() && self.parent.is_some(),
+                    |this| {
+                        let pid = first_needed.unwrap();
+                        let parent = self.parent.clone().unwrap();
+                        this.child(
+                            ActionButton::new("transfer-open-analysis-btn")
+                                .icon(ActionIconName::Analysis)
+                                .label(pb("openAnalysis"))
+                                .primary()
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    parent.update(cx, |p_view, cx| {
+                                        p_view.open_position_by_id(pid, cx)
+                                    });
+                                }),
+                        )
+                    },
+                ),
         );
 
         body
@@ -616,6 +623,9 @@ mod tests {
             name: name.into(),
             card_count: 1,
             due_count: 0,
+            review_due_count: 0,
+            new_count: 0,
+            today_due_count: 0,
             version: 1,
             created_at: chrono::Utc::now(),
         }
@@ -643,7 +653,7 @@ mod tests {
                         vec![Uuid::new_v4()],
                         HashMap::new(),
                         busy.clone(),
-                        parent,
+                        Some(parent),
                         window,
                         cx,
                     )

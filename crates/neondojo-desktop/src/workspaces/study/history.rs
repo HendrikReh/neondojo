@@ -6,12 +6,12 @@
 //! - Clickable drill-down detail view inspecting any selected entry.
 
 use super::common::{
-    UiAction, UiCallback, game_plan_from_str, game_plan_label, mistake_kind_from_str,
-    mistake_kind_label,
+    UiAction, UiCallback, UiCallback3, card_kind_label, format_interval, game_plan_from_str,
+    game_plan_label, mistake_kind_from_str, mistake_kind_label,
 };
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTypographyExt};
-use crate::ui::action_button::ActionButton;
+use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
@@ -24,18 +24,35 @@ use gpui_kit::{
     PathBuilder, PathStyle, SharedString, StatefulInteractiveElement, StrokeOptions, Styled,
     TestSupportExt,
     base::{StyledExt, Table, TableCaption},
-    canvas, div, fill, point,
+    canvas,
+    component::tooltip::Tooltip,
+    div, fill, point,
     prelude::FluentBuilder,
     px, quad, size, uniform_list,
 };
+use neondojo::game_plan::GamePlan;
 use neondojo::learning::TransferSummary;
-use neondojo::recurring_mistakes::MistakePracticeDay;
+use neondojo::recurring_mistakes::{MistakeKind, MistakePracticeDay};
 use neondojo::similar_positions::SimilarPracticeHistory;
 use neondojo_i18n::{
-    I18n, format_datetime_short_local, format_decimal, format_int, format_naive_date_medium,
-    format_percent,
+    I18n, Locale, Param, format_datetime_short_local, format_decimal, format_int,
+    format_naive_date_medium, format_percent,
 };
+use std::collections::BTreeSet;
 use uuid::Uuid;
+
+/// Active trend chart mode in Study → Practice History.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryChartMode {
+    #[default]
+    Mistakes,
+    Similar,
+    Transfer,
+}
+
+impl HistoryChartMode {
+    pub const ALL: [Self; 3] = [Self::Mistakes, Self::Similar, Self::Transfer];
+}
 
 /// Identifies the currently inspected history entry in the drill-down detail pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +69,9 @@ pub struct PracticeHistoryState {
     pub similar_chart: Entity<SimilarPracticeChartView>,
     pub similar_next_cursor: Option<Uuid>,
     pub transfer_rounds: Vec<TransferSummary>,
+    pub chart_mode: HistoryChartMode,
+    pub mistake_player_filter: Option<String>,
+    pub mistake_group_filter: Option<String>,
     pub loading: bool,
     pub loading_more_similar: bool,
     pub similar_more_error: Option<String>,
@@ -67,6 +87,9 @@ impl PracticeHistoryState {
             similar_chart: cx.new(SimilarPracticeChartView::new),
             similar_next_cursor: None,
             transfer_rounds: Vec::new(),
+            chart_mode: HistoryChartMode::Mistakes,
+            mistake_player_filter: None,
+            mistake_group_filter: None,
             loading: false,
             loading_more_similar: false,
             similar_more_error: None,
@@ -128,6 +151,10 @@ pub struct HistoryCallbacks {
     pub on_refresh: UiAction,
     pub on_load_more_similar: UiAction,
     pub on_select: UiCallback<Option<SelectedHistoryEntry>>,
+    pub on_set_chart_mode: UiCallback<HistoryChartMode>,
+    pub on_set_player_filter: UiCallback<Option<String>>,
+    pub on_set_group_filter: UiCallback<Option<String>>,
+    pub on_practice_again: UiCallback3<String, GamePlan, MistakeKind>,
 }
 
 fn history_table(
@@ -232,59 +259,295 @@ pub fn render_practice_history(
         );
     }
 
-    // Left column: Trend Chart + Tables
+    // Left column: Trend Chart Switcher + Tables
     let mut left_col = div().v_flex().gap(px(14.0)).flex_1().min_w(px(380.0));
 
-    if !similar_rounds.is_empty() {
-        left_col = left_col.child(state.similar_chart.clone());
+    let unique_players: Vec<String> = state
+        .mistake_days
+        .iter()
+        .map(|d| d.player.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let unique_groups: Vec<String> = state
+        .mistake_days
+        .iter()
+        .filter(|d| {
+            state
+                .mistake_player_filter
+                .as_deref()
+                .is_none_or(|p| d.player == p)
+        })
+        .map(|d| format!("{}:{}", d.game_plan, d.mistake_kind))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let filtered_mistakes: Vec<(usize, &MistakePracticeDay)> = state
+        .mistake_days
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            state
+                .mistake_player_filter
+                .as_deref()
+                .is_none_or(|p| d.player == p)
+                && state
+                    .mistake_group_filter
+                    .as_deref()
+                    .is_none_or(|g| format!("{}:{}", d.game_plan, d.mistake_kind) == g)
+        })
+        .collect();
+
+    // Auto-select the first chart that has data when the chosen mode is empty
+    // so users (and headless tests) immediately see available trend data.
+    let has_data = |mode: HistoryChartMode| match mode {
+        HistoryChartMode::Mistakes => !filtered_mistakes.is_empty(),
+        HistoryChartMode::Similar => !similar_rounds.is_empty(),
+        HistoryChartMode::Transfer => state.transfer_rounds.iter().any(|t| t.mean_loss.is_some()),
+    };
+    let active_chart_mode = if has_data(state.chart_mode) {
+        state.chart_mode
+    } else if has_data(HistoryChartMode::Mistakes) {
+        HistoryChartMode::Mistakes
+    } else if has_data(HistoryChartMode::Similar) {
+        HistoryChartMode::Similar
+    } else if has_data(HistoryChartMode::Transfer) {
+        HistoryChartMode::Transfer
     } else {
-        let chart_points: Vec<f64> = state
-            .mistake_days
-            .iter()
-            .take(20)
-            .rev()
-            .map(|d| d.average_equity_loss.max(0.0))
-            .collect();
-        if chart_points.len() >= 2 {
-            left_col = left_col.child(render_mistake_loss_trend_chart(chart_points, palette, cx));
+        state.chart_mode
+    };
+
+    // Segmented chart switcher (never suppresses mistake chart when similar rounds exist!)
+    let mut chart_switcher = div()
+        .id("history-chart-switcher")
+        .test_support()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0));
+    for mode in HistoryChartMode::ALL {
+        let active = active_chart_mode == mode;
+        let on_mode = cb.on_set_chart_mode.clone();
+        let (label, count) = match mode {
+            HistoryChartMode::Mistakes => (
+                I18n::t(locale, "study", "mistakes"),
+                filtered_mistakes.len(),
+            ),
+            HistoryChartMode::Similar => (
+                I18n::t(locale, "position-browser", "practiceSimilar"),
+                similar_rounds.len(),
+            ),
+            HistoryChartMode::Transfer => (
+                I18n::t(locale, "card-practice", "transfer"),
+                state.transfer_rounds.len(),
+            ),
+        };
+        chart_switcher = chart_switcher.child(
+            gpui_kit::base::Button::new(SharedString::from(format!("history-chart-mode-{mode:?}")))
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(if active {
+                    palette.accent
+                } else {
+                    palette.border
+                })
+                .bg(if active {
+                    palette.selected
+                } else {
+                    palette.surface
+                })
+                .text_meta()
+                .tabular_nums()
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active { palette.accent } else { palette.text })
+                .cursor_pointer()
+                .on_click(move |_, window, cx| on_mode(mode, window, cx))
+                .child(format!("{label} ({count})")),
+        );
+    }
+    left_col = left_col.child(chart_switcher);
+
+    // Mistake player / group filter strip when mistake history has multiple slices
+    if unique_players.len() > 1 || unique_groups.len() > 1 {
+        let mut filter_row = div()
+            .id("history-mistake-filters")
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0));
+        if unique_players.len() > 1 {
+            let on_all_p = cb.on_set_player_filter.clone();
+            let all_p_active = state.mistake_player_filter.is_none();
+            filter_row = filter_row.child(filter_pill(
+                "history-filter-player-all",
+                I18n::t(locale, "recurring-mistakes", "any"),
+                all_p_active,
+                palette,
+                move |window, cx| on_all_p(None, window, cx),
+            ));
+            for (i, player) in unique_players.iter().enumerate() {
+                let active = state.mistake_player_filter.as_deref() == Some(player.as_str());
+                let p_val = player.clone();
+                let on_p = cb.on_set_player_filter.clone();
+                filter_row = filter_row.child(filter_pill(
+                    SharedString::from(format!("history-filter-player-{i}")),
+                    player,
+                    active,
+                    palette,
+                    move |window, cx| on_p(Some(p_val.clone()), window, cx),
+                ));
+            }
+        }
+        if unique_groups.len() > 1 {
+            let on_all_g = cb.on_set_group_filter.clone();
+            let all_g_active = state.mistake_group_filter.is_none();
+            filter_row = filter_row.child(filter_pill(
+                "history-filter-group-all",
+                I18n::t(locale, "study", "allGroups"),
+                all_g_active,
+                palette,
+                move |window, cx| on_all_g(None, window, cx),
+            ));
+            for (i, key) in unique_groups.iter().take(8).enumerate() {
+                let active = state.mistake_group_filter.as_deref() == Some(key.as_str());
+                let g_val = key.clone();
+                let (plan_s, kind_s) = key.split_once(':').unwrap_or((key.as_str(), ""));
+                let plan_lbl = game_plan_from_str(plan_s)
+                    .map(|p| game_plan_label(locale, p))
+                    .unwrap_or(plan_s);
+                let kind_lbl = mistake_kind_from_str(kind_s)
+                    .map(|k| mistake_kind_label(locale, k))
+                    .unwrap_or(kind_s);
+                let label = format!("{plan_lbl} · {kind_lbl}");
+                let on_g = cb.on_set_group_filter.clone();
+                filter_row = filter_row.child(filter_pill(
+                    SharedString::from(format!("history-filter-group-{i}")),
+                    &label,
+                    active,
+                    palette,
+                    move |window, cx| on_g(Some(g_val.clone()), window, cx),
+                ));
+            }
+        }
+        left_col = left_col.child(filter_row);
+    }
+
+    match active_chart_mode {
+        HistoryChartMode::Mistakes => {
+            let chart_points: Vec<TrendChartPoint> = filtered_mistakes
+                .iter()
+                .take(24)
+                .rev()
+                .map(|(_, d)| {
+                    let plan_txt = game_plan_from_str(&d.game_plan)
+                        .map(|p| game_plan_label(locale, p))
+                        .unwrap_or(&d.game_plan);
+                    let kind_txt = mistake_kind_from_str(&d.mistake_kind)
+                        .map(|k| mistake_kind_label(locale, k))
+                        .unwrap_or(&d.mistake_kind);
+                    let date_txt = format_naive_date_medium(locale, d.day);
+                    TrendChartPoint {
+                        date_label: date_txt.clone(),
+                        value: d.average_equity_loss.max(0.0),
+                        tooltip: format!(
+                            "{date_txt} · {} · {plan_txt} · {kind_txt} · {}",
+                            d.player,
+                            format_decimal(locale, d.average_equity_loss, 3, 3)
+                        ),
+                    }
+                })
+                .collect();
+            if chart_points.len() >= 2 {
+                left_col = left_col.child(render_loss_trend_chart(
+                    "history-loss-trend-chart",
+                    I18n::t(locale, "position-browser", "practiceLossOverTime"),
+                    chart_points,
+                    palette,
+                    locale,
+                ));
+            }
+        }
+        HistoryChartMode::Similar => {
+            if !similar_rounds.is_empty() {
+                left_col = left_col.child(state.similar_chart.clone());
+            }
+        }
+        HistoryChartMode::Transfer => {
+            let mut chart_points: Vec<TrendChartPoint> = state
+                .transfer_rounds
+                .iter()
+                .filter_map(|tr| {
+                    let loss = tr.mean_loss?;
+                    let date_txt = format_datetime_short_local(locale, tr.completed_at);
+                    Some(TrendChartPoint {
+                        date_label: date_txt.clone(),
+                        value: loss.max(0.0),
+                        tooltip: format!(
+                            "{date_txt} · {} · {} · {}",
+                            tr.scope.player,
+                            game_plan_label(locale, tr.scope.game_plan),
+                            format_decimal(locale, loss, 3, 3)
+                        ),
+                    })
+                })
+                .take(24)
+                .collect();
+            chart_points.reverse();
+            if chart_points.len() >= 2 {
+                left_col = left_col.child(render_loss_trend_chart(
+                    "history-transfer-trend-chart",
+                    I18n::t(locale, "card-practice", "transfer"),
+                    chart_points,
+                    palette,
+                    locale,
+                ));
+            }
         }
     }
 
     // 1. Recurring Mistake Practice History Table
-    if !state.mistake_days.is_empty() {
+    if !filtered_mistakes.is_empty() {
         let layout = table::Layout::new("history-mistakes-table", cx);
         let columns = layout.columns([
             (Fixed(96.), I18n::t(locale, "study", "date")),
             (Fill(70.), I18n::t(locale, "recurring-mistakes", "kind")),
-            (Fixed(85.), I18n::t(locale, "card-practice", "correct")),
+            (Fixed(92.), I18n::t(locale, "card-practice", "correct")),
             (
-                Fixed(80.),
+                Fixed(136.),
                 I18n::t(locale, "position-browser", "practiceAverageLoss"),
             ),
         ]);
         let day_rows: Vec<_> = layout
-            .sorted(
-                state.mistake_days.iter().take(50).enumerate(),
-                |(_, day), col| {
-                    use table::SortKey as Key;
-                    match col {
-                        0 => Key::number(
-                            day.day
-                                .and_hms_opt(0, 0, 0)
-                                .map_or(0, |date| date.and_utc().timestamp())
-                                as f64,
-                        ),
-                        1 => Key::text(
-                            mistake_kind_from_str(&day.mistake_kind)
-                                .map(|kind| mistake_kind_label(locale, kind))
-                                .unwrap_or(&day.mistake_kind),
-                        ),
-                        2 if day.attempts > 0 => Key::number(day.best as f64 / day.attempts as f64),
-                        3 => Key::number(day.average_equity_loss),
-                        _ => Key::Missing,
+            .sorted(filtered_mistakes.into_iter().take(50), |(_, day), col| {
+                use table::SortKey as Key;
+                match col {
+                    0 => Key::number(
+                        day.day
+                            .and_hms_opt(0, 0, 0)
+                            .map_or(0, |date| date.and_utc().timestamp())
+                            as f64,
+                    ),
+                    1 => {
+                        let plan_txt = game_plan_from_str(&day.game_plan)
+                            .map(|p| game_plan_label(locale, p))
+                            .unwrap_or(&day.game_plan);
+                        let kind_txt = mistake_kind_from_str(&day.mistake_kind)
+                            .map(|k| mistake_kind_label(locale, k))
+                            .unwrap_or(&day.mistake_kind);
+                        Key::text(format!("{} · {plan_txt} · {kind_txt}", day.player))
                     }
-                },
-            )
+                    2 if day.attempts > 0 => Key::number(day.best as f64 / day.attempts as f64),
+                    3 => Key::number(day.average_equity_loss),
+                    _ => Key::Missing,
+                }
+            })
             .into_iter()
             .map(|(source_index, day)| {
                 let plan_txt = game_plan_from_str(&day.game_plan)
@@ -308,10 +571,7 @@ pub fn render_practice_history(
                         day.attempts,
                         format_percent(locale, acc, 0)
                     ),
-                    format!(
-                        "Ø {}",
-                        format_decimal(locale, day.average_equity_loss, 3, 3)
-                    ),
+                    format_decimal(locale, day.average_equity_loss, 3, 3),
                 )
             })
             .collect();
@@ -414,7 +674,7 @@ pub fn render_practice_history(
                 I18n::t(locale, "position-browser", "practiceScoredMoves"),
             ),
             (
-                Fixed(90.),
+                Fixed(136.),
                 I18n::t(locale, "position-browser", "practiceAverageLoss"),
             ),
         ]);
@@ -431,13 +691,17 @@ pub fn render_practice_history(
                     round.id,
                     format_datetime_short_local(locale, round.completed_at),
                     format!(
-                        "{}/{} · {} err",
-                        round.scored_moves, round.total_positions, round.missed_moves
+                        "{}/{} · {}",
+                        round.scored_moves,
+                        round.total_positions,
+                        I18n::format(
+                            locale,
+                            "study",
+                            "missedShort",
+                            &[("count", Param::from(round.missed_moves as i64))],
+                        )
                     ),
-                    format!(
-                        "Ø {}",
-                        format_decimal(locale, round.average_equity_loss, 3, 3)
-                    ),
+                    format_decimal(locale, round.average_equity_loss, 3, 3),
                 )
             })
             .collect();
@@ -532,25 +796,52 @@ pub fn render_practice_history(
     if !state.transfer_rounds.is_empty() {
         let layout = table::Layout::new("history-transfer-table", cx);
         let columns = layout.columns([
-            (Fill(70.), I18n::t(locale, "learning", "player")),
-            (Fixed(68.), I18n::t(locale, "card-practice", "correct")),
+            (Fixed(116.), I18n::t(locale, "study", "date")),
+            (Fill(60.), I18n::t(locale, "learning", "player")),
+            (Fixed(108.), I18n::t(locale, "game-plan", "title")),
+            (Fixed(108.), I18n::t(locale, "card-search", "kind")),
+            (Fixed(88.), I18n::t(locale, "card-practice", "correct")),
+            (
+                Fixed(136.),
+                I18n::t(locale, "position-browser", "practiceAverageLoss"),
+            ),
         ]);
         let transfer_rows: Vec<_> = layout
             .sorted(&state.transfer_rounds, |round, col| match col {
-                0 => table::SortKey::text(&round.scope.player),
-                1 => table::SortKey::number(round.correct as f64),
+                0 => table::SortKey::number(round.completed_at.timestamp_millis() as f64),
+                1 => table::SortKey::text(&round.scope.player),
+                2 => table::SortKey::text(game_plan_label(locale, round.scope.game_plan)),
+                3 => table::SortKey::text(card_kind_label(locale, round.scope.kind)),
+                4 if round.scored > 0 => {
+                    table::SortKey::number(round.correct as f64 / round.scored as f64)
+                }
+                5 => table::SortKey::optional(round.mean_loss),
                 _ => table::SortKey::Missing,
             })
             .into_iter()
             .map(|tr| {
+                let acc = if tr.scored > 0 {
+                    format!(
+                        "{}/{} ({})",
+                        tr.correct,
+                        tr.scored,
+                        format_percent(locale, tr.correct as f64 / tr.scored as f64, 0)
+                    )
+                } else {
+                    format!("{}/{}", tr.correct, tr.scored)
+                };
+                let loss = tr
+                    .mean_loss
+                    .map(|l| format_decimal(locale, l, 3, 3))
+                    .unwrap_or_else(|| "—".to_string());
                 (
                     tr.id,
-                    format!(
-                        "{} · {}",
-                        tr.scope.player,
-                        game_plan_label(locale, tr.scope.game_plan)
-                    ),
-                    format!("{}/{}", tr.correct, tr.scored),
+                    format_datetime_short_local(locale, tr.completed_at),
+                    tr.scope.player.clone(),
+                    game_plan_label(locale, tr.scope.game_plan).to_string(),
+                    card_kind_label(locale, tr.scope.kind).to_string(),
+                    acc,
+                    loss,
                 )
             })
             .collect();
@@ -562,7 +853,7 @@ pub fn render_practice_history(
             &columns,
             transfer_count,
             palette,
-            |_| false,
+            |i| i == 5,
         );
         let transfers = std::sync::Arc::new(transfer_rows);
         let selected = state.selected.clone();
@@ -575,7 +866,9 @@ pub fn render_practice_history(
                 let cell = table::cells(&columns);
                 let mut out = Vec::with_capacity(range.len());
                 for idx in range {
-                    let Some((tid, label_txt, score_txt)) = transfers.get(idx) else {
+                    let Some((tid, date_txt, player_txt, plan_txt, kind_txt, score_txt, loss_txt)) =
+                        transfers.get(idx)
+                    else {
                         continue;
                     };
                     let tid = *tid;
@@ -603,8 +896,33 @@ pub fn render_practice_history(
                             on_sel(Some(SelectedHistoryEntry::TransferRound(tid)), window, cx)
                         })
                         .tabular_nums()
-                        .child(cell(1).text_color(palette.text).child(label_txt.clone()))
-                        .child(cell(2).text_color(palette.muted).child(score_txt.clone())),
+                        .child(cell(1).text_color(palette.muted).child(date_txt.clone()))
+                        .child(
+                            cell(2)
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text)
+                                .child(player_txt.clone()),
+                        )
+                        .child(
+                            cell(3)
+                                .truncate()
+                                .text_color(palette.muted)
+                                .child(plan_txt.clone()),
+                        )
+                        .child(
+                            cell(4)
+                                .truncate()
+                                .text_color(palette.muted)
+                                .child(kind_txt.clone()),
+                        )
+                        .child(cell(5).text_color(palette.muted).child(score_txt.clone()))
+                        .child(
+                            cell(6)
+                                .text_right()
+                                .text_color(palette.text)
+                                .child(loss_txt.clone()),
+                        ),
                     );
                 }
                 out
@@ -617,10 +935,16 @@ pub fn render_practice_history(
     }
 
     // Right column: Drill-down detail panel
-    let detail_panel = state
-        .selected
-        .as_ref()
-        .map(|sel| render_history_detail_panel(state, sel, palette, cb.on_select.clone(), cx));
+    let detail_panel = state.selected.as_ref().map(|sel| {
+        render_history_detail_panel(
+            state,
+            sel,
+            palette,
+            cb.on_select.clone(),
+            cb.on_practice_again.clone(),
+            cx,
+        )
+    });
 
     root.child(
         div()
@@ -633,18 +957,105 @@ pub fn render_practice_history(
     )
 }
 
-fn render_mistake_loss_trend_chart(
-    points: Vec<f64>,
+fn filter_pill(
+    id: impl Into<SharedString>,
+    label: &str,
+    active: bool,
     palette: NeonPalette,
-    cx: &App,
+    on_click: impl Fn(&mut gpui_kit::Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let locale = current_locale(cx);
-    let max_val = points.iter().copied().fold(0.05_f64, f64::max);
+    gpui_kit::base::Button::new(id.into())
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(if active {
+            palette.accent
+        } else {
+            palette.border
+        })
+        .bg(if active {
+            palette.selected
+        } else {
+            palette.surface
+        })
+        .text_micro()
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::NORMAL
+        })
+        .text_color(if active {
+            palette.accent
+        } else {
+            palette.muted
+        })
+        .cursor_pointer()
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .child(label.to_string())
+}
+
+#[derive(Clone)]
+struct TrendChartPoint {
+    date_label: String,
+    value: f64,
+    tooltip: String,
+}
+
+fn render_loss_trend_chart(
+    id: &'static str,
+    title: &'static str,
+    points: Vec<TrendChartPoint>,
+    palette: NeonPalette,
+    locale: Locale,
+) -> impl IntoElement {
+    let max_val = points.iter().map(|p| p.value).fold(0.05_f64, f64::max);
+    let mid_val = max_val * 0.5;
+    let first_date = points
+        .first()
+        .map(|p| p.date_label.clone())
+        .unwrap_or_default();
+    let mid_date = points
+        .get(points.len() / 2)
+        .map(|p| p.date_label.clone())
+        .unwrap_or_default();
+    let last_date = points
+        .last()
+        .map(|p| p.date_label.clone())
+        .unwrap_or_default();
+    let values: Vec<f64> = points.iter().map(|p| p.value).collect();
     let accent = palette.accent;
     let border = palette.border;
 
+    let mut hover_strip = div()
+        .h_flex()
+        .items_center()
+        .gap(px(2.0))
+        .w_full()
+        .h(px(16.0));
+    for (idx, pt) in points.iter().enumerate() {
+        let tip = pt.tooltip.clone();
+        hover_strip = hover_strip.child(
+            div()
+                .id(SharedString::from(format!("{id}-pt-{idx}")))
+                .flex_1()
+                .h_full()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(
+                    div()
+                        .w(px(5.0))
+                        .h(px(5.0))
+                        .rounded(px(3.0))
+                        .bg(palette.accent),
+                ),
+        );
+    }
+
     div()
-        .id("history-loss-trend-chart")
+        .id(id)
         .test_support()
         .v_flex()
         .gap(px(6.0))
@@ -657,74 +1068,119 @@ fn render_mistake_loss_trend_chart(
             div()
                 .h_flex()
                 .justify_between()
-                .child(div().text_label().text_color(palette.text).child(I18n::t(
-                    locale,
-                    "position-browser",
-                    "practiceLossOverTime",
-                )))
+                .child(div().text_label().text_color(palette.text).child(title))
                 .child(
                     div()
                         .text_micro()
                         .tabular_nums()
                         .text_color(palette.muted)
-                        .child(format!("max {}", format_decimal(locale, max_val, 3, 3))),
+                        .child(I18n::format(
+                            locale,
+                            "study",
+                            "chartMax",
+                            &[("value", Param::from(format_decimal(locale, max_val, 3, 3)))],
+                        )),
                 ),
         )
         .child(
-            div().h(px(110.0)).w_full().child(
-                canvas(
-                    move |bounds, _window, _cx| (bounds, points.clone()),
-                    move |_bounds, (bounds, pts), window, _cx| {
-                        if pts.len() < 2 {
-                            return;
-                        }
-                        let pad = 10.0_f32;
-                        let w = (f32::from(bounds.size.width) - pad * 2.0).max(1.0);
-                        let h = (f32::from(bounds.size.height) - pad * 2.0).max(1.0);
-                        let ox = f32::from(bounds.origin.x) + pad;
-                        let oy = f32::from(bounds.origin.y) + pad;
-
-                        // Baseline rule
-                        window.paint_quad(quad(
-                            gpui_kit::Bounds::new(point(px(ox), px(oy + h)), size(px(w), px(1.0))),
-                            gpui_kit::Corners::default(),
-                            border,
-                            gpui_kit::Edges::default(),
-                            border,
-                            gpui_kit::BorderStyle::Solid,
-                        ));
-
-                        let mut builder = PathBuilder::stroke(px(2.0));
-                        let denom = (pts.len() - 1) as f32;
-                        let mut coords = Vec::with_capacity(pts.len());
-                        for (i, &val) in pts.iter().enumerate() {
-                            let x = ox + (i as f32 / denom) * w;
-                            let norm = (val / max_val).clamp(0.0, 1.0) as f32;
-                            let y = oy + h * (1.0 - norm);
-                            let pt = point(px(x), px(y));
-                            coords.push(pt);
-                            if i == 0 {
-                                builder.move_to(pt);
-                            } else {
-                                builder.line_to(pt);
-                            }
-                        }
-                        if let Ok(path) = builder.build() {
-                            window.paint_path(path, accent);
-                        }
-                        // Data point dots
-                        for pt in coords {
-                            let dot_bounds = gpui_kit::Bounds::new(
-                                point(pt.x - px(3.0), pt.y - px(3.0)),
-                                size(px(6.0), px(6.0)),
-                            );
-                            window.paint_quad(fill(dot_bounds, accent).corner_radii(px(3.0)));
-                        }
-                        let _ = PathStyle::Stroke(StrokeOptions::default());
-                    },
+            div()
+                .h_flex()
+                .gap(px(8.0))
+                .items_stretch()
+                .child(
+                    div()
+                        .v_flex()
+                        .justify_between()
+                        .w(px(44.0))
+                        .flex_shrink_0()
+                        .text_micro()
+                        .tabular_nums()
+                        .text_color(palette.muted)
+                        .child(format_decimal(locale, max_val, 3, 3))
+                        .child(format_decimal(locale, mid_val, 3, 3))
+                        .child(format_decimal(locale, 0.0, 3, 3)),
                 )
-                .size_full(),
-            ),
+                .child(
+                    div()
+                        .v_flex()
+                        .flex_1()
+                        .gap(px(4.0))
+                        .child(
+                            div().h(px(110.0)).w_full().child(
+                                canvas(
+                                    move |bounds, _window, _cx| (bounds, values.clone()),
+                                    move |_bounds, (bounds, pts), window, _cx| {
+                                        if pts.len() < 2 {
+                                            return;
+                                        }
+                                        let pad = 10.0_f32;
+                                        let w = (f32::from(bounds.size.width) - pad * 2.0).max(1.0);
+                                        let h =
+                                            (f32::from(bounds.size.height) - pad * 2.0).max(1.0);
+                                        let ox = f32::from(bounds.origin.x) + pad;
+                                        let oy = f32::from(bounds.origin.y) + pad;
+
+                                        // Midline + Baseline rules
+                                        for frac in [0.5_f32, 1.0_f32] {
+                                            window.paint_quad(quad(
+                                                gpui_kit::Bounds::new(
+                                                    point(px(ox), px(oy + h * frac)),
+                                                    size(px(w), px(1.0)),
+                                                ),
+                                                gpui_kit::Corners::default(),
+                                                border,
+                                                gpui_kit::Edges::default(),
+                                                border,
+                                                gpui_kit::BorderStyle::Solid,
+                                            ));
+                                        }
+
+                                        let mut builder = PathBuilder::stroke(px(2.0));
+                                        let denom = (pts.len() - 1) as f32;
+                                        let mut coords = Vec::with_capacity(pts.len());
+                                        for (i, &val) in pts.iter().enumerate() {
+                                            let x = ox + (i as f32 / denom) * w;
+                                            let norm = (val / max_val).clamp(0.0, 1.0) as f32;
+                                            let y = oy + h * (1.0 - norm);
+                                            let pt = point(px(x), px(y));
+                                            coords.push(pt);
+                                            if i == 0 {
+                                                builder.move_to(pt);
+                                            } else {
+                                                builder.line_to(pt);
+                                            }
+                                        }
+                                        if let Ok(path) = builder.build() {
+                                            window.paint_path(path, accent);
+                                        }
+                                        for pt in coords {
+                                            let dot_bounds = gpui_kit::Bounds::new(
+                                                point(pt.x - px(3.0), pt.y - px(3.0)),
+                                                size(px(6.0), px(6.0)),
+                                            );
+                                            window.paint_quad(
+                                                fill(dot_bounds, accent).corner_radii(px(3.0)),
+                                            );
+                                        }
+                                        let _ = PathStyle::Stroke(StrokeOptions::default());
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                        )
+                        .child(hover_strip)
+                        .child(
+                            div()
+                                .h_flex()
+                                .justify_between()
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(palette.muted)
+                                .child(first_date)
+                                .when(points.len() >= 3, |this| this.child(mid_date))
+                                .child(last_date),
+                        ),
+                ),
         )
 }
 
@@ -733,6 +1189,7 @@ fn render_history_detail_panel(
     selected: &SelectedHistoryEntry,
     palette: NeonPalette,
     on_select: UiCallback<Option<SelectedHistoryEntry>>,
+    on_practice_again: UiCallback3<String, GamePlan, MistakeKind>,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -761,7 +1218,7 @@ fn render_history_detail_panel(
                 .child(
                     ActionButton::new("history-detail-close")
                         .icon(ActionIconName::Close)
-                        .variant(crate::ui::action_button::ActionButtonVariant::Ghost)
+                        .variant(ActionButtonVariant::Ghost)
                         .dense_nav()
                         .palette(palette)
                         .on_click(move |_, window, cx| on_select(None, window, cx)),
@@ -771,10 +1228,12 @@ fn render_history_detail_panel(
     match selected {
         SelectedHistoryEntry::MistakeDay(idx) => {
             if let Some(day) = state.mistake_days.get(*idx) {
-                let plan_txt = game_plan_from_str(&day.game_plan)
+                let parsed_plan = game_plan_from_str(&day.game_plan);
+                let parsed_kind = mistake_kind_from_str(&day.mistake_kind);
+                let plan_txt = parsed_plan
                     .map(|p| game_plan_label(locale, p))
                     .unwrap_or(&day.game_plan);
-                let kind_txt = mistake_kind_from_str(&day.mistake_kind)
+                let kind_txt = parsed_kind
                     .map(|k| mistake_kind_label(locale, k))
                     .unwrap_or(&day.mistake_kind);
                 let acc = if day.attempts > 0 {
@@ -818,6 +1277,19 @@ fn render_history_detail_panel(
                         format_decimal(locale, day.average_equity_loss, 3, 3),
                         palette,
                     ));
+                if let (Some(gp), Some(mk)) = (parsed_plan, parsed_kind) {
+                    let player = day.player.clone();
+                    card = card.child(
+                        ActionButton::new("history-detail-practice-again")
+                            .icon(ActionIconName::Play)
+                            .label(I18n::t(locale, "study", "practiceAgain"))
+                            .primary()
+                            .palette(palette)
+                            .on_click(move |_, window, cx| {
+                                on_practice_again(player.clone(), gp, mk, window, cx)
+                            }),
+                    );
+                }
             }
         }
         SelectedHistoryEntry::SimilarRound(id) => {
@@ -835,18 +1307,22 @@ fn render_history_detail_panel(
                         palette,
                     ))
                     .child(detail_kv(
-                        "Scored / Total",
+                        I18n::t(locale, "position-browser", "practiceScoredMoves"),
                         format!("{} / {}", round.scored_moves, round.total_positions),
                         palette,
                     ))
-                    .child(detail_kv("Missed", round.missed_moves.to_string(), palette))
+                    .child(detail_kv(
+                        I18n::t(locale, "study", "missedMoves"),
+                        format_int(locale, round.missed_moves as i64),
+                        palette,
+                    ))
                     .child(detail_kv(
                         I18n::t(locale, "recurring-mistakes", "totalLoss"),
                         format_decimal(locale, round.total_equity_loss, 3, 3),
                         palette,
                     ))
                     .child(detail_kv(
-                        "Average loss",
+                        I18n::t(locale, "position-browser", "practiceAverageLoss"),
                         format_decimal(locale, round.average_equity_loss, 3, 3),
                         palette,
                     ));
@@ -866,15 +1342,31 @@ fn render_history_detail_panel(
                         palette,
                     ))
                     .child(detail_kv(
-                        "Score",
-                        format!("{} / {} ({} revealed)", tr.correct, tr.scored, tr.revealed),
+                        I18n::t(locale, "study", "score"),
+                        I18n::format(
+                            locale,
+                            "study",
+                            "transferScoreDetail",
+                            &[
+                                ("correct", Param::from(tr.correct)),
+                                ("scored", Param::from(tr.scored)),
+                                ("revealed", Param::from(tr.revealed)),
+                            ],
+                        ),
                         palette,
                     ))
                     .child(detail_kv(
-                        "Duration",
-                        format!("{}s", tr.duration_seconds),
+                        I18n::t(locale, "study", "duration"),
+                        format_interval(locale, tr.duration_seconds),
                         palette,
                     ));
+                if let Some(loss) = tr.mean_loss {
+                    card = card.child(detail_kv(
+                        I18n::t(locale, "position-browser", "practiceAverageLoss"),
+                        format_decimal(locale, loss, 3, 3),
+                        palette,
+                    ));
+                }
                 if !tr.lessons.is_empty() {
                     let mut lessons = div()
                         .v_flex()

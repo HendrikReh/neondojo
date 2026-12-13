@@ -72,7 +72,7 @@ pub(super) struct IndexRow {
 }
 
 /// The theme of a checker error from its position, roll and two plays.
-fn checker_theme(row: &SourceDecision) -> Option<crate::checker_themes::Classification> {
+pub(super) fn checker_theme(row: &SourceDecision) -> Option<crate::checker_themes::Classification> {
     if row.question.kind != "checker" || row.decision.equity_loss <= 0.0 {
         return None;
     }
@@ -154,7 +154,7 @@ pub(super) const INDEPENDENT_MATCH: &str =
 /// The CTEs and final SELECT of the groups, appended to each store's `scoped`
 /// decisions and `halves`, which splits the player's matches by date into an
 /// earlier and a recent half, so each group can show whether its error rate
-/// is moving. `$5` is the minimum loss; [`assemble`] orders the rows.
+/// is moving. `$6` is the minimum loss and `$7` is an optional theme label; [`assemble`] orders the rows.
 pub(super) const GROUP_SQL: &str = "opportunities AS (
             SELECT s.game_plan,s.opportunity AS kind,count(*) AS decisions,
                    count(*) FILTER (WHERE h.half=1) AS earlier_decisions,
@@ -167,7 +167,7 @@ pub(super) const GROUP_SQL: &str = "opportunities AS (
                    count(*) FILTER (WHERE h.half=1) AS earlier_errors,
                    count(*) FILTER (WHERE h.half=2) AS recent_errors
             FROM scoped s JOIN halves h USING (match_id)
-            WHERE s.equity_loss>=$5 AND s.equity_loss>0 GROUP BY 1,2
+            WHERE s.equity_loss>=$6 AND s.equity_loss>0 AND ($7 IS NULL OR s.theme=$7) GROUP BY 1,2
         )
         SELECT e.game_plan,e.kind,e.errors,e.matches,e.loss,e.earlier_errors,e.recent_errors,
                o.decisions,o.earlier_decisions,o.recent_decisions

@@ -5,11 +5,14 @@
 //! chosen play.
 
 use crate::i18n::current_locale;
+use crate::review::{checker_theme_label, coach_note_advice, coach_note_label};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
-    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
-    TestSupportExt, Window, base::StyledExt, div, px,
+    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt,
+    component::tooltip::Tooltip, div, px,
 };
+use neondojo::checker_themes::{Classification, CoachNote};
 use neondojo::move_explanation::{MoveExplanation, MoveExplanationRequest, explain};
 use neondojo_i18n::{
     I18n, Locale, Param, format_decimal, format_int, format_percent, localize_decision,
@@ -415,6 +418,7 @@ pub struct MoveExplanationView {
     best_notation: String,
     played_notation: String,
     differences: Vec<MoveDifference>,
+    classification: Option<Classification>,
     show_glossary: bool,
     palette: Option<NeonPalette>,
 }
@@ -434,9 +438,15 @@ impl MoveExplanationView {
             best_notation: best_notation.into(),
             played_notation: played_notation.into(),
             differences,
+            classification: None,
             show_glossary: false,
             palette: None,
         }
+    }
+
+    pub fn classification(mut self, classification: Option<Classification>) -> Self {
+        self.classification = classification;
+        self
     }
 
     pub fn show_glossary(mut self, show: bool) -> Self {
@@ -507,6 +517,54 @@ impl RenderOnce for MoveExplanationView {
                     )))
                     .child(div().text_meta().text_color(p.muted).child(header_line)),
             );
+
+        if let Some(cls) = &self.classification {
+            let notes = CoachNote::from_bits(cls.notes);
+            let theme_text = checker_theme_label(locale, cls.theme);
+            let mut badges = div()
+                .id("move-explanation-themes")
+                .test_support()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("move-explanation-theme-badge")
+                        .test_support()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(p.selected)
+                        .border_1()
+                        .border_color(p.accent)
+                        .text_micro()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.accent)
+                        .child(theme_text),
+                );
+            for (idx, note) in notes.into_iter().enumerate() {
+                let label = coach_note_label(locale, note);
+                let advice = coach_note_advice(locale, note);
+                badges = badges.child(
+                    div()
+                        .id(("move-explanation-note-badge", idx))
+                        .test_support()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(p.warning_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_micro()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.warning_text)
+                        .tooltip(move |w, cx| Tooltip::new(advice).build(w, cx))
+                        .child(label),
+                );
+            }
+            card = card.child(badges);
+        }
 
         if self.differences.is_empty() {
             card = card.child(div().text_body().text_color(p.muted).child(I18n::t(

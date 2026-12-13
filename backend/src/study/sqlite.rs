@@ -105,6 +105,7 @@ pub(super) async fn report_rows(
                     s.state ->> '$.review.first_attempt_rating',
                     coalesce(s.state ->> '$.review.assisted', 0),
                     CAST(s.state ->> '$.review.analysis_plies' AS INTEGER),
+                    EXISTS (SELECT 1 FROM match_assessments ma WHERE ma.report_id = s.id AND ma.status = 'completed'),
                     s.page_id, s.page_updated_at
                 FROM page s
                 LEFT JOIN play_sessions live ON live.id = s.session_id
@@ -150,11 +151,12 @@ fn report_row(row: &Row<'_>) -> rusqlite::Result<ReportRow> {
             first_attempt_rating: row.get(18)?,
             assisted: row.get(19)?,
             analysis_plies: row.get(20)?,
+            has_assessment: row.get(21)?,
         },
         library_name: row.get(7)?,
         opponent_name: row.get(8)?,
-        page_id: row.get::<_, Id>(21)?.0,
-        page_updated_at: row.get::<_, Micros>(22)?.0,
+        page_id: row.get::<_, Id>(22)?.0,
+        page_updated_at: row.get::<_, Micros>(23)?.0,
     })
 }
 

@@ -185,6 +185,17 @@ impl DecimalInput {
         &self.canonical_value
     }
 
+    /// Exposes the underlying `InputState` (e.g. for `InputEvent::PressEnter` subscriptions).
+    pub fn input_state(&self) -> &Entity<InputState> {
+        &self.input_state
+    }
+
+    /// Moves keyboard focus into the underlying decimal text input.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input_state
+            .update(cx, |state, cx| state.focus(window, cx));
+    }
+
     /// Programmatically updates the field from a canonical dot-decimal string.
     pub fn set_canonical_value(
         &mut self,

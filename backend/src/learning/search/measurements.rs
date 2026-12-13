@@ -7,7 +7,7 @@ use std::time::Instant;
 const NOW: i64 = 1_796_644_800_000_000;
 const DECK: u128 = 32;
 const PAGE: i64 = 50;
-const QUEUE: &str = include_str!("../reviews/preset_queue.sql");
+const QUEUE: &str = crate::learning::reviews::sqlite::QUEUE_SQL;
 const ALLOWANCE: &str = include_str!("../reviews/daily_allowance.sql");
 
 fn measure(db: &Connection, name: &str, sql: &str, args: &[Value]) -> Result<Vec<Vec<Value>>> {
@@ -268,6 +268,16 @@ fn metrics(db: &Connection) -> Result<()> {
         counts.len() == 64 && counts[31][4] == Value::Integer(deck_cards.len() as i64),
         "Wrong deck picker totals"
     );
+    let ids: Vec<_> = (1..=64)
+        .map(|id| Uuid::from_u128(id).simple().to_string())
+        .collect();
+    let batch = measure(
+        db,
+        "All deck queue counts",
+        crate::learning::reviews::sqlite::DECK_COUNTS_SQL,
+        &[serde_json::to_string(&ids)?.into(), NOW.into(), 10.into()],
+    )?;
+    let selected = batch.iter().find(|row| row[0] == uuid(deck)).unwrap();
     let start = (now - chrono::Duration::hours(8)).timestamp_micros();
     let native = measure(db, "Daily introductions", ALLOWANCE, &[start.into()])?;
     let today = (1..=48000)
@@ -284,6 +294,20 @@ fn metrics(db: &Connection) -> Result<()> {
         let result = measure(db, name, QUEUE, &[id, NOW.into(), 10.into()])?;
         ensure!(result.len() == 1, "Queue should return one aggregate row");
         check_queue(&result[0], items, &all)?;
+        if name == "Selected deck queue" {
+            ensure!(
+                selected[1..3] == result[0][2..4],
+                "Wrong batch review/new counts"
+            );
+            let count = |v: &Value| match v {
+                Value::Integer(n) => *n,
+                _ => panic!("expected count"),
+            };
+            ensure!(
+                count(&selected[3]) == count(&result[0][2]) + count(&result[0][4]),
+                "Wrong batch daily count"
+            );
+        }
     }
     println!(
         "SQLite {}, {} cards, {} selected, {} reviews",
