@@ -19,20 +19,21 @@ pub mod startup_profile;
 pub mod theme;
 pub mod tokio_bridge;
 pub mod ui;
+mod window_size;
 pub mod workspaces;
 
 use app_context::{DesktopAppContext, resolve_bootstrap_config, shutdown_core_runtime};
 use assets::NeonAssets;
 use gpui_kit::{
     App, AppContext, BorrowAppContext, Bounds, Pixels, TitlebarOptions, WindowBounds,
-    WindowOptions, point, px, size,
+    WindowOptions, px, size,
 };
 use i18n::init_locale;
 use keybindings::{
     CloseWindow, Hide, HideOthers, MenuState, MinimizeWindow, NewWindow, Quit, ShowAll, ZoomWindow,
     install_app_menus, register_keybindings,
 };
-use local_state::{LocalUiState, WindowBoundsPref};
+use local_state::LocalUiState;
 use neondojo_i18n::Locale;
 use shell::AppShell;
 use theme::{NeonTheme, ResolvedMode};
@@ -86,7 +87,10 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     });
     cx.on_action(|_: &ZoomWindow, cx| {
         if let Some(win) = cx.active_window() {
-            let _ = win.update(cx, |_, window, _| window.zoom_window());
+            // Menu actions run while GPUI still holds the originating window.
+            cx.defer(move |cx| {
+                let _ = win.update(cx, |_, window, cx| window_size::zoom(window, cx));
+            });
         }
     });
     // ⌘Q, Quit, Dock Quit and macOS logout/restart shut the backend down before
@@ -135,67 +139,24 @@ fn initial_window_bounds(usable: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::centered_at(usable.center(), preferred.min(&usable.size))
 }
 
-/// GPUI reports outer frames but creates titled macOS windows with content sizes.
-fn saved_window_content_size(saved: WindowBoundsPref) -> gpui_kit::Size<Pixels> {
-    #[cfg(target_os = "macos")]
-    if let Some(main_thread) = objc2::MainThreadMarker::new() {
-        use objc2_app_kit::{NSWindow, NSWindowStyleMask};
-        use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-        let frame = NSRect::new(
-            NSPoint::ZERO,
-            NSSize::new(saved.width.into(), saved.height.into()),
-        );
-        let content = NSWindow::contentRectForFrameRect_styleMask(
-            frame,
-            NSWindowStyleMask::Titled
-                | NSWindowStyleMask::Closable
-                | NSWindowStyleMask::Resizable
-                | NSWindowStyleMask::Miniaturizable,
-            main_thread,
-        );
-        return size(
-            px(content.size.width as f32),
-            px(content.size.height as f32),
-        );
-    }
-    size(px(saved.width), px(saved.height))
-}
-
-/// Resolves the initial [`WindowBounds`] from persisted [`LocalUiState::window_bounds`],
-/// using the primary display’s usable area for a first launch.
+/// Compute the content bounds needed to open the saved outer window frame.
 pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBounds {
-    if let Some(saved) = state.window_bounds.and_then(WindowBoundsPref::sanitized) {
-        let rect = Bounds::new(
-            point(px(saved.x), px(saved.y)),
-            saved_window_content_size(saved),
-        );
-        if saved.maximized {
-            WindowBounds::Maximized(rect)
-        } else {
-            WindowBounds::Windowed(rect)
-        }
-    } else {
-        let bounds = cx.primary_display().map_or_else(
-            || Bounds::new(Default::default(), size(px(1440.), px(900.))),
-            |display| initial_window_bounds(display.visible_bounds()),
-        );
-        WindowBounds::Windowed(bounds)
-    }
+    window_size::opening(state, cx).0
 }
 
 /// Opens the primary NeonDojo desktop window, reusing the active [`LocalUiState`]
 /// and [`DesktopAppContext`] when reopening after `⌘W` / red-button close.
 fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
     let state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
-    let window_bounds = resolve_initial_window_bounds(&state, cx);
+    let (window_bounds, display_id) = window_size::opening(&state, cx);
     let options = WindowOptions {
+        display_id,
         window_bounds: Some(window_bounds),
         titlebar: Some(TitlebarOptions {
             title: Some("NeonDojo".into()),
             ..TitlebarOptions::default()
         }),
-        window_min_size: Some(size(px(1200.), px(720.))),
+        window_min_size: Some(window_size::minimum_content()),
         ..WindowOptions::default()
     };
 
@@ -212,35 +173,7 @@ fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
         NeonTheme::set(appearance.theme, appearance.mode, system_dark, cx);
         cx.new(|cx| {
-            let bounds_path = persist_path.clone();
-            cx.observe_window_bounds(window, move |_, window, cx| {
-                let (bounds, maximized) = match window.window_bounds() {
-                    WindowBounds::Windowed(b) => (b, false),
-                    WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
-                };
-                let pref = WindowBoundsPref {
-                    x: f32::from(bounds.origin.x),
-                    y: f32::from(bounds.origin.y),
-                    width: f32::from(bounds.size.width),
-                    height: f32::from(bounds.size.height),
-                    maximized,
-                };
-                if let Some(sanitized) = pref.sanitized()
-                    && cx.has_global::<LocalUiState>()
-                {
-                    let mut updated = None;
-                    cx.update_global::<LocalUiState, _>(|state, _| {
-                        if state.window_bounds != Some(sanitized) {
-                            state.window_bounds = Some(sanitized);
-                            updated = Some(state.clone());
-                        }
-                    });
-                    if let Some(state) = updated {
-                        state.save_debounced(&bounds_path);
-                    }
-                }
-            })
-            .detach();
+            window_size::install(window, persist_path.clone(), cx);
 
             AppShell::new(Some(persist_path), window, cx)
         })
@@ -1863,7 +1796,7 @@ mod tests {
                 gpui_kit::open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            point(px(0.0), px(0.0)),
+                            gpui_kit::point(px(0.0), px(0.0)),
                             size(px(1280.0), px(800.0)),
                         ))),
                         ..WindowOptions::default()

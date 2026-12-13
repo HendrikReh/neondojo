@@ -2,7 +2,7 @@
 //!
 //! Hosts the categories (`General`, `Appearance`, `Analysis`, `Playing`,
 //! `Board`, `Engines`, `AI provider`, `Profiles`) in a 164px vertical `TextNavBar` sidebar
-//! with a sticky footer, 3-destination dirty tracking, `SettingsDraftGuardDialog`,
+//! with a sticky footer, per-destination dirty tracking, `SettingsDraftGuardDialog`,
 //! live `BackendFacade` async persistence via `TokioBridge`, and offline/test fallback.
 
 pub mod analysis;
@@ -16,6 +16,7 @@ pub mod profiles;
 pub(crate) mod provider;
 #[cfg(test)]
 mod tests;
+mod window_size;
 
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error, set_locale};
@@ -286,6 +287,7 @@ pub struct SettingsDialogView {
 
     // Persistent GPUI inputs & board preview
     player_name_input: Entity<InputState>,
+    window_inputs: [Entity<InputState>; 2],
     gnubg_path_input: Entity<InputState>,
     profile_name_input: Entity<InputState>,
     provider: provider::ProviderInputs,
@@ -348,7 +350,8 @@ impl SettingsDialogView {
 
         let base_config = default_profile_configuration(locale, palette_id, mode, &local_state);
         let base_host = default_host_settings(&gnubg_bin);
-        let draft = SettingsDraft::new(base_config.clone(), 1, base_host.clone(), None);
+        let mut draft = SettingsDraft::new(base_config.clone(), 1, base_host.clone(), None);
+        draft.window_size = window_size::WindowDraft::new(local_state.window_size);
 
         let player_name_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -556,6 +559,7 @@ impl SettingsDialogView {
         }
 
         let mut subscriptions = Vec::new();
+        let window_inputs = Self::window_inputs(&draft.window_size, &mut subscriptions, window, cx);
         subscriptions.push(cx.subscribe(
             &arrow_opacity_slider,
             |this, _state, event: &SliderEvent, cx| {
@@ -625,6 +629,7 @@ impl SettingsDialogView {
             facade,
             persist_path,
             category: initial_category,
+            window_inputs,
             draft,
             engines: Vec::new(),
             virtual_profiles: Vec::new(),
@@ -685,6 +690,7 @@ impl SettingsDialogView {
     }
 
     fn sync_inputs_from_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_window_inputs(window, cx);
         let player_name = self.draft.draft_config.general.player_name.clone();
         self.player_name_input
             .update(cx, |s, cx| s.set_value(player_name, window, cx));
@@ -812,12 +818,14 @@ impl SettingsDialogView {
                             SharedString::from(cfg_state.active_profile.name.clone());
                         view.active_profile_revision = cfg_state.active_profile.revision;
                         view.profile_differences = cfg_state.differences.clone();
-                        view.draft = SettingsDraft::new(
+                        let mut draft = SettingsDraft::new(
                             cfg_state.current_configuration,
                             cfg_state.revision,
                             host_settings,
                             my_id,
                         );
+                        draft.window_size = view.draft.window_size.clone();
+                        view.draft = draft;
                         view.sync_inputs_from_draft(window, cx);
                         view.load_my_profile_members(cx);
                     }
@@ -934,7 +942,7 @@ impl SettingsDialogView {
         }
     }
 
-    /// Applies unapplied edits across whichever of the **3 save destinations**
+    /// Applies unapplied edits across whichever of the save destinations
     /// are dirty, then updates live theme, locale, local state, and shell menus.
     pub fn apply_draft(
         &mut self,
@@ -947,6 +955,15 @@ impl SettingsDialogView {
             return;
         }
         let destinations = self.draft.dirty_destinations();
+
+        if !destinations.backend() {
+            self.commit_window_size(window, cx);
+            if let Some(dest) = continue_after {
+                self.continue_to(dest, window, cx);
+            }
+            cx.notify();
+            return;
+        }
 
         if let Some(facade) = self.facade.clone() {
             self.saving = true;
@@ -989,6 +1006,7 @@ impl SettingsDialogView {
             self.draft.saved_host = self.draft.draft_host.clone();
             self.draft.saved_my_player_profile = self.draft.draft_my_player_profile;
             self.draft.gnubg_edited = false;
+            self.commit_window_size(window, cx);
             self.commit_live_ui_effects(window, cx);
             if let Some(dest) = continue_after {
                 self.continue_to(dest, window, cx);
@@ -1056,6 +1074,9 @@ impl SettingsDialogView {
             self.draft.draft_my_player_profile = id;
         }
 
+        if outcome.error.is_none() {
+            self.commit_window_size(window, cx);
+        }
         if committed_cfg || outcome.error.is_none() {
             self.commit_live_ui_effects(window, cx);
         }
@@ -1629,36 +1650,43 @@ impl Render for SettingsDialogView {
             )
             .into_any_element(),
 
-            SettingsCategory::Appearance => render_appearance_section(
-                ui_theme_to_palette_id(&self.draft.draft_config.appearance.ui_theme),
-                config_mode_to_theme_mode(&self.draft.draft_config.appearance.mode),
-                system_dark,
-                apply_label,
-                disabled,
-                p,
-                Rc::new({
-                    let ent = entity.clone();
-                    move |pid, _, cx| {
-                        ent.update(cx, |v, cx| {
-                            v.draft.draft_config.appearance.ui_theme = palette_id_to_ui_theme(pid);
-                            v.save_error = None;
-                            cx.notify();
-                        });
-                    }
-                }),
-                Rc::new({
-                    let ent = entity.clone();
-                    move |mode, _, cx| {
-                        ent.update(cx, |v, cx| {
-                            v.draft.draft_config.appearance.mode = theme_mode_to_config_mode(mode);
-                            v.save_error = None;
-                            cx.notify();
-                        });
-                    }
-                }),
-                cx,
-            )
-            .into_any_element(),
+            SettingsCategory::Appearance => div()
+                .v_flex()
+                .flex_none()
+                .gap(px(16.))
+                .child(render_appearance_section(
+                    ui_theme_to_palette_id(&self.draft.draft_config.appearance.ui_theme),
+                    config_mode_to_theme_mode(&self.draft.draft_config.appearance.mode),
+                    system_dark,
+                    apply_label,
+                    disabled,
+                    p,
+                    Rc::new({
+                        let ent = entity.clone();
+                        move |pid, _, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.draft.draft_config.appearance.ui_theme =
+                                    palette_id_to_ui_theme(pid);
+                                v.save_error = None;
+                                cx.notify();
+                            });
+                        }
+                    }),
+                    Rc::new({
+                        let ent = entity.clone();
+                        move |mode, _, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.draft.draft_config.appearance.mode =
+                                    theme_mode_to_config_mode(mode);
+                                v.save_error = None;
+                                cx.notify();
+                            });
+                        }
+                    }),
+                    cx,
+                ))
+                .child(self.window_section(disabled, window, cx))
+                .into_any_element(),
 
             SettingsCategory::Analysis => render_analysis_section(
                 &self.draft,

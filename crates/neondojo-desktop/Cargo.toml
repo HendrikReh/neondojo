@@ -32,6 +32,7 @@ dispatch2 = { version = "0.3", default-features = false, features = ["objc2", "s
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
+raw-window-handle = "0.6"
 objc2-web-kit = { version = "0.3", features = [
     "WKFrameInfo",
     "WKScriptMessage",
