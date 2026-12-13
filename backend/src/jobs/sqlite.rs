@@ -364,7 +364,7 @@ pub(crate) struct Claim {
 /// run one at a time. Ties on the creation time go by id.
 pub(crate) async fn claim(library: &Store, token: Uuid, owned: Vec<Uuid>) -> Result<Claim> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let expired = recover_expired_in(tx, false, &owned)?;
             let now = tx.now();
             let job = tx
@@ -453,7 +453,7 @@ pub(crate) async fn finish(
     error: Option<String>,
 ) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let kind: Option<String> = tx
                 .query_row(
                     "UPDATE jobs SET status = ?3, result = coalesce(?4, result), error = ?5,
@@ -500,7 +500,7 @@ pub(crate) async fn renew(library: &Store, id: Uuid, token: Uuid) -> Result<bool
 
 pub(crate) async fn progress(library: &Store, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = tx.now();
             let updated = tx.execute(
                 "UPDATE jobs SET progress = ?3, updated_at = ?4, lease_until = ?5

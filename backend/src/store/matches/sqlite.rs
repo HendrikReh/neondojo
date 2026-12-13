@@ -142,7 +142,7 @@ pub(crate) async fn insert_match_import(
 ) -> Result<ImportResponse> {
     let import = OwnedImport::from(prepared);
     library
-        .write(move |tx| write_import(tx, database_id, import))
+        .write_background(move |tx| write_import(tx, database_id, import))
         .await
 }
 

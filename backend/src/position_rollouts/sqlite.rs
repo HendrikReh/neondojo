@@ -262,7 +262,7 @@ pub(crate) async fn checkpoint(
     percent: i32,
 ) -> anyhow::Result<()> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = Micros(tx.now());
             let updated = tx.execute(
                 "UPDATE jobs SET result = ?3, progress = ?4, updated_at = ?5

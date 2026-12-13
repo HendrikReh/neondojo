@@ -313,7 +313,7 @@ pub(crate) async fn refresh_hits(
         return Ok(());
     };
     library
-        .write(move |tx| -> ApiResult<()> {
+        .write_background(move |tx| -> ApiResult<()> {
             if hits_fingerprint(tx, match_id, &analysis_id, job_id)? != fingerprint
                 || stored_fingerprint(tx, match_id, &analysis_id)?.as_deref()
                     == Some(fingerprint.as_str())

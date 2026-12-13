@@ -515,7 +515,7 @@ fn load_deck_memberships(
 /// positions' game plans and imported projections.
 async fn catch_up(library: &Store) -> Result<(), DomainError> {
     library
-        .write(|tx| {
+        .write_background(|tx| {
             crate::position_game_plans::sqlite::refresh(tx, None)?;
             crate::imported_analysis::projections::sqlite::refresh(tx, None)?;
             Ok::<_, DomainError>(())

@@ -124,6 +124,25 @@ cargo test --locked -p neondojo --test library_facade
 
 The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
+#### Writer scheduling under contention
+
+The scheduling tests hold the writer, queue prepared work, then queue one foreground edit to the default database's version. They check which writes the edit sees, verify the entire backlog completes, and exercise decision publication, cancellation, lease renewal and timing events. The default tests queue two items and make no machine-specific latency assertions.
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib sqlite_store::tests::scheduling -- --nocapture --test-threads=1
+```
+
+With the benchmark flag, each run uses a fresh temporary library and queues 12 transactions before the edit. The import fixture repeats `analysis-game1.sgf` with different trailing whitespace so each source has a distinct hash. The checkpoint fixture writes 100 decision rows per game for a running match job.
+
+| Queued work | Edit before | Edit after | Speedup | All writes before | All writes after |
+|---|---:|---:|---:|---:|---:|
+| 12 prepared match imports | 108.34 ms | 4.20 ms | 25.8× | 108.35 ms | 109.12 ms |
+| 12 game checkpoints | 57.52 ms | 3.88 ms | 14.8× | 57.53 ms | 60.90 ms |
+
+These local measurements compare the Phase 1 writer priorities at `553e3a7e` with the background scheduling changes. Both runs used bundled SQLite 3.51.3, the Rust debug profile and disabled timing logs. Times are medians of seven samples after one warm-up. Both clocks start when the test releases the writer. Edit latency ends when the store returns the committed edit. Total time ends when all queued calls return. The measurements exclude fixture creation, parsing, the artificial hold and UI work.
+
+The edit observed 12 prior commits in every baseline run and zero in every updated run. The same transactions still run, and the total time was slightly higher in this sample. Actual edit latency also depends on the remaining duration of any transaction already in progress. For live diagnostics see [transaction timings](architecture.md#main-app-sqlite-store).
+
 #### Decision index, job polling and bookmark query plans
 
 The `sqlite_work_` tests run on temporary libraries. They check results and reject full-scan steps during single-match decision loading, idle worker claims and single-bookmark classification. The normal suite uses small fixtures. To print `EXPLAIN QUERY PLAN` and measure the same operations on larger fixtures, run

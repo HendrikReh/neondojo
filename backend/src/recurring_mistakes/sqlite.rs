@@ -519,7 +519,7 @@ pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
         };
         let rows = index::index_rows(saved.project().await?)?;
         let published = library
-            .write(move |tx| store(tx, &candidate, &rows))
+            .write_background(move |tx| store(tx, &candidate, &rows))
             .await?;
         if let Published::Current = published {
             return Ok(());

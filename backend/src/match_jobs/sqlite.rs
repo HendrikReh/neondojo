@@ -265,7 +265,7 @@ pub(crate) async fn initialize_timing(
 ) -> Result<()> {
     let (id, attempts) = (job.id, job.attempts);
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             assert_lease(tx, id, token)?;
             tx.execute(
                 "INSERT INTO match_analysis_timing (job_id, total_moves, completed_moves,
@@ -292,7 +292,7 @@ pub(crate) async fn initialize_timing(
 pub(crate) async fn start_game(library: &Store, job: &Job, token: Uuid) -> Result<()> {
     let (id, attempts) = (job.id, job.attempts);
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             assert_lease(tx, id, token)?;
             // PostgreSQL's clock_timestamp(): the wall clock, not the
             // transaction's start.
@@ -316,7 +316,7 @@ pub(crate) async fn sample_game(
 ) -> Result<bool> {
     let (id, attempts) = (job.id, job.attempts);
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             // Fenced by the claim alone, see [`assert_lease`].
             let changed = tx.execute(
                 "UPDATE match_analysis_timing SET active_elapsed_ms = max(active_elapsed_ms, ?4)
@@ -371,7 +371,7 @@ pub(crate) struct Checkpoint {
 /// progress event.
 pub(crate) async fn write_checkpoint(library: &Store, checkpoint: Checkpoint) -> Result<()> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let Checkpoint {
                 job_id,
                 token,

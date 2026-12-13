@@ -102,7 +102,7 @@ pub(super) async fn queue(library: &Store, request: Request) -> Result<()> {
 /// queued job with `token`.
 pub(super) async fn claim(library: &Store, token: Uuid) -> Result<Option<Claimed>> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = tx.now();
             // Repeat the partial index predicate for match_assessments_queue in both worker queries.
             // An expired request may already have been billed. Retry only on
@@ -160,7 +160,7 @@ pub(super) async fn save(
 ) -> Result<bool> {
     let result = result.map(serde_json::to_value).transpose()?;
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             Ok(tx.execute(
                 "UPDATE match_assessments SET status = ?3, result = ?4, error_code = ?5,
                      lease_token = NULL, lease_until = NULL

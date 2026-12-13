@@ -295,7 +295,7 @@ pub(super) async fn claim(
     };
     let open_errors = matches!(retry, Retry::OpenErrors);
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = tx.now();
             Ok(tx
                 .query_row(
@@ -346,7 +346,7 @@ pub(super) async fn finish(
     limit: i64,
 ) -> ApiResult<SyncAttemptResult> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = Micros(tx.now());
             let totals: Option<(String, i64, i64)> = tx
                 .query_row(

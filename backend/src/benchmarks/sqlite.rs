@@ -373,7 +373,7 @@ pub(crate) async fn release(library: &Store, token: Uuid) -> Result<Option<Uuid>
 /// run with `token` unless one is still running.
 pub(crate) async fn claim(library: &Store, token: Uuid) -> Result<Option<BenchmarkRun>> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = tx.now();
             tx.execute(
                 "UPDATE benchmark_runs SET status = 'failed', finished_at = ?2, error = ?1,
@@ -420,7 +420,7 @@ pub(crate) async fn record(
     progress: Progress,
 ) -> Result<bool> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = Micros(tx.now());
             let (id, token) = (Id(id), Id(token));
             let updated = match progress {
@@ -456,7 +456,7 @@ pub(crate) async fn finish(
     result: std::result::Result<f64, String>,
 ) -> Result<()> {
     library
-        .write(move |tx| {
+        .write_background(move |tx| {
             let now = Micros(tx.now());
             let (id, token) = (Id(id), Id(token));
             match result {
