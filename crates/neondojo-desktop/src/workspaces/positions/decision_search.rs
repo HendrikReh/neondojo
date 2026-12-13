@@ -1,46 +1,57 @@
 //! All Analyzed Decisions sub-view.
 //!
 //! Features:
-//! - Auto-searches once on first visit for `My player profile` (via `list_recurring_mistakes`
-//!   and `search_decisions`)
-//! - Filter bar with `DecimalInput` min/max equity loss defaulting to profile Error threshold
-//! - Resizable 9-column dense results table with Loss asc/desc sort & server pagination
-//! - Right-hand preview pane reusing `BoardView`, `format_cube_context_line`,
-//!   `MoveExplanationView`, `SeverityStyle`, and bookmark toggle for checker hits
-//! - Emits `WorkspaceEvent::OpenMatchInAnalysis` for BOTH checker (`position_id`) and
-//!   cube (`decision_no`) decisions
-//! - Single or page-batch (up to 200) Add-to-Deck dialog (`add_decisions_to_deck`)
-//! - Launch Practice modal for up to 20 practicable errors on the current page
+//! - Auto-searches once on first visit for `My player profile` (or all players when blank)
+//! - Lossless `Insights -> Decision Search` preset handoff preserving all 12 preset fields
+//! - Compact 2-row filter bar + removable `AppliedFilterChips` + coupled Kind/Error radios
+//!   + quick loss chips + expandable `More filters` (Theme, Coach's note, Score situation,
+//!     Cube stage, Period, Crawford, Independent only, Database, Game plan, Away, Cube)
+//! - Named Saved Decision Searches persisted in `position_filters` (`scope = "decisions"`)
+//! - Viewport-filling flex `DataTable` with multi-select (up to 200), keyboard nav
+//!   (`↑`/`↓`/`j`/`k`/`Home`/`End`/`Space`/`Enter`), double-click to open in Analysis,
+//!   compact columns, and persisted column visibility
+//! - Resizable right-hand preview pane (`PreviewSplitterState`) with interactive
+//!   `Best | Played` + `Initial | Arrows | Final` board preview, `Game plan` / `Theme` /
+//!   `Coach's note` pills, `MoveExplanationView`, and cross-actions (`Open in Analysis`,
+//!   `Bookmark`, `Add to deck`, `Find similar`, `Edit position`)
 
 use super::columns::{DecisionTableColumn, DecisionTableLayout, POSITION_SELECTION_LIMIT};
 use super::decision_dialogs::{DecisionDeckDialogView, DecisionPracticeDialogView};
 use super::decision_grid::{DecisionGrid, DecisionSearchTableHost};
 use super::practice_board::position_to_board_position;
 use super::{
-    ALL_GAME_PLANS, ALL_MISTAKE_KINDS, game_plan_label, mistake_kind_label, spawn_facade_read,
-    spawn_facade_write,
+    ALL_GAME_PLANS, ALL_MISTAKE_KINDS, PreviewSplitterState, checker_theme_label, coach_note_label,
+    cube_stage_label, game_plan_label, mistake_kind_label, period_label, save_positions_pref,
+    score_situation_label, spawn_facade_read, spawn_facade_write,
 };
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::{DecisionSearchPreset, WorkspaceEvent, open_player_by_name};
 use crate::i18n::{current_locale, format_domain_error};
+use crate::local_state::LocalUiState;
 use crate::review::cube_details::format_cube_context_line;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
+use crate::review::preview_controls::PreviewBoardControls;
 use crate::review::severity::SeverityStyle;
+use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
+use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::{
     NumberedSearchPagination, rows_per_page, save_page_size, saved_page_size,
 };
+use crate::workspaces::library::state::database_display_name;
 use crate::workspaces::scope_picker::{PlayerPicker, database_scope_picker};
+use chrono::{Duration, Local};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     component::{Disableable, checkbox::Checkbox, radio::RadioGroup},
@@ -48,25 +59,41 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::checker_themes::{CheckerTheme, CoachNote};
 use neondojo::configuration::ErrorThresholds;
 use neondojo::databases::Database;
 use neondojo::facade::BackendFacade;
 use neondojo::game_plan::GamePlan;
 use neondojo::model::Position;
-use neondojo::recurring_mistakes::{
-    CubeOwnerFilter, DecisionKind, DecisionSearchPage, DecisionSearchQuery, LossDirection,
-    MistakeKind, MistakeReference, MistakesQuery,
+use neondojo::player_insights::ScoreSituation;
+use neondojo::position_browser::{
+    CreateDecisionSearch, DecisionFilterDefinition, SavedDecisionSearch, UpdateDecisionSearch,
 };
-use neondojo_board::BoardView;
+use neondojo::recurring_mistakes::{
+    CubeOwnerFilter, CubeStage, DecisionKind, DecisionSearchPage, DecisionSearchQuery,
+    LossDirection, MistakeKind, MistakeReference, MistakesQuery,
+};
+use neondojo_board::{BoardView, BoardViewMode, MovePreview, project_move};
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, localize_decision};
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use uuid::Uuid;
 
 pub const MAX_PRACTICE_ERRORS: usize = 20;
 
+/// Positions-internal events emitted by [`DecisionSearchView`].
+#[derive(Debug, Clone)]
+pub enum DecisionSearchEvent {
+    FindSimilar {
+        position: Position,
+        match_name: String,
+    },
+}
+
 /// Typed deserialization of `DecisionSearchPage::items` entries (`DecisionHit` with
-/// flattened `MistakePracticeQuestion`).
+/// flattened `MistakePracticeQuestion` plus projected `theme`, `theme_notes`, `played_on`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct DecisionHitRow {
     pub reference: MistakeReference,
@@ -93,6 +120,12 @@ pub struct DecisionHitRow {
     pub cube_value: i32,
     pub cube_owner: Option<i32>,
     pub practicable: bool,
+    #[serde(default)]
+    pub theme: Option<CheckerTheme>,
+    #[serde(default)]
+    pub theme_notes: Vec<CoachNote>,
+    #[serde(default)]
+    pub played_on: Option<String>,
 }
 
 impl DecisionHitRow {
@@ -146,16 +179,78 @@ impl DecisionHitRow {
             src, self.reference.game_no, self.reference.decision_no
         )
     }
+
+    /// Returns `(theme, notes)` from SQLite projection, falling back to synchronous
+    /// in-process classification for checker errors whose projection is absent.
+    pub fn resolved_theme_and_notes(&self) -> (Option<CheckerTheme>, Vec<CoachNote>) {
+        if self.theme.is_some() || !self.theme_notes.is_empty() {
+            return (self.theme, self.theme_notes.clone());
+        }
+        if self.kind == "checker"
+            && self.best != self.played
+            && self.position.board.len() == 26
+            && self.position.dice.len() >= 2
+        {
+            let mut board = [0i32; 26];
+            board.copy_from_slice(&self.position.board);
+            if let Some(c) = neondojo::checker_themes::classify(
+                &board,
+                self.position.player,
+                [self.position.dice[0], self.position.dice[1]],
+                &self.best,
+                &self.played,
+            ) {
+                return (Some(c.theme), CoachNote::from_bits(c.notes));
+            }
+        }
+        (None, Vec::new())
+    }
+}
+
+/// Checks whether a [`DecisionKind`] and [`MistakeKind`] are mutually compatible.
+pub(crate) fn kind_matches_mistake(kind: DecisionKind, mistake: MistakeKind) -> bool {
+    match kind {
+        DecisionKind::Checker => mistake == MistakeKind::Checker,
+        DecisionKind::CubeOffer => matches!(
+            mistake,
+            MistakeKind::MissedDouble
+                | MistakeKind::PrematureDouble
+                | MistakeKind::UnclassifiedCube
+        ),
+        DecisionKind::CubeResponse => matches!(
+            mistake,
+            MistakeKind::WrongTake | MistakeKind::WrongPass | MistakeKind::UnclassifiedCube
+        ),
+    }
+}
+
+/// Resolves a relative period key (`"month"`, `"quarter"`, `"year"`) to an inclusive start date.
+pub(crate) fn period_to_played_from(period: Option<&str>) -> Option<chrono::NaiveDate> {
+    let days = match period? {
+        "month" => 30,
+        "quarter" => 90,
+        "year" => 365,
+        _ => return None,
+    };
+    Some(Local::now().date_naive() - Duration::days(days))
 }
 
 /// Filter draft for All Analyzed Decisions.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecisionFilterDraft {
     pub player: String,
     pub database_id: Option<Uuid>,
     pub kind: Option<DecisionKind>,
     pub mistake_kind: Option<MistakeKind>,
     pub game_plan: Option<GamePlan>,
+    pub theme: Option<CheckerTheme>,
+    pub coach_note: Option<CoachNote>,
+    pub score_situation: Option<ScoreSituation>,
+    pub cube_stage: Option<CubeStage>,
+    pub crawford: Option<bool>,
+    pub independent_only: bool,
+    /// Relative period key (`"month"`, `"quarter"`, `"year"`), or `None` for all time.
+    pub period: Option<String>,
     /// `None` inherits the profile's Error threshold (`error_thresholds.error`).
     pub min_loss: Option<String>,
     pub max_loss: String,
@@ -166,6 +261,48 @@ pub struct DecisionFilterDraft {
 }
 
 impl DecisionFilterDraft {
+    pub fn from_saved(def: &DecisionFilterDefinition) -> Self {
+        let q = &def.query;
+        Self {
+            player: q.player.clone().unwrap_or_default(),
+            database_id: q.database_id,
+            kind: q.kind,
+            mistake_kind: q.mistake_kind,
+            game_plan: q.game_plan,
+            theme: q.theme,
+            coach_note: q.coach_note,
+            score_situation: q.score_situation,
+            cube_stage: q.cube_stage,
+            crawford: q.crawford,
+            independent_only: q.independent_only.unwrap_or(false),
+            period: def.period.clone(),
+            min_loss: q.min_loss.map(|v| v.to_string()),
+            max_loss: q.max_loss.map(|v| v.to_string()).unwrap_or_default(),
+            away: q.away.map(|v| v.to_string()).unwrap_or_default(),
+            opponent_away: q.opponent_away.map(|v| v.to_string()).unwrap_or_default(),
+            cube_value: q.cube_value,
+            cube_owner: q.cube_owner,
+        }
+    }
+
+    pub fn to_saved_definition(
+        &self,
+        profile_error_loss: f64,
+        direction: LossDirection,
+    ) -> Option<DecisionFilterDefinition> {
+        let mut query = self.to_query(profile_error_loss, direction, 1, 50)?;
+        // Relative periods resolve dynamically on execution; don't freeze played_from when period is set.
+        if self.period.is_some() {
+            query.played_from = None;
+        }
+        query.page = None;
+        query.limit = None;
+        Some(DecisionFilterDefinition::from_query(
+            query,
+            self.period.clone(),
+        ))
+    }
+
     pub fn to_query(
         &self,
         profile_error_loss: f64,
@@ -173,9 +310,6 @@ impl DecisionFilterDraft {
         page: usize,
         page_size: usize,
     ) -> Option<DecisionSearchQuery> {
-        if self.player.trim().is_empty() {
-            return None;
-        }
         let parse_opt_f64 = |raw: &str| -> Result<Option<f64>, ()> {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -213,9 +347,12 @@ impl DecisionFilterDraft {
         }
         let away = parse_opt_away(&self.away).ok()?;
         let opponent_away = parse_opt_away(&self.opponent_away).ok()?;
+        let trimmed_player = self.player.trim();
+        let player = (!trimmed_player.is_empty()).then(|| trimmed_player.to_owned());
+        let played_from = period_to_played_from(self.period.as_deref());
 
         Some(DecisionSearchQuery {
-            player: self.player.trim().to_string(),
+            player,
             database_id: self.database_id,
             kind: self.kind,
             mistake_kind: self.mistake_kind,
@@ -229,17 +366,184 @@ impl DecisionFilterDraft {
             direction: Some(direction),
             page: Some(page.max(1)),
             limit: Some(page_size),
-            theme: None,
-            score_situation: None,
+            theme: self.theme,
+            coach_note: self.coach_note,
+            score_situation: self.score_situation,
+            played_from,
+            played_to: None,
+            independent_only: self.independent_only.then_some(true),
+            crawford: self.crawford,
+            cube_stage: self.cube_stage,
         })
+    }
+
+    /// Count of active filters located inside the collapsible `More filters` panel.
+    pub fn active_more_filter_count(&self) -> usize {
+        let mut count = 0;
+        if self.database_id.is_some() {
+            count += 1;
+        }
+        if self.game_plan.is_some() {
+            count += 1;
+        }
+        if self.theme.is_some() {
+            count += 1;
+        }
+        if self.coach_note.is_some() {
+            count += 1;
+        }
+        if self.score_situation.is_some() {
+            count += 1;
+        }
+        if self.cube_stage.is_some() {
+            count += 1;
+        }
+        if self.period.is_some() {
+            count += 1;
+        }
+        if self.independent_only {
+            count += 1;
+        }
+        if self.crawford.is_some() {
+            count += 1;
+        }
+        if !self.away.trim().is_empty() {
+            count += 1;
+        }
+        if !self.opponent_away.trim().is_empty() {
+            count += 1;
+        }
+        if self.cube_value.is_some() {
+            count += 1;
+        }
+        if self.cube_owner.is_some() {
+            count += 1;
+        }
+        count
+    }
+
+    /// Builds removable `AppliedFilterChip` items for all active non-default filters.
+    pub fn build_chips(&self, locale: Locale, databases: &[Database]) -> Vec<AppliedFilterChip> {
+        let ds = |k: &'static str| I18n::t(locale, "decision-search", k);
+        let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
+        let mut chips = Vec::new();
+        if let Some(db_id) = self.database_id {
+            let name = databases
+                .iter()
+                .find(|d| d.id == db_id)
+                .map(|d| database_display_name(d, locale))
+                .unwrap_or_else(|| db_id.to_string());
+            chips.push(AppliedFilterChip::new("database_id", ds("database")).value(name));
+        }
+        if let Some(kind) = self.kind {
+            let lbl = match kind {
+                DecisionKind::Checker => rm("checker"),
+                DecisionKind::CubeOffer => rm("cube_offer"),
+                DecisionKind::CubeResponse => rm("cube_response"),
+            };
+            chips.push(AppliedFilterChip::new("kind", ds("kind")).value(lbl));
+        }
+        if let Some(mk) = self.mistake_kind {
+            chips.push(
+                AppliedFilterChip::new("mistake_kind", ds("mistake"))
+                    .value(mistake_kind_label(locale, mk)),
+            );
+        }
+        if let Some(plan) = self.game_plan {
+            chips.push(
+                AppliedFilterChip::new("game_plan", ds("plan"))
+                    .value(game_plan_label(locale, plan)),
+            );
+        }
+        if let Some(theme) = self.theme {
+            chips.push(
+                AppliedFilterChip::new("theme", ds("theme"))
+                    .value(checker_theme_label(locale, theme)),
+            );
+        }
+        if let Some(note) = self.coach_note {
+            chips.push(
+                AppliedFilterChip::new("coach_note", ds("coachNote"))
+                    .value(coach_note_label(locale, note)),
+            );
+        }
+        if let Some(sit) = self.score_situation {
+            chips.push(
+                AppliedFilterChip::new("score_situation", ds("scoreSituation"))
+                    .value(score_situation_label(locale, sit)),
+            );
+        }
+        if let Some(stage) = self.cube_stage {
+            chips.push(
+                AppliedFilterChip::new("cube_stage", ds("cubeStage"))
+                    .value(cube_stage_label(locale, stage)),
+            );
+        }
+        if let Some(period) = self.period.as_deref() {
+            chips.push(
+                AppliedFilterChip::new("period", ds("period")).value(period_label(locale, period)),
+            );
+        }
+        if self.independent_only {
+            chips.push(
+                AppliedFilterChip::new("independent_only", rm("independentOnly")).value(I18n::t(
+                    locale,
+                    "position-browser",
+                    "yes",
+                )),
+            );
+        }
+        if let Some(crawford) = self.crawford {
+            chips.push(
+                AppliedFilterChip::new("crawford", ds("crawfordOnly")).value(if crawford {
+                    ds("crawfordYes")
+                } else {
+                    ds("crawfordNo")
+                }),
+            );
+        }
+        if !self.away.trim().is_empty() {
+            chips.push(
+                AppliedFilterChip::new("away", ds("away")).value(self.away.trim().to_owned()),
+            );
+        }
+        if !self.opponent_away.trim().is_empty() {
+            chips.push(
+                AppliedFilterChip::new("opponent_away", ds("opponentAway"))
+                    .value(self.opponent_away.trim().to_owned()),
+            );
+        }
+        if let Some(val) = self.cube_value {
+            chips.push(
+                AppliedFilterChip::new("cube_value", ds("cubeValue"))
+                    .value(format_int(locale, i64::from(val))),
+            );
+        }
+        if let Some(owner) = self.cube_owner {
+            let lbl = ds(match owner {
+                CubeOwnerFilter::Own => "ownerSelf",
+                CubeOwnerFilter::Opponent => "ownerOpponent",
+                CubeOwnerFilter::Centered => "ownerCentered",
+            });
+            chips.push(AppliedFilterChip::new("cube_owner", ds("cubeOwner")).value(lbl));
+        }
+        if !self.max_loss.trim().is_empty() {
+            chips.push(
+                AppliedFilterChip::new("max_loss", ds("maxLoss"))
+                    .value(self.max_loss.trim().to_owned()),
+            );
+        }
+        chips
     }
 }
 
 /// Complete GPUI All Analyzed Decisions sub-view.
 pub struct DecisionSearchView {
     facade: Option<BackendFacade>,
+    persist_path: Option<PathBuf>,
     visible: bool,
     initialized: bool,
+    dirty: bool,
     player_manually_chosen: bool,
     auto_search_done: bool,
 
@@ -250,6 +554,13 @@ pub struct DecisionSearchView {
     metadata_task: Option<gpui_kit::Task<()>>,
     search_task: Option<gpui_kit::Task<()>>,
     search_generation: u64,
+
+    // Saved Decision Searches
+    saved_searches: Vec<SavedDecisionSearch>,
+    active_saved_search_id: Option<Uuid>,
+    saved_panel_open: bool,
+    saved_name_input: Entity<InputState>,
+    saved_busy: bool,
 
     // Filters
     draft: DecisionFilterDraft,
@@ -270,10 +581,17 @@ pub struct DecisionSearchView {
     loading: bool,
     error: Option<SharedString>,
     selected_key: Option<String>,
+    selected_keys: Vec<String>,
+    selected_hit_cache: HashMap<String, DecisionHitRow>,
+
+    // Preview pane & interactive board
     preview_board: Entity<BoardView>,
+    preview_mode: BoardViewMode,
+    preview_show_played: bool,
     preview_bookmarked: Option<bool>,
     bookmark_busy: bool,
     bookmark_read: Option<gpui_kit::Task<()>>,
+    splitter: PreviewSplitterState,
 
     // Table layout & DataTable host
     pub(super) table_layout: DecisionTableLayout,
@@ -289,9 +607,18 @@ pub struct DecisionSearchView {
 }
 
 impl EventEmitter<WorkspaceEvent> for DecisionSearchView {}
+impl EventEmitter<DecisionSearchEvent> for DecisionSearchView {}
 
 impl DecisionSearchView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_persist_path(None, window, cx)
+    }
+
+    pub fn new_with_persist_path(
+        persist_path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let locale = current_locale(cx);
         let sep = locale.decimal_separator();
         let app_ctx = cx.try_global::<DesktopAppContext>().cloned();
@@ -311,7 +638,7 @@ impl DecisionSearchView {
                     .max(1000.0)
                     .separator(sep)
                     .placeholder(ds("minLoss"))
-                    .width(96.0),
+                    .width(84.0),
                 thresholds.error.to_string(),
                 Some(Rc::new(move |val, _, cx| {
                     let s = val.to_string();
@@ -333,7 +660,7 @@ impl DecisionSearchView {
                     .max(1000.0)
                     .separator(sep)
                     .placeholder(ds("maxLoss"))
-                    .width(96.0),
+                    .width(84.0),
                 "",
                 Some(Rc::new(move |val, _, cx| {
                     let s = val.to_string();
@@ -349,26 +676,56 @@ impl DecisionSearchView {
 
         let away_input = cx.new(|cx| InputState::new(window, cx).placeholder("1–64"));
         let opponent_away_input = cx.new(|cx| InputState::new(window, cx).placeholder("1–64"));
+        let saved_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(ds("searchNamePlaceholder")));
 
         let mut subscriptions = Vec::new();
+        let min_input_state = min_loss_input.read(cx).input_state().clone();
+        subscriptions.push(cx.subscribe_in(
+            &min_input_state,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_search(cx);
+                }
+            },
+        ));
+        let max_input_state = max_loss_input.read(cx).input_state().clone();
+        subscriptions.push(cx.subscribe_in(
+            &max_input_state,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_search(cx);
+                }
+            },
+        ));
         subscriptions.push(cx.subscribe_in(
             &away_input,
             window,
-            |this, state, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, state, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
                     this.draft.away = state.read(cx).value().to_string();
                     cx.notify();
                 }
+                InputEvent::PressEnter { .. } => {
+                    this.submit_search(cx);
+                }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe_in(
             &opponent_away_input,
             window,
-            |this, state, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, state, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
                     this.draft.opponent_away = state.read(cx).value().to_string();
                     cx.notify();
                 }
+                InputEvent::PressEnter { .. } => {
+                    this.submit_search(cx);
+                }
+                _ => {}
             },
         ));
 
@@ -388,14 +745,21 @@ impl DecisionSearchView {
             this.sync_table(cx);
         }));
 
-        let saved = cx
-            .try_global::<crate::local_state::LocalUiState>()
-            .and_then(|state| state.tables.get("decision-search"));
         let mut table_layout = DecisionTableLayout::default();
-        if let Some(saved) = saved {
-            table_layout.column_widths.clone_from(&saved.widths);
+        if let Some(state) = cx.try_global::<LocalUiState>() {
+            if !state.positions.decision_visible_columns.is_empty() {
+                table_layout.visible_columns = DecisionTableLayout::from_visible_ids(
+                    &state.positions.decision_visible_columns,
+                );
+            }
+            if let Some(saved) = state.tables.get("decision-search") {
+                table_layout.column_widths.clone_from(&saved.widths);
+            }
         }
-        let sort = saved.and_then(|prefs| prefs.sort.as_ref());
+        let sort = cx
+            .try_global::<LocalUiState>()
+            .and_then(|state| state.tables.get("decision-search"))
+            .and_then(|prefs| prefs.sort.as_ref());
         let sort_column = sort
             .and_then(|sort| DecisionTableColumn::from_id(&sort.column))
             .unwrap_or(DecisionTableColumn::Loss);
@@ -405,10 +769,14 @@ impl DecisionSearchView {
             LossDirection::Desc
         };
 
+        let splitter = PreviewSplitterState::new(persist_path.clone(), cx);
+
         let view = Self {
             facade,
+            persist_path,
             visible: false,
             initialized: false,
+            dirty: false,
             player_manually_chosen: false,
             auto_search_done: false,
             databases: Vec::new(),
@@ -421,6 +789,11 @@ impl DecisionSearchView {
             metadata_task: None,
             search_task: None,
             search_generation: 0,
+            saved_searches: Vec::new(),
+            active_saved_search_id: None,
+            saved_panel_open: false,
+            saved_name_input,
+            saved_busy: false,
             draft: DecisionFilterDraft::default(),
             min_loss_input,
             max_loss_input,
@@ -437,10 +810,15 @@ impl DecisionSearchView {
             loading: false,
             error: None,
             selected_key: None,
+            selected_keys: Vec::new(),
+            selected_hit_cache: HashMap::new(),
             preview_board,
+            preview_mode: BoardViewMode::Arrows,
+            preview_show_played: false,
             preview_bookmarked: None,
             bookmark_busy: false,
             bookmark_read: None,
+            splitter,
             table_layout,
             table_state,
             table_host,
@@ -456,16 +834,48 @@ impl DecisionSearchView {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         if visible {
+            self.splitter.reload(cx);
             if self.facade.is_none() {
                 self.facade = cx
                     .try_global::<DesktopAppContext>()
                     .and_then(|c| c.facade());
             }
-            if !self.initialized && self.metadata_task.is_none() && self.facade.is_some() {
+            if (!self.initialized || self.dirty)
+                && self.metadata_task.is_none()
+                && self.facade.is_some()
+            {
+                let needs_requery = self.dirty && self.applied_query.is_some();
+                self.dirty = false;
                 self.bootstrap_and_autosearch(cx);
+                if needs_requery {
+                    self.execute_search(cx);
+                }
             }
         }
         cx.notify();
+    }
+
+    /// Refreshes databases, players, saved searches, and active results immediately
+    /// when visible, or marks stale for the next `set_visible(true)`.
+    pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.visible && self.facade.is_some() {
+            self.dirty = false;
+            self.bootstrap_and_autosearch(cx);
+            if self.applied_query.is_some() {
+                self.execute_search(cx);
+            }
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    pub fn reload_preview_width(&mut self, cx: &mut Context<Self>) {
+        self.splitter.reload(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_preview_bookmark_shortcut(&mut self, cx: &mut Context<Self>) {
+        self.toggle_preview_bookmark(cx);
     }
 
     /// Test & inspection helpers.
@@ -478,12 +888,61 @@ impl DecisionSearchView {
         cx.notify();
     }
 
+    pub fn draft(&self) -> &DecisionFilterDraft {
+        &self.draft
+    }
+
+    pub fn applied_draft(&self) -> Option<&DecisionFilterDraft> {
+        self.applied_query.as_ref()
+    }
+
     pub(super) fn error_thresholds(&self) -> ErrorThresholds {
         self.error_thresholds
     }
 
     pub(super) fn active_preview_ref_key(&self) -> Option<String> {
         self.active_preview().map(DecisionHitRow::ref_key)
+    }
+
+    pub(super) fn selected_keys(&self) -> &[String] {
+        &self.selected_keys
+    }
+
+    pub(super) fn toggle_selection(
+        &mut self,
+        keys: &[String],
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if checked {
+            let mut present: HashSet<String> = self.selected_keys.iter().cloned().collect();
+            for key in keys {
+                if self.selected_keys.len() >= POSITION_SELECTION_LIMIT {
+                    break;
+                }
+                if present.insert(key.clone()) {
+                    self.selected_keys.push(key.clone());
+                    if let Some(hit) = self.items.iter().find(|h| h.ref_key() == *key) {
+                        self.selected_hit_cache.insert(key.clone(), hit.clone());
+                    }
+                }
+            }
+        } else {
+            let remove: HashSet<&str> = keys.iter().map(String::as_str).collect();
+            self.selected_keys.retain(|k| !remove.contains(k.as_str()));
+            for key in keys {
+                self.selected_hit_cache.remove(key);
+            }
+        }
+        self.table_host.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected_keys.clear();
+        self.selected_hit_cache.clear();
+        self.table_host.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     pub(super) fn select_row_by_key(
@@ -497,6 +956,10 @@ impl DecisionSearchView {
     }
 
     pub(super) fn select_row_key_only(&mut self, key: String, cx: &mut Context<Self>) {
+        if let Some(idx) = self.items.iter().position(|h| h.ref_key() == key) {
+            self.table_state
+                .update(cx, |t, cx| t.set_selected_row(idx, cx));
+        }
         self.selected_key = Some(key);
         self.table_host.update(cx, |_, cx| cx.notify());
         self.sync_preview_board(cx);
@@ -513,18 +976,47 @@ impl DecisionSearchView {
         &self.items
     }
 
-    /// Focuses the primary decision-search filter input (`⌘F`).
+    /// Focuses the visible primary decision-search filter control (`⌘F`),
+    /// never a hidden control inside collapsed `More filters`.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.away_input
+        self.min_loss_input
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
     pub fn practicable_page_items(&self) -> Vec<DecisionHitRow> {
+        if !self.selected_keys.is_empty() {
+            let selected: Vec<DecisionHitRow> = self
+                .selected_keys
+                .iter()
+                .filter_map(|k| self.selected_hit_cache.get(k))
+                .filter(|h| h.practicable)
+                .take(MAX_PRACTICE_ERRORS)
+                .cloned()
+                .collect();
+            return selected;
+        }
         self.items
             .iter()
             .filter(|h| h.practicable)
             .take(MAX_PRACTICE_ERRORS)
             .cloned()
+            .collect()
+    }
+
+    fn selected_or_page_refs(&self) -> Vec<MistakeReference> {
+        if !self.selected_keys.is_empty() {
+            return self
+                .selected_keys
+                .iter()
+                .filter_map(|k| self.selected_hit_cache.get(k))
+                .take(POSITION_SELECTION_LIMIT)
+                .map(|h| h.reference.clone())
+                .collect();
+        }
+        self.items
+            .iter()
+            .take(POSITION_SELECTION_LIMIT)
+            .map(|h| h.reference.clone())
             .collect()
     }
 
@@ -545,10 +1037,33 @@ impl DecisionSearchView {
         let white = hit.players[0].clone();
         let black = hit.players[1].clone();
         let pending_cube = hit.kind == "cube_response";
+
+        let notation = if self.preview_show_played {
+            &hit.played
+        } else {
+            &hit.best
+        };
+        let preview = (hit.kind == "checker" && bp.dice.len() >= 2)
+            .then(|| {
+                let proj = project_move(&bp.board, bp.player, &bp.dice, notation);
+                match proj {
+                    MovePreview::Unavailable(_) => None,
+                    other => Some(other),
+                }
+            })
+            .flatten();
+        let mode = if preview.is_some() {
+            self.preview_mode
+        } else {
+            BoardViewMode::Before
+        };
+
         self.preview_board.update(cx, |bv, cx| {
+            bv.set_show_pip_counts(true, cx);
             bv.set_position(bp, cx);
             bv.set_players(white, black, cx);
             bv.set_cube_offer_pending(pending_cube, cx);
+            bv.set_preview(preview, mode, cx);
         });
         self.load_preview_bookmark_state(&hit, cx);
     }
@@ -631,7 +1146,7 @@ impl DecisionSearchView {
         cx.notify();
     }
 
-    /// The same scoped player list and resolved virtual profile used by the browser.
+    /// Loads scoped players, databases, error thresholds, and saved decision searches.
     fn bootstrap_and_autosearch(&mut self, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
@@ -651,7 +1166,11 @@ impl DecisionSearchView {
                 .current_configuration
                 .analysis
                 .error_thresholds;
-            Ok((players, databases, thresholds))
+            let saved = facade
+                .list_saved_decision_searches()
+                .await
+                .unwrap_or_default();
+            Ok((players, databases, thresholds, saved))
         }) else {
             return;
         };
@@ -662,10 +1181,11 @@ impl DecisionSearchView {
                 view.metadata_task = None;
                 let locale = current_locale(cx);
                 match result {
-                    Ok(Ok((players, databases, thresholds))) => {
+                    Ok(Ok((players, databases, thresholds, saved))) => {
                         view.initialized = true;
                         view.databases = databases;
                         view.error_thresholds = thresholds;
+                        view.saved_searches = saved;
                         if !players.players.contains(&view.draft.player)
                             && view.applied_query.is_none()
                         {
@@ -699,8 +1219,30 @@ impl DecisionSearchView {
         cx.notify();
     }
 
-    /// Applies a cross-workspace search preset (e.g. from Players → Insights),
-    /// updates filter controls, and executes the search.
+    fn sync_inputs_from_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let min_loss_display = self
+            .draft
+            .min_loss
+            .clone()
+            .unwrap_or_else(|| self.error_thresholds.error.to_string());
+        let max_loss_display = self.draft.max_loss.clone();
+        let away = self.draft.away.clone();
+        let opp_away = self.draft.opponent_away.clone();
+        self.min_loss_input.update(cx, |i, cx| {
+            i.set_canonical_value(&min_loss_display, window, cx)
+        });
+        self.max_loss_input.update(cx, |i, cx| {
+            i.set_canonical_value(&max_loss_display, window, cx)
+        });
+        self.away_input
+            .update(cx, |i, cx| i.set_value(away, window, cx));
+        self.opponent_away_input
+            .update(cx, |i, cx| i.set_value(opp_away, window, cx));
+    }
+
+    /// Applies a cross-workspace search preset (e.g. from Players → Insights or
+    /// Study → Recurring Mistakes), preserving ALL 12 preset fields, updating
+    /// filter controls, and executing the search.
     pub fn apply_preset(
         &mut self,
         preset: DecisionSearchPreset,
@@ -744,10 +1286,23 @@ impl DecisionSearchView {
             self.auto_search_done = true;
         }
 
+        self.active_saved_search_id = None;
         self.draft.database_id = preset.database_id;
         self.draft.kind = effective_kind;
         self.draft.mistake_kind = effective_mistake;
         self.draft.game_plan = preset.game_plan;
+        self.draft.theme = preset.checker_theme;
+        self.draft.coach_note = preset.coach_note;
+        self.draft.score_situation = preset.score_situation;
+        self.draft.cube_stage = None;
+        self.draft.crawford = None;
+        self.draft.independent_only = preset.independent_only.unwrap_or(false);
+        self.draft.period = preset
+            .period
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| matches!(*p, "month" | "quarter" | "year"))
+            .map(str::to_owned);
         self.draft.min_loss = preset.min_loss.map(|v| v.to_string());
         self.draft.max_loss.clear();
         self.draft.away.clear();
@@ -755,30 +1310,205 @@ impl DecisionSearchView {
         self.draft.cube_value = None;
         self.draft.cube_owner = None;
 
-        let min_loss_display = self
-            .draft
-            .min_loss
-            .clone()
-            .unwrap_or_else(|| self.error_thresholds.error.to_string());
-        self.min_loss_input.update(cx, |i, cx| {
-            i.set_canonical_value(&min_loss_display, window, cx)
-        });
-        self.max_loss_input
-            .update(cx, |i, cx| i.set_canonical_value("", window, cx));
-        self.away_input
-            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
-        self.opponent_away_input
-            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
-
-        if !self.draft.player.is_empty() {
-            self.submit_search(cx);
-        }
+        self.sync_inputs_from_draft(window, cx);
+        self.submit_search(cx);
         if (!self.initialized || database_changed)
             && self.metadata_task.is_none()
             && self.facade.is_some()
         {
             self.bootstrap_and_autosearch(cx);
         }
+        cx.notify();
+    }
+
+    pub fn apply_saved_search(
+        &mut self,
+        saved: &SavedDecisionSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let database_changed = self.draft.database_id != saved.definition.query.database_id;
+        self.draft = DecisionFilterDraft::from_saved(&saved.definition);
+        self.active_saved_search_id = Some(saved.id);
+        self.player_manually_chosen = true;
+        self.auto_search_done = true;
+        self.saved_name_input
+            .update(cx, |i, cx| i.set_value(saved.name.clone(), window, cx));
+        self.sync_inputs_from_draft(window, cx);
+        self.submit_search(cx);
+        if database_changed && self.metadata_task.is_none() && self.facade.is_some() {
+            self.bootstrap_and_autosearch(cx);
+        }
+        cx.notify();
+    }
+
+    fn save_current_search(&mut self, update_existing: bool, cx: &mut Context<Self>) {
+        if self.saved_busy {
+            return;
+        }
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        let name = self.saved_name_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let Some(definition) = self
+            .draft
+            .to_saved_definition(self.error_thresholds.error, self.direction)
+        else {
+            return;
+        };
+        let active_existing = update_existing
+            .then_some(self.active_saved_search_id)
+            .flatten()
+            .and_then(|id| self.saved_searches.iter().find(|s| s.id == id).cloned());
+
+        self.saved_busy = true;
+        let Some(task) = spawn_facade_write(cx, move || async move {
+            if let Some(existing) = active_existing {
+                facade
+                    .update_saved_decision_search(
+                        existing.id,
+                        UpdateDecisionSearch {
+                            name,
+                            definition,
+                            expected_version: existing.version,
+                        },
+                    )
+                    .await
+            } else {
+                facade
+                    .save_decision_search(CreateDecisionSearch { name, definition })
+                    .await
+            }
+        }) else {
+            self.saved_busy = false;
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.saved_busy = false;
+                let locale = current_locale(cx);
+                match result {
+                    Ok(Ok(saved)) => {
+                        view.active_saved_search_id = Some(saved.id);
+                        if let Some(slot) =
+                            view.saved_searches.iter_mut().find(|s| s.id == saved.id)
+                        {
+                            *slot = saved;
+                        } else {
+                            view.saved_searches.push(saved);
+                            view.saved_searches.sort_by_key(|a| a.name.to_lowercase());
+                        }
+                        cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                            id: SharedString::from("decision-search-saved"),
+                            kind: BannerKind::Success,
+                            title: None,
+                            message: AppNoticeText::localized("decision-search", "searchSaved"),
+                            dismissible: true,
+                        }));
+                    }
+                    Ok(Err(err)) => {
+                        view.error = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(_) => {
+                        view.error = Some(I18n::t(locale, "app", "error.invalidResponse").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn delete_saved_search(&mut self, id: Uuid, version: i64, cx: &mut Context<Self>) {
+        if self.saved_busy {
+            return;
+        }
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        self.saved_busy = true;
+        let Some(task) = spawn_facade_write(cx, move || async move {
+            facade.delete_saved_decision_search(id, version).await
+        }) else {
+            self.saved_busy = false;
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.saved_busy = false;
+                let locale = current_locale(cx);
+                match result {
+                    Ok(Ok(())) => {
+                        view.saved_searches.retain(|s| s.id != id);
+                        if view.active_saved_search_id == Some(id) {
+                            view.active_saved_search_id = None;
+                        }
+                        cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                            id: SharedString::from("decision-search-deleted"),
+                            kind: BannerKind::Info,
+                            title: None,
+                            message: AppNoticeText::localized("decision-search", "searchDeleted"),
+                            dismissible: true,
+                        }));
+                    }
+                    Ok(Err(err)) => {
+                        view.error = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn remove_filter_chip(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut database_changed = false;
+        match key {
+            "database_id" => {
+                self.draft.database_id = None;
+                database_changed = true;
+            }
+            "kind" => self.draft.kind = None,
+            "mistake_kind" => self.draft.mistake_kind = None,
+            "game_plan" => self.draft.game_plan = None,
+            "theme" => self.draft.theme = None,
+            "coach_note" => self.draft.coach_note = None,
+            "score_situation" => self.draft.score_situation = None,
+            "cube_stage" => self.draft.cube_stage = None,
+            "period" => self.draft.period = None,
+            "independent_only" => self.draft.independent_only = false,
+            "crawford" => self.draft.crawford = None,
+            "away" => {
+                self.draft.away.clear();
+                self.away_input
+                    .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+            }
+            "opponent_away" => {
+                self.draft.opponent_away.clear();
+                self.opponent_away_input
+                    .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+            }
+            "cube_value" => self.draft.cube_value = None,
+            "cube_owner" => self.draft.cube_owner = None,
+            "max_loss" => {
+                self.draft.max_loss.clear();
+                self.max_loss_input
+                    .update(cx, |i, cx| i.set_canonical_value("", window, cx));
+            }
+            _ => return,
+        }
+        if database_changed && self.facade.is_some() {
+            self.bootstrap_and_autosearch(cx);
+        }
+        self.submit_search(cx);
         cx.notify();
     }
 
@@ -803,6 +1533,7 @@ impl DecisionSearchView {
     pub fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let database_changed = self.draft.database_id.is_some();
         let keep_player = self.draft.player.clone();
+        self.active_saved_search_id = None;
         self.draft = DecisionFilterDraft {
             player: keep_player,
             ..DecisionFilterDraft::default()
@@ -810,18 +1541,23 @@ impl DecisionSearchView {
         if database_changed {
             self.bootstrap_and_autosearch(cx);
         }
-        let default_loss = self.error_thresholds.error.to_string();
-        self.min_loss_input
-            .update(cx, |i, cx| i.set_canonical_value(&default_loss, window, cx));
-        self.max_loss_input
-            .update(cx, |i, cx| i.set_canonical_value("", window, cx));
-        self.away_input
-            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
-        self.opponent_away_input
-            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+        self.sync_inputs_from_draft(window, cx);
         if self.applied_query.is_some() {
             self.submit_search(cx);
         }
+        cx.notify();
+    }
+
+    fn set_quick_min_loss(&mut self, value: f64, window: &mut Window, cx: &mut Context<Self>) {
+        let canonical = if value == 0.0 {
+            "0".to_owned()
+        } else {
+            format!("{value:.3}")
+        };
+        self.draft.min_loss = Some(canonical.clone());
+        self.min_loss_input
+            .update(cx, |i, cx| i.set_canonical_value(&canonical, window, cx));
+        self.submit_search(cx);
         cx.notify();
     }
 
@@ -853,6 +1589,10 @@ impl DecisionSearchView {
                 self.direction == LossDirection::Desc,
             ));
             prefs.widths.clone_from(&self.table_layout.column_widths);
+        });
+        let visible_ids = self.table_layout.visible_column_ids();
+        save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+            prefs.decision_visible_columns = visible_ids;
         });
     }
 
@@ -933,6 +1673,12 @@ impl DecisionSearchView {
         });
         match result {
             Ok((items, total, page)) => {
+                for item in &items {
+                    let key = item.ref_key();
+                    if self.selected_hit_cache.contains_key(&key) {
+                        self.selected_hit_cache.insert(key, item.clone());
+                    }
+                }
                 self.items = items;
                 self.total = total;
                 self.page = page;
@@ -999,6 +1745,39 @@ impl DecisionSearchView {
         DecisionPracticeDialogView::open_modal(dialog, busy, window, cx);
     }
 
+    fn open_position_editor(&mut self, pos_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        crate::workspaces::position_editor::open(
+            Some(pos_id),
+            move |position, cx| {
+                view.update(cx, |_, cx| {
+                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                        match_id: position.match_uuid,
+                        game_no: Some(position.game_no),
+                        position_id: Some(position.id),
+                        decision_no: None,
+                    });
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn move_selection(&mut self, next: usize, cx: &mut Context<Self>) {
+        let Some(hit) = self.items.get(next) else {
+            return;
+        };
+        self.selected_key = Some(hit.ref_key());
+        self.table_state.update(cx, |t, cx| {
+            t.set_selected_row(next, cx);
+            t.scroll_to_row(next, cx);
+        });
+        self.table_host.update(cx, |_, cx| cx.notify());
+        self.sync_preview_board(cx);
+        cx.notify();
+    }
+
     fn handle_table_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -1014,44 +1793,29 @@ impl DecisionSearchView {
             .and_then(|k| self.items.iter().position(|h| h.ref_key() == k))
             .unwrap_or(0);
         match event.keystroke.key.as_str() {
-            "up" => {
-                let next = current.saturating_sub(1);
-                self.selected_key = Some(self.items[next].ref_key());
-                self.table_state
-                    .update(cx, |t, cx| t.set_selected_row(next, cx));
-                self.table_host.update(cx, |_, cx| cx.notify());
-                self.sync_preview_board(cx);
+            "up" | "k" => {
+                self.move_selection(current.saturating_sub(1), cx);
                 cx.stop_propagation();
-                cx.notify();
             }
-            "down" => {
-                let next = (current + 1).min(self.items.len() - 1);
-                self.selected_key = Some(self.items[next].ref_key());
-                self.table_state
-                    .update(cx, |t, cx| t.set_selected_row(next, cx));
-                self.table_host.update(cx, |_, cx| cx.notify());
-                self.sync_preview_board(cx);
+            "down" | "j" => {
+                self.move_selection((current + 1).min(self.items.len() - 1), cx);
                 cx.stop_propagation();
-                cx.notify();
             }
             "home" => {
-                self.selected_key = Some(self.items[0].ref_key());
-                self.table_state
-                    .update(cx, |t, cx| t.set_selected_row(0, cx));
-                self.table_host.update(cx, |_, cx| cx.notify());
-                self.sync_preview_board(cx);
+                self.move_selection(0, cx);
                 cx.stop_propagation();
-                cx.notify();
             }
             "end" => {
-                let last = self.items.len() - 1;
-                self.selected_key = Some(self.items[last].ref_key());
-                self.table_state
-                    .update(cx, |t, cx| t.set_selected_row(last, cx));
-                self.table_host.update(cx, |_, cx| cx.notify());
-                self.sync_preview_board(cx);
+                self.move_selection(self.items.len() - 1, cx);
                 cx.stop_propagation();
-                cx.notify();
+            }
+            "space" => {
+                if let Some(hit) = self.items.get(current) {
+                    let key = hit.ref_key();
+                    let next_checked = !self.selected_keys.contains(&key);
+                    self.toggle_selection(&[key], next_checked, cx);
+                    cx.stop_propagation();
+                }
             }
             "enter" => {
                 if let Some(hit) = self.items.get(current).cloned() {
@@ -1075,10 +1839,180 @@ impl DecisionSearchView {
         let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
 
-        let player_row =
-            self.player_picker
-                .render("ds-player", &self.draft.player, locale, p, window, cx);
+        let player_picker = self.player_picker.render_with_placeholder(
+            "ds-player",
+            &self.draft.player,
+            ds("allPlayers"),
+            locale,
+            p,
+            window,
+            cx,
+        );
 
+        let current_min_loss = self
+            .draft
+            .min_loss
+            .as_deref()
+            .and_then(|s| neondojo_i18n::canonical_decimal(s).parse::<f64>().ok())
+            .unwrap_or(self.error_thresholds.error);
+        let err_th = self.error_thresholds.error;
+        let blund_th = self.error_thresholds.blunder;
+
+        let quick_loss_chip = |id: &'static str, label: String, threshold: f64, active: bool| {
+            let ent_q = ent.clone();
+            gpui_kit::base::Button::new(id)
+                .px(px(7.0))
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(if active { p.accent } else { p.control_border })
+                .bg(if active { p.selected } else { p.surface_alt })
+                .text_meta()
+                .tabular_nums()
+                .text_color(if active { p.accent } else { p.muted })
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    ent_q.update(cx, |v, cx| v.set_quick_min_loss(threshold, window, cx));
+                })
+                .child(label)
+        };
+
+        let quick_chips = div()
+            .h_flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(quick_loss_chip(
+                "ds-loss-chip-all",
+                ds("lossAll").to_owned(),
+                0.0,
+                current_min_loss <= 1e-9,
+            ))
+            .child(quick_loss_chip(
+                "ds-loss-chip-error",
+                I18n::format(
+                    locale,
+                    "decision-search",
+                    "lossError",
+                    &[(
+                        "threshold",
+                        Param::from(format_decimal(locale, err_th, 3, 3)),
+                    )],
+                ),
+                err_th,
+                (current_min_loss - err_th).abs() < 1e-6,
+            ))
+            .child(quick_loss_chip(
+                "ds-loss-chip-blunder",
+                I18n::format(
+                    locale,
+                    "decision-search",
+                    "lossBlunder",
+                    &[(
+                        "threshold",
+                        Param::from(format_decimal(locale, blund_th, 3, 3)),
+                    )],
+                ),
+                blund_th,
+                (current_min_loss - blund_th).abs() < 1e-6,
+            ));
+
+        let can_search = self
+            .draft
+            .to_query(
+                self.error_thresholds.error,
+                self.direction,
+                1,
+                self.page_size,
+            )
+            .is_some();
+
+        let more_count = self.draft.active_more_filter_count();
+        let more_label = if more_count > 0 {
+            format!("{} ({more_count})", pb("filters"))
+        } else {
+            pb("filters").to_owned()
+        };
+        let saved_label = if self.saved_searches.is_empty() {
+            ds("savedSearches").to_owned()
+        } else {
+            format!("{} ({})", ds("savedSearches"), self.saved_searches.len())
+        };
+
+        // Row 1: Player + Loss quick chips + Min/Max + Search + More filters (n) + Saved + Clear
+        let row1 = div()
+            .h_flex()
+            .flex_wrap()
+            .items_end()
+            .gap(px(8.0))
+            .child(player_picker)
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(2.0))
+                    .child(div().text_meta().text_color(p.muted).child(ds("minLoss")))
+                    .child(self.min_loss_input.clone()),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(2.0))
+                    .child(div().text_meta().text_color(p.muted).child(ds("maxLoss")))
+                    .child(self.max_loss_input.clone()),
+            )
+            .child(div().pb(px(3.0)).child(quick_chips))
+            .child({
+                let ent_s = ent.clone();
+                ActionButton::new("ds-search-submit")
+                    .icon(ActionIconName::Search)
+                    .label(ds("search"))
+                    .primary()
+                    .disabled(!can_search || self.loading)
+                    .palette(p)
+                    .on_click(move |_, _, cx| ent_s.update(cx, |v, cx| v.submit_search(cx)))
+            })
+            .child({
+                let ent_m = ent.clone();
+                crate::ui::panel_toggle(
+                    "ds-more-filters-btn",
+                    more_label,
+                    Some(ActionIconName::Filter),
+                    self.more_filters_open,
+                )
+                .on_click(move |_, _, cx| {
+                    ent_m.update(cx, |v, cx| {
+                        v.more_filters_open = !v.more_filters_open;
+                        cx.notify();
+                    });
+                })
+            })
+            .child({
+                let ent_sv = ent.clone();
+                crate::ui::panel_toggle(
+                    "ds-saved-searches-btn",
+                    saved_label,
+                    Some(ActionIconName::Bookmark),
+                    self.saved_panel_open,
+                )
+                .on_click(move |_, _, cx| {
+                    ent_sv.update(cx, |v, cx| {
+                        v.saved_panel_open = !v.saved_panel_open;
+                        cx.notify();
+                    });
+                })
+            })
+            .child({
+                let ent_c = ent.clone();
+                ActionButton::new("ds-clear-btn")
+                    .icon(ActionIconName::Clear)
+                    .tooltip(pb("clear"))
+                    .compact()
+                    .palette(p)
+                    .on_click(move |_, window, cx| {
+                        ent_c.update(cx, |v, cx| v.clear_filters(window, cx));
+                    })
+            });
+
+        // Row 2: Coupled Decision type & Error type in one compact horizontal row
         let kinds = [
             (None, ds("any")),
             (Some(DecisionKind::Checker), rm("checker")),
@@ -1088,11 +2022,11 @@ impl DecisionSearchView {
         let kind_row = div()
             .h_flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(
                 div()
                     .flex_none()
-                    .text_label()
+                    .text_meta()
                     .text_color(p.muted)
                     .child(ds("kind")),
             )
@@ -1102,7 +2036,13 @@ impl DecisionSearchView {
                     .selected_index(kinds.iter().position(|&(kind, _)| kind == self.draft.kind))
                     .children(kinds.iter().map(|&(_, label)| label))
                     .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                        view.draft.kind = kinds[index].0;
+                        let next_kind = kinds[index].0;
+                        view.draft.kind = next_kind;
+                        if let (Some(k), Some(mk)) = (next_kind, view.draft.mistake_kind)
+                            && !kind_matches_mistake(k, mk)
+                        {
+                            view.draft.mistake_kind = None;
+                        }
                         cx.notify();
                     })),
             );
@@ -1113,11 +2053,11 @@ impl DecisionSearchView {
         let mistake_row = div()
             .h_flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(
                 div()
                     .flex_none()
-                    .text_label()
+                    .text_meta()
                     .text_color(p.muted)
                     .child(ds("mistake")),
             )
@@ -1133,86 +2073,141 @@ impl DecisionSearchView {
                         kind.map_or_else(|| ds("any"), |kind| mistake_kind_label(locale, kind))
                     }))
                     .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                        view.draft.mistake_kind = mistakes[index];
+                        let next_mk = mistakes[index];
+                        view.draft.mistake_kind = next_mk;
+                        if let (Some(k), Some(mk)) = (view.draft.kind, next_mk)
+                            && !kind_matches_mistake(k, mk)
+                        {
+                            view.draft.kind = None;
+                        }
                         cx.notify();
                     })),
             );
 
-        let can_search = self
-            .draft
-            .to_query(
-                self.error_thresholds.error,
-                self.direction,
-                1,
-                self.page_size,
-            )
-            .is_some();
-
-        let action_row = div()
+        let row2 = div()
             .h_flex()
             .flex_wrap()
-            .items_end()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(2.0))
-                    .child(div().text_meta().text_color(p.muted).child(ds("minLoss")))
-                    .child(self.min_loss_input.clone()),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(2.0))
-                    .child(div().text_meta().text_color(p.muted).child(ds("maxLoss")))
-                    .child(self.max_loss_input.clone()),
-            )
-            .child({
-                let ent_s = ent.clone();
-                ActionButton::new("ds-search-submit")
-                    .icon(ActionIconName::Search)
-                    .label(ds("search"))
-                    .primary()
-                    .disabled(!can_search || self.loading)
-                    .palette(p)
-                    .on_click(move |_, _, cx| ent_s.update(cx, |v, cx| v.submit_search(cx)))
-            })
-            .child({
-                let ent_m = ent.clone();
-                crate::ui::panel_toggle(
-                    "ds-more-filters-btn",
-                    pb("filters"),
-                    Some(ActionIconName::Filter),
-                    self.more_filters_open,
-                )
-                .on_click(move |_, _, cx| {
-                    ent_m.update(cx, |v, cx| {
-                        v.more_filters_open = !v.more_filters_open;
-                        cx.notify();
-                    });
-                })
-            })
-            .child({
-                let ent_c = ent.clone();
-                ActionButton::new("ds-clear-btn")
-                    .icon(ActionIconName::Clear)
-                    .tooltip(pb("clear"))
-                    .compact()
-                    .palette(p)
-                    .on_click(move |_, window, cx| {
-                        ent_c.update(cx, |v, cx| v.clear_filters(window, cx));
-                    })
-            })
-            .when(self.draft.player.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(ds("choosePlayer")),
-                )
-            });
+            .items_center()
+            .gap(px(14.0))
+            .child(kind_row)
+            .child(mistake_row);
 
-        // Expandable More Filters (Database, Game Plan, Away, Opp Away, Cube Value, Cube Owner)
+        // Removable AppliedFilterChips strip
+        let chips_source = self.applied_query.as_ref().unwrap_or(&self.draft);
+        let chips = chips_source.build_chips(locale, &self.databases);
+        let chip_strip = (!chips.is_empty()).then(|| {
+            let ent_rm = ent.clone();
+            let ent_clr = ent.clone();
+            AppliedFilterChips::new("ds-applied-filter-chips", chips)
+                .palette(p)
+                .clear_all_label(pb("clear"))
+                .on_remove(move |key, window, cx| {
+                    ent_rm.update(cx, |v, cx| v.remove_filter_chip(key, window, cx));
+                })
+                .on_clear_all(move |window, cx| {
+                    ent_clr.update(cx, |v, cx| v.clear_filters(window, cx));
+                })
+        });
+
+        // Saved Decision Searches collapsible bar
+        let saved_panel = self.saved_panel_open.then(|| {
+            let mut list = div().h_flex().flex_wrap().items_center().gap(px(6.0));
+            for saved in &self.saved_searches {
+                let s_load = saved.clone();
+                let s_id = saved.id;
+                let s_ver = saved.version;
+                let active = self.active_saved_search_id == Some(saved.id);
+                let ent_l = ent.clone();
+                let ent_d = ent.clone();
+                list = list.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(if active { p.accent } else { p.border })
+                        .bg(if active { p.selected } else { p.surface_alt })
+                        .child(
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "ds-saved-load-{s_id}"
+                            )))
+                            .p_0()
+                            .text_meta()
+                            .text_color(if active { p.accent } else { p.text })
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| {
+                                ent_l.update(cx, |v, cx| v.apply_saved_search(&s_load, window, cx));
+                            })
+                            .child(saved.name.clone()),
+                        )
+                        .child(
+                            ActionButton::new(SharedString::from(format!("ds-saved-del-{s_id}")))
+                                .icon(ActionIconName::Clear)
+                                .tooltip(ds("deleteSearch"))
+                                .compact()
+                                .variant(ActionButtonVariant::Ghost)
+                                .disabled(self.saved_busy)
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    ent_d
+                                        .update(cx, |v, cx| v.delete_saved_search(s_id, s_ver, cx));
+                                }),
+                        ),
+                );
+            }
+            let can_save = !self.saved_name_input.read(cx).value().trim().is_empty()
+                && can_search
+                && !self.saved_busy;
+            let ent_save = ent.clone();
+            let ent_upd = ent.clone();
+            div()
+                .id("ds-saved-searches-panel")
+                .test_support()
+                .v_flex()
+                .gap(px(6.0))
+                .pt(px(8.0))
+                .border_t_1()
+                .border_color(p.border)
+                .when(!self.saved_searches.is_empty(), |d| d.child(list))
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div().w(px(200.0)).child(
+                                Input::new(&self.saved_name_input).id("ds-saved-name-input"),
+                            ),
+                        )
+                        .child(
+                            ActionButton::new("ds-save-search-btn")
+                                .icon(ActionIconName::Save)
+                                .label(ds("saveSearch"))
+                                .disabled(!can_save)
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    ent_save.update(cx, |v, cx| v.save_current_search(false, cx));
+                                }),
+                        )
+                        .when(self.active_saved_search_id.is_some(), |r| {
+                            r.child(
+                                ActionButton::new("ds-update-search-btn")
+                                    .label(ds("updateSearch"))
+                                    .disabled(!can_save)
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent_upd.update(cx, |v, cx| v.save_current_search(true, cx));
+                                    }),
+                            )
+                        }),
+                )
+        });
+
+        // Expandable More Filters
         let more_panel = self.more_filters_open.then(|| {
             let db_row = database_scope_picker(
                 "ds-database",
@@ -1232,7 +2227,7 @@ impl DecisionSearchView {
                     .h_flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
                     .child(div().text_meta().text_color(p.muted).child(label))
                     .child(group)
             };
@@ -1246,6 +2241,103 @@ impl DecisionSearchView {
                     |plan| game_plan_label(locale, plan).into(),
                     cx.listener(|view, &plan, _, cx| {
                         view.draft.game_plan = plan;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let theme_row = labeled(
+                ds("theme"),
+                filter_radios(
+                    "ds-theme-group",
+                    &CheckerTheme::ALL,
+                    self.draft.theme,
+                    ds("any"),
+                    |theme| checker_theme_label(locale, theme).into(),
+                    cx.listener(|view, &theme, _, cx| {
+                        view.draft.theme = theme;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let note_row = labeled(
+                ds("coachNote"),
+                filter_radios(
+                    "ds-coach-note-group",
+                    &CoachNote::ALL,
+                    self.draft.coach_note,
+                    ds("any"),
+                    |note| coach_note_label(locale, note).into(),
+                    cx.listener(|view, &note, _, cx| {
+                        view.draft.coach_note = note;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let score_sit_row = labeled(
+                ds("scoreSituation"),
+                filter_radios(
+                    "ds-score-situation-group",
+                    &ScoreSituation::ALL,
+                    self.draft.score_situation,
+                    ds("any"),
+                    |sit| score_situation_label(locale, sit).into(),
+                    cx.listener(|view, &sit, _, cx| {
+                        view.draft.score_situation = sit;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let cube_stage_row = labeled(
+                ds("cubeStage"),
+                filter_radios(
+                    "ds-cube-stage-group",
+                    &CubeStage::ALL,
+                    self.draft.cube_stage,
+                    ds("any"),
+                    |stage| cube_stage_label(locale, stage).into(),
+                    cx.listener(|view, &stage, _, cx| {
+                        view.draft.cube_stage = stage;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let periods: [&'static str; 3] = ["month", "quarter", "year"];
+            let selected_period = self
+                .draft
+                .period
+                .as_deref()
+                .and_then(|cur| periods.iter().copied().find(|&p| p == cur));
+            let period_row = labeled(
+                ds("period"),
+                filter_radios(
+                    "ds-period-group",
+                    &periods,
+                    selected_period,
+                    period_label(locale, "all"),
+                    |per| period_label(locale, per).into(),
+                    cx.listener(|view, &per: &Option<&'static str>, _, cx| {
+                        view.draft.period = per.map(str::to_owned);
+                        cx.notify();
+                    }),
+                ),
+            );
+            let crawford_row = labeled(
+                ds("crawfordOnly"),
+                filter_radios(
+                    "ds-crawford-group",
+                    &[true, false],
+                    self.draft.crawford,
+                    ds("any"),
+                    |c| {
+                        if c {
+                            ds("crawfordYes")
+                        } else {
+                            ds("crawfordNo")
+                        }
+                        .into()
+                    },
+                    cx.listener(|view, &c, _, cx| {
+                        view.draft.crawford = c;
                         cx.notify();
                     }),
                 ),
@@ -1294,12 +2386,34 @@ impl DecisionSearchView {
                 .id("decision-more-filters")
                 .test_support()
                 .v_flex()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .pt(px(8.0))
                 .border_t_1()
                 .border_color(p.border)
-                .child(db_row)
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(db_row)
+                        .child(period_row)
+                        .child(crawford_row)
+                        .child(
+                            Checkbox::new("ds-independent-only-chk")
+                                .label(rm("independentOnly"))
+                                .checked(self.draft.independent_only)
+                                .on_change(cx.listener(|view, &checked, _, cx| {
+                                    view.draft.independent_only = checked;
+                                    cx.notify();
+                                })),
+                        ),
+                )
                 .child(plan_row)
+                .child(theme_row)
+                .child(note_row)
+                .child(score_sit_row)
+                .child(cube_stage_row)
                 .child(
                     div()
                         .h_flex()
@@ -1313,7 +2427,7 @@ impl DecisionSearchView {
                                 .child(div().text_meta().text_color(p.muted).child(ds("away")))
                                 .child(
                                     div()
-                                        .w(px(76.0))
+                                        .w(px(72.0))
                                         .child(Input::new(&self.away_input).id("ds-away-input")),
                                 ),
                         )
@@ -1327,7 +2441,7 @@ impl DecisionSearchView {
                                         .text_color(p.muted)
                                         .child(ds("opponentAway")),
                                 )
-                                .child(div().w(px(76.0)).child(
+                                .child(div().w(px(72.0)).child(
                                     Input::new(&self.opponent_away_input).id("ds-opp-away-input"),
                                 )),
                         )
@@ -1338,16 +2452,17 @@ impl DecisionSearchView {
 
         div()
             .v_flex()
-            .gap(px(8.0))
-            .p(px(10.0))
+            .flex_shrink_0()
+            .gap(px(6.0))
+            .p(px(8.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .child(player_row)
-            .child(kind_row)
-            .child(mistake_row)
-            .child(action_row)
+            .child(row1)
+            .child(row2)
+            .when_some(chip_strip, |this, strip| this.child(strip))
+            .when_some(saved_panel, |this, panel| this.child(panel))
             .when_some(more_panel, |this, panel| this.child(panel))
     }
 
@@ -1360,14 +2475,31 @@ impl DecisionSearchView {
         let ent = cx.entity();
         let ds = |k: &'static str| I18n::t(locale, "decision-search", k);
         let lib = |k: &'static str| I18n::t(locale, "library", k);
+        let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
 
+        let selected_count = self.selected_keys.len();
         let practicable_count = self.practicable_page_items().len();
-        let page_refs: Vec<MistakeReference> = self
-            .items
-            .iter()
-            .take(POSITION_SELECTION_LIMIT)
-            .map(|h| h.reference.clone())
-            .collect();
+        let deck_refs = self.selected_or_page_refs();
+        let practice_label = if selected_count > 0 {
+            I18n::format(
+                locale,
+                "decision-search",
+                "practiceSelected",
+                &[("count", Param::from(practicable_count as i64))],
+            )
+        } else {
+            ds("practice").to_owned()
+        };
+        let add_deck_label = if selected_count > 0 {
+            I18n::format(
+                locale,
+                "decision-search",
+                "addSelected",
+                &[("count", Param::from(deck_refs.len() as i64))],
+            )
+        } else {
+            ds("addPage").to_owned()
+        };
 
         let toolbar = div()
             .h_flex()
@@ -1398,7 +2530,7 @@ impl DecisionSearchView {
                         let ent_pr = ent.clone();
                         ActionButton::new("ds-practice-page-btn")
                             .icon(ActionIconName::Cards)
-                            .label(ds("practice"))
+                            .label(practice_label)
                             .tooltip(ds("practiceHint"))
                             .disabled(practicable_count == 0)
                             .palette(p)
@@ -1408,10 +2540,10 @@ impl DecisionSearchView {
                     })
                     .child({
                         let ent_ad = ent.clone();
-                        let refs = page_refs;
+                        let refs = deck_refs;
                         ActionButton::new("ds-add-page-deck-btn")
                             .icon(ActionIconName::Deck)
-                            .label(ds("addPage"))
+                            .label(add_deck_label)
                             .tooltip(ds("addPageHint"))
                             .disabled(refs.is_empty())
                             .palette(p)
@@ -1420,6 +2552,18 @@ impl DecisionSearchView {
                                     v.open_add_to_deck_dialog(refs.clone(), window, cx);
                                 });
                             })
+                    })
+                    .when(selected_count > 0, |row| {
+                        let ent_cs = ent.clone();
+                        row.child(
+                            ActionButton::new("ds-clear-selection-btn")
+                                .label(pb("clearSelection"))
+                                .variant(ActionButtonVariant::Ghost)
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    ent_cs.update(cx, |v, cx| v.clear_selection(cx));
+                                }),
+                        )
                     }),
             )
             .child(
@@ -1480,6 +2624,7 @@ impl DecisionSearchView {
                         .disabled(shown && self.table_layout.visible_columns.len() == 1)
                         .on_change(cx.listener(move |view, &visible, _, cx| {
                             if view.table_layout.toggle_column(col, visible) {
+                                view.persist_table_preferences(cx);
                                 view.sync_table(cx);
                                 cx.notify();
                             }
@@ -1495,6 +2640,7 @@ impl DecisionSearchView {
                     .on_click(move |_, _, cx| {
                         ent_all.update(cx, |v, cx| {
                             v.table_layout.show_all();
+                            v.persist_table_preferences(cx);
                             v.sync_table(cx);
                             cx.notify();
                         });
@@ -1510,9 +2656,11 @@ impl DecisionSearchView {
             .role(gpui_kit::accesskit::Role::Grid)
             .aria_label(ds("title"))
             .v_flex()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .flex_1()
             .min_w(px(0.0))
+            .min_h(px(0.0))
+            .h_full()
             .rounded(px(8.0))
             .border_1()
             .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
@@ -1593,6 +2741,7 @@ impl DecisionSearchView {
             container = container.child(self.table_host.clone()).child(
                 div()
                     .h_flex()
+                    .flex_shrink_0()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
@@ -1637,15 +2786,17 @@ impl DecisionSearchView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let ds = |k: &'static str| I18n::t(locale, "decision-search", k);
+        let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
+        let pi = |k: &'static str| I18n::t(locale, "player-insights", k);
         let ent = cx.entity();
+        let preview_w = px(self.splitter.width);
 
         let Some(hit) = self.active_preview() else {
             return div()
                 .id("decision-preview-empty")
-                .w(gpui_kit::relative(0.34))
-                .min_w(px(420.0))
-                .max_w(px(920.0))
+                .w(preview_w)
                 .flex_shrink_0()
+                .h_full()
                 .p(px(14.0))
                 .rounded(px(8.0))
                 .border_1()
@@ -1657,13 +2808,19 @@ impl DecisionSearchView {
 
         let hit_open = hit.clone();
         let hit_ref = hit.reference.clone();
+        let hit_pos = hit.position.clone();
+        let hit_match_name = format!("{} – {}", hit.players[0], hit.players[1]);
         let white_name = hit.players[0].clone();
         let black_name = hit.players[1].clone();
         let ent_open = ent.clone();
         let ent_deck = ent.clone();
         let ent_bm = ent.clone();
+        let ent_sim = ent.clone();
+        let ent_edit = ent.clone();
         let ent_white = ent.clone();
         let ent_black = ent.clone();
+        let ent_mode = ent.clone();
+        let ent_bp = ent.clone();
 
         let offered_by = (hit.kind == "cube_response")
             .then(|| 1usize.saturating_sub(usize::try_from(hit.position.player).unwrap_or(0)));
@@ -1675,33 +2832,33 @@ impl DecisionSearchView {
             true,
         );
         let sev = SeverityStyle::resolve(self.error_thresholds.classify(hit.equity_loss), &p);
+        let (resolved_theme, resolved_notes) = hit.resolved_theme_and_notes();
 
-        // Synchronous in-process MoveExplanation for checker mistakes (reusing crate::review)
-        let explanation_view = if hit.kind == "checker" && hit.best != hit.played {
+        let is_checker_preview = hit.kind == "checker" && hit.position.dice.len() >= 2;
+        let show_best_played_toggle = is_checker_preview && hit.best != hit.played;
+
+        // Synchronous in-process MoveExplanation for checker mistakes
+        let explanation_view = if show_best_played_toggle {
             let bp = position_to_board_position(&hit.position, true);
-            if bp.dice.len() >= 2 {
-                explain_checker_plays(
-                    bp.board,
-                    i32::from(bp.player),
-                    [i32::from(bp.dice[0]), i32::from(bp.dice[1])],
+            explain_checker_plays(
+                bp.board,
+                i32::from(bp.player),
+                [i32::from(bp.dice[0]), i32::from(bp.dice[1])],
+                &hit.best,
+                &hit.played,
+            )
+            .ok()
+            .map(|expl| {
+                MoveExplanationView::from_explanation(
+                    "ds-preview-explanation",
                     &hit.best,
                     &hit.played,
+                    &expl,
+                    None,
+                    None,
                 )
-                .ok()
-                .map(|expl| {
-                    MoveExplanationView::from_explanation(
-                        "ds-preview-explanation",
-                        &hit.best,
-                        &hit.played,
-                        &expl,
-                        None,
-                        None,
-                    )
-                    .palette(p)
-                })
-            } else {
-                None
-            }
+                .palette(p)
+            })
         } else {
             None
         };
@@ -1710,21 +2867,29 @@ impl DecisionSearchView {
             Some(mk) => mistake_kind_label(locale, mk),
             None => decision_kind_label(locale, &hit.kind),
         };
+        let played_date_suffix = hit
+            .played_on
+            .as_deref()
+            .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+            .map(|d| format!(" · {}", neondojo_i18n::format_naive_date_medium(locale, d)))
+            .unwrap_or_default();
 
+        // Unified inspector order: Header -> Board (+ controls) -> Single-row actions -> Metrics / Pills / MoveExplanation
         div()
             .id("decision-search-preview-pane")
             .test_support()
             .v_flex()
-            .gap(px(10.0))
-            .w(gpui_kit::relative(0.34))
-            .min_w(px(420.0))
-            .max_w(px(920.0))
+            .gap(px(8.0))
+            .w(preview_w)
             .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
             .p(px(12.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
+            // 1. Header
             .child(
                 div()
                     .v_flex()
@@ -1770,18 +2935,77 @@ impl DecisionSearchView {
                             ),
                     )
                     .child(div().text_meta().text_color(p.muted).child(format!(
-                        "{} {}.{} · {kind_label}",
+                        "{} {}.{} · {kind_label}{played_date_suffix}",
                         ds("move"),
                         hit.reference.game_no,
                         hit.reference.decision_no
                     ))),
             )
+            // 2. Board + Interactive Played/Best & Initial/Arrows/Final Controls
+            .child(
+                div()
+                    .w_full()
+                    .h(px(264.0))
+                    .child(self.preview_board.clone()),
+            )
+            .when(is_checker_preview, |pane| {
+                pane.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .child(
+                            PreviewBoardControls::new(
+                                "ds-preview-board-controls",
+                                self.preview_mode,
+                            )
+                            .palette(p)
+                            .on_mode(move |mode, _, cx| {
+                                ent_mode.update(cx, |v, cx| {
+                                    v.preview_mode = mode;
+                                    v.sync_preview_board(cx);
+                                    cx.notify();
+                                });
+                            }),
+                        )
+                        .when(show_best_played_toggle, |row| {
+                            row.child(
+                                RadioGroup::horizontal("ds-preview-best-played")
+                                    .selected_index(Some(usize::from(self.preview_show_played)))
+                                    .child(ds("best"))
+                                    .child(ds("played"))
+                                    .on_change(move |&idx, _, cx| {
+                                        ent_bp.update(cx, |v, cx| {
+                                            v.preview_show_played = idx == 1;
+                                            v.sync_preview_board(cx);
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        }),
+                )
+            })
+            // 3. Compact single-row action bar
             .when(hit.is_openable(), |this| {
                 this.child(
                     div()
                         .h_flex()
                         .flex_wrap()
-                        .gap(px(6.0))
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            ActionButton::new("ds-preview-open-analysis")
+                                .icon(ActionIconName::Analysis)
+                                .label(ds("openAnalysis"))
+                                .primary()
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    ent_open
+                                        .update(cx, |v, cx| v.open_hit_in_analysis(&hit_open, cx));
+                                }),
+                        )
                         .when(hit.has_position(), |row| {
                             let owner = ent_bm.clone();
                             let activate = move |cx: &mut App| {
@@ -1790,36 +3014,31 @@ impl DecisionSearchView {
                             if let Some(saved) = self.preview_bookmarked {
                                 let key = if saved { "remove" } else { "save" };
                                 row.child(
-                                    crate::ui::panel_toggle(
-                                        "ds-preview-bookmark",
-                                        I18n::t(locale, "position-bookmark", key),
-                                        Some(if saved {
+                                    ActionButton::new("ds-preview-bookmark")
+                                        .icon(if saved {
                                             ActionIconName::Unbookmark
                                         } else {
                                             ActionIconName::Bookmark
-                                        }),
-                                        saved,
-                                    )
-                                    .disabled(self.bookmark_busy || self.bookmark_read.is_some())
-                                    .on_click(move |_, _, cx| activate(cx)),
+                                        })
+                                        .tooltip(I18n::t(locale, "position-bookmark", key))
+                                        .compact()
+                                        .disabled(
+                                            self.bookmark_busy || self.bookmark_read.is_some(),
+                                        )
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| activate(cx)),
                                 )
                             } else {
                                 let loading = self.bookmark_read.is_some();
                                 row.child(
                                     ActionButton::new("ds-preview-bookmark")
                                         .icon(ActionIconName::Bookmark)
-                                        .label(I18n::t(
+                                        .tooltip(I18n::t(
                                             locale,
                                             "position-bookmark",
-                                            if loading { "loading" } else { "retry" },
+                                            if loading { "loading" } else { "loadError" },
                                         ))
-                                        .when(!loading, |b| {
-                                            b.tooltip(I18n::t(
-                                                locale,
-                                                "position-bookmark",
-                                                "loadError",
-                                            ))
-                                        })
+                                        .compact()
                                         .disabled(loading || self.bookmark_busy)
                                         .palette(p)
                                         .on_click(move |_, _, cx| activate(cx)),
@@ -1829,7 +3048,8 @@ impl DecisionSearchView {
                         .child(
                             ActionButton::new("ds-preview-add-deck")
                                 .icon(ActionIconName::Deck)
-                                .label(I18n::t(locale, "position-browser", "addToDeck"))
+                                .tooltip(pb("addToDeck"))
+                                .compact()
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     ent_deck.update(cx, |v, cx| {
@@ -1841,26 +3061,42 @@ impl DecisionSearchView {
                                     });
                                 }),
                         )
-                        .child(
-                            ActionButton::new("ds-preview-open-analysis")
-                                .icon(ActionIconName::Analysis)
-                                .label(ds("openAnalysis"))
-                                .primary()
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent_open
-                                        .update(cx, |v, cx| v.open_hit_in_analysis(&hit_open, cx));
-                                }),
-                        ),
+                        .when(hit.has_position(), |row| {
+                            let pos_sim = hit_pos.clone();
+                            let match_sim = hit_match_name.clone();
+                            let pos_edit_id = hit_pos.id;
+                            row.child(
+                                ActionButton::new("ds-preview-find-similar")
+                                    .icon(ActionIconName::Similar)
+                                    .tooltip(pb("findSimilar"))
+                                    .compact()
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent_sim.update(cx, |_, cx| {
+                                            cx.emit(DecisionSearchEvent::FindSimilar {
+                                                position: pos_sim.clone(),
+                                                match_name: match_sim.clone(),
+                                            });
+                                        });
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("ds-preview-edit-position")
+                                    .icon(ActionIconName::Edit)
+                                    .tooltip(I18n::t(locale, "position-editor", "edit"))
+                                    .compact()
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        ent_edit.update(cx, |v, cx| {
+                                            v.open_position_editor(pos_edit_id, window, cx);
+                                        });
+                                    }),
+                            )
+                        }),
                 )
             })
+            // 4. Context, Metrics, Game plan / Theme / Coach-note pills, MoveExplanation
             .child(div().text_meta().text_color(p.muted).child(cube_line))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(270.0))
-                    .child(self.preview_board.clone()),
-            )
             .child(
                 div()
                     .h_flex()
@@ -1893,6 +3129,59 @@ impl DecisionSearchView {
                             )),
                     ),
             )
+            .child({
+                let mut pills = div()
+                    .id("ds-preview-theme-pills")
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.surface_alt)
+                            .text_meta()
+                            .text_color(p.text)
+                            .child(game_plan_label(locale, hit.game_plan)),
+                    );
+                if let Some(theme) = resolved_theme {
+                    pills = pills.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(p.accent)
+                            .bg(p.selected)
+                            .text_meta()
+                            .text_color(p.accent)
+                            .child(format!(
+                                "{}: {}",
+                                pi("theme"),
+                                checker_theme_label(locale, theme)
+                            )),
+                    );
+                }
+                for note in &resolved_notes {
+                    pills = pills.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(p.surface_alt)
+                            .border_1()
+                            .border_color(p.control_border)
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(coach_note_label(locale, *note)),
+                    );
+                }
+                pills
+            })
             .when_some(explanation_view, |this, expl| this.child(expl))
             .into_any_element()
     }
@@ -1921,18 +3210,40 @@ impl Render for DecisionSearchView {
             .id("decision-search-workspace")
             .test_support()
             .v_flex()
-            .gap(px(12.0))
-            .w_full()
-            .flex_1()
+            .gap(px(8.0))
+            .size_full()
+            .min_h(px(0.0))
+            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
+                if v.splitter.on_mouse_move(ev, cx) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                    if v.splitter.on_mouse_up(cx) {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.render_filter_bar(p, locale, window, cx))
             .child(
                 div()
                     .h_flex()
-                    .items_start()
-                    .gap(px(14.0))
+                    .items_stretch()
+                    .gap(px(4.0))
                     .w_full()
                     .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
                     .child(self.render_table(p, locale, cx))
+                    .child(self.splitter.render_handle(
+                        "decision-preview-splitter",
+                        p,
+                        locale,
+                        |v| &mut v.splitter,
+                        cx,
+                    ))
                     .child(self.render_preview_pane(p, locale, cx)),
             )
     }
@@ -1976,9 +3287,18 @@ mod tests {
                     Some(true)
                 );
             }
+            // Empty player now allows searching across all players!
             window.click("ds-search-submit", cx);
-            assert!(view.read(cx).applied_query.is_none());
+            assert_eq!(
+                view.read(cx)
+                    .applied_query
+                    .as_ref()
+                    .map(|q| q.player.as_str()),
+                Some("")
+            );
+
             view.update(cx, |view, cx| {
+                view.applied_query = None;
                 view.draft.player = "Alice".into();
                 cx.notify();
             });
@@ -2060,6 +3380,64 @@ mod tests {
                     && cleared.cube_value.is_none()
                     && cleared.cube_owner.is_none()
             );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn apply_preset_preserves_all_insights_fields_and_renders_chips(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let db_id = Uuid::new_v4();
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| DecisionSearchView::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let preset = DecisionSearchPreset {
+                player_name: Some("Alice".into()),
+                database_id: Some(db_id),
+                kind: Some(DecisionKind::Checker),
+                mistake_kind: Some(MistakeKind::Checker),
+                game_plan: Some(GamePlan::Racing),
+                checker_theme: Some(CheckerTheme::Bearoff),
+                coach_note: Some(CoachNote::MissedLooseHit),
+                cube_error: None,
+                independent_only: Some(true),
+                period: Some("quarter".into()),
+                min_loss: Some(0.05),
+                score_situation: Some(ScoreSituation::GammonGo),
+            };
+            view.update(cx, |v, cx| v.apply_preset(preset, window, cx));
+            let draft = view.read(cx).draft().clone();
+            assert_eq!(draft.player, "Alice");
+            assert_eq!(draft.database_id, Some(db_id));
+            assert_eq!(draft.kind, Some(DecisionKind::Checker));
+            assert_eq!(draft.mistake_kind, Some(MistakeKind::Checker));
+            assert_eq!(draft.game_plan, Some(GamePlan::Racing));
+            assert_eq!(draft.theme, Some(CheckerTheme::Bearoff));
+            assert_eq!(draft.coach_note, Some(CoachNote::MissedLooseHit));
+            assert_eq!(draft.score_situation, Some(ScoreSituation::GammonGo));
+            assert!(draft.independent_only);
+            assert_eq!(draft.period.as_deref(), Some("quarter"));
+            assert_eq!(draft.min_loss.as_deref(), Some("0.05"));
+
+            let query = draft
+                .to_query(0.02, LossDirection::Desc, 1, 50)
+                .expect("valid query");
+            assert_eq!(query.player.as_deref(), Some("Alice"));
+            assert_eq!(query.theme, Some(CheckerTheme::Bearoff));
+            assert_eq!(query.coach_note, Some(CoachNote::MissedLooseHit));
+            assert_eq!(query.score_situation, Some(ScoreSituation::GammonGo));
+            assert_eq!(query.independent_only, Some(true));
+            assert!(query.played_from.is_some());
+
+            window.render_frame(cx);
+            assert!(window.try_find("ds-applied-filter-chips").is_some());
         })
         .unwrap();
     }

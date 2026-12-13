@@ -19,7 +19,9 @@ mod sqlite;
 pub(crate) use browse::explain as browse_explain;
 pub(crate) use browse::search_saved_positions;
 pub(crate) use filters::{
-    create_saved_filter, delete_saved_filter, list_saved_filters, update_saved_filter,
+    create_saved_decision_search, create_saved_filter, delete_saved_decision_search,
+    delete_saved_filter, list_saved_decision_searches, list_saved_filters,
+    update_saved_decision_search, update_saved_filter,
 };
 pub(crate) use routes::check_analysis_readiness;
 use routes::*;
@@ -83,6 +85,12 @@ pub struct PositionFilterDefinition {
     pub die2: Option<i32>,
     pub white_score: Option<i32>,
     pub black_score: Option<i32>,
+    /// Points still needed by the player on roll (match play only, 1..=64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<i32>,
+    /// Points still needed by the opponent (match play only, 1..=64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponent_away: Option<i32>,
     pub crawford: Option<bool>,
     pub cube_value: Option<i32>,
     pub analysis_state: Option<PositionAnalysisState>,
@@ -164,6 +172,13 @@ impl PositionFilterDefinition {
             return Err(ApiError::invalid(
                 "Match points and scores must be 0–32767 with minimum <= maximum",
             ));
+        }
+        if [self.away, self.opponent_away]
+            .into_iter()
+            .flatten()
+            .any(|n| !(1..=64).contains(&n))
+        {
+            return Err(ApiError::invalid("Away scores must be 1–64"));
         }
         if [self.die1, self.die2]
             .into_iter()
@@ -311,6 +326,79 @@ pub struct UpdatePositionFilter {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeletePositionFilter {
+    pub expected_version: i64,
+}
+
+/// Stored definition for a named Saved Decision Search inside `position_filters`
+/// (`schema_version = 1`, `scope = "decisions"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionFilterDefinition {
+    pub schema_version: i32,
+    pub scope: String,
+    #[serde(flatten)]
+    pub query: crate::recurring_mistakes::DecisionSearchQuery,
+    /// Relative period preset (e.g. `"month"`, `"quarter"`, `"year"`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<String>,
+}
+
+impl DecisionFilterDefinition {
+    pub fn from_query(
+        query: crate::recurring_mistakes::DecisionSearchQuery,
+        period: Option<String>,
+    ) -> Self {
+        Self {
+            schema_version: 1,
+            scope: "decisions".to_owned(),
+            query,
+            period: period.filter(|p| !p.trim().is_empty() && p != "all"),
+        }
+    }
+
+    pub(crate) fn validate(mut self) -> ApiResult<Self> {
+        if self.schema_version != 1 {
+            return Err(ApiError::invalid(
+                "Unsupported decision filter schema_version; expected 1",
+            ));
+        }
+        if self.scope != "decisions" {
+            return Err(ApiError::invalid(
+                "Unsupported decision filter scope; expected 'decisions'",
+            ));
+        }
+        self.period = self.period.take().and_then(|p| {
+            let trimmed = p.trim();
+            matches!(trimmed, "month" | "quarter" | "year").then(|| trimmed.to_owned())
+        });
+        crate::recurring_mistakes::validate_search_query(&self.query)?;
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedDecisionSearch {
+    pub id: Uuid,
+    pub name: String,
+    pub definition: DecisionFilterDefinition,
+    pub version: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub database_missing: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDecisionSearch {
+    pub name: String,
+    pub definition: DecisionFilterDefinition,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateDecisionSearch {
+    pub name: String,
+    pub definition: DecisionFilterDefinition,
     pub expected_version: i64,
 }
 

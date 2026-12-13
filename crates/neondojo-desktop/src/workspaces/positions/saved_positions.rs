@@ -18,12 +18,14 @@ use super::columns::{
 use super::practice_board::position_to_board_position;
 use super::saved_dialogs::{PositionDeckTransferDialog, SaveSearchDialogView};
 use super::saved_grid::{SavedPositionsGrid, SavedPositionsTableHost};
-use super::{ALL_GAME_PLANS, game_plan_label, spawn_facade_read, spawn_facade_write};
+use super::{
+    ALL_GAME_PLANS, PreviewSplitterState, game_plan_label, spawn_facade_read, spawn_facade_write,
+};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::local_state::LocalUiState;
 use crate::review::severity::SeverityStyle;
-use crate::shell::AppNotice;
+use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -38,8 +40,8 @@ use crate::ui::pagination::{
 use crate::workspaces::scope_picker::database_scope_choices;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     component::{Disableable, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
@@ -98,6 +100,8 @@ pub struct SavedFilterDraft {
     pub die2: String,
     pub white_score: String,
     pub black_score: String,
+    pub away: String,
+    pub opponent_away: String,
     pub crawford: Option<bool>,
     pub cube_value: String,
     pub position_id: String,
@@ -135,6 +139,8 @@ impl SavedFilterDraft {
             die2: def.die2.map(|v| v.to_string()).unwrap_or_default(),
             white_score: def.white_score.map(|v| v.to_string()).unwrap_or_default(),
             black_score: def.black_score.map(|v| v.to_string()).unwrap_or_default(),
+            away: def.away.map(|v| v.to_string()).unwrap_or_default(),
+            opponent_away: def.opponent_away.map(|v| v.to_string()).unwrap_or_default(),
             crawford: def.crawford,
             cube_value: def.cube_value.map(|v| v.to_string()).unwrap_or_default(),
             position_id: def.position_id.clone().unwrap_or_default(),
@@ -196,6 +202,8 @@ impl SavedFilterDraft {
 
         let white_score = opt_i32(&self.white_score, 0, 32767)?;
         let black_score = opt_i32(&self.black_score, 0, 32767)?;
+        let away = opt_i32(&self.away, 1, 64)?;
+        let opponent_away = opt_i32(&self.opponent_away, 1, 64)?;
         let cube_value = opt_i32(&self.cube_value, 1, 32768)?;
         if let Some(cv) = cube_value
             && !cv.unsigned_abs().is_power_of_two()
@@ -236,6 +244,8 @@ impl SavedFilterDraft {
             die2,
             white_score,
             black_score,
+            away,
+            opponent_away,
             crawford: self.crawford,
             cube_value,
             analysis_state: self.analysis_state,
@@ -263,6 +273,8 @@ impl SavedFilterDraft {
             }
             "white_score" => self.white_score.clear(),
             "black_score" => self.black_score.clear(),
+            "away" => self.away.clear(),
+            "opponent_away" => self.opponent_away.clear(),
             "crawford" => self.crawford = None,
             "cube_value" => self.cube_value.clear(),
             "position_id" => self.position_id.clear(),
@@ -337,6 +349,13 @@ impl SavedFilterDraft {
             "black_score",
             p("blackScore"),
             &self.black_score,
+        );
+        push_text(&mut chips, "away", p("awayOwn"), &self.away);
+        push_text(
+            &mut chips,
+            "opponent_away",
+            p("awayOpponent"),
+            &self.opponent_away,
         );
         if let Some(crawford) = self.crawford {
             chips.push(
@@ -489,6 +508,8 @@ struct SavedFilterInputs {
     die2: Entity<InputState>,
     white_score: Entity<InputState>,
     black_score: Entity<InputState>,
+    away: Entity<InputState>,
+    opponent_away: Entity<InputState>,
     cube_value: Entity<InputState>,
     position_id: Entity<InputState>,
     min_loss: Entity<DecimalInput>,
@@ -503,6 +524,7 @@ pub struct SavedPositionsView {
     persist_path: Option<PathBuf>,
     visible: bool,
     loaded_once: bool,
+    dirty: bool,
     table_focus: gpui_kit::FocusHandle,
 
     // Filters & saved searches
@@ -510,6 +532,8 @@ pub struct SavedPositionsView {
     draft: SavedFilterDraft,
     inputs: SavedFilterInputs,
     filters_expanded: bool,
+    saved_searches_open: bool,
+    score_mode_away: bool,
     invalid_filter: bool,
     databases: Vec<Database>,
     pub(super) saved_searches: SavedSearchesState,
@@ -525,6 +549,7 @@ pub struct SavedPositionsView {
     preview_id: Option<Uuid>,
     preview_details_expanded: bool,
     preview_board: Entity<BoardView>,
+    splitter: PreviewSplitterState,
 
     // 13-column layout & DataTable host
     pub(super) table_layout: SavedTableLayout,
@@ -595,6 +620,8 @@ impl SavedPositionsView {
         let die2 = make_input("1–6", window, cx);
         let white_score = localized_input("position-browser", "whiteScore", window, cx);
         let black_score = localized_input("position-browser", "blackScore", window, cx);
+        let away = make_input("1–64", window, cx);
+        let opponent_away = make_input("1–64", window, cx);
         let cube_value = make_input("1, 2, 4…", window, cx);
         let position_id = make_input("14 chars", window, cx);
         let tag = localized_input("position-browser", "tag", window, cx);
@@ -650,11 +677,15 @@ impl SavedPositionsView {
                 subscriptions.push(cx.subscribe_in(
                     &$ent,
                     window,
-                    |this, state, event: &InputEvent, _window, cx| {
-                        if matches!(event, InputEvent::Change) {
+                    |this, state, event: &InputEvent, _window, cx| match event {
+                        InputEvent::Change => {
                             this.draft.$field = state.read(cx).value().to_string();
                             cx.notify();
                         }
+                        InputEvent::PressEnter { .. } => {
+                            this.apply_draft(cx);
+                        }
+                        _ => {}
                     },
                 ));
             };
@@ -670,10 +701,33 @@ impl SavedPositionsView {
         bind_text!(die2, die2);
         bind_text!(white_score, white_score);
         bind_text!(black_score, black_score);
+        bind_text!(away, away);
+        bind_text!(opponent_away, opponent_away);
         bind_text!(cube_value, cube_value);
         bind_text!(position_id, position_id);
         bind_text!(tag, tag);
         bind_text!(comment, comment);
+
+        let min_loss_state = min_loss.read(cx).input_state().clone();
+        subscriptions.push(cx.subscribe_in(
+            &min_loss_state,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.apply_draft(cx);
+                }
+            },
+        ));
+        let max_loss_state = max_loss.read(cx).input_state().clone();
+        subscriptions.push(cx.subscribe_in(
+            &max_loss_state,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.apply_draft(cx);
+                }
+            },
+        ));
 
         let inputs = SavedFilterInputs {
             q,
@@ -687,6 +741,8 @@ impl SavedPositionsView {
             die2,
             white_score,
             black_score,
+            away,
+            opponent_away,
             cube_value,
             position_id,
             min_loss,
@@ -711,16 +767,21 @@ impl SavedPositionsView {
             this.sync_table(cx);
         }));
 
+        let splitter = PreviewSplitterState::new(persist_path.clone(), cx);
+
         let view = Self {
             facade,
             persist_path,
             visible: false,
             loaded_once: false,
+            dirty: false,
             table_focus: cx.focus_handle(),
             definition,
             draft,
             inputs,
             filters_expanded: false,
+            saved_searches_open: false,
+            score_mode_away: false,
             invalid_filter: false,
             databases: Vec::new(),
             saved_searches: SavedSearchesState::default(),
@@ -734,6 +795,7 @@ impl SavedPositionsView {
             preview_id: None,
             preview_details_expanded: false,
             preview_board,
+            splitter,
             table_layout,
             table_state,
             table_host,
@@ -760,6 +822,20 @@ impl SavedPositionsView {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
+    fn move_preview_to(&mut self, next: usize, cx: &mut Context<Self>) {
+        let Some(hit) = self.items.get(next) else {
+            return;
+        };
+        self.preview_id = Some(hit.position.id);
+        self.table_state.update(cx, |t, cx| {
+            t.set_selected_row(next, cx);
+            t.scroll_to_row(next, cx);
+        });
+        self.table_host.update(cx, |_, cx| cx.notify());
+        self.sync_preview_board(cx);
+        cx.notify();
+    }
+
     fn handle_table_key_down(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
@@ -774,31 +850,29 @@ impl SavedPositionsView {
             .and_then(|id| self.items.iter().position(|h| h.position.id == id))
             .unwrap_or(0);
         match event.keystroke.key.as_str() {
-            "up" => {
-                let next = current.saturating_sub(1);
-                self.preview_id = Some(self.items[next].position.id);
-                self.sync_preview_board(cx);
+            "up" | "k" => {
+                self.move_preview_to(current.saturating_sub(1), cx);
                 cx.stop_propagation();
-                cx.notify();
             }
-            "down" => {
-                let next = (current + 1).min(self.items.len() - 1);
-                self.preview_id = Some(self.items[next].position.id);
-                self.sync_preview_board(cx);
+            "down" | "j" => {
+                self.move_preview_to((current + 1).min(self.items.len() - 1), cx);
                 cx.stop_propagation();
-                cx.notify();
             }
             "home" => {
-                self.preview_id = Some(self.items[0].position.id);
-                self.sync_preview_board(cx);
+                self.move_preview_to(0, cx);
                 cx.stop_propagation();
-                cx.notify();
             }
             "end" => {
-                self.preview_id = Some(self.items[self.items.len() - 1].position.id);
-                self.sync_preview_board(cx);
+                self.move_preview_to(self.items.len() - 1, cx);
                 cx.stop_propagation();
-                cx.notify();
+            }
+            "space" => {
+                if let Some(hit) = self.items.get(current) {
+                    let id = hit.position.id;
+                    let checked = !self.selected_ids.contains(&id);
+                    self.toggle_selection(&[id], checked, cx);
+                    cx.stop_propagation();
+                }
             }
             "enter" => {
                 if let Some(hit) = self.items.get(current) {
@@ -817,20 +891,47 @@ impl SavedPositionsView {
         let became_visible = visible && !self.visible;
         self.visible = visible;
         if visible {
+            self.splitter.reload(cx);
             if self.facade.is_none() {
                 self.facade = cx
                     .try_global::<DesktopAppContext>()
                     .and_then(|c| c.facade());
             }
-            if self.facade.is_some() && (became_visible || !self.loaded_once) {
-                if !self.loaded_once {
-                    self.loaded_once = true;
+            if self.facade.is_some() && (became_visible || !self.loaded_once || self.dirty) {
+                let refresh_meta = !self.loaded_once || self.dirty;
+                self.loaded_once = true;
+                self.dirty = false;
+                if refresh_meta {
                     self.load_metadata(cx);
                 }
                 self.load_page(self.page, cx);
             }
         }
         cx.notify();
+    }
+
+    /// Marks metadata and results stale after library, analysis, or annotation
+    /// mutations; reloads immediately when visible, or on next `set_visible(true)`.
+    pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.visible && self.facade.is_some() {
+            self.dirty = false;
+            self.load_metadata(cx);
+            self.load_page(self.page, cx);
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    pub fn reload_preview_width(&mut self, cx: &mut Context<Self>) {
+        self.splitter.reload(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_preview_bookmark_shortcut(&mut self, cx: &mut Context<Self>) {
+        if let Some(hit) = self.active_preview() {
+            let id = hit.position.id;
+            self.batch_remove(vec![id], cx);
+        }
     }
 
     /// Public getters/mutators for headless tests and workspace coordination.
@@ -978,6 +1079,8 @@ impl SavedPositionsView {
         set_val!(self.inputs.die2, self.draft.die2);
         set_val!(self.inputs.white_score, self.draft.white_score);
         set_val!(self.inputs.black_score, self.draft.black_score);
+        set_val!(self.inputs.away, self.draft.away);
+        set_val!(self.inputs.opponent_away, self.draft.opponent_away);
         set_val!(self.inputs.cube_value, self.draft.cube_value);
         set_val!(self.inputs.position_id, self.draft.position_id);
         set_val!(self.inputs.tag, self.draft.tag);
@@ -1483,7 +1586,7 @@ impl SavedPositionsView {
                 target_ids,
                 names,
                 busy.clone(),
-                parent,
+                Some(parent),
                 window,
                 cx,
             )
@@ -1526,19 +1629,32 @@ impl SavedPositionsView {
         }
     }
 
-    fn open_position_editor(
+    pub(super) fn open_position_editor(
         &mut self,
         source: Option<Uuid>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let view = cx.entity();
-        crate::workspaces::position_editor::open(
+        let view_stay = view.clone();
+        crate::workspaces::position_editor::open_with_stay(
             source,
             move |position, cx| {
                 view.update(cx, |view, cx| {
                     view.load_page(1, cx);
                     view.emit_open_position(position.match_uuid, position.game_no, position.id, cx);
+                });
+            },
+            move |_position, cx| {
+                view_stay.update(cx, |view, cx| {
+                    view.load_page(1, cx);
+                    cx.emit(SavedPositionsEvent::ShowNotice(AppNotice {
+                        id: SharedString::from("position-editor-saved"),
+                        kind: BannerKind::Success,
+                        title: None,
+                        message: AppNoticeText::localized("position-editor", "savedNotice"),
+                        dismissible: true,
+                    }));
                 });
             },
             window,
@@ -1592,47 +1708,53 @@ impl SavedPositionsView {
             );
         }
 
-        // Saved searches strip
-        let mut saved_bar = div()
-            .id("saved-searches-bar")
-            .test_support()
-            .h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_label()
-                    .text_color(p.muted)
-                    .child(pb("savedSearches")),
-            );
+        let has_saved_searches = !self.saved_searches.items.is_empty();
+        let show_saved_bar = has_saved_searches || self.saved_searches_open;
 
-        for item in &self.saved_searches.items {
-            let item_id = item.id;
-            let ent_pick = ent.clone();
-            let mut lbl = item.name.clone();
-            if item.database_missing {
-                lbl.push_str(&format!(" · {}", pb("missing")));
+        // Saved searches strip (only shown when saved searches exist or user opens it)
+        let saved_bar = show_saved_bar.then(|| {
+            let mut bar = div()
+                .id("saved-searches-bar")
+                .test_support()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .pt(px(6.0))
+                .border_t_1()
+                .border_color(p.border)
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(pb("savedSearches")),
+                );
+
+            for item in &self.saved_searches.items {
+                let item_id = item.id;
+                let ent_pick = ent.clone();
+                let mut lbl = item.name.clone();
+                if item.database_missing {
+                    lbl.push_str(&format!(" · {}", pb("missing")));
+                }
+                bar = bar.child(
+                    crate::ui::panel_toggle(
+                        SharedString::from(format!("saved-search-{item_id}")),
+                        lbl,
+                        None,
+                        self.saved_searches.active_id == Some(item_id),
+                    )
+                    .disabled(self.saved_searches.busy)
+                    .on_click(move |&checked, window, cx| {
+                        ent_pick.update(cx, |v, cx| {
+                            let next = checked.then_some(item_id);
+                            v.choose_saved_search(next, window, cx);
+                        });
+                    }),
+                );
             }
-            saved_bar = saved_bar.child(
-                crate::ui::panel_toggle(
-                    SharedString::from(format!("saved-search-{item_id}")),
-                    lbl,
-                    None,
-                    self.saved_searches.active_id == Some(item_id),
-                )
-                .disabled(self.saved_searches.busy)
-                .on_click(move |&checked, window, cx| {
-                    ent_pick.update(cx, |v, cx| {
-                        let next = checked.then_some(item_id);
-                        v.choose_saved_search(next, window, cx);
-                    });
-                }),
-            );
-        }
 
-        saved_bar = saved_bar
-            .child(
+            bar.child(
                 ActionButton::new("saved-search-save-btn")
                     .icon(ActionIconName::Save)
                     .label(pb("saveCurrent"))
@@ -1672,9 +1794,43 @@ impl SavedPositionsView {
                             ent_rel.update(cx, |v, cx| v.load_metadata(cx));
                         }
                     }),
-            );
+            )
+        });
 
-        // Top primary search row
+        let more_count = {
+            let d = &self.draft;
+            [
+                !d.match_name.trim().is_empty(),
+                !d.tournament.trim().is_empty(),
+                !d.round.trim().is_empty(),
+                !d.match_points_min.trim().is_empty(),
+                !d.match_points_max.trim().is_empty(),
+                d.game_plan.is_some(),
+                !d.die1.trim().is_empty() || !d.die2.trim().is_empty(),
+                !d.white_score.trim().is_empty(),
+                !d.black_score.trim().is_empty(),
+                !d.away.trim().is_empty(),
+                !d.opponent_away.trim().is_empty(),
+                d.crawford.is_some(),
+                !d.cube_value.trim().is_empty(),
+                !d.position_id.trim().is_empty(),
+                d.analysis_state.is_some(),
+                !d.min_loss.trim().is_empty(),
+                !d.max_loss.trim().is_empty(),
+                !d.tag.trim().is_empty(),
+                !d.comment.trim().is_empty(),
+            ]
+            .into_iter()
+            .filter(|&b| b)
+            .count()
+        };
+        let more_label = if more_count > 0 {
+            format!("{} ({more_count})", pb("filters"))
+        } else {
+            pb("filters").to_owned()
+        };
+
+        // Compact single primary search row: q + player + database + Search + More filters (n) + Save/Saved + Clear
         let search_row = div()
             .h_flex()
             .flex_wrap()
@@ -1682,14 +1838,15 @@ impl SavedPositionsView {
             .gap(px(8.0))
             .child(
                 div()
-                    .w(px(200.0))
+                    .w(px(190.0))
                     .child(Input::new(&self.inputs.q).id("saved-filter-q")),
             )
             .child(
                 div()
-                    .w(px(160.0))
+                    .w(px(150.0))
                     .child(Input::new(&self.inputs.player).id("saved-filter-player")),
             )
+            .child(db_bar)
             .child(
                 ActionButton::new("saved-filter-search-btn")
                     .icon(ActionIconName::Search)
@@ -1705,7 +1862,7 @@ impl SavedPositionsView {
             .child(
                 crate::ui::panel_toggle(
                     "saved-filter-toggle-more",
-                    pb("filters"),
+                    more_label,
                     Some(ActionIconName::Filter),
                     self.filters_expanded,
                 )
@@ -1719,6 +1876,20 @@ impl SavedPositionsView {
                     }
                 }),
             )
+            .when(!has_saved_searches, |row| {
+                let ent_save = ent.clone();
+                row.child(
+                    ActionButton::new("saved-search-save-btn")
+                        .icon(ActionIconName::Save)
+                        .tooltip(pb("saveCurrent"))
+                        .compact()
+                        .disabled(self.saved_searches.busy)
+                        .palette(p)
+                        .on_click(move |_, window, cx| {
+                            ent_save.update(cx, |v, cx| v.open_save_search_dialog(window, cx));
+                        }),
+                )
+            })
             .child(
                 ActionButton::new("saved-filter-clear-btn")
                     .icon(ActionIconName::Clear)
@@ -1873,19 +2044,50 @@ impl SavedPositionsView {
                                 .into_any_element(),
                         ))
                         .child(field_box(
-                            pb("whiteScore"),
-                            div()
-                                .w(px(84.0))
-                                .child(Input::new(&self.inputs.white_score).id("sf-w-score"))
+                            pb("score"),
+                            RadioGroup::horizontal("sf-score-mode-group")
+                                .flex_none()
+                                .selected_index(Some(usize::from(self.score_mode_away)))
+                                .child(pb("scoreModeRaw"))
+                                .child(pb("scoreModeAway"))
+                                .on_change(cx.listener(|view, &index: &usize, _, cx| {
+                                    view.score_mode_away = index == 1;
+                                    cx.notify();
+                                }))
                                 .into_any_element(),
                         ))
-                        .child(field_box(
-                            pb("blackScore"),
-                            div()
-                                .w(px(84.0))
-                                .child(Input::new(&self.inputs.black_score).id("sf-b-score"))
-                                .into_any_element(),
-                        ))
+                        .when(!self.score_mode_away, |row| {
+                            row.child(field_box(
+                                pb("whiteScore"),
+                                div()
+                                    .w(px(84.0))
+                                    .child(Input::new(&self.inputs.white_score).id("sf-w-score"))
+                                    .into_any_element(),
+                            ))
+                            .child(field_box(
+                                pb("blackScore"),
+                                div()
+                                    .w(px(84.0))
+                                    .child(Input::new(&self.inputs.black_score).id("sf-b-score"))
+                                    .into_any_element(),
+                            ))
+                        })
+                        .when(self.score_mode_away, |row| {
+                            row.child(field_box(
+                                pb("awayOwn"),
+                                div()
+                                    .w(px(76.0))
+                                    .child(Input::new(&self.inputs.away).id("sf-away"))
+                                    .into_any_element(),
+                            ))
+                            .child(field_box(
+                                pb("awayOpponent"),
+                                div()
+                                    .w(px(76.0))
+                                    .child(Input::new(&self.inputs.opponent_away).id("sf-opp-away"))
+                                    .into_any_element(),
+                            ))
+                        })
                         .child(field_box(pb("crawford"), crawford_row.into_any_element()))
                         .child(field_box(
                             pb("cube"),
@@ -1978,15 +2180,15 @@ impl SavedPositionsView {
 
         let mut container = div()
             .v_flex()
-            .gap(px(8.0))
-            .p(px(10.0))
+            .flex_shrink_0()
+            .gap(px(6.0))
+            .p(px(8.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
             .child(search_row)
-            .child(db_bar)
-            .child(saved_bar)
+            .when_some(saved_bar, |this, bar| this.child(bar))
             .child(chip_strip);
 
         if self.invalid_filter {
@@ -2322,9 +2524,11 @@ impl SavedPositionsView {
 
         let mut wrapper = div()
             .v_flex()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .flex_1()
             .min_w(px(0.0))
+            .min_h(px(0.0))
+            .h_full()
             .child(toolbar)
             .when_some(picker_drawer, |this, drawer| this.child(drawer));
 
@@ -2484,10 +2688,14 @@ impl SavedPositionsView {
                 .child(
                     div()
                         .id("saved-positions-table-focus")
+                        .test_support()
                         .role(gpui_kit::accesskit::Role::Grid)
                         .aria_label(pb("title"))
+                        .v_flex()
+                        .flex_1()
                         .w_full()
                         .min_w_0()
+                        .min_h(px(0.0))
                         .rounded(px(8.0))
                         .border_1()
                         .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
@@ -2553,11 +2761,13 @@ impl SavedPositionsView {
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
         let ent = cx.entity();
 
+        let preview_w = px(self.splitter.width);
         let Some(hit) = self.active_preview() else {
             return div()
                 .id("saved-preview-empty")
-                .w(px(420.0))
+                .w(preview_w)
                 .flex_shrink_0()
+                .h_full()
                 .p(px(14.0))
                 .rounded(px(8.0))
                 .border_1()
@@ -2588,11 +2798,11 @@ impl SavedPositionsView {
             .id("saved-positions-preview-pane")
             .test_support()
             .v_flex()
-            .gap(px(10.0))
-            .w(gpui_kit::relative(0.34))
-            .min_w(px(420.0))
-            .max_w(px(920.0))
+            .gap(px(8.0))
+            .w(preview_w)
             .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
             .p(px(12.0))
             .rounded(px(8.0))
             .border_1()
@@ -2664,12 +2874,13 @@ impl SavedPositionsView {
                     .h(px(270.0))
                     .child(self.preview_board.clone()),
             )
-            // Primary actions
+            // Primary actions (compact single-row bar matching Decision Search & Similar)
             .child(
                 div()
                     .h_flex()
                     .flex_wrap()
-                    .gap(px(6.0))
+                    .items_center()
+                    .gap(px(4.0))
                     .child(
                         ActionButton::new("saved-preview-open-analysis")
                             .icon(ActionIconName::Analysis)
@@ -2685,7 +2896,8 @@ impl SavedPositionsView {
                     .child(
                         ActionButton::new("saved-preview-edit-position")
                             .icon(ActionIconName::Edit)
-                            .label(I18n::t(locale, "position-editor", "edit"))
+                            .tooltip(I18n::t(locale, "position-editor", "edit"))
+                            .compact()
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 ent_edit.update(cx, |v, cx| {
@@ -2696,7 +2908,8 @@ impl SavedPositionsView {
                     .child(
                         ActionButton::new("saved-preview-find-similar")
                             .icon(ActionIconName::Similar)
-                            .label(pb("findSimilar"))
+                            .tooltip(pb("findSimilar"))
+                            .compact()
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 let pos = hit_pos.clone();
@@ -2712,7 +2925,8 @@ impl SavedPositionsView {
                     .child(
                         ActionButton::new("saved-preview-add-deck")
                             .icon(ActionIconName::Deck)
-                            .label(pb("addToDeck"))
+                            .tooltip(pb("addToDeck"))
+                            .compact()
                             .palette(p)
                             .on_click(move |_, window, cx| {
                                 ent_deck.update(cx, |v, cx| {
@@ -2817,28 +3031,30 @@ impl SavedPositionsView {
                 .border_t_1()
                 .border_color(p.border)
                 .child(
-                    ActionButton::new("saved-preview-edit-tags")
-                        .icon(ActionIconName::Tags)
-                        .label(I18n::t(locale, "annotation", "editPositionTags"))
-                        .palette(p)
-                        .disabled(self.facade.is_none())
-                        .on_click(move |_, window, cx| {
-                            let Some(facade) = ent.read(cx).facade.clone() else {
-                                return;
-                            };
-                            let parent = ent.clone();
-                            crate::ui::tags::open_record_tags(
-                                AnnotationKind::Position,
-                                hit_id,
-                                I18n::t(current_locale(cx), "annotation", "editPositionTags"),
-                                facade,
-                                move |cx| {
-                                    parent.update(cx, |view, cx| view.load_page(view.page, cx))
-                                },
-                                window,
-                                cx,
-                            );
-                        }),
+                    div().h_flex().child(
+                        ActionButton::new("saved-preview-edit-tags")
+                            .icon(ActionIconName::Tags)
+                            .label(I18n::t(locale, "annotation", "editPositionTags"))
+                            .palette(p)
+                            .disabled(self.facade.is_none())
+                            .on_click(move |_, window, cx| {
+                                let Some(facade) = ent.read(cx).facade.clone() else {
+                                    return;
+                                };
+                                let parent = ent.clone();
+                                crate::ui::tags::open_record_tags(
+                                    AnnotationKind::Position,
+                                    hit_id,
+                                    I18n::t(current_locale(cx), "annotation", "editPositionTags"),
+                                    facade,
+                                    move |cx| {
+                                        parent.update(cx, |view, cx| view.load_page(view.page, cx))
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    ),
                 );
             if !hit.tags.is_empty() {
                 let mut tag_row = div().h_flex().flex_wrap().gap(px(4.0));
@@ -2856,11 +3072,12 @@ impl SavedPositionsView {
                 .iter()
                 .filter(|n| !n.comment_excerpt.trim().is_empty())
             {
+                let scope_label = localized_note_scope(locale, &note.scope);
                 notes_box = notes_box.child(
                     div()
                         .text_meta()
                         .text_color(p.text)
-                        .child(format!("[{}] {}", note.scope, note.comment_excerpt)),
+                        .child(format!("{scope_label}: {}", note.comment_excerpt)),
                 );
             }
             pane = pane.child(notes_box);
@@ -2921,31 +3138,51 @@ impl Render for SavedPositionsView {
             .id("saved-positions-workspace")
             .test_support()
             .v_flex()
-            .gap(px(12.0))
-            .w_full()
-            .flex_1()
-            .child(
-                div().h_flex().justify_end().child(
-                    ActionButton::new("saved-new-position")
-                        .icon(ActionIconName::Add)
-                        .label(I18n::t(locale, "position-editor", "new"))
-                        .palette(p)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.open_position_editor(None, window, cx)
-                        })),
-                ),
+            .gap(px(8.0))
+            .size_full()
+            .min_h(px(0.0))
+            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
+                if v.splitter.on_mouse_move(ev, cx) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                    if v.splitter.on_mouse_up(cx) {
+                        cx.notify();
+                    }
+                }),
             )
             .child(self.render_filter_controls(p, locale, window, cx))
             .child(
                 div()
                     .h_flex()
-                    .items_start()
-                    .gap(px(14.0))
+                    .items_stretch()
+                    .gap(px(4.0))
                     .w_full()
                     .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
                     .child(self.render_table_section(p, locale, cx))
+                    .child(self.splitter.render_handle(
+                        "saved-preview-splitter",
+                        p,
+                        locale,
+                        |v| &mut v.splitter,
+                        cx,
+                    ))
                     .child(self.render_preview_pane(p, locale, cx)),
             )
+    }
+}
+
+fn localized_note_scope(locale: Locale, scope: &str) -> &str {
+    match scope.trim().to_ascii_lowercase().as_str() {
+        "position" => I18n::t(locale, "position-browser", "noteScopePosition"),
+        "game" => I18n::t(locale, "position-browser", "noteScopeGame"),
+        "match" => I18n::t(locale, "position-browser", "noteScopeMatch"),
+        _ => scope,
     }
 }
 
@@ -3034,9 +3271,14 @@ mod tests {
                 },
                 cx,
                 |window, cx| {
-                    let saved = cx.new(|cx| SavedPositionsView::new(None, window, cx));
-                    view.set(saved.clone()).ok().unwrap();
-                    cx.new(|cx| Root::new(saved, window, cx))
+                    let ws = cx.new(|cx| {
+                        crate::workspaces::positions::PositionsWorkspace::new_with_persist_path(
+                            None, window, cx,
+                        )
+                    });
+                    let saved = ws.read(cx).saved_view().clone();
+                    view.set(saved).ok().unwrap();
+                    cx.new(|cx| Root::new(ws, window, cx))
                 },
             )
             .unwrap()

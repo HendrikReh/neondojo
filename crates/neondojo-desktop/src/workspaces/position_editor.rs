@@ -36,7 +36,7 @@ use neondojo_board::{BoardPosition, BoardView, borne_off_counts, pip_counts};
 use neondojo_i18n::{I18n, Locale};
 use neondojo_rules::backgammon::{
     board::{initial_board, validate, validate_active},
-    ids::{decode_board, position_id},
+    ids::{Field as MatchIdField, MatchId, decode_board, position_id},
 };
 use std::{rc::Rc, time::Duration};
 use uuid::Uuid;
@@ -178,6 +178,7 @@ struct PositionEditor {
     tool: Tool,
     drag_source: Option<i32>,
     undo: Vec<[i32; 26]>,
+    redo: Vec<[i32; 26]>,
     board: Entity<BoardView>,
     editing: bool,
     ready: bool,
@@ -187,6 +188,7 @@ struct PositionEditor {
     copy_generation: u64,
     facade: BackendFacade,
     on_saved: SavedCallback,
+    on_saved_stay: Option<SavedCallback>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -298,12 +300,8 @@ impl PositionEditor {
         self.changed(cx);
     }
 
-    fn copy_position_id(&mut self, cx: &mut Context<Self>) {
-        if !self.ready || validate_active(&self.setup.board).is_err() {
-            return;
-        }
-        let pid = position_id(&self.setup.board, self.setup.player);
-        cx.write_to_clipboard(ClipboardItem::new_string(pid));
+    fn copy_text_with_feedback(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.copy_generation = self.copy_generation.wrapping_add(1);
         let generation = self.copy_generation;
         self.copied_pid = true;
@@ -322,14 +320,81 @@ impl PositionEditor {
         .detach();
     }
 
+    fn copy_position_id(&mut self, cx: &mut Context<Self>) {
+        if !self.ready || validate_active(&self.setup.board).is_err() {
+            return;
+        }
+        let pid = position_id(&self.setup.board, self.setup.player);
+        self.copy_text_with_feedback(pid, cx);
+    }
+
+    fn copy_full_gnubg_id(&mut self, cx: &mut Context<Self>) {
+        if !self.ready || validate_active(&self.setup.board).is_err() {
+            return;
+        }
+        let setup = self
+            .setup_from_inputs(cx)
+            .unwrap_or_else(|_| self.setup.clone());
+        let full = format!(
+            "{}:{}",
+            position_id(&setup.board, setup.player),
+            setup.match_id()
+        );
+        self.copy_text_with_feedback(full, cx);
+    }
+
+    fn copy_xgid(&mut self, cx: &mut Context<Self>) {
+        if !self.ready || validate_active(&self.setup.board).is_err() {
+            return;
+        }
+        let setup = self
+            .setup_from_inputs(cx)
+            .unwrap_or_else(|_| self.setup.clone());
+        self.copy_text_with_feedback(format_xgid(&setup), cx);
+    }
+
     fn undo_board(&mut self, cx: &mut Context<Self>) {
         if !self.ready || self.busy.is_busy_cx(cx) {
             return;
         }
         if let Some(board) = self.undo.pop() {
-            self.setup.board = board;
+            self.redo
+                .push(std::mem::replace(&mut self.setup.board, board));
             self.changed(cx);
         }
+    }
+
+    fn redo_board(&mut self, cx: &mut Context<Self>) {
+        if !self.ready || self.busy.is_busy_cx(cx) {
+            return;
+        }
+        if let Some(board) = self.redo.pop() {
+            self.undo
+                .push(std::mem::replace(&mut self.setup.board, board));
+            self.changed(cx);
+        }
+    }
+
+    fn swap_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || self.busy.is_busy_cx(cx) {
+            return;
+        }
+        let mut setup = self
+            .setup_from_inputs(cx)
+            .unwrap_or_else(|_| self.setup.clone());
+        self.undo.push(self.setup.board);
+        self.redo.clear();
+        setup.board = flip_board_colors(&setup.board);
+        setup.player = 1 - setup.player;
+        setup.scores.swap(0, 1);
+        setup.cube_owner = match setup.cube_owner {
+            0 => 1,
+            1 => 0,
+            other => other,
+        };
+        self.setup = setup;
+        self.sync_inputs_preserving_name(window, cx);
+        self.changed(cx);
     }
 
     fn handle_key_down(
@@ -342,19 +407,53 @@ impl PositionEditor {
             return;
         }
         let stroke = &event.keystroke;
-        if stroke.modifiers.platform
-            && !stroke.modifiers.shift
-            && !stroke.modifiers.alt
-            && !stroke.modifiers.control
-        {
-            if stroke.key == "enter" {
+        if stroke.modifiers.platform && !stroke.modifiers.alt && !stroke.modifiers.control {
+            if !stroke.modifiers.shift && stroke.key == "enter" {
                 cx.stop_propagation();
-                self.submit_now(window, cx);
-            } else if stroke.key.eq_ignore_ascii_case("z") && !self.any_input_focused(window, cx) {
+                self.submit_now(true, window, cx);
+                return;
+            }
+            if stroke.key.eq_ignore_ascii_case("z") && !self.any_input_focused(window, cx) {
                 cx.stop_propagation();
-                self.undo_board(cx);
+                if stroke.modifiers.shift {
+                    self.redo_board(cx);
+                } else {
+                    self.undo_board(cx);
+                }
+                return;
             }
         }
+        if !stroke.modifiers.platform
+            && !stroke.modifiers.control
+            && !stroke.modifiers.alt
+            && !self.any_input_focused(window, cx)
+        {
+            let next_tool = match stroke.key.to_ascii_lowercase().as_str() {
+                "1" | "w" => Some(Tool::White),
+                "2" | "b" => Some(Tool::Black),
+                "3" | "x" => Some(Tool::Remove),
+                _ => None,
+            };
+            if let Some(tool) = next_tool {
+                self.tool = tool;
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }
+    }
+
+    fn sync_inputs_preserving_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setup = &self.setup;
+        let dice = if setup.dice == [0, 0] {
+            String::new()
+        } else {
+            format!("{} {}", setup.dice[0], setup.dice[1])
+        };
+        self.set_field_value(Field::Dice, dice, window, cx);
+        self.set_field_value(Field::Length, setup.length.to_string(), window, cx);
+        self.set_field_value(Field::WhiteScore, setup.scores[0].to_string(), window, cx);
+        self.set_field_value(Field::BlackScore, setup.scores[1].to_string(), window, cx);
+        self.set_field_value(Field::CubeValue, setup.cube_value.to_string(), window, cx);
     }
     fn initialize_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let setup = &self.setup;
@@ -462,26 +561,32 @@ impl PositionEditor {
         if self.ready && !self.busy.is_busy_cx(cx) && board != self.setup.board {
             self.undo
                 .push(std::mem::replace(&mut self.setup.board, board));
+            self.redo.clear();
             self.changed(cx);
         }
     }
 
-    fn load_position_id(&mut self, cx: &mut Context<Self>) {
+    fn load_position_id(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready || self.busy.is_busy_cx(cx) {
             return;
         }
         let value = self.inputs[Field::PositionId as usize].read(cx).value();
-        // The Match ID supplies the selected player's perspective to the decoder.
-        let board = decode_board(value.trim(), &self.setup.match_id())
-            .ok()
-            .and_then(|points| points.try_into().ok());
-        let Some(board) = board else {
+        let fallback = self
+            .setup_from_inputs(cx)
+            .unwrap_or_else(|_| self.setup.clone());
+        let Some(parsed) = parse_position_input(&value, &fallback) else {
             let locale = current_locale(cx);
             self.error = Some(I18n::t(locale, "library", "invalidPositionId").into());
             cx.notify();
             return;
         };
-        self.replace_board(board, cx);
+        if parsed.board != self.setup.board {
+            self.undo.push(self.setup.board);
+            self.redo.clear();
+        }
+        self.setup = parsed;
+        self.sync_inputs_preserving_name(window, cx);
+        self.changed(cx);
     }
 
     fn board_point(&self, position: Point<Pixels>, cx: &App) -> Option<i32> {
@@ -544,10 +649,19 @@ impl PositionEditor {
     }
 
     fn submit(&mut self, _event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.submit_now(window, cx);
+        self.submit_now(true, window, cx);
     }
 
-    fn submit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_and_stay(
+        &mut self,
+        _event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_now(false, window, cx);
+    }
+
+    fn submit_now(&mut self, close_and_open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready || self.busy.is_busy_cx(cx) {
             return;
         }
@@ -595,8 +709,12 @@ impl PositionEditor {
                 editor.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(position)) => {
-                        window.close_dialog(cx);
-                        (editor.on_saved)(&position, cx);
+                        if close_and_open {
+                            window.close_dialog(cx);
+                            (editor.on_saved)(&position, cx);
+                        } else if let Some(stay_cb) = &editor.on_saved_stay {
+                            stay_cb(&position, cx);
+                        }
                     }
                     Ok(Err(err)) => editor.error = Some(format_domain_error(locale, &err).into()),
                     Err(err) => editor.error = Some(format_task_interruption(locale, &err).into()),
@@ -746,16 +864,36 @@ impl Render for PositionEditor {
             .child(
                 div()
                     .h_flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .child(
                         ActionButton::new("position-editor-undo")
                             .icon(ActionIconName::Undo)
-                            .label(t("undo"))
                             .tooltip(format!("{} (⌘Z)", t("undo")))
+                            .compact()
                             .palette(p)
                             .disabled(busy || self.undo.is_empty())
                             .on_click(cx.listener(|editor, _, _, cx| editor.undo_board(cx))),
+                    )
+                    .child(
+                        ActionButton::new("position-editor-redo")
+                            .icon(ActionIconName::Next)
+                            .tooltip(format!("{} (⌘⇧Z)", t("redo")))
+                            .compact()
+                            .palette(p)
+                            .disabled(busy || self.redo.is_empty())
+                            .on_click(cx.listener(|editor, _, _, cx| editor.redo_board(cx))),
+                    )
+                    .child(
+                        ActionButton::new("position-editor-swap-colors")
+                            .icon(ActionIconName::Refresh)
+                            .label(t("swapColors"))
+                            .palette(p)
+                            .disabled(busy || board_is_empty)
+                            .on_click(cx.listener(|editor, _, window, cx| {
+                                editor.swap_colors(window, cx);
+                            })),
                     )
                     .child(
                         ActionButton::new("position-editor-opening")
@@ -778,6 +916,37 @@ impl Render for PositionEditor {
                             ),
                     ),
             );
+
+        let templates_row = div()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0))
+            .child(div().text_meta().text_color(p.muted).child(t("templates")))
+            .child(preset_chip(
+                "position-editor-tpl-bearoff".into(),
+                t("templateBearoff").into(),
+                self.setup.board == template_bearoff(),
+                busy,
+                p,
+                cx.listener(|editor, _, _, cx| editor.replace_board(template_bearoff(), cx)),
+            ))
+            .child(preset_chip(
+                "position-editor-tpl-holding".into(),
+                t("templateHolding").into(),
+                self.setup.board == template_holding(),
+                busy,
+                p,
+                cx.listener(|editor, _, _, cx| editor.replace_board(template_holding(), cx)),
+            ))
+            .child(preset_chip(
+                "position-editor-tpl-backgame".into(),
+                t("templateBackgame").into(),
+                self.setup.board == template_backgame(),
+                busy,
+                p,
+                cx.listener(|editor, _, _, cx| editor.replace_board(template_backgame(), cx)),
+            ));
 
         let checker_chip = |label: &'static str, count: i32, pip_count: i32, is_white: bool| {
             let valid = count_valid(count);
@@ -946,7 +1115,9 @@ impl Render for PositionEditor {
                             .label(t("loadBoard"))
                             .palette(p)
                             .disabled(busy || position_id_str.trim().is_empty())
-                            .on_click(cx.listener(|editor, _, _, cx| editor.load_position_id(cx))),
+                            .on_click(cx.listener(|editor, _, window, cx| {
+                                editor.load_position_id(window, cx)
+                            })),
                     ),
             )
             .child(
@@ -1107,14 +1278,15 @@ impl Render for PositionEditor {
                             .v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(10.0))
+                            .gap(px(8.0))
                             .child(board_controls)
+                            .child(templates_row)
                             .child(
                                 div()
                                     .id("position-editor-board-target")
                                     .test_support()
                                     .w_full()
-                                    .h(px(436.0))
+                                    .h(px(392.0))
                                     .rounded(px(8.0))
                                     .overflow_hidden()
                                     .border_1()
@@ -1172,7 +1344,42 @@ impl Render for PositionEditor {
                                                         false,
                                                     )),
                                             )
-                                            .child(copy_pid_pill),
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap(px(4.0))
+                                                    .child(copy_pid_pill)
+                                                    .child(
+                                                        ActionButton::new(
+                                                            "position-editor-copy-full-id",
+                                                        )
+                                                        .icon(ActionIconName::Copy)
+                                                        .label(t("copyFullId"))
+                                                        .disabled(busy || !board_valid)
+                                                        .palette(p)
+                                                        .on_click(cx.listener(
+                                                            |editor, _, _, cx| {
+                                                                editor.copy_full_gnubg_id(cx);
+                                                            },
+                                                        )),
+                                                    )
+                                                    .child(
+                                                        ActionButton::new(
+                                                            "position-editor-copy-xgid",
+                                                        )
+                                                        .icon(ActionIconName::Copy)
+                                                        .label(t("copyXgid"))
+                                                        .disabled(busy || !board_valid)
+                                                        .palette(p)
+                                                        .on_click(cx.listener(
+                                                            |editor, _, _, cx| {
+                                                                editor.copy_xgid(cx);
+                                                            },
+                                                        )),
+                                                    ),
+                                            ),
                                     )
                                     .child(
                                         div().text_meta().text_color(p.muted).child(t("boardHint")),
@@ -1206,6 +1413,16 @@ impl Render for PositionEditor {
                             .disabled(busy)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
+                    .when(self.on_saved_stay.is_some(), |footer| {
+                        footer.child(
+                            ActionButton::new("position-editor-save-stay")
+                                .icon(ActionIconName::Save)
+                                .label(t("saveAndStay"))
+                                .palette(p)
+                                .disabled(busy)
+                                .on_click(cx.listener(Self::submit_and_stay)),
+                        )
+                    })
                     .child(
                         ActionButton::new("position-editor-save")
                             .icon(ActionIconName::Save)
@@ -1336,9 +1553,296 @@ fn parse_dice(roll: &str) -> Option<[i32; 2]> {
     dice.iter().all(|d| (1..=6).contains(d)).then_some(dice)
 }
 
+/// Swaps White and Black checkers and mirrors points (`1 <-> 24`, `0 <-> 25`).
+pub(crate) fn flip_board_colors(board: &[i32; 26]) -> [i32; 26] {
+    let mut flipped = [0i32; 26];
+    for (i, slot) in flipped.iter_mut().enumerate() {
+        *slot = -board[25 - i];
+    }
+    flipped
+}
+
+/// Classic 6-point bearoff study template (15 checkers per side in home boards).
+pub(crate) fn template_bearoff() -> [i32; 26] {
+    let mut b = [0i32; 26];
+    b[1] = 2;
+    b[2] = 2;
+    b[3] = 2;
+    b[4] = 3;
+    b[5] = 3;
+    b[6] = 3;
+    b[19] = -3;
+    b[20] = -3;
+    b[21] = -3;
+    b[22] = -2;
+    b[23] = -2;
+    b[24] = -2;
+    b
+}
+
+/// Classic 20-point holding game study template (15 checkers per side).
+pub(crate) fn template_holding() -> [i32; 26] {
+    let mut b = [0i32; 26];
+    b[20] = 2;
+    b[13] = 3;
+    b[8] = 3;
+    b[6] = 4;
+    b[5] = 3;
+    b[5] = 3;
+    b[19] = -4;
+    b[18] = -3;
+    b[17] = -3;
+    b[12] = -3;
+    b[4] = -2;
+    b
+}
+
+/// Classic 22/23 backgame study template (15 checkers per side).
+pub(crate) fn template_backgame() -> [i32; 26] {
+    let mut b = [0i32; 26];
+    b[23] = 2;
+    b[22] = 2;
+    b[13] = 2;
+    b[8] = 3;
+    b[6] = 3;
+    b[5] = 3;
+    b[19] = -3;
+    b[20] = -3;
+    b[21] = -3;
+    b[17] = -2;
+    b[16] = -2;
+    b[15] = -2;
+    b
+}
+
+/// Formats a [`PositionSetup`] as a standard `XGID=...` string.
+pub(crate) fn format_xgid(setup: &PositionSetup) -> String {
+    let mut points = String::with_capacity(26);
+    for &count in &setup.board {
+        let ch = match count {
+            0 => '-',
+            1..=15 => (b'A' + (count as u8 - 1)) as char,
+            -15..=-1 => (b'a' + ((-count) as u8 - 1)) as char,
+            _ => '-',
+        };
+        points.push(ch);
+    }
+    let exp = if setup.cube_value >= 1 {
+        setup.cube_value.trailing_zeros()
+    } else {
+        0
+    };
+    let owner = match setup.cube_owner {
+        0 => "1",
+        1 => "-1",
+        _ => "0",
+    };
+    let turn = if setup.player == 0 { "1" } else { "-1" };
+    let roll = if setup.dice == [0, 0] {
+        "00".to_owned()
+    } else {
+        format!("{}{}", setup.dice[0], setup.dice[1])
+    };
+    let flags = if setup.length > 0 {
+        i32::from(setup.crawford)
+    } else {
+        i32::from(setup.jacoby)
+    };
+    let limit = if setup.cube_enabled { exp.max(10) } else { 0 };
+    format!(
+        "XGID={points}:{exp}:{owner}:{turn}:{roll}:{}:{}:{flags}:{}:{limit}",
+        setup.scores[0], setup.scores[1], setup.length
+    )
+}
+
+/// Parses a plain 14-char GNUbg Position ID, a full `PositionID:MatchID` pair,
+/// or an `XGID=...` string into a [`PositionSetup`].
+pub(crate) fn parse_position_input(raw: &str, fallback: &PositionSetup) -> Option<PositionSetup> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // 1. XGID=... format
+    if let Some(rest) = trimmed
+        .strip_prefix("XGID=")
+        .or_else(|| trimmed.strip_prefix("xgid="))
+    {
+        let parts: [&str; 10] = rest.split(':').collect::<Vec<_>>().try_into().ok()?;
+        let [
+            points,
+            exponent,
+            owner,
+            turn,
+            roll,
+            score_x,
+            score_o,
+            flags,
+            length,
+            limit,
+        ] = parts;
+        if points.len() != 26 {
+            return None;
+        }
+        let mut board = [0i32; 26];
+        for (slot, byte) in board.iter_mut().zip(points.bytes()) {
+            *slot = match byte {
+                b'-' => 0,
+                b'A'..=b'O' => i32::from(byte - b'A' + 1),
+                b'a'..=b'o' => -i32::from(byte - b'a' + 1),
+                _ => return None,
+            };
+        }
+        validate(&board).ok()?;
+        let player = match turn.trim() {
+            "1" => 0,
+            "-1" => 1,
+            _ => return None,
+        };
+        let exp: u32 = exponent.trim().parse().ok()?;
+        if exp > 15 {
+            return None;
+        }
+        let cube_value = 1i32 << exp;
+        let cube_owner = match owner.trim() {
+            "0" => 3,
+            "1" => 0,
+            "-1" => 1,
+            _ => return None,
+        };
+        let cube_owner = if cube_value == 1 { 3 } else { cube_owner };
+        let limit: u32 = limit.trim().parse().ok()?;
+        let cube_enabled = limit > 0;
+        let length: i32 = length.trim().parse().ok()?;
+        let scores = [
+            score_x.trim().parse::<i32>().ok()?,
+            score_o.trim().parse::<i32>().ok()?,
+        ];
+        if !(0..32768).contains(&length)
+            || scores
+                .iter()
+                .any(|&s| !(0..32768).contains(&s) || (length > 0 && s >= length))
+        {
+            return None;
+        }
+        let flags: u8 = flags.trim().parse().ok()?;
+        let crawford = length > 0 && flags == 1 && crawford_eligible(length, scores);
+        let jacoby = length == 0 && (flags & 1) != 0;
+        let dice = match roll.trim().as_bytes() {
+            b"" | b"00" | b"D" | b"d" => [0, 0],
+            [a @ b'1'..=b'6', b @ b'1'..=b'6'] => [i32::from(a - b'0'), i32::from(b - b'0')],
+            _ => return None,
+        };
+        return Some(PositionSetup {
+            board,
+            player,
+            dice,
+            length,
+            scores,
+            cube_value: if cube_enabled && !crawford {
+                cube_value
+            } else {
+                1
+            },
+            cube_owner: if cube_enabled && !crawford {
+                cube_owner
+            } else {
+                3
+            },
+            cube_enabled,
+            crawford,
+            jacoby,
+        });
+    }
+
+    // 2. Full GNUbg ID (`PositionID:MatchID`, with optional "GNUbg ID:" prefix)
+    let cleaned = trimmed
+        .strip_prefix("GNUbg ID:")
+        .or_else(|| trimmed.strip_prefix("gnubg id:"))
+        .unwrap_or(trimmed)
+        .trim();
+    if let Some((pos_part, match_part)) = cleaned.split_once(':') {
+        let pos_id = pos_part.trim();
+        let match_id_str = match_part.trim();
+        let mid = MatchId::decode(match_id_str)?;
+        let board: [i32; 26] = decode_board(pos_id, match_id_str).ok()?.try_into().ok()?;
+        let player = mid.get(MatchIdField::ON_ROLL);
+        let cube_log2 = mid.get(MatchIdField::CUBE_LOG2).clamp(0, 15);
+        let cube_value = 1i32 << cube_log2;
+        let raw_owner = mid.get(MatchIdField::CUBE_OWNER);
+        let cube_owner = if cube_value == 1 || raw_owner == 2 {
+            3
+        } else {
+            raw_owner
+        };
+        let length = mid.get(MatchIdField::LENGTH).clamp(0, 32767);
+        let scores = [
+            mid.get(MatchIdField::SCORE_0).clamp(0, 32767),
+            mid.get(MatchIdField::SCORE_1).clamp(0, 32767),
+        ];
+        let crawford = mid.get(MatchIdField::CRAWFORD) != 0 && crawford_eligible(length, scores);
+        let jacoby = length == 0 && mid.get(MatchIdField::NO_JACOBY) == 0;
+        let d0 = mid.get(MatchIdField::DIE_0);
+        let d1 = mid.get(MatchIdField::DIE_1);
+        let dice = if (1..=6).contains(&d0) && (1..=6).contains(&d1) {
+            [d0, d1]
+        } else {
+            [0, 0]
+        };
+        return Some(PositionSetup {
+            board,
+            player,
+            dice,
+            length,
+            scores,
+            cube_value: if crawford { 1 } else { cube_value },
+            cube_owner: if crawford { 3 } else { cube_owner },
+            cube_enabled: true,
+            crawford,
+            jacoby,
+        });
+    }
+
+    // 3. Plain 14-char GNUbg Position ID
+    let board: [i32; 26] = decode_board(cleaned, &fallback.match_id())
+        .ok()?
+        .try_into()
+        .ok()?;
+    Some(PositionSetup {
+        board,
+        ..fallback.clone()
+    })
+}
+
 pub(crate) fn open(
     source: Option<Uuid>,
     on_saved: impl Fn(&Position, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_inner(source, Rc::new(on_saved), None, window, cx);
+}
+
+pub(crate) fn open_with_stay(
+    source: Option<Uuid>,
+    on_saved_open: impl Fn(&Position, &mut App) + 'static,
+    on_saved_stay: impl Fn(&Position, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_inner(
+        source,
+        Rc::new(on_saved_open),
+        Some(Rc::new(on_saved_stay)),
+        window,
+        cx,
+    );
+}
+
+fn open_inner(
+    source: Option<Uuid>,
+    on_saved: SavedCallback,
+    on_saved_stay: Option<SavedCallback>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1372,13 +1876,14 @@ pub(crate) fn open(
             .iter()
             .zip(Field::ALL)
             .map(|(input, field)| {
-                cx.subscribe(
+                cx.subscribe_in(
                     input,
-                    move |editor: &mut PositionEditor, _, event: &InputEvent, cx| match (
+                    window,
+                    move |editor: &mut PositionEditor, _, event: &InputEvent, window, cx| match (
                         field, event,
                     ) {
                         (Field::PositionId, InputEvent::PressEnter { .. }) => {
-                            editor.load_position_id(cx);
+                            editor.load_position_id(window, cx);
                         }
                         (_, InputEvent::Change) => editor.changed(cx),
                         _ => {}
@@ -1394,6 +1899,7 @@ pub(crate) fn open(
             tool: Tool::White,
             drag_source: None,
             undo: Vec::new(),
+            redo: Vec::new(),
             board: cx.new(|cx| themed_board("position-editor-board", cx)),
             editing: source.is_some(),
             ready: source.is_none(),
@@ -1402,7 +1908,8 @@ pub(crate) fn open(
             copied_pid: false,
             copy_generation: 0,
             facade: facade.clone(),
-            on_saved: Rc::new(on_saved),
+            on_saved,
+            on_saved_stay,
             _subscriptions: subscriptions,
         };
         editor.initialize_inputs(window, cx);
@@ -1787,5 +2294,77 @@ mod tests {
             assert_ne!(window.find("position-editor-jacoby").disabled(), Some(true));
         })
         .unwrap();
+    }
+
+    #[test]
+    fn parse_position_input_handles_xgid_full_gnubg_id_and_plain_position_id() {
+        let fallback = PositionSetup::default();
+
+        // 1. XGID round-trip (match play, Crawford, cube centered, dice 6-3, Black on roll)
+        let setup = PositionSetup {
+            board: template_holding(),
+            player: 1,
+            dice: [6, 3],
+            length: 7,
+            scores: [6, 3],
+            cube_value: 1,
+            cube_owner: 3,
+            cube_enabled: true,
+            crawford: true,
+            jacoby: false,
+        };
+        let xgid = format_xgid(&setup);
+        assert!(xgid.starts_with("XGID="));
+        let parsed = parse_position_input(&xgid, &fallback).expect("valid XGID");
+        assert_eq!(parsed.board, setup.board);
+        assert_eq!(parsed.player, 1);
+        assert_eq!(parsed.dice, [6, 3]);
+        assert_eq!(parsed.length, 7);
+        assert_eq!(parsed.scores, [6, 3]);
+        assert!(parsed.crawford);
+        assert!(!parsed.jacoby);
+
+        // 2. Full GNUbg ID (`PositionID:MatchID`)
+        let money_setup = PositionSetup {
+            board: template_bearoff(),
+            player: 0,
+            dice: [5, 2],
+            length: 0,
+            scores: [0, 0],
+            cube_value: 4,
+            cube_owner: 0,
+            cube_enabled: true,
+            crawford: false,
+            jacoby: true,
+        };
+        let full_id = format!(
+            "{}:{}",
+            position_id(&money_setup.board, money_setup.player),
+            money_setup.match_id()
+        );
+        let parsed_full = parse_position_input(&full_id, &fallback).expect("valid GNUbg ID");
+        assert_eq!(parsed_full.board, money_setup.board);
+        assert_eq!(parsed_full.player, 0);
+        assert_eq!(parsed_full.dice, [5, 2]);
+        assert_eq!(parsed_full.length, 0);
+        assert_eq!(parsed_full.cube_value, 4);
+        assert_eq!(parsed_full.cube_owner, 0);
+        assert!(parsed_full.jacoby);
+
+        // 3. Plain 14-char Position ID preserves fallback match context
+        let plain = position_id(&initial_board(), 0);
+        let parsed_plain = parse_position_input(&plain, &money_setup).expect("valid 14-char ID");
+        assert_eq!(parsed_plain.board, initial_board());
+        assert_eq!(parsed_plain.cube_value, 4);
+    }
+
+    #[test]
+    fn flip_board_colors_and_study_templates_are_valid() {
+        for board in [template_bearoff(), template_holding(), template_backgame()] {
+            assert!(validate_active(&board).is_ok());
+            let flipped = flip_board_colors(&board);
+            assert!(validate_active(&flipped).is_ok());
+            assert_eq!(flip_board_colors(&flipped), board);
+        }
     }
 }

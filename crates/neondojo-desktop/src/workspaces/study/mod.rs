@@ -4143,22 +4143,17 @@ impl StudyWorkspace {
         let query = {
             let m = self.mistakes.read(cx);
             DecisionSearchQuery {
-                player: self.selected_player.trim().to_string(),
+                player: Some(self.selected_player.trim().to_string()),
                 database_id: m.database_id,
-                kind: None,
                 mistake_kind: Some(mistake_kind),
                 game_plan: Some(game_plan),
                 min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
-                max_loss: None,
-                away: None,
-                opponent_away: None,
-                cube_value: None,
-                cube_owner: None,
                 direction: Some(LossDirection::Desc),
                 page: Some(1),
                 limit: Some(20),
                 theme: m.theme,
                 score_situation: m.score_situation,
+                ..Default::default()
             }
         };
         {
@@ -4224,6 +4219,7 @@ impl StudyWorkspace {
             independent_only: Some(self.independent_only),
             period: None,
             min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
+            score_situation: m.score_situation,
         };
         cx.emit(WorkspaceEvent::SearchDecisions(preset));
     }
@@ -4258,22 +4254,17 @@ impl StudyWorkspace {
         let query = {
             let m = self.mistakes.read(cx);
             DecisionSearchQuery {
-                player: self.selected_player.trim().to_string(),
+                player: Some(self.selected_player.trim().to_string()),
                 database_id: m.database_id,
-                kind: None,
                 mistake_kind: Some(mistake_kind),
                 game_plan: Some(game_plan),
                 min_loss: m.parsed_min_loss(cx).or(Some(DEFAULT_MIN_LOSS)),
-                max_loss: None,
-                away: None,
-                opponent_away: None,
-                cube_value: None,
-                cube_owner: None,
                 direction: Some(LossDirection::Desc),
                 page: Some(1),
                 limit: Some(20),
                 theme: m.theme,
                 score_situation: m.score_situation,
+                ..Default::default()
             }
         };
         let read = TokioBridge::read(

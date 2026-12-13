@@ -137,7 +137,7 @@ pub struct LibraryUiPrefs {
     pub bulk_analysis_jobs: BTreeMap<Uuid, Option<Uuid>>,
 }
 
-/// Local Saved Positions / Decisions table preferences.
+/// Local Saved Positions / Decisions table and workspace preferences.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PositionsUiPrefs {
     #[serde(default)]
@@ -146,6 +146,15 @@ pub struct PositionsUiPrefs {
     pub column_widths: BTreeMap<String, u32>,
     #[serde(default)]
     pub show_played: bool,
+    /// Active Positions sub-view (`"saved"`, `"decisions"`, or `"similar"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_sub_view: Option<String>,
+    /// Persisted visible column IDs for the All Analyzed Decisions table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decision_visible_columns: Vec<String>,
+    /// Shared preview pane width in logical pixels across Saved, Decisions, and Similar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_width: Option<u32>,
 }
 
 /// The library that owns a queued round.
@@ -542,6 +551,14 @@ impl LocalUiState {
         for width in self.positions.column_widths.values_mut() {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
         }
+        if let Some(sub_view) = self.positions.active_sub_view.as_deref()
+            && !matches!(sub_view, "saved" | "decisions" | "similar")
+        {
+            self.positions.active_sub_view = None;
+        }
+        if let Some(width) = &mut self.positions.preview_width {
+            *width = (*width).clamp(300, 960);
+        }
         for width in self
             .tables
             .values_mut()
@@ -835,6 +852,9 @@ mod tests {
                 visible_columns: vec!["origin".into(), "loss".into()],
                 column_widths: BTreeMap::from([("origin".into(), 140)]),
                 show_played: true,
+                active_sub_view: Some("decisions".into()),
+                decision_visible_columns: vec!["match".into(), "loss".into(), "theme".into()],
+                preview_width: Some(480),
             },
             tables: BTreeMap::from([(
                 "library-matches".into(),

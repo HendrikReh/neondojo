@@ -2987,6 +2987,9 @@ mod tests {
             cube_value: 2,
             cube_owner: Some(0),
             practicable: true,
+            theme: None,
+            theme_notes: Vec::new(),
+            played_on: None,
         }
     }
 

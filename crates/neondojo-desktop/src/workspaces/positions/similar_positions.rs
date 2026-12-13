@@ -13,7 +13,8 @@
 
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::practice_chart::SimilarPracticeChartView;
-use super::{spawn_facade_read, spawn_facade_write};
+use super::saved_dialogs::PositionDeckTransferDialog;
+use super::{PreviewSplitterState, spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error, format_facade_task_result};
@@ -23,7 +24,9 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::modal::{
+    ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
+};
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::ui::table::{
     self,
@@ -31,11 +34,16 @@ use crate::ui::table::{
 };
 use chrono::{DateTime, Utc};
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
-    component::{WindowExt, checkbox::Checkbox},
+    component::{
+        WindowExt,
+        checkbox::Checkbox,
+        input::{Input, InputEvent, InputState},
+        radio::RadioGroup,
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -217,6 +225,8 @@ pub struct SimilarPositionsView {
     persist_path: Option<PathBuf>,
     visible: bool,
     history_loaded: bool,
+    dirty: bool,
+    table_focus: FocusHandle,
 
     // Source position & pip-distance search
     source: Option<(Position, String)>,
@@ -228,6 +238,16 @@ pub struct SimilarPositionsView {
     search_error: Option<SharedString>,
     search_task: Option<gpui_kit::Task<()>>,
     preview_board: Entity<BoardView>,
+    preview_show_target: bool,
+    preview_bookmarked: Option<bool>,
+    bookmark_busy: bool,
+    bookmark_read: Option<gpui_kit::Task<()>>,
+    splitter: PreviewSplitterState,
+
+    // Cold-open Position ID lookup
+    paste_id_input: Entity<InputState>,
+    paste_id_error: Option<SharedString>,
+    paste_lookup_task: Option<gpui_kit::Task<()>>,
 
     // Practice history, chart & persisted failed-save retry queue
     history: Vec<SimilarPracticeSummary>,
@@ -239,6 +259,7 @@ pub struct SimilarPositionsView {
     pending_queue: PendingSimilarPracticeQueue,
     flushing_pending: bool,
     pending_retry_error: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
 }
 
 async fn save_pending(
@@ -276,11 +297,8 @@ fn practice_store(facade: &BackendFacade) -> Option<PracticeStore> {
 impl EventEmitter<SimilarPositionsEvent> for SimilarPositionsView {}
 
 impl SimilarPositionsView {
-    pub fn new(
-        persist_path: Option<PathBuf>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(persist_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locale = current_locale(cx);
         let app_ctx = cx.try_global::<DesktopAppContext>().cloned();
         let facade = app_ctx.as_ref().and_then(|c| c.facade());
         let local_state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
@@ -293,12 +311,31 @@ impl SimilarPositionsView {
 
         let preview_board = cx.new(|cx| themed_board("similar-positions-preview-board", cx));
         let chart = cx.new(SimilarPracticeChartView::new);
+        let splitter = PreviewSplitterState::new(persist_path.clone(), cx);
+        let paste_id_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(I18n::t(
+                locale,
+                "position-browser",
+                "similarPastePlaceholder",
+            ))
+        });
+        let paste_sub = cx.subscribe_in(
+            &paste_id_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.search_by_pasted_id(cx);
+                }
+            },
+        );
 
         Self {
             facade,
             persist_path,
             visible: false,
             history_loaded: false,
+            dirty: false,
+            table_focus: cx.focus_handle(),
             source: None,
             filters: SimilarSearchFilters::default(),
             hits: Vec::new(),
@@ -308,6 +345,14 @@ impl SimilarPositionsView {
             search_error: None,
             search_task: None,
             preview_board,
+            preview_show_target: false,
+            preview_bookmarked: None,
+            bookmark_busy: false,
+            bookmark_read: None,
+            splitter,
+            paste_id_input,
+            paste_id_error: None,
+            paste_lookup_task: None,
             history: Vec::new(),
             history_next_cursor: None,
             loading_history: false,
@@ -317,12 +362,14 @@ impl SimilarPositionsView {
             pending_queue,
             flushing_pending: false,
             pending_retry_error: None,
+            _subscriptions: vec![paste_sub],
         }
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         if visible {
+            self.splitter.reload(cx);
             if self.facade.is_none() {
                 self.facade = cx
                     .try_global::<DesktopAppContext>()
@@ -334,12 +381,102 @@ impl SimilarPositionsView {
                     );
                 }
             }
-            if !self.history_loaded && self.facade.is_some() {
+            if (!self.history_loaded || self.dirty) && self.facade.is_some() {
+                let was_dirty = self.dirty;
                 self.history_loaded = true;
+                self.dirty = false;
                 self.flush_pending_saves(cx);
                 self.load_history(None, cx);
+                if was_dirty && self.source.is_some() {
+                    self.run_search(cx);
+                }
             }
         }
+        cx.notify();
+    }
+
+    pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.visible && self.facade.is_some() {
+            self.dirty = false;
+            self.load_history(None, cx);
+            if self.source.is_some() {
+                self.run_search(cx);
+            }
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    pub fn reload_preview_width(&mut self, cx: &mut Context<Self>) {
+        self.splitter.reload(cx);
+        cx.notify();
+    }
+
+    /// Focuses the cold-open Position ID input or the Similar results table (`⌘F`)
+    /// without switching away from Similar Positions.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source.is_none() {
+            self.paste_id_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            window.focus(&self.table_focus, cx);
+        }
+    }
+
+    pub fn toggle_preview_bookmark_shortcut(&mut self, cx: &mut Context<Self>) {
+        self.toggle_preview_bookmark(cx);
+    }
+
+    fn search_by_pasted_id(&mut self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let raw = self.paste_id_input.read(cx).value().trim().to_owned();
+        let pid = raw.split(':').next().unwrap_or("").trim().to_owned();
+        if pid.len() != 14 {
+            self.paste_id_error =
+                Some(I18n::t(locale, "position-browser", "similarInvalidId").into());
+            cx.notify();
+            return;
+        }
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        self.paste_id_error = None;
+        let filters = neondojo::position_browser::PositionFilterDefinition {
+            position_id: Some(pid.clone()),
+            ..Default::default()
+        };
+        let Some(task) = spawn_facade_read(cx, move || async move {
+            facade
+                .search_saved_positions(filters, None, Some(1), Some(1))
+                .await
+        }) else {
+            return;
+        };
+        self.paste_lookup_task = Some(cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.paste_lookup_task = None;
+                let locale = current_locale(cx);
+                match res {
+                    Ok(Ok(page)) => {
+                        if let Some(hit) = page.items.into_iter().next() {
+                            v.set_source(hit.position, hit.display_name, cx);
+                        } else {
+                            v.paste_id_error =
+                                Some(I18n::t(locale, "position-browser", "noFilterResults").into());
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        v.paste_id_error = Some(format_domain_error(locale, &err).into());
+                    }
+                    Err(_) => {
+                        v.paste_id_error =
+                            Some(I18n::t(locale, "app", "error.invalidResponse").into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -562,19 +699,185 @@ impl SimilarPositionsView {
     }
 
     fn sync_preview_board(&mut self, cx: &mut Context<Self>) {
-        let Some((bp, white, black)) = self.active_preview().map(|hit| {
-            (
-                position_to_board_position(&hit.position, false),
-                hit.white.clone(),
-                hit.black.clone(),
-            )
+        self.bookmark_read = None;
+        self.preview_bookmarked = None;
+        let hit_for_bm = self.active_preview().map(|h| h.position.id);
+        let board_data = if self.preview_show_target {
+            self.source.as_ref().map(|(pos, name)| {
+                (
+                    position_to_board_position(pos, false),
+                    name.clone(),
+                    String::new(),
+                )
+            })
+        } else {
+            self.active_preview().map(|hit| {
+                (
+                    position_to_board_position(&hit.position, false),
+                    hit.white.clone(),
+                    hit.black.clone(),
+                )
+            })
+        };
+        if let Some((bp, white, black)) = board_data {
+            self.preview_board.update(cx, |bv, cx| {
+                bv.set_show_pip_counts(true, cx);
+                bv.set_position(bp, cx);
+                bv.set_players(white, black, cx);
+            });
+        }
+        if let Some(pos_id) = hit_for_bm {
+            self.load_preview_bookmark_state(pos_id, cx);
+        }
+    }
+
+    fn load_preview_bookmark_state(&mut self, pos_id: Uuid, cx: &mut Context<Self>) {
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        let Some(task) = spawn_facade_read(cx, move || async move {
+            facade.get_position_bookmark(pos_id).await
         }) else {
             return;
         };
-        self.preview_board.update(cx, |bv, cx| {
-            bv.set_position(bp, cx);
-            bv.set_players(white, black, cx);
+        self.bookmark_read = Some(cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |view, cx| {
+                view.bookmark_read = None;
+                if view
+                    .active_preview()
+                    .is_some_and(|h| h.position.id == pos_id)
+                {
+                    view.preview_bookmarked = result.ok().and_then(Result::ok).map(|b| b.saved);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn toggle_preview_bookmark(&mut self, cx: &mut Context<Self>) {
+        let Some(pos_id) = self.active_preview().map(|h| h.position.id) else {
+            return;
+        };
+        if self.bookmark_busy {
+            return;
+        }
+        let Some(facade) = self.facade.clone() else {
+            return;
+        };
+        let currently_saved = self.preview_bookmarked.unwrap_or(false);
+        self.bookmark_busy = true;
+        let Some(task) = spawn_facade_write(cx, move || async move {
+            if currently_saved {
+                facade.unbookmark_position(pos_id).await.map(|()| false)
+            } else {
+                facade.bookmark_position(pos_id).await.map(|_| true)
+            }
+        }) else {
+            self.bookmark_busy = false;
+            return;
+        };
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let res = task.await;
+            let _ = weak.update(cx, |v, cx| {
+                v.bookmark_busy = false;
+                if v.active_preview().is_some_and(|h| h.position.id == pos_id) {
+                    v.preview_bookmarked = res.ok().and_then(Result::ok);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn open_add_to_deck_dialog(
+        &mut self,
+        hit: &SimilarHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = current_locale(cx);
+        let busy = ModalBusyLock::new_entity(false, cx);
+        let facade = self.facade.clone();
+        let mut names = std::collections::HashMap::new();
+        names.insert(hit.position.id, hit.match_name.clone());
+        let dialog = cx.new(|cx| {
+            PositionDeckTransferDialog::new(
+                facade,
+                vec![hit.position.id],
+                names,
+                busy.clone(),
+                None,
+                window,
+                cx,
+            )
         });
+        let body = dialog.clone();
+        open_library_dialog(
+            window,
+            cx,
+            I18n::t(locale, "position-browser", "addToDeck"),
+            busy,
+            move |_, _| body.clone().into_any_element(),
+            None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+        );
+    }
+
+    fn handle_table_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hits.is_empty() {
+            return;
+        }
+        let current = self
+            .active_preview()
+            .and_then(|cur| {
+                self.hits
+                    .iter()
+                    .position(|h| h.position.id == cur.position.id)
+            })
+            .unwrap_or(0);
+        match event.keystroke.key.as_str() {
+            "up" | "k" => {
+                let next = current.saturating_sub(1);
+                self.selected_id = Some(self.hits[next].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "down" | "j" => {
+                let next = (current + 1).min(self.hits.len() - 1);
+                self.selected_id = Some(self.hits[next].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "home" => {
+                self.selected_id = Some(self.hits[0].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "end" => {
+                let last = self.hits.len() - 1;
+                self.selected_id = Some(self.hits[last].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(hit) = self.hits.get(current).map(clone_similar_hit) {
+                    self.open_hit_in_analysis(&hit, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn open_hit_in_analysis(&self, hit: &SimilarHit, cx: &mut Context<Self>) {
@@ -700,9 +1003,9 @@ impl SimilarPositionsView {
             let layout = table::Layout::new("similar-history-table", cx);
             let columns = layout.columns([
                 (Fixed(180.), pb("practiceCompletedAt")),
-                (Fixed(90.), "Type"),
+                (Fixed(90.), pb("similarType")),
                 (Fixed(110.), pb("practiceScoredMoves")),
-                (Fixed(90.), "Missed"),
+                (Fixed(90.), pb("similarMissed")),
                 (Fill(85.), pb("practiceAverageLoss")),
             ]);
             let cell = table::cells(&columns);
@@ -802,29 +1105,88 @@ impl Render for SimilarPositionsView {
             .id("similar-positions-workspace")
             .test_support()
             .v_flex()
-            .gap(px(12.0))
-            .w_full()
-            .flex_1();
+            .gap(px(10.0))
+            .size_full()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
+                if v.splitter.on_mouse_move(ev, cx) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                    if v.splitter.on_mouse_up(cx) {
+                        cx.notify();
+                    }
+                }),
+            );
 
         let Some((source_pos, match_name)) = self.source.clone() else {
             let ent_back = ent.clone();
+            let ent_paste = ent.clone();
             return root
                 .child(
-                    EmptyState::new("similar-no-source", pb("similar"), pb("previewHint"))
-                        .icon(ActionIconName::Similar)
-                        .action(
-                            ActionButton::new("similar-go-saved")
-                                .icon(ActionIconName::Back)
-                                .label(pb("backToSaved"))
-                                .primary()
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent_back.update(cx, |_, cx| {
-                                        cx.emit(SimilarPositionsEvent::BackToSaved);
-                                    });
-                                }),
+                    div()
+                        .v_flex()
+                        .gap(px(10.0))
+                        .child(
+                            EmptyState::new("similar-no-source", pb("similar"), pb("previewHint"))
+                                .icon(ActionIconName::Similar)
+                                .action(
+                                    ActionButton::new("similar-go-saved")
+                                        .icon(ActionIconName::Back)
+                                        .label(pb("backToSaved"))
+                                        .primary()
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| {
+                                            ent_back.update(cx, |_, cx| {
+                                                cx.emit(SimilarPositionsEvent::BackToSaved);
+                                            });
+                                        }),
+                                )
+                                .palette(p),
                         )
-                        .palette(p),
+                        .child(
+                            div()
+                                .id("similar-cold-open-paste")
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(8.0))
+                                .p(px(10.0))
+                                .rounded(px(8.0))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.surface)
+                                .child(
+                                    div()
+                                        .text_label()
+                                        .text_color(p.muted)
+                                        .child(pb("similarPasteId")),
+                                )
+                                .child(div().w(px(220.0)).child(
+                                    Input::new(&self.paste_id_input).id("similar-paste-id-input"),
+                                ))
+                                .child(
+                                    ActionButton::new("similar-paste-search-btn")
+                                        .icon(ActionIconName::Search)
+                                        .label(pb("similarLoadId"))
+                                        .disabled(self.paste_lookup_task.is_some())
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| {
+                                            ent_paste.update(cx, |v, cx| v.search_by_pasted_id(cx));
+                                        }),
+                                ),
+                        )
+                        .when_some(self.paste_id_error.clone(), |el, err| {
+                            el.child(
+                                StatusBanner::new("similar-paste-error", BannerKind::Error, err)
+                                    .palette(p),
+                            )
+                        }),
                 )
                 .child(self.render_history_section(p, locale, cx));
         };
@@ -1101,6 +1463,7 @@ impl Render for SimilarPositionsView {
                         loss,
                         format_int(locale, i64::from(hit.distance)),
                     ];
+                    let hit_dbl = clone_similar_hit(hit);
                     table::activatable(
                         table::row(
                             SharedString::from(format!("similar-row-{hit_id}")),
@@ -1116,10 +1479,14 @@ impl Render for SimilarPositionsView {
                     .text_color(p.text)
                     .cursor_pointer()
                     .hover(move |s| s.bg(if is_active { p.selected } else { p.surface_alt }))
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |event, window, cx| {
                         ent_sel.update(cx, |v, cx| {
+                            window.focus(&v.table_focus, cx);
                             v.selected_id = Some(hit_id);
                             v.sync_preview_board(cx);
+                            if event.click_count() >= 2 {
+                                v.open_hit_in_analysis(&hit_dbl, cx);
+                            }
                             cx.notify();
                         });
                     })
@@ -1138,10 +1505,14 @@ impl Render for SimilarPositionsView {
                     ))
                 }));
             let mut table = div()
+                .id("similar-results-focus")
                 .v_flex()
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(px(8.0))
+                .track_focus(&self.table_focus.clone().tab_stop(true))
+                .tab_index(0)
+                .on_key_down(cx.listener(Self::handle_table_key_down))
                 .child(table::scroll("similar-results-table-scroll", results));
 
             let ent_pg = ent.clone();
@@ -1158,6 +1529,7 @@ impl Render for SimilarPositionsView {
                 ),
             );
 
+            let preview_w = px(self.splitter.width);
             let preview_pane = self.active_preview().map(clone_similar_hit).map(|prev| {
                 let ctx = decode_match_context(&prev.position.gnubg_match_id);
                 let match_ctx_str = if ctx.length > 0 {
@@ -1169,16 +1541,25 @@ impl Render for SimilarPositionsView {
                     )
                 } else {
                     format!(
-                        "{} · Jacoby {}",
+                        "{} · {} {}",
                         I18n::t(locale, "app", "common.moneyGame"),
+                        pb("jacoby"),
                         if ctx.jacoby { "✓" } else { "✗" }
                     )
                 };
+                let prev_open = clone_similar_hit(&prev);
+                let prev_deck = clone_similar_hit(&prev);
                 let ent_open = ent.clone();
+                let ent_deck = ent.clone();
+                let ent_bm = ent.clone();
+                let ent_toggle = ent.clone();
+                let is_saved = self.preview_bookmarked.unwrap_or(false);
+                // Unified inspector order: Header -> Board (+ Hit/Target toggle) -> Compact single-row action bar -> Metrics
                 div()
+                    .id("similar-preview-pane")
                     .v_flex()
                     .gap(px(8.0))
-                    .w(px(420.0))
+                    .w(preview_w)
                     .flex_shrink_0()
                     .p(px(12.0))
                     .rounded(px(8.0))
@@ -1187,27 +1568,53 @@ impl Render for SimilarPositionsView {
                     .bg(p.surface)
                     .child(
                         div()
+                            .v_flex()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_panel()
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(prev.match_name.clone()),
+                            )
+                            .child(div().text_meta().text_color(p.muted).child(format!(
+                                "{match_ctx_str} · {}: {}",
+                                pb("checkerDistance"),
+                                format_int(locale, i64::from(prev.distance))
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(264.0))
+                            .child(self.preview_board.clone()),
+                    )
+                    .child(
+                        div()
                             .h_flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .child(
-                                div()
-                                    .v_flex()
-                                    .gap(px(2.0))
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .child(
-                                        div()
-                                            .text_panel()
-                                            .text_color(p.text)
-                                            .truncate()
-                                            .child(prev.match_name.clone()),
-                                    )
-                                    .child(
-                                        div().text_meta().text_color(p.muted).child(match_ctx_str),
-                                    ),
-                            )
+                                RadioGroup::horizontal("similar-preview-target-toggle")
+                                    .selected_index(Some(usize::from(self.preview_show_target)))
+                                    .child(pb("similarShowHit"))
+                                    .child(pb("similarShowTarget"))
+                                    .on_change(move |&idx, _, cx| {
+                                        ent_toggle.update(cx, |v, cx| {
+                                            v.preview_show_target = idx == 1;
+                                            v.sync_preview_board(cx);
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(4.0))
                             .child(
                                 ActionButton::new("similar-preview-open-analysis")
                                     .icon(ActionIconName::Analysis)
@@ -1216,26 +1623,60 @@ impl Render for SimilarPositionsView {
                                     .palette(p)
                                     .on_click(move |_, _, cx| {
                                         ent_open.update(cx, |v, cx| {
-                                            v.open_hit_in_analysis(&prev, cx);
+                                            v.open_hit_in_analysis(&prev_open, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("similar-preview-bookmark")
+                                    .icon(if is_saved {
+                                        ActionIconName::Unbookmark
+                                    } else {
+                                        ActionIconName::Bookmark
+                                    })
+                                    .tooltip(I18n::t(
+                                        locale,
+                                        "position-bookmark",
+                                        if is_saved { "remove" } else { "save" },
+                                    ))
+                                    .compact()
+                                    .disabled(self.bookmark_busy || self.bookmark_read.is_some())
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent_bm.update(cx, |v, cx| v.toggle_preview_bookmark(cx));
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("similar-preview-add-deck")
+                                    .icon(ActionIconName::Deck)
+                                    .tooltip(pb("addToDeck"))
+                                    .compact()
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        ent_deck.update(cx, |v, cx| {
+                                            v.open_add_to_deck_dialog(&prev_deck, window, cx);
                                         });
                                     }),
                             ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(270.0))
-                            .child(self.preview_board.clone()),
                     )
             });
 
             root = root.child(
                 div()
                     .h_flex()
-                    .items_start()
-                    .gap(px(14.0))
+                    .items_stretch()
+                    .gap(px(4.0))
                     .w_full()
                     .child(table)
+                    .when(preview_pane.is_some(), |row| {
+                        row.child(self.splitter.render_handle(
+                            "similar-preview-splitter",
+                            p,
+                            locale,
+                            |v| &mut v.splitter,
+                            cx,
+                        ))
+                    })
                     .when_some(preview_pane, |this, pane| this.child(pane)),
             );
         }

@@ -12,6 +12,7 @@ pub const CTX_PLAY: &str = "NeonPlay";
 pub const CTX_PLAY_SETUP: &str = "NeonPlaySetup";
 pub const CTX_ANALYSIS: &str = "NeonAnalysis";
 pub const CTX_PLAYERS: &str = "NeonPlayers";
+pub const CTX_POSITIONS: &str = "NeonPositions";
 pub const CTX_STUDY_EXERCISE: &str = "NeonStudyExercise";
 pub const CTX_BOARD_REVIEW: &str = "NeonBoardReview";
 pub const CTX_MODAL: &str = "NeonModal";
@@ -109,6 +110,13 @@ actions!(
         PlayersNavigateBack,
         PlayersNavigateForward,
         PlayersRefresh,
+        // Positions
+        PositionsTabSaved,
+        PositionsTabDecisions,
+        PositionsTabSimilar,
+        PositionsRefresh,
+        PositionsNewPosition,
+        PositionsToggleBookmark,
         // Study & Practice
         CubeNoDouble,
         CubeDouble,
@@ -146,6 +154,7 @@ pub fn register_keybindings(cx: &mut App) {
     let analysis_ctx = Some("NeonAnalysis && !Input && !NeonModal");
     let analysis_with_input_ctx = Some("NeonAnalysis && !NeonModal");
     let players_ctx = Some("NeonPlayers && !Input && !NeonModal");
+    let positions_ctx = Some("NeonPositions && !Input && !NeonModal");
     let study_ctx = Some("NeonStudyExercise && !Input");
     let review_ctx = Some("NeonBoardReview && !NeonAnalysis && !Input && !NeonModal");
     let modal_ctx = Some(CTX_MODAL);
@@ -198,6 +207,14 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("cmd-]", PlayersNavigateForward, players_ctx),
         KeyBinding::new("cmd-r", PlayersRefresh, players_ctx),
         KeyBinding::new("r", PlayersRefresh, players_ctx),
+        // Positions shortcuts (outside text inputs and modals)
+        KeyBinding::new("1", PositionsTabSaved, positions_ctx),
+        KeyBinding::new("2", PositionsTabDecisions, positions_ctx),
+        KeyBinding::new("3", PositionsTabSimilar, positions_ctx),
+        KeyBinding::new("cmd-r", PositionsRefresh, positions_ctx),
+        KeyBinding::new("r", PositionsRefresh, positions_ctx),
+        KeyBinding::new("n", PositionsNewPosition, positions_ctx),
+        KeyBinding::new("b", PositionsToggleBookmark, positions_ctx),
         // Board review (Play / Study) binds Left/Right; Analysis keeps Left/Right for Prev/Next Decision
         KeyBinding::new("left", ShowInitialBoard, review_ctx),
         KeyBinding::new("right", ShowFinalBoard, review_ctx),
@@ -759,7 +776,10 @@ mod tests {
                         | WorkspaceId::Players
                 )
             );
-            let resizable = matches!(workspace, Some(WorkspaceId::Analysis | WorkspaceId::Study));
+            let resizable = matches!(
+                workspace,
+                Some(WorkspaceId::Analysis | WorkspaceId::Study | WorkspaceId::Positions)
+            );
             assert_eq!(
                 enabled(&menus, "Edit", "Find…"),
                 searchable,

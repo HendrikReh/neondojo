@@ -238,6 +238,18 @@ fn filtered(filters: &PositionFilterDefinition) -> Sql {
             sql.push(&format!(" AND {column} {operator} {value}"));
         }
     }
+    if let Some(away) = filters.away {
+        let away = sql.bind(away);
+        sql.push(&format!(
+            " AND m.match_length > 0 AND (CASE WHEN p.player = 0 THEN m.match_length - p.source_white_score ELSE m.match_length - p.source_black_score END) = {away}"
+        ));
+    }
+    if let Some(opponent_away) = filters.opponent_away {
+        let opponent_away = sql.bind(opponent_away);
+        sql.push(&format!(
+            " AND m.match_length > 0 AND (CASE WHEN p.player = 0 THEN m.match_length - p.source_black_score ELSE m.match_length - p.source_white_score END) = {opponent_away}"
+        ));
+    }
     if let Some(value) = filters.crawford {
         let value = sql.bind(value);
         sql.push(&format!(" AND p.source_crawford = {value}"));

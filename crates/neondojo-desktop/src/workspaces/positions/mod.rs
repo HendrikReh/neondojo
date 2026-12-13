@@ -35,24 +35,33 @@ pub mod similar_positions;
 
 use crate::events::WorkspaceEvent;
 use crate::i18n::current_locale;
-use crate::local_state::LocalUiState;
-use crate::theme::{NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
-use decision_search::DecisionSearchView;
-use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
-    base::StyledExt, div, px,
+use crate::keybindings::{
+    SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
+    SplitterShrinkFast,
 };
+use crate::local_state::LocalUiState;
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::tokio_bridge::{ReadTask, TokioBridge};
+use crate::ui::action_button::ActionButton;
+use crate::ui::icons::ActionIconName;
+use crate::ui::splitter::vertical_splitter;
+use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
+use decision_search::{DecisionSearchEvent, DecisionSearchView};
+use gpui_kit::{
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render, Styled,
+    Subscription, Task, TestSupportExt, Window, base::StyledExt, div, px,
+};
+use neondojo::checker_themes::{CheckerTheme, CoachNote};
 use neondojo::game_plan::GamePlan;
 use neondojo::model::Position;
-use neondojo::recurring_mistakes::MistakeKind;
+use neondojo::player_insights::ScoreSituation;
+use neondojo::recurring_mistakes::{CubeStage, MistakeKind};
 use neondojo_i18n::{I18n, Locale};
 use saved_positions::{SavedPositionsEvent, SavedPositionsView};
 use similar_positions::{SimilarPositionsEvent, SimilarPositionsView};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::task::JoinError;
 
 /// All six NeonGammon game-plan categories in canonical UI order.
@@ -99,6 +108,271 @@ pub(crate) fn mistake_kind_label(locale: Locale, kind: MistakeKind) -> &'static 
         MistakeKind::UnclassifiedCube => "unclassified_cube",
     };
     I18n::t(locale, "recurring-mistakes", key)
+}
+
+/// Localized label for a [`CheckerTheme`].
+pub(crate) fn checker_theme_label(locale: Locale, theme: CheckerTheme) -> &'static str {
+    let key = match theme {
+        CheckerTheme::Hitting => "themeHitting",
+        CheckerTheme::MakingPoints => "themeMakingPoints",
+        CheckerTheme::BackCheckers => "themeBackCheckers",
+        CheckerTheme::Safety => "themeSafety",
+        CheckerTheme::Flexibility => "themeFlexibility",
+        CheckerTheme::Race => "themeRace",
+        CheckerTheme::Bearoff => "bearoffTheme",
+        CheckerTheme::Other => "themeOther",
+    };
+    I18n::t(locale, "player-insights", key)
+}
+
+/// Localized label for a [`CoachNote`].
+pub(crate) fn coach_note_label(locale: Locale, note: CoachNote) -> &'static str {
+    let key = match note {
+        CoachNote::MissedHit => "noteMissedHit",
+        CoachNote::MissedLooseHit => "noteMissedLooseHit",
+        CoachNote::NeedlessHit => "noteNeedlessHit",
+        CoachNote::MissedPoint => "noteMissedPoint",
+        CoachNote::TooBold => "noteTooBold",
+        CoachNote::TooSafe => "noteTooSafe",
+        CoachNote::RanTooSoon => "noteRanTooSoon",
+        CoachNote::StayedBack => "noteStayedBack",
+        CoachNote::BrokeAnchor => "noteBrokeAnchor",
+        CoachNote::Stacking => "noteStacking",
+        CoachNote::MissedPrime => "noteMissedPrime",
+    };
+    I18n::t(locale, "player-insights", key)
+}
+
+/// Localized label for a [`ScoreSituation`].
+pub(crate) fn score_situation_label(locale: Locale, situation: ScoreSituation) -> &'static str {
+    let key = match situation {
+        ScoreSituation::Money => "scoreMoney",
+        ScoreSituation::Dmp => "scoreDmp",
+        ScoreSituation::GammonGo => "scoreGammonGo",
+        ScoreSituation::GammonSave => "scoreGammonSave",
+        ScoreSituation::Leading => "scoreLeading",
+        ScoreSituation::Even => "scoreEven",
+        ScoreSituation::Trailing => "scoreTrailing",
+    };
+    I18n::t(locale, "player-insights", key)
+}
+
+/// Localized label for a [`CubeStage`].
+pub(crate) fn cube_stage_label(locale: Locale, stage: CubeStage) -> &'static str {
+    let key = match stage {
+        CubeStage::InitialDouble => "cubeInitialDouble",
+        CubeStage::Redouble => "cubeRedouble",
+        CubeStage::InitialTake => "cubeInitialTake",
+        CubeStage::RecubeTake => "cubeRecubeTake",
+    };
+    I18n::t(locale, "player-insights", key)
+}
+
+/// Localized label for a relative period preset (`"all"`, `"month"`, `"quarter"`, `"year"`).
+pub(crate) fn period_label(locale: Locale, period: &str) -> &'static str {
+    let key = match period {
+        "month" => "periodMonth",
+        "quarter" => "periodQuarter",
+        "year" => "periodYear",
+        _ => "periodAll",
+    };
+    I18n::t(locale, "player-insights", key)
+}
+
+/// Shared right-hand preview pane width constraints for Saved, Decisions, and Similar.
+pub(crate) const DEFAULT_PREVIEW_WIDTH: f32 = 440.0;
+pub(crate) const MIN_PREVIEW_WIDTH: f32 = 300.0;
+pub(crate) const MAX_PREVIEW_WIDTH: f32 = 960.0;
+pub(crate) const PREVIEW_SPLITTER_WIDTH: f32 = 10.0;
+const SPLITTER_STEP: f32 = 24.0;
+const SPLITTER_STEP_FAST: f32 = 80.0;
+
+/// Shared draggable vertical splitter state for the right-hand preview pane across
+/// Saved Positions, All Analyzed Decisions, and Similar Positions.
+pub(crate) struct PreviewSplitterState {
+    pub width: f32,
+    pub focus: FocusHandle,
+    pub dragging: bool,
+    pub drag_start_x: f32,
+    pub drag_start_width: f32,
+    pub drag_saved_width: f32,
+    persist_path: Option<PathBuf>,
+}
+
+impl PreviewSplitterState {
+    pub fn new(persist_path: Option<PathBuf>, cx: &mut App) -> Self {
+        let width = Self::read_width(cx);
+        Self {
+            width,
+            focus: cx.focus_handle(),
+            dragging: false,
+            drag_start_x: 0.0,
+            drag_start_width: width,
+            drag_saved_width: width,
+            persist_path,
+        }
+    }
+
+    pub fn read_width(cx: &App) -> f32 {
+        cx.try_global::<LocalUiState>()
+            .and_then(|s| s.positions.preview_width)
+            .map(|w| (w as f32).clamp(MIN_PREVIEW_WIDTH, MAX_PREVIEW_WIDTH))
+            .unwrap_or(DEFAULT_PREVIEW_WIDTH)
+    }
+
+    pub fn reload(&mut self, cx: &App) {
+        self.width = Self::read_width(cx);
+    }
+
+    pub fn set_width(&mut self, width: f32, persist: bool, cx: &mut App) {
+        let clamped = width.clamp(MIN_PREVIEW_WIDTH, MAX_PREVIEW_WIDTH);
+        self.width = clamped;
+        if persist {
+            let rounded = clamped.round() as u32;
+            save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+                prefs.preview_width = Some(rounded);
+            });
+        }
+    }
+
+    pub fn reset(&mut self, cx: &mut App) {
+        self.width = DEFAULT_PREVIEW_WIDTH;
+        save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+            prefs.preview_width = None;
+        });
+    }
+
+    pub fn begin_drag(&mut self, start_x: f32) {
+        self.drag_saved_width = self.width;
+        self.drag_start_width = self.width;
+        self.drag_start_x = start_x;
+        self.dragging = true;
+    }
+
+    pub fn cancel_drag(&mut self, cx: &mut App) {
+        if self.dragging {
+            self.dragging = false;
+            self.set_width(self.drag_saved_width, true, cx);
+        }
+    }
+
+    /// Updates width while dragging a splitter to the LEFT of the preview pane
+    /// (moving left increases preview width; moving right decreases it).
+    pub fn on_mouse_move(&mut self, ev: &MouseMoveEvent, cx: &mut App) -> bool {
+        if !self.dragging {
+            return false;
+        }
+        let delta = self.drag_start_x - f32::from(ev.position.x);
+        self.set_width(self.drag_start_width + delta, false, cx);
+        true
+    }
+
+    pub fn on_mouse_up(&mut self, cx: &mut App) -> bool {
+        if !self.dragging {
+            return false;
+        }
+        self.dragging = false;
+        self.set_width(self.width, true, cx);
+        true
+    }
+
+    /// Renders the accessible vertical splitter bound to `view`'s `PreviewSplitterState`.
+    pub fn render_handle<V: 'static>(
+        &self,
+        id: &'static str,
+        p: NeonPalette,
+        locale: Locale,
+        get: fn(&mut V) -> &mut Self,
+        cx: &mut Context<V>,
+    ) -> impl IntoElement {
+        div()
+            .w(px(PREVIEW_SPLITTER_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .child(
+                vertical_splitter(
+                    id,
+                    &self.focus,
+                    I18n::t(locale, "position-browser", "resizePreview"),
+                    PREVIEW_SPLITTER_WIDTH,
+                    self.dragging,
+                    p,
+                )
+                .on_action(cx.listener(move |v, _: &SplitterShrink, _, cx| {
+                    let s = get(v);
+                    let next = s.width + SPLITTER_STEP;
+                    s.set_width(next, true, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(move |v, _: &SplitterGrow, _, cx| {
+                    let s = get(v);
+                    let next = s.width - SPLITTER_STEP;
+                    s.set_width(next, true, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(move |v, _: &SplitterShrinkFast, _, cx| {
+                    let s = get(v);
+                    let next = s.width + SPLITTER_STEP_FAST;
+                    s.set_width(next, true, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(move |v, _: &SplitterGrowFast, _, cx| {
+                    let s = get(v);
+                    let next = s.width - SPLITTER_STEP_FAST;
+                    s.set_width(next, true, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(move |v, _: &SplitterMin, _, cx| {
+                    get(v).set_width(MAX_PREVIEW_WIDTH, true, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(move |v, _: &SplitterMax, _, cx| {
+                    get(v).set_width(MIN_PREVIEW_WIDTH, true, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(move |v, _: &SplitterReset, _, cx| {
+                    get(v).reset(cx);
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(move |v, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" && get(v).dragging {
+                        get(v).cancel_drag(cx);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
+                        let s = get(v);
+                        s.focus.focus(window, cx);
+                        if ev.click_count >= 2 {
+                            s.reset(cx);
+                            cx.notify();
+                            return;
+                        }
+                        s.begin_drag(f32::from(ev.position.x));
+                        cx.notify();
+                    }),
+                ),
+            )
+    }
+}
+
+pub(crate) fn save_positions_pref(
+    persist_path: Option<&Path>,
+    cx: &mut App,
+    mutate: impl FnOnce(&mut crate::local_state::PositionsUiPrefs),
+) {
+    if cx.has_global::<LocalUiState>() {
+        let state = cx.global_mut::<LocalUiState>();
+        mutate(&mut state.positions);
+        if let Some(path) = persist_path {
+            state.save_debounced(path);
+        }
+    }
 }
 
 pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, f: F) -> Option<ReadTask<R>>
@@ -154,6 +428,7 @@ impl PositionsSubView {
 pub struct PositionsWorkspace {
     visible: bool,
     active_sub_view: PositionsSubView,
+    persist_path: Option<PathBuf>,
     saved_view: Entity<SavedPositionsView>,
     decisions_view: Entity<DecisionSearchView>,
     similar_view: Entity<SimilarPositionsView>,
@@ -177,10 +452,16 @@ impl PositionsWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let saved_path = persist_path.clone();
-        let saved_view = cx.new(|cx| SavedPositionsView::new(saved_path, window, cx));
-        let decisions_view = cx.new(|cx| DecisionSearchView::new(window, cx));
-        let similar_view = cx.new(|cx| SimilarPositionsView::new(persist_path, window, cx));
+        let initial_sub_view = cx
+            .try_global::<LocalUiState>()
+            .and_then(|s| s.positions.active_sub_view.as_deref())
+            .and_then(PositionsSubView::from_id)
+            .unwrap_or(PositionsSubView::SavedPositions);
+
+        let saved_view = cx.new(|cx| SavedPositionsView::new(persist_path.clone(), window, cx));
+        let decisions_view = cx
+            .new(|cx| DecisionSearchView::new_with_persist_path(persist_path.clone(), window, cx));
+        let similar_view = cx.new(|cx| SimilarPositionsView::new(persist_path.clone(), window, cx));
 
         let mut subscriptions = Vec::new();
 
@@ -219,6 +500,18 @@ impl PositionsWorkspace {
         ));
 
         subscriptions.push(cx.subscribe(
+            &decisions_view,
+            |this, _, event: &DecisionSearchEvent, cx| match event {
+                DecisionSearchEvent::FindSimilar {
+                    position,
+                    match_name,
+                } => {
+                    this.open_similar_for_position(position.clone(), match_name.clone(), cx);
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe(
             &similar_view,
             |this, _, event: &SimilarPositionsEvent, cx| match event {
                 SimilarPositionsEvent::BackToSaved => {
@@ -232,7 +525,8 @@ impl PositionsWorkspace {
 
         Self {
             visible: false,
-            active_sub_view: PositionsSubView::SavedPositions,
+            active_sub_view: initial_sub_view,
+            persist_path,
             saved_view,
             decisions_view,
             similar_view,
@@ -256,6 +550,10 @@ impl PositionsWorkspace {
             return;
         }
         self.active_sub_view = view;
+        save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+            prefs.active_sub_view = Some(view.id().to_owned());
+        });
+        self.sync_preview_width_from_state(cx);
         self.sync_sub_view_visibility(cx);
         cx.notify();
     }
@@ -268,9 +566,13 @@ impl PositionsWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.active_sub_view = PositionsSubView::SimilarPositions;
+        save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+            prefs.active_sub_view = Some(PositionsSubView::SimilarPositions.id().to_owned());
+        });
         self.similar_view.update(cx, |sim, cx| {
             sim.set_source(position, match_name, cx);
         });
+        self.sync_preview_width_from_state(cx);
         self.sync_sub_view_visibility(cx);
         cx.notify();
     }
@@ -283,11 +585,68 @@ impl PositionsWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.active_sub_view = PositionsSubView::DecisionSearch;
+        save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+            prefs.active_sub_view = Some(PositionsSubView::DecisionSearch.id().to_owned());
+        });
+        self.sync_preview_width_from_state(cx);
         self.sync_sub_view_visibility(cx);
         self.decisions_view.update(cx, |view, cx| {
             view.apply_preset(preset, window, cx);
         });
         cx.notify();
+    }
+
+    /// Marks sub-views stale after library, analysis, or annotation changes and
+    /// immediately refreshes the visible active sub-view.
+    pub fn mark_dirty_or_refresh(&mut self, cx: &mut Context<Self>) {
+        self.saved_view
+            .update(cx, |v, cx| v.mark_dirty_or_refresh(cx));
+        self.decisions_view
+            .update(cx, |v, cx| v.mark_dirty_or_refresh(cx));
+        self.similar_view
+            .update(cx, |v, cx| v.mark_dirty_or_refresh(cx));
+    }
+
+    /// Opens the Position Editor dialog for creating a new manual position.
+    pub fn open_new_position_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved_view
+            .update(cx, |v, cx| v.open_position_editor(None, window, cx));
+    }
+
+    /// Toggles bookmark state for the currently previewed item in the active sub-view.
+    pub fn toggle_selected_bookmark(&mut self, cx: &mut Context<Self>) {
+        match self.active_sub_view {
+            PositionsSubView::SavedPositions => {
+                self.saved_view
+                    .update(cx, |v, cx| v.toggle_preview_bookmark_shortcut(cx));
+            }
+            PositionsSubView::DecisionSearch => {
+                self.decisions_view
+                    .update(cx, |v, cx| v.toggle_preview_bookmark_shortcut(cx));
+            }
+            PositionsSubView::SimilarPositions => {
+                self.similar_view
+                    .update(cx, |v, cx| v.toggle_preview_bookmark_shortcut(cx));
+            }
+        }
+    }
+
+    /// Resets the shared right-hand preview pane width back to its default.
+    pub fn reset_preview_width(&mut self, cx: &mut Context<Self>) {
+        save_positions_pref(self.persist_path.as_deref(), cx, |prefs| {
+            prefs.preview_width = None;
+        });
+        self.sync_preview_width_from_state(cx);
+        cx.notify();
+    }
+
+    fn sync_preview_width_from_state(&mut self, cx: &mut Context<Self>) {
+        self.saved_view
+            .update(cx, |v, cx| v.reload_preview_width(cx));
+        self.decisions_view
+            .update(cx, |v, cx| v.reload_preview_width(cx));
+        self.similar_view
+            .update(cx, |v, cx| v.reload_preview_width(cx));
     }
 
     pub fn saved_view(&self) -> &Entity<SavedPositionsView> {
@@ -314,8 +673,7 @@ impl PositionsWorkspace {
                     .update(cx, |view, cx| view.focus_search(window, cx));
             }
             PositionsSubView::SimilarPositions => {
-                self.select_sub_view(PositionsSubView::SavedPositions, cx);
-                self.saved_view
+                self.similar_view
                     .update(cx, |view, cx| view.focus_search(window, cx));
             }
         }
@@ -376,19 +734,21 @@ impl Render for PositionsWorkspace {
             PositionsSubView::SimilarPositions => self.similar_view.clone().into_any_element(),
         };
 
+        let ent_new = cx.entity();
         div()
             .id("positions-workspace-root")
             .test_support()
             .v_flex()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .size_full()
-            .p(px(16.0))
+            .p(px(14.0))
             .bg(p.bg)
             .child(
                 div()
                     .h_flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(12.0))
                     .pb(px(6.0))
                     .border_b_1()
                     .border_color(p.border)
@@ -403,16 +763,28 @@ impl Render for PositionsWorkspace {
                                 "title",
                             )))
                             .child(nav),
+                    )
+                    .child(
+                        ActionButton::new("saved-new-position")
+                            .icon(ActionIconName::Add)
+                            .label(I18n::t(locale, "position-editor", "new"))
+                            .primary()
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent_new.update(cx, |ws, cx| {
+                                    ws.open_new_position_editor(window, cx);
+                                });
+                            }),
                     ),
             )
             .child(
                 div()
-                    .id("positions-workspace-scroll")
+                    .id("positions-workspace-body")
                     .test_support()
                     .v_flex()
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
+                    .overflow_hidden()
                     .child(active_body),
             )
     }
@@ -573,6 +945,9 @@ mod tests {
             cube_value: 1,
             cube_owner: None,
             practicable: true,
+            theme: None,
+            theme_notes: Vec::new(),
+            played_on: None,
         }
     }
 
@@ -1213,7 +1588,7 @@ mod tests {
                     .find(SharedString::from(checker_row.clone()))
                     .visible()
             );
-            window.click_at(SharedString::from(checker_row), point(px(12.), px(12.)), cx);
+            window.click_at(SharedString::from(checker_row), point(px(60.), px(12.)), cx);
             window.render_frame(cx);
             window.press("enter", cx);
             window.press("down", cx);
@@ -1223,7 +1598,7 @@ mod tests {
 
             window.click("ds-column-picker-btn", cx);
             window.render_frame(cx);
-            for &col in DecisionTableColumn::ALL {
+            for &col in super::columns::DEFAULT_DECISION_VISIBLE_COLUMNS {
                 if col != DecisionTableColumn::Loss {
                     let id = SharedString::from(format!("ds-col-opt-{}", col.id()));
                     assert_eq!(window.find(id.clone()).checked(), Some(true));
@@ -1862,5 +2237,123 @@ mod tests {
             );
         })
         .expect("positions sort header test");
+    }
+
+    #[gpui_kit::test]
+    async fn saved_positions_keyboard_nav_syncs_table_row_and_space_toggles_selection(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, ws) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(LocalUiState::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+                })
+            })
+            .expect("open positions window");
+
+        let id1 = Uuid::new_v4();
+        let id2 = Uuid::new_v4();
+        let m_id = Uuid::new_v4();
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.saved_view().update(cx, |saved, cx| {
+                    saved.set_items_for_test(
+                        vec![
+                            sample_saved_hit(id1, m_id, true),
+                            sample_saved_hit(id2, m_id, true),
+                        ],
+                        cx,
+                    );
+                });
+            });
+            window.render_frame(cx);
+            window.click_at(
+                SharedString::from(format!("saved-row-{id1}")),
+                point(px(60.), px(12.)),
+                cx,
+            );
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+
+            let saved = ws.read(cx).saved_view().read(cx);
+            assert_eq!(saved.active_preview_id(), Some(id2));
+            assert_eq!(saved.table_state.read(cx).selected_row(), Some(1));
+
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert_eq!(ws.read(cx).saved_view().read(cx).selected_ids(), &[id2]);
+
+            window.press("k", cx);
+            window.render_frame(cx);
+            let saved = ws.read(cx).saved_view().read(cx);
+            assert_eq!(saved.active_preview_id(), Some(id1));
+            assert_eq!(saved.table_state.read(cx).selected_row(), Some(0));
+        })
+        .expect("saved keyboard nav test");
+    }
+
+    #[gpui_kit::test]
+    async fn positions_prefs_persist_sub_view_decision_columns_and_focus_keeps_similar(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::WindowOptions;
+
+        let dir = tempdir().unwrap();
+        let state_path = dir.path().join("ui-state.json");
+        let (window, ws) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(LocalUiState::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        PositionsWorkspace::new_with_persist_path(
+                            Some(state_path.clone()),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+            })
+            .expect("open positions window");
+
+        cx.update_window(window, |_, window, cx| {
+            // Switch to Similar and verify focus_search stays on Similar (no snap-back to Saved)
+            ws.update(cx, |ws, cx| {
+                ws.select_sub_view(PositionsSubView::SimilarPositions, cx);
+                ws.focus_search(window, cx);
+            });
+            assert_eq!(
+                ws.read(cx).active_sub_view(),
+                PositionsSubView::SimilarPositions
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>()
+                    .positions
+                    .active_sub_view
+                    .as_deref(),
+                Some("similar")
+            );
+
+            // Toggle a Decision Search column and verify persistence in LocalUiState::positions
+            ws.update(cx, |ws, cx| {
+                ws.select_sub_view(PositionsSubView::DecisionSearch, cx);
+                ws.decisions_view().update(cx, |ds, cx| {
+                    assert!(
+                        ds.table_layout
+                            .toggle_column(DecisionTableColumn::Theme, true)
+                    );
+                    ds.persist_table_preferences(cx);
+                });
+            });
+            let prefs = &cx.global::<LocalUiState>().positions;
+            assert_eq!(prefs.active_sub_view.as_deref(), Some("decisions"));
+            assert!(prefs.decision_visible_columns.iter().any(|c| c == "theme"));
+        })
+        .expect("positions persistence test");
     }
 }

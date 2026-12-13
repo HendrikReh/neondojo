@@ -18,11 +18,11 @@ mod imported;
 pub(crate) mod imported_projection;
 mod index;
 mod search;
-pub(crate) use search::search_decisions_sorted_service;
 pub use search::{
-    CubeOwnerFilter, DecisionHit, DecisionKind, DecisionSearchPage, DecisionSearchQuery,
+    CubeOwnerFilter, CubeStage, DecisionHit, DecisionKind, DecisionSearchPage, DecisionSearchQuery,
     DecisionSearchSort, LossDirection,
 };
+pub(crate) use search::{search_decisions_sorted_service, validate_search_query};
 pub(crate) mod source;
 pub(crate) mod sqlite;
 use source::SourceDecision;

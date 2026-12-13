@@ -78,15 +78,14 @@ impl Render for SavedPositionsTableHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let row_count = self.table.read(cx).delegate().rows_count(cx);
-        let target_h = ((row_count.max(1) * 36 + 34).clamp(160, 560)) as f32;
 
         div()
             .id("saved-positions-table-scroll")
             .test_support()
             .v_flex()
             .w_full()
-            .h(px(target_h))
+            .flex_1()
+            .min_h(px(180.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)
@@ -165,12 +164,20 @@ impl TableDelegate for SavedPositionsGrid {
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
         let spec = self.columns[col_ix];
-        let mut col = Column::new(spec.kind.id(), spec.kind.id())
+        let fixed = matches!(
+            spec.kind,
+            SavedPositionColumn::Select | SavedPositionColumn::Actions
+        );
+        let mut col = Column::new(spec.kind.id(), if fixed { "" } else { spec.kind.id() })
             .p_0()
-            .width(px(spec.width as f32))
+            .width(px(if spec.kind == SavedPositionColumn::Actions {
+                48.0
+            } else {
+                spec.width as f32
+            }))
             .min_width(px(34.0))
-            .max_width(px(520.0))
-            .resizable(true);
+            .max_width(px(if fixed { 52.0 } else { 520.0 }))
+            .resizable(!fixed);
         if spec.kind.sort_keys().contains(&self.sort) {
             col.sort = Some(match self.direction {
                 PositionBrowserDirection::Asc => ColumnSort::Ascending,
@@ -237,6 +244,7 @@ impl TableDelegate for SavedPositionsGrid {
             .size_full()
             .h_flex()
             .items_center()
+            .when(spec.kind.is_numeric(), |d| d.justify_end())
             .gap(px(4.0))
             .px(px(6.0))
             .text_table_heading()
@@ -290,6 +298,8 @@ impl TableDelegate for SavedPositionsGrid {
             return div().id(("saved-placeholder", row_ix));
         };
         let hit_id = hit.position.id;
+        let hit_match_id = hit.position.match_uuid;
+        let hit_game_no = hit.position.game_no;
         let is_selected = ws.selected_ids().contains(&hit_id);
         let is_preview = ws.active_preview_id() == Some(hit_id);
         let p = NeonTheme::current_palette(cx);
@@ -299,9 +309,12 @@ impl TableDelegate for SavedPositionsGrid {
             .aria_selected(is_selected)
             .bg(if is_preview { p.selected } else { p.surface })
             .cursor_pointer()
-            .on_click(move |_, window, cx| {
+            .on_click(move |event, window, cx| {
                 owner.update(cx, |v, cx| {
                     v.select_preview_row(hit_id, window, cx);
+                    if event.click_count() >= 2 {
+                        v.emit_open_position_for_grid(hit_match_id, hit_game_no, hit_id, cx);
+                    }
                 });
             })
     }
@@ -339,7 +352,7 @@ impl TableDelegate for SavedPositionsGrid {
             .text_color(p.text)
             .overflow_hidden();
         if col.is_numeric() {
-            cell = cell.tabular_nums();
+            cell = cell.justify_end().tabular_nums();
         }
 
         match col {
@@ -486,7 +499,7 @@ impl TableDelegate for SavedPositionsGrid {
             SavedPositionColumn::Actions => {
                 let match_id = hit.position.match_uuid;
                 let game_no = hit.position.game_no;
-                cell = cell.gap(px(4.0)).child(
+                cell = cell.justify_center().gap(px(4.0)).child(
                     ActionButton::new(SharedString::from(format!("saved-open-{hit_id}")))
                         .icon(ActionIconName::Analysis)
                         .tooltip(I18n::t(locale, "position-browser", "openAnalysis"))

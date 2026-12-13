@@ -35,6 +35,7 @@ pub struct DecisionSearchPreset {
     pub independent_only: Option<bool>,
     pub period: Option<String>,
     pub min_loss: Option<f64>,
+    pub score_situation: Option<neondojo::player_insights::ScoreSituation>,
 }
 
 /// Resolves a displayed player name or alias to a [`PlayerSelection`] using the
