@@ -1838,16 +1838,31 @@ impl PlayersWorkspace {
                     .child(
                         div()
                             .h_flex()
-                            .items_center()
+                            .items_start()
                             .justify_between()
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_panel()
-                                    .text_color(p.text)
+                                    .v_flex()
+                                    .gap(px(1.0))
                                     .min_w(px(0.0))
-                                    .truncate()
-                                    .child(I18n::t(locale, "player-directory", "title")),
+                                    .child(
+                                        div()
+                                            .text_panel()
+                                            .text_color(p.text)
+                                            .truncate()
+                                            .child(I18n::t(locale, "player-directory", "title")),
+                                    )
+                                    .child(
+                                        div().text_meta().tabular_nums().text_color(p.muted).child(
+                                            I18n::format(
+                                                locale,
+                                                "player-directory",
+                                                "playerCount",
+                                                &[("count", Param::from(self.players_total))],
+                                            ),
+                                        ),
+                                    ),
                             )
                             .child(
                                 ActionButton::new("players-sidebar-new-virtual")
@@ -1869,42 +1884,14 @@ impl PlayersWorkspace {
                         div()
                             .h_flex()
                             .items_center()
-                            .justify_between()
                             .gap(px(4.0))
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(sort_btn(
-                                        "players-sort-name",
-                                        PlayerSort::Name,
-                                        "player",
-                                    ))
-                                    .child(sort_btn(
-                                        "players-sort-matches",
-                                        PlayerSort::Matches,
-                                        "matches",
-                                    ))
-                                    .child(sort_btn(
-                                        "players-sort-games",
-                                        PlayerSort::Games,
-                                        "games",
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .tabular_nums()
-                                    .text_color(p.muted)
-                                    .flex_none()
-                                    .child(I18n::format(
-                                        locale,
-                                        "player-directory",
-                                        "playerCount",
-                                        &[("count", Param::from(self.players_total))],
-                                    )),
-                            ),
+                            .child(sort_btn("players-sort-name", PlayerSort::Name, "player"))
+                            .child(sort_btn(
+                                "players-sort-matches",
+                                PlayerSort::Matches,
+                                "matches",
+                            ))
+                            .child(sort_btn("players-sort-games", PlayerSort::Games, "games")),
                     ),
             )
             .child(rows)
