@@ -1,4 +1,8 @@
 use super::{Deck, Store, Uuid, list_decks, read_deck};
+use crate::{
+    learning::reviews::sqlite::{Queue, queue, queue_sql, summary},
+    sqlite_store::codec::{Id, Micros},
+};
 use chrono::Utc;
 use rusqlite::{
     StatementStatus,
@@ -67,6 +71,12 @@ async fn deck_picker_preserves_empty_shared_future_and_limited_counts() -> anyho
             Ok(())
         })
         .await?;
+    // Shared cards still use their original home's allowance in the overview.
+    let mixed = summary(&store).await.unwrap();
+    assert_eq!(
+        (mixed.card_count, mixed.review_due_count, mixed.today_count),
+        (1024, 192, 202)
+    );
     let decks = list_decks(&store).await.unwrap();
     let expected = [
         (512, 256, 64, 128, 64),
@@ -104,6 +114,24 @@ async fn deck_picker_preserves_empty_shared_future_and_limited_counts() -> anyho
     store.close().await
 }
 
+fn measure_steps<T>(db: &rusqlite::Connection, read: impl FnOnce() -> T) -> (T, i32) {
+    // VM counters accumulate across executions of a cached statement.
+    db.flush_prepared_statement_cache();
+    thread_local! { static STEPS: Cell<i32> = const { Cell::new(0) }; }
+    STEPS.set(0);
+    db.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(|event| {
+            if let TraceEvent::Profile(stmt, _) = event {
+                STEPS.set(STEPS.get() + stmt.get_status(StatementStatus::VmStep));
+            }
+        }),
+    );
+    let result = read();
+    db.trace_v2(TraceEventCodes::empty(), None);
+    (result, STEPS.get())
+}
+
 #[tokio::test]
 async fn deck_picker_reads_native_card_availability_once() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -111,20 +139,10 @@ async fn deck_picker_reads_native_card_availability_once() -> anyhow::Result<()>
     seed(&store, 8, 0).await?;
     store
         .read(|db| -> anyhow::Result<()> {
-            thread_local! { static STEPS: Cell<i32> = const { Cell::new(0) }; }
-            STEPS.set(0);
-            db.trace_v2(
-                TraceEventCodes::SQLITE_TRACE_PROFILE,
-                Some(|event| {
-                    if let TraceEvent::Profile(stmt, _) = event {
-                        STEPS.set(STEPS.get() + stmt.get_status(StatementStatus::VmStep));
-                    }
-                }),
-            );
-            let deck = read_deck(db, Uuid::from_u128(4), Utc::now()).unwrap();
-            db.trace_v2(TraceEventCodes::empty(), None);
+            let (deck, steps) = measure_steps(db, || {
+                read_deck(db, Uuid::from_u128(4), Utc::now()).unwrap()
+            });
             assert_eq!(counts(&deck), (512, 256, 128, 128, 138));
-            let steps = STEPS.get();
             println!("Single native deck: {steps} VM steps");
             // Leave headroom for planner changes, but reject repeated card lookups
             // or a scan of all eight decks when only one was requested.
@@ -159,7 +177,7 @@ async fn deck_picker_benchmark() -> anyhow::Result<()> {
         store
             .read(move |db| -> anyhow::Result<()> {
                 use crate::learning::reviews::sqlite::{DECK_COUNTS_SQL, NATIVE_DECK_COUNTS_SQL};
-                use crate::sqlite_store::codec::{Ids, Micros};
+                use crate::sqlite_store::codec::Ids;
                 let sql = if label == "native" {
                     NATIVE_DECK_COUNTS_SQL
                 } else {
@@ -188,5 +206,151 @@ async fn deck_picker_benchmark() -> anyhow::Result<()> {
         samples[1..].sort();
         println!("{label}_ns={}", samples[4].as_nanos());
     }
+    store.close().await
+}
+
+fn queue_counts(q: &Queue) -> (i64, i64, i64, i64, i64) {
+    (q.total, q.raw_due, q.reviews, q.new, q.new_available)
+}
+
+#[tokio::test]
+async fn native_queue_deduplicates_cards_and_resumes_current_attempts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("queue.sqlite")).await?;
+    seed(&store, 2, 0).await?;
+    store
+        .write(|tx| -> anyhow::Result<()> {
+            tx.execute_batch(
+                "DELETE FROM deck_cards;
+                INSERT INTO deck_cards SELECT d.id,c.id FROM decks d, learning_cards c
+                WHERE c.rowid IN (1,2,3,257) OR (d.rowid=2 AND c.rowid IN (129,130,131));
+                UPDATE learning_cards SET due_at=10 WHERE rowid IN (129,130);
+                UPDATE learning_cards SET due_at=11 WHERE rowid=131;
+                UPDATE learning_cards SET due_at=5 WHERE rowid=1;
+                INSERT INTO review_sessions
+                   (id,card_id,card_version,expires_at,attempt_request_id,attempt_input,attempt_result)
+                SELECT id,id,rowid=2,100,id,'{}','{}' FROM learning_cards WHERE rowid IN (2,3);",
+            )?;
+            Ok(())
+        })
+        .await?;
+    store
+        .read(|db| -> anyhow::Result<()> {
+            let at = |t| Micros(chrono::DateTime::from_timestamp_micros(t).unwrap());
+            // Only a deck may resume an attempt while new cards are paused.
+            let early = queue(db, None, at(9), 0).unwrap();
+            assert_eq!(
+                (early.raw_due, early.first, early.next_due),
+                (3, None, Some(at(10)))
+            );
+            let read = |id, remaining| queue(db, id, at(10), remaining).unwrap();
+            let all = read(None, 1);
+            assert_eq!(queue_counts(&all), (7, 5, 2, 3, 1));
+            assert_eq!(all.next_due, Some(at(11)));
+            assert_eq!(all.first, Some(Id(Uuid::from_u128(129))));
+            let deck = Some(Id(Uuid::from_u128(1)));
+            assert_eq!(read(deck, 1).first, Some(Id(Uuid::from_u128(2))));
+            let paused = read(deck, 0);
+            assert_eq!(
+                (paused.total, paused.raw_due, paused.new_available),
+                (4, 3, 0)
+            );
+            assert_eq!(paused.first, Some(Id(Uuid::from_u128(3))));
+            let empty = read(Some(Id(Uuid::from_u128(99))), 10);
+            assert_eq!((empty.total, empty.first, empty.next_due), (0, None, None));
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+#[tokio::test]
+async fn native_queue_avoids_preset_ranking() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("native.sqlite")).await?;
+    seed(&store, 8, 0).await?;
+    store
+        .read(|db| -> anyhow::Result<()> {
+            let now = Micros(Utc::now());
+            let (all, overview_steps) = measure_steps(db, || queue(db, None, now, 10).unwrap());
+            let (one, deck_steps) = measure_steps(db, || {
+                queue(db, Some(Id(Uuid::from_u128(4))), now, 10).unwrap()
+            });
+            assert_eq!(queue_counts(&all), (4096, 2048, 1024, 1024, 10));
+            assert_eq!(queue_counts(&one), (512, 256, 128, 128, 10));
+            println!(
+                "Native overview {overview_steps} VM steps, selected deck {deck_steps} VM steps"
+            );
+            // Allow headroom for planner changes, but reject ranking every due card by home.
+            assert!(
+                (1..450_000).contains(&overview_steps),
+                "overview took {overview_steps} steps"
+            );
+            assert!(
+                (1..55_000).contains(&deck_steps),
+                "deck took {deck_steps} steps"
+            );
+            Ok(())
+        })
+        .await?;
+    store.close().await
+}
+
+#[tokio::test]
+#[ignore = "generates a temporary library with 64 decks and 32,768 cards"]
+async fn study_queue_benchmark() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = crate::library::open(dir.path().join("overview.sqlite")).await?;
+    seed(&store, 64, 0).await?;
+    let mut times = Vec::new();
+    for _ in 0..8 {
+        let start = Instant::now();
+        let s = summary(&store).await.unwrap();
+        times.push(start.elapsed());
+        assert_eq!(
+            (
+                s.card_count,
+                s.due_count,
+                s.review_due_count,
+                s.new_count,
+                s.today_count
+            ),
+            (32768, 16384, 8192, 8192, 8202)
+        );
+        assert_eq!(s.next_deck.unwrap().id, Uuid::from_u128(1));
+    }
+    times[1..].sort();
+    println!("summary_ns={}", times[4].as_nanos());
+    store
+        .read(|db| -> anyhow::Result<()> {
+            let now = Micros(Utc::now());
+            for (label, deck, n, first) in [
+                ("overview", None, 64, 129),
+                ("selected", Some(Id(Uuid::from_u128(4))), 1, 1665),
+            ] {
+                let sql = queue_sql(db)?;
+                let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                for detail in plan.query_map(rusqlite::params![deck, now, 10], |row| {
+                    row.get::<_, String>(3)
+                })? {
+                    println!("{label} {}", detail?);
+                }
+                let read = || queue(db, deck, now, 10).unwrap();
+                let (_, steps) = measure_steps(db, read);
+                let mut times = Vec::new();
+                for _ in 0..8 {
+                    let start = Instant::now();
+                    let q = read();
+                    times.push(start.elapsed());
+                    assert_eq!(queue_counts(&q), (512 * n, 256 * n, 128 * n, 128 * n, 10));
+                    assert_eq!(q.first, Some(Id(Uuid::from_u128(first))));
+                    assert_eq!(q.next_due.unwrap().0.timestamp_micros(), 4102444800000000);
+                }
+                times[1..].sort();
+                println!("{label}_ns={} {label}_steps={steps}", times[4].as_nanos());
+            }
+            Ok(())
+        })
+        .await?;
     store.close().await
 }

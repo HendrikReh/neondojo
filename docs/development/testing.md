@@ -246,6 +246,27 @@ The metadata query now counts memberships and checks for Anki homes using coveri
 
 On a separate fixture, reading one of eight native decks (512 of 4,096 cards) took 47,995 → 23,190 SQLite VM steps. On the [48,000-card fixture](#study-browser-and-queue-query-plans) with shared memberships, the combined metadata and preset statements took 15,427,371 → 11,390,654 VM steps. These counts exclude the separate daily allowance query on that fixture. The Mac was under load, and individual timings varied during concurrent compilation. The paired comparison ran before workspace compilation.
 
+#### Native Study queues
+
+Run the regressions and the opt-in benchmark from the repository root.
+
+```sh
+cargo test --locked --release -p neondojo --lib native_queue_ -- --nocapture --test-threads=1
+cargo test --locked --release -p neondojo --lib study_queue_benchmark -- --ignored --nocapture --test-threads=1
+```
+
+Phase 9 uses the [deck picker fixture](#deck-picker-counts) with 32,768 cards across 64 native decks, no review history and ten new cards allowed today. Of the 16,384 due cards, 8,192 are reviews and 8,192 are new. The overview offers 8,202 cards. The selected deck contains 512 cards, of which 256 are due and 138 are available today.
+
+| Operation | Before | After | Latency reduction | SQLite VM steps before → after |
+|---|---:|---:|---:|---:|
+| Complete Study summary | 46.870 ms | 22.488 ms | 52.0% | — |
+| Overview queue | 41.684 ms | 17.172 ms | 58.8% | 7,250,264 → 2,408,535 |
+| Selected deck queue | 1.225 ms | 0.297 ms | 75.7% | 114,133 → 37,206 |
+
+The summary timer includes the SQLite store read, daily allowance, overview queue, review statistics, forecast and next-deck lookup. Each queue timer measures the Rust `queue` call inside an open read snapshot, including query selection and result decoding. Fixture creation, assertions, tracing, query plans and UI rendering are outside the timers. The Apple Silicon comparison used release builds with bundled SQLite 3.51.3 and the same timed operations on baseline `4672d6ca`. Each value is the median of ten run medians. Each run discarded one warm-up and timed seven calls. Builds alternated first position and all three operations improved in every pair.
+
+With no Anki homes or local Anki schedules, the queue counts due cards directly and orders only to find the first eligible card. The availability view still applies holds and suspensions. `EXPLAIN QUERY PLAN` shows both membership branches. The overview reads distinct IDs from the covering `deck_cards_card` index. A selected deck seeks memberships by deck ID and skips the collection scan at runtime. Reading the same 512-card deck took 37,206 VM steps in both the 4,096-card regression fixture and the 32,768-card benchmark. Libraries with Anki homes or local Anki schedules retain the [preset query](#study-browser-and-queue-query-plans).
+
 #### Study browser and queue query plans
 
 Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.

@@ -79,7 +79,7 @@ pub(in crate::learning) struct Queue {
     pub(in crate::learning) first: Option<Id>,
 }
 
-pub(in crate::learning) const QUEUE_SQL: &str = concat!(
+const PRESET_QUEUE_SQL: &str = concat!(
     "WITH scope AS (
         SELECT deck_id,card_id FROM deck_cards WHERE deck_id=?1
         UNION ALL
@@ -88,6 +88,45 @@ pub(in crate::learning) const QUEUE_SQL: &str = concat!(
     include_str!("preset_eligibility.sql"),
     include_str!("preset_queue.sql")
 );
+
+// A native queue has one daily allowance and no home-specific ordering.
+// The first new card is eligible whenever the allowance is positive. With
+// zero remaining, only a selected deck can resume a checked answer.
+const NATIVE_QUEUE_SQL: &str = "
+    WITH members AS (
+        SELECT card_id FROM deck_cards WHERE deck_id=?1
+        UNION ALL
+        SELECT DISTINCT card_id FROM deck_cards WHERE ?1 IS NULL
+    ), cards AS MATERIALIZED (
+        SELECT c.id,c.version,c.study_due_at AS due,c.study_is_new AS is_new
+        FROM members m JOIN study_card_availability c ON c.id=m.card_id
+    )
+    SELECT count(*), count(*) FILTER(WHERE due<=?2),
+           count(*) FILTER(WHERE due<=?2 AND NOT is_new),
+           count(*) FILTER(WHERE due<=?2 AND is_new),
+           min(?3,count(*) FILTER(WHERE due<=?2 AND is_new)),
+           min(due) FILTER(WHERE due>?2),
+           (SELECT id FROM cards c
+            WHERE due<=?2 AND (NOT is_new OR ?3>0 OR (?1 IS NOT NULL AND EXISTS (
+                SELECT 1 FROM review_sessions r WHERE r.card_id=c.id AND r.card_version=c.version
+                AND r.attempt_request_id IS NOT NULL)))
+            ORDER BY is_new,due,id LIMIT 1)
+    FROM cards";
+
+pub(in crate::learning) fn queue_sql(db: &Connection) -> rusqlite::Result<&'static str> {
+    // Check once per snapshot. Imported holds still apply through the availability view.
+    let preset: bool = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM anki_card_homes)
+             OR EXISTS(SELECT 1 FROM anki_local_card_schedules)",
+        )?
+        .query_row([], |row| row.get(0))?;
+    Ok(if preset {
+        PRESET_QUEUE_SQL
+    } else {
+        NATIVE_QUEUE_SQL
+    })
+}
 
 pub(in crate::learning) const DECK_COUNTS_SQL: &str = concat!(
     "WITH scope AS (
@@ -149,7 +188,7 @@ pub(in crate::learning) fn queue(
     native_remaining: i64,
 ) -> ApiResult<Queue> {
     Ok(db
-        .prepare_cached(QUEUE_SQL)?
+        .prepare_cached(queue_sql(db)?)?
         .query_row(params![deck, now, native_remaining], |r| {
             Ok(Queue {
                 total: r.get(0)?,

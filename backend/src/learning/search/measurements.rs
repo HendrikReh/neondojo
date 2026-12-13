@@ -7,7 +7,6 @@ use std::time::Instant;
 const NOW: i64 = 1_796_644_800_000_000;
 const DECK: u128 = 32;
 const PAGE: i64 = 50;
-const QUEUE: &str = crate::learning::reviews::sqlite::QUEUE_SQL;
 const ALLOWANCE: &str = include_str!("../reviews/daily_allowance.sql");
 
 fn measure(db: &Connection, name: &str, sql: &str, args: &[Value]) -> Result<Vec<Vec<Value>>> {
@@ -287,11 +286,12 @@ fn metrics(db: &Connection) -> Result<()> {
         native[0][1] == Value::Integer(today),
         "Wrong daily introduction count"
     );
+    let queue = crate::learning::reviews::sqlite::queue_sql(db)?;
     for (name, id, items) in [
         ("Study overview", Value::Null, &all),
         ("Selected deck queue", uuid(deck), &deck_cards),
     ] {
-        let result = measure(db, name, QUEUE, &[id, NOW.into(), 10.into()])?;
+        let result = measure(db, name, queue, &[id, NOW.into(), 10.into()])?;
         ensure!(result.len() == 1, "Queue should return one aggregate row");
         check_queue(&result[0], items, &all)?;
         if name == "Selected deck queue" {
