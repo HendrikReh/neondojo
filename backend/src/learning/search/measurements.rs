@@ -257,12 +257,12 @@ fn metrics(db: &Connection) -> Result<()> {
     );
     let counts = measure(
         db,
-        "Deck picker counts",
+        "Deck picker metadata",
         &format!(
             "{} ORDER BY d.created_at,d.id",
             crate::learning::sqlite::DECK
         ),
-        &[NOW.into()],
+        &[],
     )?;
     ensure!(
         counts.len() == 64 && counts[31][4] == Value::Integer(deck_cards.len() as i64),
@@ -296,7 +296,7 @@ fn metrics(db: &Connection) -> Result<()> {
         check_queue(&result[0], items, &all)?;
         if name == "Selected deck queue" {
             ensure!(
-                selected[1..3] == result[0][2..4],
+                selected[1..3] == result[0][2..4] && selected[4] == result[0][1],
                 "Wrong batch review/new counts"
             );
             let count = |v: &Value| match v {

@@ -33,49 +33,51 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
-/// A deck with its card and due counts at `?1`, the time due cards are
-/// counted at: `decks.rs` counts `due_at <= now()`.
-pub(in crate::learning) const DECK: &str = "SELECT d.id, d.name, d.version, d.created_at,
-        (SELECT count(*) FROM deck_cards dc WHERE dc.deck_id = d.id),
-        (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
-            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1),
-        (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
-            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1 AND NOT c.study_is_new),
-        (SELECT count(*) FROM deck_cards dc JOIN study_card_availability c ON c.id = dc.card_id
-            WHERE dc.deck_id = d.id AND c.study_due_at <= ?1 AND c.study_is_new),
-        EXISTS (SELECT 1 FROM deck_cards dc JOIN anki_card_homes h ON h.card_id = dc.card_id
-            WHERE dc.deck_id = d.id)
+/// Load membership totals without decoding card schedules. A deck containing
+/// any Anki home needs the preset query, even if it also holds native cards.
+pub(in crate::learning) const DECK: &str = "SELECT d.id,d.name,d.version,d.created_at,
+        (SELECT count(*) FROM deck_cards dc WHERE dc.deck_id=d.id),
+        EXISTS (SELECT 1 FROM deck_cards dc JOIN anki_card_homes h ON h.card_id=dc.card_id
+                WHERE dc.deck_id=d.id)
     FROM decks d";
 
-fn deck_row(row: &Row<'_>) -> rusqlite::Result<(Deck, bool)> {
-    let review_due = u64::try_from(row.get::<_, i64>(6)?).unwrap_or(0);
-    let new_count = u64::try_from(row.get::<_, i64>(7)?).unwrap_or(0);
-    let has_anki_home: bool = row.get(8)?;
-    Ok((
-        Deck {
-            id: row.get::<_, Id>(0)?.into(),
-            name: row.get(1)?,
-            version: row.get(2)?,
-            created_at: row.get::<_, Micros>(3)?.0,
-            card_count: row.get(4)?,
-            due_count: row.get(5)?,
-            review_due_count: review_due,
-            new_count,
-            today_due_count: review_due + new_count,
-        },
-        has_anki_home,
-    ))
-}
-
-fn set_today_count(deck: &mut Deck, counts: Option<[u64; 3]>, native_remaining: i64) {
-    if let Some([reviews, new, available]) = counts {
-        deck.review_due_count = reviews;
-        deck.new_count = new;
-        deck.today_due_count = available;
+fn read_decks(db: &Connection, only: Option<Uuid>, now: DateTime<Utc>) -> ApiResult<Vec<Deck>> {
+    let tail = if only.is_some() {
+        "WHERE d.id=?1"
     } else {
-        let remaining = u64::try_from(native_remaining).unwrap_or(0);
-        deck.today_due_count = deck.review_due_count + deck.new_count.min(remaining);
+        "ORDER BY d.created_at,d.id"
+    };
+    let mut statement = db.prepare_cached(&format!("{DECK} {tail}"))?;
+    let mut native = Vec::new();
+    let mut preset = Vec::new();
+    let mut decks = statement
+        .query_map(rusqlite::params_from_iter(only.map(Id)), |row| {
+            let id = row.get::<_, Id>(0)?.0;
+            let card_count = row.get(4)?;
+            if card_count > 0 {
+                if row.get::<_, bool>(5)? {
+                    preset.push(id);
+                } else {
+                    native.push(id);
+                }
+            }
+            Ok(Deck {
+                id,
+                name: row.get(1)?,
+                version: row.get(2)?,
+                created_at: row.get::<_, Micros>(3)?.0,
+                card_count,
+                due_count: 0,
+                review_due_count: 0,
+                new_count: 0,
+                today_due_count: 0,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !native.is_empty() || !preset.is_empty() {
+        super::reviews::sqlite::fill_deck_counts(db, &mut decks, &native, &preset, Micros(now))?;
     }
+    Ok(decks)
 }
 
 /// The columns [`card_row`] reads, of `learning_cards` aliased `c`.
@@ -108,28 +110,9 @@ fn card_tags(row: &Row<'_>) -> rusqlite::Result<CardTags> {
 }
 
 fn read_deck(db: &Connection, id: Uuid, now: DateTime<Utc>) -> ApiResult<Deck> {
-    let Some((mut deck, has_anki_home)) = db
-        .query_row(
-            &format!("{DECK} WHERE d.id = ?2"),
-            params![Micros(now), Id(id)],
-            deck_row,
-        )
-        .optional()?
-    else {
-        return Err(ApiError::missing());
-    };
-    let remaining = super::reviews::sqlite::allowance(db)?.remaining();
-    let counts = if has_anki_home {
-        Some(
-            super::reviews::sqlite::deck_counts(db, &[id], Micros(now), remaining)?
-                .remove(&id)
-                .unwrap_or_default(),
-        )
-    } else {
-        None
-    };
-    set_today_count(&mut deck, counts, remaining);
-    Ok(deck)
+    read_decks(db, Some(id), now)?
+        .pop()
+        .ok_or_else(ApiError::missing)
 }
 
 pub(super) async fn require_deck(library: &Store, id: Uuid) -> ApiResult<()> {
@@ -189,33 +172,7 @@ pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResu
 }
 
 pub(super) async fn list_decks(library: &Store) -> ApiResult<Vec<Deck>> {
-    library
-        .read(|db| {
-            let now = Utc::now();
-            let remaining = super::reviews::sqlite::allowance(db)?.remaining();
-            let rows = db
-                .prepare(&format!("{DECK} ORDER BY d.created_at, d.id"))?
-                .query_map([Micros(now)], deck_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let ids: Vec<_> = rows
-                .iter()
-                .filter(|(_, has_anki)| *has_anki)
-                .map(|(deck, _)| deck.id)
-                .collect();
-            let counts = if ids.is_empty() {
-                HashMap::new()
-            } else {
-                super::reviews::sqlite::deck_counts(db, &ids, Micros(now), remaining)?
-            };
-            let mut decks = Vec::with_capacity(rows.len());
-            for (mut deck, has_anki_home) in rows {
-                let anki = has_anki_home.then(|| counts.get(&deck.id).copied().unwrap_or_default());
-                set_today_count(&mut deck, anki, remaining);
-                decks.push(deck);
-            }
-            Ok(decks)
-        })
-        .await
+    library.read(|db| read_decks(db, None, Utc::now())).await
 }
 
 pub(super) async fn insert_deck(library: &Store, name: String) -> ApiResult<Deck> {
@@ -806,6 +763,9 @@ pub(super) async fn delete_topic(library: &Store, id: Uuid) -> ApiResult<()> {
         })
         .await
 }
+
+#[cfg(test)]
+mod deck_tests;
 
 #[cfg(test)]
 mod tests {

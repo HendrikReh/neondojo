@@ -224,6 +224,28 @@ The Phase 7 comparison used release builds on Apple Silicon with bundled SQLite 
 
 The original plan scanned a covering index and built a temporary B-tree for distinct local dates. The new query checks today separately and searches `card_reviews_by_day` for each preceding local day until the first gap. Computing both midnight boundaries independently accommodates daylight saving changes. The work grows with the length of the streak. A separate run of the SQL to completion recorded 99,999 → 0 full-scan steps and 2,612,067 → 137 SQLite VM steps. The regression test adds duplicate reviews and older history and checks the work counts without a timing threshold.
 
+#### Deck picker counts
+
+Run the count regressions and the opt-in benchmark from the repository root.
+
+```sh
+cargo test --locked --release -p neondojo --lib learning::sqlite::deck_tests -- --nocapture --test-threads=1
+cargo test --locked --release -p neondojo --lib deck_picker_benchmark -- --ignored --nocapture --test-threads=1
+```
+
+The Phase 8 benchmark generates a temporary library with 64 decks and 32,768 cards. Each deck holds 128 due reviews, 128 due new cards and 256 future reviews. Half the cards are due. Each Anki home permits 64 reviews a day. The native run removes the home assignments and uses the same cards with an allowance of ten new cards per day. Each run checks deck order and all five counts, including 256 due cards per deck and 64 available today with Anki limits or 138 with native limits.
+
+| Complete deck list | Before | After | Time saved |
+|---|---:|---:|---:|
+| Native cards | 37.537 ms | 18.283 ms | 51.3% |
+| Cards with Anki home decks | 124.986 ms | 82.952 ms | 33.6% |
+
+The comparison used Apple Silicon release binaries with bundled SQLite 3.51.3 and the same timing harness on baseline `dc7cf55e`. Each value is the median of ten run medians. Each run discarded one warm-up and timed seven calls. Builds alternated first position across pairs. Both workloads improved in all ten pairs. The timer covers `list_decks` through the SQLite store, including reader dispatch, the snapshot, daily allowance, deck metadata, count queries and Rust decoding. Setup, query plans, assertions and UI rendering are excluded.
+
+The metadata query now counts memberships and checks for Anki homes using covering indexes. The native query groups due cards once. The existing preset query also returns the raw due total for Anki and mixed decks. Both count queries seek memberships by deck ID and cards by primary key. Empty decks and decks with no due cards keep zero due counts.
+
+On a separate fixture, reading one of eight native decks (512 of 4,096 cards) took 47,995 → 23,190 SQLite VM steps. On the [48,000-card fixture](#study-browser-and-queue-query-plans) with shared memberships, the combined metadata and preset statements took 15,427,371 → 11,390,654 VM steps. These counts exclude the separate daily allowance query on that fixture. The Mac was under load, and individual timings varied during concurrent compilation. The paired comparison ran before workspace compilation.
+
 #### Study browser and queue query plans
 
 Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.
@@ -232,7 +254,7 @@ Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships
 cargo test --locked -p neondojo --lib study_query_plans -- --ignored --nocapture
 ```
 
-A local Apple M4 Pro run with the pinned SQLite 3.51.3 and the debug Rust profile gave these measurements. Elapsed time varies with host load.
+A local Apple M4 Pro run before Phase 8 with the pinned SQLite 3.51.3 and the debug Rust profile gave these measurements. Elapsed time varies with host load.
 
 | Operation | Median | VM instructions | Rows returned |
 |---|---:|---:|---:|

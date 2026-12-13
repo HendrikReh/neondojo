@@ -9,7 +9,7 @@
 use crate::{
     api::{ApiError, ApiResult},
     learning::{
-        AttemptData, AttemptRow, AttemptedCard, CardAttemptRequest, CardRow, LearningSummary,
+        AttemptData, AttemptRow, AttemptedCard, CardAttemptRequest, CardRow, Deck, LearningSummary,
         NextCard, RevealedCard, ReviewCard, ReviewCounts, ReviewResult, StudyDeck, conflict,
         daily::{NewCardAllowance, local_day_start},
         scheduler,
@@ -96,25 +96,50 @@ pub(in crate::learning) const DECK_COUNTS_SQL: &str = concat!(
 ",
     include_str!("preset_eligibility.sql"),
     "SELECT deck_id, count(*) FILTER(WHERE NOT is_new AND available),
-            count(*) FILTER(WHERE is_new), count(*) FILTER(WHERE available)
+            count(*) FILTER(WHERE is_new), count(*) FILTER(WHERE available), count(*)
      FROM eligible GROUP BY deck_id"
 );
 
-pub(in crate::learning) fn deck_counts(
+/// Native decks have only the shared daily new-card allowance. Keep the
+/// availability view here so imported holds and suspensions still apply.
+pub(in crate::learning) const NATIVE_DECK_COUNTS_SQL: &str = "
+    SELECT deck_id, reviews, fresh, reviews + min(fresh, ?3), reviews + fresh
+    FROM (
+        SELECT dc.deck_id, count(*) FILTER (WHERE NOT c.study_is_new) AS reviews,
+               count(*) FILTER (WHERE c.study_is_new) AS fresh
+        FROM deck_cards dc JOIN study_card_availability c ON c.id=dc.card_id
+        WHERE dc.deck_id IN (SELECT unhex(value) FROM json_each(?1)) AND c.study_due_at<=?2
+        GROUP BY dc.deck_id
+    )";
+
+/// Both queries return eligible reviews, all due new cards, today's available
+/// cards and the raw due total. Decks with no due cards keep their zero counts.
+pub(in crate::learning) fn fill_deck_counts(
     db: &Connection,
-    ids: &[Uuid],
+    decks: &mut [Deck],
+    native: &[Uuid],
+    preset: &[Uuid],
     now: Micros,
-    native_remaining: i64,
-) -> ApiResult<std::collections::HashMap<Uuid, [u64; 3]>> {
-    Ok(db
-        .prepare_cached(DECK_COUNTS_SQL)?
-        .query_map(params![Ids(ids), now, native_remaining], |row| {
-            Ok((
-                row.get::<_, Id>(0)?.0,
-                [row.get(1)?, row.get(2)?, row.get(3)?],
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+) -> ApiResult<()> {
+    let remaining = allowance(db)?.remaining();
+    let mut by_id: std::collections::HashMap<_, _> = decks.iter_mut().map(|d| (d.id, d)).collect();
+    for (sql, ids) in [(NATIVE_DECK_COUNTS_SQL, native), (DECK_COUNTS_SQL, preset)] {
+        if ids.is_empty() {
+            continue;
+        }
+        let mut statement = db.prepare_cached(sql)?;
+        let mut rows = statement.query(params![Ids(ids), now, remaining])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get::<_, Id>(0)?.0;
+            if let Some(deck) = by_id.get_mut(&id) {
+                deck.review_due_count = row.get(1)?;
+                deck.new_count = row.get(2)?;
+                deck.today_due_count = row.get(3)?;
+                deck.due_count = row.get(4)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::learning) fn queue(
