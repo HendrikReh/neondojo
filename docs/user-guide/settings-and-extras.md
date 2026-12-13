@@ -107,6 +107,8 @@ Choose the interface language (**English** or **Deutsch**) and set the two playe
 
 Choose **Graphite**, **Club**, **Paper**, **Ocean**, or **Leonie** in **Light**, **Dark**, or **System** mode with an instant live preview. Ocean uses pale blue surfaces in Light mode and deep navy in Dark mode. Leonie pairs blush pink in Light mode with deep plum and pink accents in Dark mode.
 
+Scroll to **Window size** to limit the main window on this Mac. Choose a [display preset](../reference/settings.md#window-size) or resize the window as you like and select **Use current window size**. To constrain just the width, leave **Unlimited** checked beside **Maximum height**. Select **Apply** to save. **Window → Zoom** centers the largest window that fits your limits. **Reset to Unlimited** followed by **Apply** removes both limits.
+
 #### Analysis
 
 ![Settings: Analysis](images/settings-analysis.webp)

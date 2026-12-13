@@ -452,8 +452,13 @@ pub struct LocalUiState {
     pub study: StudyUiPrefs,
     #[serde(default)]
     pub players: PlayersUiPrefs,
+    /// Bounds use display-local coordinates. When zoomed they describe the restore frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBoundsPref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_display: Option<Uuid>,
+    #[serde(default)]
+    pub window_size: crate::window_size::WindowSizePref,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_board_themes: Vec<SavedBoardTheme>,
 }
@@ -483,6 +488,8 @@ impl Default for LocalUiState {
             study: StudyUiPrefs::default(),
             players: PlayersUiPrefs::default(),
             window_bounds: None,
+            window_display: None,
+            window_size: Default::default(),
             saved_board_themes: Vec::new(),
         }
     }

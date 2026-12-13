@@ -1,4 +1,4 @@
-//! Settings draft state, 3-destination dirty tracking, threshold validation,
+//! Settings draft state, dirty tracking, threshold validation,
 //! and stacked `SettingsDraftGuardDialog`.
 
 use crate::i18n::current_locale;
@@ -90,19 +90,25 @@ pub enum GuardedDestination {
     OpeningBook,
 }
 
-/// Tracks dirty flags independently across NeonDojo's **3 distinct save destinations**:
+/// Tracks dirty flags independently across NeonDojo's save destinations.
 /// 1. Active profile configuration (`save_configuration`)
 /// 2. Host-local engine paths & thread limits (`save_settings`)
 /// 3. Library "My player profile" (`set_my_player_profile`)
+/// 4. Local window sizing (`ui-state.json`)
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SaveDestinations {
     pub profile_config: bool,
     pub host_engines: bool,
     pub my_player_profile: bool,
+    pub window_size: bool,
 }
 
 impl SaveDestinations {
     pub fn any(self) -> bool {
+        self.backend() || self.window_size
+    }
+
+    pub fn backend(self) -> bool {
         self.profile_config || self.host_engines || self.my_player_profile
     }
 
@@ -117,6 +123,9 @@ impl SaveDestinations {
         }
         if self.my_player_profile {
             parts.push(I18n::t(locale, "virtual-player", "applyMyProfile"));
+        }
+        if self.window_size {
+            parts.push(I18n::t(locale, "window-size", "applyHint"));
         }
         if parts.is_empty() {
             None
@@ -337,9 +346,10 @@ pub fn default_host_settings(gnubg_path: &str) -> AppSettings {
     }
 }
 
-/// Complete mutable settings draft spanning all 3 persistence destinations.
+/// Complete mutable settings draft across all persistence destinations.
 #[derive(Debug, Clone)]
 pub struct SettingsDraft {
+    pub(super) window_size: super::window_size::WindowDraft,
     pub saved_config: ProfileConfiguration,
     pub draft_config: ProfileConfiguration,
     pub config_revision: i64,
@@ -366,6 +376,7 @@ impl SettingsDraft {
         let thresholds = ThresholdStrings::from_thresholds(config.analysis.error_thresholds);
         let tutor_threshold_str = format_threshold(config.play.tutor_threshold);
         Self {
+            window_size: Default::default(),
             saved_config: config.clone(),
             draft_config: config,
             config_revision,
@@ -403,7 +414,7 @@ impl SettingsDraft {
         parse_unit_f64(&self.tutor_threshold_str).is_some_and(|v| (0.0..=1.0).contains(&v))
     }
 
-    /// Computes dirty flags across all 3 save destinations independently.
+    /// Computes dirty flags for each save destination independently.
     pub fn dirty_destinations(&self) -> SaveDestinations {
         let thresholds_dirty = self.thresholds
             != ThresholdStrings::from_thresholds(self.saved_config.analysis.error_thresholds);
@@ -422,6 +433,7 @@ impl SettingsDraft {
             profile_config: config_dirty,
             host_engines: host_dirty,
             my_player_profile: my_profile_dirty,
+            window_size: self.window_size.dirty(),
         }
     }
 
@@ -430,11 +442,16 @@ impl SettingsDraft {
     }
 
     pub fn can_apply(&self, saving: bool) -> bool {
-        !saving && self.is_dirty() && self.thresholds_valid() && self.tutor_threshold_valid()
+        !saving
+            && self.is_dirty()
+            && self.thresholds_valid()
+            && self.tutor_threshold_valid()
+            && self.window_size.parsed().is_some()
     }
 
-    /// Discards all unapplied edits across all 3 destinations.
+    /// Discards all unapplied edits.
     pub fn discard(&mut self) {
+        self.window_size.discard();
         self.draft_config = self.saved_config.clone();
         self.draft_host = self.saved_host.clone();
         self.draft_my_player_profile = self.saved_my_player_profile;

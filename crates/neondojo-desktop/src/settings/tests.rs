@@ -50,6 +50,70 @@ fn open_settings_with_state_and_themes(
 }
 
 #[gpui_kit::test]
+fn window_size_input_and_apply_are_local_and_guarded(cx: &mut TestAppContext) {
+    use crate::window_size::{Preset, WindowSizePref};
+    let pref = WindowSizePref {
+        preset: Preset::Desktop27,
+        custom: None,
+    };
+    let (handle, settings) = open_settings_with_state(
+        cx,
+        SettingsCategory::Appearance,
+        LocalUiState {
+            window_size: pref,
+            ..Default::default()
+        },
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ui-state.json");
+    cx.update_window(handle, |_, window, cx| {
+        settings.update(cx, |view, _| view.persist_path = Some(path.clone()));
+        window.render_frame(cx);
+        let width = settings.read(cx).window_inputs[0].clone();
+        assert_eq!(width.read(cx).value().as_ref(), "1920");
+        width.update(cx, |input, cx| input.focus(window, cx));
+        window.render_frame(cx);
+        window.press("up", cx);
+        window.press("shift-down", cx);
+        assert_eq!(width.read(cx).value().as_ref(), "1911");
+        assert!(settings.read(cx).has_unsaved_changes());
+        assert_eq!(cx.global::<LocalUiState>().window_size, pref);
+        window.press("cmd-a", cx);
+        window.input("1920.5", cx);
+        assert_eq!(width.read(cx).value().as_ref(), "1920.5");
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        assert!(!settings.read(cx).draft.can_apply(false));
+        settings.update(cx, |view, cx| view.apply_draft(None, window, cx));
+        assert_eq!(cx.global::<LocalUiState>().window_size, pref);
+        window.press("cmd-a", cx);
+        window.input("1800", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        let destinations = settings.read(cx).draft.dirty_destinations();
+        assert!(destinations.window_size);
+        assert!(!destinations.backend());
+        assert!(settings.read(cx).draft.can_apply(false));
+        window.render_frame(cx);
+        window.click("settings-modal-apply", cx);
+        assert!(!settings.read(cx).is_dirty());
+        let next = cx.global::<LocalUiState>().window_size;
+        assert_eq!(next.preset, Preset::Custom);
+        assert_eq!(next.limits(), [Some(1800), Some(1080)]);
+    })
+    .unwrap();
+    LocalUiState::flush_pending_saves();
+    assert_eq!(
+        LocalUiState::load_or_default(&path).window_size.limits(),
+        [Some(1800), Some(1080)]
+    );
+}
+
+#[gpui_kit::test]
 fn board_previews_fill_their_selection_buttons(cx: &mut TestAppContext) {
     let (window, _) = open_settings(cx, SettingsCategory::Board);
     cx.update_window(window, |_, window, cx| {

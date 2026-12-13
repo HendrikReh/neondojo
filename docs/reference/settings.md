@@ -13,6 +13,25 @@ Open **Settings** (**⌘,**) to access eight categories: **General**, **Appearan
 - **Analysis** configures the default **Analysis engine**, **Default analysis profile** (depth), default analysis scope, the four **Error thresholds**, opening books (**Manage opening books**), and a direct link to **Benchmark**.
 - **Playing** configures the default **Engine for future games**, playing strength, default match length (**Money game** or 3, 5, 7, 9, 11 points), checker color, default play mode (**Competition**, **Training**, **Coach**, **Tutor**), **Open training analysis automatically**, **Game sounds**, and **Bear-off direction** (**Left** or **Right**).
 
+### Window size
+
+Under **Settings → Appearance → Window size**, choose a preset or enter a **Maximum width** and **Maximum height**. The app starts with **Unlimited** on both axes. Values are whole macOS logical points including the frame and title bar. The screen diagonals are suggestions. Display scaling, the menu bar and the Dock affect the space available.
+
+| Window size preset | Maximum width × height |
+|---|---|
+| 13″–14″ Laptop | 1280 × 800 pt |
+| 15″–16″ Laptop | 1440 × 900 pt |
+| 21″–24″ Desktop | 1600 × 900 pt |
+| 27″ Desktop | 1920 × 1080 pt |
+| 32″ Desktop | 2240 × 1260 pt |
+| 34″+ Ultrawide | 2560 × 1280 pt |
+
+Editing a dimension selects **Custom**. Use **Unlimited** beside either dimension to leave it unrestricted. Up and Down change a value by 1 pt, or 10 pt with Shift. NeonDojo needs at least 1200 × 720 pt of content plus the native window frame. **Effective maximum** shows how much of the requested size fits on this display. Larger limits remain saved for larger displays.
+
+The first time you select **Custom**, the fields start with the preset dimensions or, from **Unlimited**, the current window size. Later selections recall the last saved custom values. **Use current window size** copies both dimensions into the draft. In fullscreen it uses the previous windowed size. **Reset to Unlimited** clears both limits and keeps the saved custom values.
+
+**Apply** shrinks only oversized dimensions, keeping the top-left corner in place when possible. Raising a limit or returning to a larger display leaves the window at its current size. **Window → Zoom** centers the largest allowed window. Choose it again to restore the prior size and position. Fullscreen is unrestricted. On relaunch the app restores the previous windowed or zoomed state. If the previous display is missing, the window opens centered on the primary display.
+
 ### Engine capabilities at a glance
 
 New installations default to **NeonGammon** for both analysis and playing. Analysis and playing engines can be chosen independently; NeonDojo never silently falls back to another engine when the selected one is unavailable.
@@ -103,7 +122,7 @@ The header shows the active configuration profile and flags it **modified** when
 - **Switching & reverting:** Switching away from a modified profile prompts **Save and switch**, **Manage profiles**, or **Discard and switch**. **Show changes** lists each changed setting with its category, saved value, and current value, with a one-click revert arrow per field (paired fields like dice or numeric ranges revert together) and **Reset all changes**.
 - **What a profile stores:** Engines, default depths, error thresholds, playing/training defaults, default player name, language, sound, interface and board appearance, and opening-book references.
 - **What stays outside profiles:**
-  - **Local to this Mac (`ui-state.json`):** Database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (`~/Library/Application Support/NeonDojo/ui-state.json`).
+  - **Local to this Mac (`ui-state.json`):** Window size limits and position, database selection, table columns/widths/sorting, Analysis and Study board widths, Study deck selection, and custom saved board themes (`~/Library/Application Support/NeonDojo/ui-state.json`).
   - **Local to this Mac (engine installation):** GNUbg executable path, thread overrides, and simultaneous job limit.
   - **Shared across all profiles in the library:** **My player profile**.
 - **Managing profiles:** In **Settings → Profiles**, compare any profile against current settings, update with **Save in profile**, create with **Save as new profile**, restore with **Restore saved profile**, or use **Profile actions** to **Rename** or **Delete** an inactive profile. Running analyses and live matches keep the settings snapshot captured when they started.
