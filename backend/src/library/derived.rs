@@ -148,24 +148,63 @@ pub(crate) fn played_record_fingerprint(
          FROM positions WHERE match_uuid = ?1 ORDER BY ordinal",
     )?;
     let mut rows = statement.query([Id(match_id)])?;
-    let mut record = String::new();
+    let mut record = PlayedRecord::default();
     while let Some(row) = rows.next()? {
-        if !record.is_empty() {
-            record.push(',');
-        }
-        let game_no: i64 = row.get(0)?;
-        let position_id: String = row.get(1)?;
-        record.push_str(&format!("{game_no} {position_id} "));
-        let cube_value: Option<i64> = row.get(6)?;
-        let Some(cube_value) = cube_value else {
-            record.push_str(&row.get::<_, String>(2)?);
-            continue;
+        let context = match row.get::<_, Option<i64>>(6)? {
+            Some(cube) => Some([row.get(9)?, row.get(10)?, row.get(8)?, cube, row.get(7)?]),
+            None => None,
         };
-        let player: i64 = row.get(3)?;
-        let (die1, die2): (i64, i64) = (row.get(4)?, row.get(5)?);
-        let owner: i64 = row.get(7)?;
-        let crawford: i64 = row.get(8)?;
-        let (white, black): (i64, i64) = (row.get(9)?, row.get(10)?);
+        record.push(
+            row.get(0)?,
+            row.get_ref(1)?.as_str()?,
+            row.get_ref(2)?.as_str()?,
+            row.get(3)?,
+            [row.get(4)?, row.get(5)?],
+            context,
+        );
+    }
+    Ok(record.finish())
+}
+
+/// A live replay already contains all the fields stored in positions.
+/// Decode context with the same function as the generated SQLite columns.
+pub(crate) fn replay_fingerprint(positions: &[crate::import::ImportedPosition]) -> Option<Vec<u8>> {
+    let mut record = PlayedRecord::default();
+    for p in positions {
+        record.push(
+            p.game_no.into(),
+            &p.position_id,
+            &p.match_id,
+            p.player.into(),
+            p.dice.map(i64::from),
+            super::functions::match_context(&p.match_id),
+        );
+    }
+    record.finish()
+}
+
+#[derive(Default)]
+struct PlayedRecord(String);
+
+impl PlayedRecord {
+    fn push(
+        &mut self,
+        game: i64,
+        position: &str,
+        match_id: &str,
+        player: i64,
+        [a, b]: [i64; 2],
+        context: Option<[i64; 5]>,
+    ) {
+        use std::fmt::Write;
+        if !self.0.is_empty() {
+            self.0.push(',');
+        }
+        write!(self.0, "{game} {position} ").unwrap();
+        let Some([white, black, crawford, cube, owner]) = context else {
+            self.0.push_str(match_id);
+            return;
+        };
         let owner = match owner {
             -1 => 'c',
             owner if owner == player => 'r',
@@ -176,13 +215,18 @@ pub(crate) fn played_record_fingerprint(
         } else {
             (black, white)
         };
-        record.push_str(&format!(
-            "{}{} {cube_value} {owner} {crawford} {own} {opposing}",
-            die1.min(die2),
-            die1.max(die2),
-        ));
+        write!(
+            self.0,
+            "{}{} {cube} {owner} {crawford} {own} {opposing}",
+            a.min(b),
+            a.max(b)
+        )
+        .unwrap();
     }
-    Ok((!record.is_empty()).then(|| Sha256::digest(record.as_bytes()).to_vec()))
+
+    fn finish(self) -> Option<Vec<u8>> {
+        (!self.0.is_empty()).then(|| Sha256::digest(self.0.as_bytes()).to_vec())
+    }
 }
 
 /// Store the played record of the given library matches, writing only

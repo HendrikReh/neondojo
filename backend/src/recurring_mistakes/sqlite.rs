@@ -447,35 +447,30 @@ fn candidate_on(db: &Connection, id: Uuid) -> ApiResult<Option<Candidate>> {
         .map(|(candidate, _)| candidate))
 }
 
-/// The matches of a scope whose index entry is stale: `index::require_current`.
-fn stale_in_scope(
+/// Restrict both the match lookup and the selection view to the exact IDs
+/// returned by the report's materialized `scoped` CTE.
+pub(crate) fn report_candidates_sql(scope: &str) -> String {
+    let candidates = candidates_sql(
+        "WHERE match_id IN (SELECT id FROM scoped)",
+        "AND m.id IN (SELECT id FROM scoped) ORDER BY m.id",
+    );
+    format!("WITH {scope} {candidates}")
+}
+
+/// Select stale fingerprints using the candidate projection for this scope.
+pub(crate) fn stale_matches(
     db: &Connection,
-    database: Option<Uuid>,
-    names: &[String],
-    independent_only: bool,
-) -> ApiResult<Vec<Uuid>> {
-    Ok(db
-        .prepare(&candidates_sql(
-            "",
-            &format!(
-                "AND (?1 IS NULL OR m.database_id = ?1)
-                 AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
-                      OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
-                 AND (NOT ?3 OR {})
-                 ORDER BY m.id",
-                index::INDEPENDENT_MATCH
-            ),
-        ))?
-        .query_map(
-            params![database.map(Id), Json(names), independent_only],
-            candidate,
-        )?
+    sql: &str,
+    args: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<Uuid>> {
+    db.prepare_cached(sql)?
+        .query_map(args, candidate)?
         .filter_map(|row| match row {
             Ok((candidate, true)) => Some(Ok(candidate.id)),
             Ok(_) => None,
             Err(error) => Some(Err(error)),
         })
-        .collect::<rusqlite::Result<_>>()?)
+        .collect()
 }
 
 /// Rebuild the stale matches of a scope. PostgreSQL refuses with 503 until
@@ -487,8 +482,29 @@ pub(crate) async fn refresh_scope(
     independent_only: bool,
 ) -> ApiResult<()> {
     let stale = library
-        .read(move |db| stale_in_scope(db, database, &names, independent_only))
+        .read(move |db| -> ApiResult<_> {
+            let sql = candidates_sql(
+                "",
+                &format!(
+                    "AND (?1 IS NULL OR m.database_id = ?1)
+                     AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
+                          OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
+                     AND (NOT ?3 OR {})
+                     ORDER BY m.id",
+                    index::INDEPENDENT_MATCH
+                ),
+            );
+            Ok(stale_matches(
+                db,
+                &sql,
+                params![database.map(Id), Json(names), independent_only],
+            )?)
+        })
         .await?;
+    publish_stale(library, stale).await
+}
+
+pub(crate) async fn publish_stale(library: &Store, stale: Vec<Uuid>) -> ApiResult<()> {
     for id in stale {
         publish(library, id).await?;
     }

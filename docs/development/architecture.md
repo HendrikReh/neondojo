@@ -99,6 +99,10 @@ Imports store the original file, canonical SGF, resolved import warnings (`impor
 
 The **80-bit GNUbg Position ID** encodes checker counts as 14 Base64 characters. Exact board searches use its B-tree index without reparsing the original file. The separate **72-bit GNUbg Match ID** records match length, score, cube, dice and rules. A match, game and move-order index gives direct access to a late game without loading earlier games. Derived read models (`decision_index`, `decision_index_matches`, `native_analysis_revisions`, `imported_analysis_revisions`, `review_hits`, `review_hit_sets`) are included in the exported snapshot. Restore clears their rows, rebuilds analysis revisions before activation, and lets the app rebuild browse indexes as needed.
 
+Live play prepares the played-record fingerprint during SGF replay. The writer verifies the surviving checker positions in ordinal order and reuses their UUIDs. An append skips each game's contiguous sequence of saved events, including cube and resignation actions. A gap causes that game to be replayed with conflict-safe inserts. Rewinds prune the removed tail while retaining notes and analyses on surviving occurrences.
+
+Player Stats and Insights use the same match selection for decision-index refresh and reporting. Profile membership, eligibility, date, database and format filters apply before the last-N limit. Only stale matches in that selection are rebuilt. See the [SQLite regression tests and benchmarks](testing.md#scoped-player-statistics-and-live-match-saves).
+
 ## Private demo data
 
 The Git-ignored folders `games/bgf`, `games/mat` and `games/xg` are for private matches. To build a demo library with the current schema, create **Demo BGF**, **Demo MAT** and **Demo XG** in **Match database** and import each folder's files into its corresponding database. The importer reports duplicates and rejected files individually.

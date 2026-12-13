@@ -2,6 +2,7 @@
 //! of a library. Opening the copy migrates it and builds its decision index,
 //! so never point it at a library in use.
 use super::*;
+use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
 use anyhow::{Context, Result, ensure};
 use rusqlite::StatementStatus;
 use std::time::Instant;
@@ -154,6 +155,12 @@ async fn insights_query_plans() -> Result<()> {
                     &thresholds.error,
                     &thresholds.blunder,
                 ];
+                measure(
+                    db,
+                    &format!("Index candidates, {label}"),
+                    &decision_index::report_candidates_sql(&scope_sql(&query)),
+                    &base,
+                )?;
                 measure(
                     db,
                     &format!("Matches, {label}"),
@@ -323,4 +330,151 @@ async fn query_plans_use_primary_key_lookups_on_decision_index_and_no_dice_subqu
         .await?;
     store.close().await?;
     Ok(())
+}
+
+async fn scoped_library(n: i32) -> (OnLibrary, Uuid) {
+    let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
+    let profile = Uuid::new_v4();
+    app.store()
+        .write(move |tx| -> ApiResult<()> {
+            crate::library::query_tests::matches(tx, n)?;
+            tx.execute(
+                "INSERT INTO player_profiles(id,source_name) VALUES (?1,'Alice')",
+                [Id(profile)],
+            )?;
+            tx.execute(
+                "INSERT INTO player_aliases(id,platform,name,profile_id) VALUES (?1,'','Alice',?1)",
+                [Id(profile)],
+            )?;
+            tx.execute(
+                "INSERT INTO match_players(match_id,side,alias_id) SELECT id,0,?1 FROM matches",
+                [Id(profile)],
+            )?;
+            tx.execute(
+                "UPDATE matches SET played_on='2026-01-10',position_count=0",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    (app, profile)
+}
+
+async fn indexed_matches(app: &OnLibrary) -> Vec<i32> {
+    app.store()
+        .read(|db| -> ApiResult<_> {
+            Ok(db
+                .prepare(
+                    "SELECT m.match_no FROM decision_index_matches d
+                     JOIN matches m ON m.id=d.match_id ORDER BY m.match_no",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn phase3_stats_refresh_only_the_last_n_matches() {
+    let bench = crate::library::query_tests::benchmark();
+    let (n, limit) = if bench { (200, 20) } else { (12, 2) };
+    let (app, profile) = scoped_library(n).await;
+    let request = PlayerStatsQuery {
+        last_n_matches: Some(limit),
+        ..PlayerStatsQuery::new(InsightPlayer::Profile(profile))
+    };
+    let mut cold = Vec::new();
+    let mut warm = Vec::new();
+    for _ in 0..if bench { 8 } else { 1 } {
+        app.store()
+            .write(|tx| -> ApiResult<()> {
+                tx.execute("DELETE FROM decision_index_matches", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for times in [&mut cold, &mut warm] {
+            let start = Instant::now();
+            let stats = app.facade.get_player_stats(request).await.unwrap();
+            times.push(start.elapsed());
+            assert_eq!(stats.record.matches, limit);
+        }
+    }
+    let ids = indexed_matches(&app).await;
+    if bench {
+        app.store()
+            .read(move |db| -> Result<()> {
+                let scope = ScopeParams::from_query(&request);
+                measure(
+                    db,
+                    "Scoped index candidates",
+                    &decision_index::report_candidates_sql(&scope_sql(&request)),
+                    &scope.values(),
+                )
+            })
+            .await
+            .unwrap();
+        cold[1..].sort();
+        warm[1..].sort();
+        println!(
+            "last {limit} of {n}: median unindexed {:?}, current {:?}, indexed {} matches",
+            cold[4],
+            warm[4],
+            ids.len()
+        );
+    }
+    assert_eq!(ids, (n - limit as i32 + 1..=n).collect::<Vec<_>>());
+    app.close().await;
+}
+
+#[tokio::test]
+async fn phase3_virtual_insights_apply_filters_before_the_limit() {
+    let (app, profile) = scoped_library(10).await;
+    let group = Uuid::new_v4();
+    let database = app
+        .store()
+        .write(move |tx| -> ApiResult<Uuid> {
+            tx.execute(
+                "INSERT INTO virtual_player_profiles(id,name) VALUES (?1,'Group')",
+                [Id(group)],
+            )?;
+            tx.execute(
+                "INSERT INTO virtual_player_members(virtual_id,profile_id) VALUES (?1,?2)",
+                [Id(group), Id(profile)],
+            )?;
+            tx.execute_batch(
+                "UPDATE matches SET played_on='2025-01-01' WHERE match_no=10;
+                 UPDATE matches SET match_length=0 WHERE match_no=9;
+                 UPDATE matches SET match_length=5 WHERE match_no=8;
+                 UPDATE matches SET database_id=x'00000000000000000000000000000001' WHERE match_no=7;
+                 UPDATE matches SET play_assisted=1 WHERE match_no=6;
+                 DELETE FROM match_players WHERE match_id=(SELECT id FROM matches WHERE match_no=5);
+                 UPDATE matches SET created_at=4 WHERE match_no=3;",
+            )?;
+            Ok(crate::store::matches_sqlite::default_database_id(tx)?)
+        })
+        .await
+        .unwrap();
+    let mut request = PlayerStatsQuery {
+        player: InsightPlayer::Virtual(group),
+        since: chrono::NaiveDate::from_ymd_opt(2026, 1, 1),
+        independent_only: true,
+        database_id: Some(database),
+        format: MatchFormatFilter::ExactLength(7),
+        last_n_matches: Some(0),
+    };
+    let empty = app.facade.get_player_insights(request).await.unwrap();
+    assert_eq!(empty.matches, 0);
+    assert!(indexed_matches(&app).await.is_empty());
+    request.last_n_matches = Some(1);
+    let result = app.facade.get_player_insights(request).await.unwrap();
+    assert_eq!(result.matches, 1);
+    // Matches 3 and 4 tie on played and created dates. The lower UUID wins.
+    assert_eq!(indexed_matches(&app).await, [3]);
+    request.format = MatchFormatFilter::Money;
+    app.facade.get_player_stats(request).await.unwrap();
+    assert_eq!(indexed_matches(&app).await, [3, 9]);
+    app.close().await;
 }
