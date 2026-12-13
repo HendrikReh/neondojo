@@ -54,38 +54,17 @@ async fn import_match_bytes(
         let settings = crate::settings::load(state).await?;
         Ok(Engine::new(settings.gnubg_path))
     };
-    let import::ConvertedMatch { sgf, warnings } = format
+    let converted = format
         .convert(bytes.clone(), gnubg)
         .await?
         .map_err(|e| DomainError::invalid(format.conversion_error(&extension, &e)))?;
-    let parse_source = sgf.clone();
-    let imported = tokio::task::spawn_blocking(move || import::parse_sgf(&parse_source))
-        .await
-        .map_err(anyhow::Error::from)?
-        .map_err(|e| DomainError::invalid(format!("Invalid game: {e:#}")))?;
-    if imported.positions.is_empty() || imported.positions.len() > 100_000 {
-        return Err(DomainError::invalid("Expected 1–100000 checker moves"));
-    }
+    let prepared = store::PreparedImport::prepare(filename, format, Some(bytes), converted).await?;
     let database_id = match database_id {
         Some(id) => id,
         None => crate::databases::default_collection(state).await?,
     };
     crate::databases::require_destination(state, database_id).await?;
-    let mut result = store::import_source(
-        state,
-        &filename,
-        format.id(),
-        &bytes,
-        &sgf,
-        &imported,
-        warnings.clone(),
-        database_id,
-    )
-    .await?;
-    // Conversion warnings describe the source file, so a duplicate upload of
-    // the same file reports them too.
-    result.warnings = warnings;
-    Ok(result)
+    Ok(store::matches_sqlite::insert_match_import(state.library(), database_id, prepared).await?)
 }
 
 pub(crate) async fn import_match_from_path(

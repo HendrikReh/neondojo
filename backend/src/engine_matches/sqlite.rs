@@ -29,7 +29,7 @@ use crate::{
         Store, WriteTx,
         codec::{Id, Json, Micros},
     },
-    store::matches_sqlite::{self, OwnedImport},
+    store::{PreparedImport, matches_sqlite},
     worker_lease::LEASE,
 };
 use anyhow::Result;
@@ -260,7 +260,7 @@ pub(super) struct Read {
 pub(super) async fn remove(
     library: &Store,
     read: Read,
-    archive: Option<OwnedImport>,
+    archive: Option<PreparedImport>,
 ) -> Result<Option<Option<Uuid>>, DomainError> {
     library
         .write(move |tx| {
@@ -281,8 +281,8 @@ pub(super) async fn remove(
             }
             let archived = match archive {
                 Some(archive) => Some(
-                    matches_sqlite::write_import(tx, ENGINE_DUELS_DATABASE_ID, archive)?
-                        .r#match
+                    matches_sqlite::write_import(tx, ENGINE_DUELS_DATABASE_ID, &archive)?
+                        .0
                         .id,
                 ),
                 None => None,
@@ -504,8 +504,7 @@ pub(super) async fn commit_unit(
     id: Uuid,
     token: Uuid,
     index: i32,
-    archive: OwnedImport,
-    sgf: String,
+    archive: PreparedImport,
     result: UnitResult,
 ) -> Result<bool> {
     library
@@ -526,7 +525,7 @@ pub(super) async fn commit_unit(
             if updated != 1 {
                 return Ok(false);
             }
-            matches_sqlite::write_import(tx, ENGINE_DUELS_DATABASE_ID, archive)?;
+            matches_sqlite::write_import(tx, ENGINE_DUELS_DATABASE_ID, &archive)?;
             let [cost_a, cost_b] = result.costs;
             tx.execute(
                 "INSERT INTO engine_match_results (run_id, match_index, seed, score_a, score_b,
@@ -540,7 +539,7 @@ pub(super) async fn commit_unit(
                     result.scores[0],
                     result.scores[1],
                     result.games,
-                    sgf,
+                    archive.sgf(),
                     cost_a.map(|cost| cost.0),
                     cost_a.map(|cost| cost.1),
                     cost_a.map(|cost| cost.2),

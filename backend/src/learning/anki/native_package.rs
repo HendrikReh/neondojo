@@ -1,5 +1,5 @@
 //! Card identities and media used by the SQLite importer. The note model and
-//! values are written first; the template renderer reads them in that transaction.
+//! values supply candidate faces that the writer checks against its conflict decisions.
 use super::{collection_file, flashcards::*, source_model::SourceModel};
 use anyhow::{Context, Result, ensure};
 use prost::Message;

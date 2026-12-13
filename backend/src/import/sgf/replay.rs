@@ -164,7 +164,15 @@ pub fn parse_sgf(input: &str) -> Result<ImportedMatch> {
 pub(crate) fn parse_importable_sgf_with_context(
     input: &str,
 ) -> Result<(ImportedMatch, Vec<GameContext>)> {
-    let (result, contexts) = parse_sgf_with_context(input)?;
+    replay_importable_trees(&parse_trees(input)?, None)
+}
+
+/// Match imports can retain the events and reuse the parsed trees for metadata and analysis.
+pub(crate) fn replay_importable_trees(
+    trees: &[Vec<Node>],
+    moves: Option<&mut Vec<SourceMove>>,
+) -> Result<(ImportedMatch, Vec<GameContext>)> {
+    let (result, contexts) = replay_trees(trees, false, moves)?;
     ensure!(
         !result.positions.is_empty(),
         "SGF contains no checker-play decisions"

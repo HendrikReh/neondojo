@@ -5,9 +5,9 @@ use super::{
 use crate::{
     api::AppState,
     engine::Engine,
-    import::{ImportedMatch, parse_sgf, sgf::escape_value},
+    import::sgf::escape_value,
     play::engine_match::{self, DuelPlayback, DuelUnit, GameDice, SideCost},
-    store::MatchImport,
+    store::PreparedImport,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -254,7 +254,6 @@ async fn execute(
         // Stored as A single, gammon, backgammon, then B; only for money blocks.
         let stored_outcomes = outcomes.map(|counts| counts.concat());
         let archive = prepare_archive(series, index, &finished.sgf).await?;
-        let prepared = archive.prepare().await?;
         let result = UnitResult {
             seed: plan.seed,
             scores,
@@ -262,16 +261,7 @@ async fn execute(
             costs: [cost_a, cost_b],
             outcomes: stored_outcomes,
         };
-        commit_in(
-            store,
-            series.id,
-            token,
-            index,
-            prepared,
-            &archive.sgf,
-            result,
-        )
-        .await?;
+        commit_in(store, series.id, token, index, archive, result).await?;
         if let Some(tx) = updates {
             let _ = tx.send(series.id);
         }
@@ -297,55 +287,19 @@ pub(super) async fn commit_in(
     id: Uuid,
     token: Uuid,
     index: i32,
-    prepared: MatchImport<'_>,
-    sgf: &str,
+    archive: PreparedImport,
     result: UnitResult,
 ) -> Result<()> {
-    let library = store;
-    let committed = sqlite::commit_unit(
-        library,
-        id,
-        token,
-        index,
-        prepared.into(),
-        sgf.to_owned(),
-        result,
-    )
-    .await?;
+    let committed = sqlite::commit_unit(store, id, token, index, archive, result).await?;
     ensure!(committed, "Engine match checkpoint lost its lease");
     Ok(())
-}
-
-pub(super) struct DuelArchive {
-    filename: String,
-    sgf: String,
-    imported: ImportedMatch,
-}
-
-impl DuelArchive {
-    /// The archived SGF, as the unit's result stores it.
-    #[cfg(test)]
-    pub fn sgf(&self) -> &str {
-        &self.sgf
-    }
-
-    pub async fn prepare(&self) -> Result<MatchImport<'_>> {
-        MatchImport::prepare(
-            &self.filename,
-            "sgf",
-            self.sgf.as_bytes(),
-            &self.sgf,
-            &self.imported,
-        )
-        .await
-    }
 }
 
 pub(super) async fn prepare_archive(
     series: &Series,
     index: i32,
     source: &str,
-) -> Result<DuelArchive> {
+) -> Result<PreparedImport> {
     let configuration = &series.configuration;
     let event = escape_value(&format!(
         "Duel {} vs. {}{}",
@@ -372,16 +326,7 @@ pub(super) async fn prepare_archive(
         root + 1,
         &format!("BGTDUEL[{}:{index}]EV[{event}]", series.id),
     );
-    let (sgf, imported) = tokio::task::spawn_blocking(move || {
-        let imported = parse_sgf(&sgf).context("Invalid engine duel SGF")?;
-        Ok::<_, anyhow::Error>((sgf, imported))
-    })
-    .await??;
-    Ok(DuelArchive {
-        filename: archive_filename(series.id, index),
-        sgf,
-        imported,
-    })
+    PreparedImport::duel(archive_filename(series.id, index), sgf).await
 }
 
 /// Library filename of one archived duel match or money block.

@@ -22,11 +22,9 @@ pub(super) fn namespace(tx: &WriteTx<'_>, primary: &str, secondary: &str) -> Res
         }
         if !layered
             && !sources.iter().any(|s| s == package)
-            && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM anki_media WHERE package=?)",
-                [package],
-                |r| r.get::<_, bool>(0),
-            )?
+            && tx
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM anki_media WHERE package=?)")?
+                .query_row([package], |r| r.get::<_, bool>(0))?
         {
             sources.push(package.to_owned());
         }
@@ -45,10 +43,8 @@ pub(super) fn namespace(tx: &WriteTx<'_>, primary: &str, secondary: &str) -> Res
     }
     let namespace = format!("{:x}", hash.finalize());
     for (index, source) in sources.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO anki_media_layers VALUES(?,?,?) ON CONFLICT DO NOTHING",
-            params![namespace, index, source],
-        )?;
+        tx.prepare_cached("INSERT INTO anki_media_layers VALUES(?,?,?) ON CONFLICT DO NOTHING")?
+            .execute(params![namespace, index, source])?;
     }
     Ok(namespace)
 }

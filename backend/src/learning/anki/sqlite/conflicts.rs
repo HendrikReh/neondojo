@@ -12,7 +12,7 @@ use std::{
 pub(super) struct Definition {
     raw: Value,
     pub view: super::super::template::Model,
-    digest: String,
+    pub(super) digest: String,
 }
 impl Definition {
     fn number(&self, source: &Definition, source_number: i32) -> Result<Option<i32>> {
@@ -46,7 +46,7 @@ pub(super) struct Definitions {
     by_hash: BTreeMap<String, Rc<Definition>>,
 }
 impl Definitions {
-    fn intern(&mut self, raw: Value) -> Result<Rc<Definition>> {
+    pub(super) fn intern(&mut self, raw: Value) -> Result<Rc<Definition>> {
         let json = serde_json::to_string(&raw)?;
         let digest = format!("{:x}", Sha256::digest(json.as_bytes()));
         if let Some(model) = self.by_hash.get(&digest) {
@@ -65,11 +65,11 @@ impl Definitions {
         if let Some(m) = self.sources.get(&key) {
             return Ok(m.clone());
         }
-        let raw: String = tx.query_row(
-            "SELECT definition FROM anki_note_types WHERE package=?1 AND source_id=?2",
-            params![package, id],
-            |r| r.get(0),
-        )?;
+        let raw: String = tx
+            .prepare_cached(
+                "SELECT definition FROM anki_note_types WHERE package=?1 AND source_id=?2",
+            )?
+            .query_row(params![package, id], |r| r.get(0))?;
         let model = self.intern(serde_json::from_str(&raw)?)?;
         self.sources.insert(key, model.clone());
         Ok(model)
@@ -85,11 +85,9 @@ impl Definitions {
             if let Some(m) = self.by_hash.get(&hash) {
                 return Ok(m.clone());
             }
-            let raw: String = tx.query_row(
-                "SELECT definition FROM anki_merged_models WHERE digest=?1",
-                [hash],
-                |r| r.get(0),
-            )?;
+            let raw: String = tx
+                .prepare_cached("SELECT definition FROM anki_merged_models WHERE digest=?1")?
+                .query_row([hash], |r| r.get(0))?;
             return self.intern(serde_json::from_str(&raw)?);
         }
         self.source(tx, package, id)
@@ -273,11 +271,9 @@ impl Plan {
         package: &str,
         c: &super::super::native_package::SourceCard,
     ) -> Result<PreparedCard> {
-        let (fields, tags): (String, String) = tx.query_row(
-            "SELECT fields,tags FROM anki_notes WHERE package=?1 AND guid=?2",
-            params![package, c.guid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let (fields, tags): (String, String) = tx
+            .prepare_cached("SELECT fields,tags FROM anki_notes WHERE package=?1 AND guid=?2")?
+            .query_row(params![package, c.guid], |r| Ok((r.get(0)?, r.get(1)?)))?;
         render_card(
             &self.incoming.view,
             &fields,
@@ -351,15 +347,14 @@ impl Plan {
         flags: i64,
     ) -> Result<()> {
         if !self.projection && !force && flags == 0 || number == 0 {
-            tx.execute("DELETE FROM anki_merged_cards WHERE card_id=?1", [Id(id)])?;
+            tx.prepare_cached("DELETE FROM anki_merged_cards WHERE card_id=?1")?
+                .execute([Id(id)])?;
             return Ok(());
         }
-        tx.execute(
-            "INSERT INTO anki_merged_models VALUES(?1,?2) ON CONFLICT DO NOTHING",
-            params![self.model.digest, Json(&self.model.raw)],
-        )?;
-        tx.execute("INSERT INTO anki_merged_cards VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(card_id) DO UPDATE SET
-            model_digest=excluded.model_digest,fields=excluded.fields,tags=excluded.tags,modified_secs=excluded.modified_secs,template_number=excluded.template_number,display_deck=excluded.display_deck,flags=excluded.flags",
+        tx.prepare_cached("INSERT INTO anki_merged_models VALUES(?1,?2) ON CONFLICT DO NOTHING")?
+            .execute(params![self.model.digest, Json(&self.model.raw)])?;
+        tx.prepare_cached("INSERT INTO anki_merged_cards VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(card_id) DO UPDATE SET
+            model_digest=excluded.model_digest,fields=excluded.fields,tags=excluded.tags,modified_secs=excluded.modified_secs,template_number=excluded.template_number,display_deck=excluded.display_deck,flags=excluded.flags")?.execute(
             params![Id(id),self.model.digest,self.fields,self.tags,self.modified,number,deck,flags])?;
         Ok(())
     }

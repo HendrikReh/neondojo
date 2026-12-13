@@ -166,7 +166,7 @@ pub(crate) fn played_record_fingerprint(
     Ok(record.finish())
 }
 
-/// A live replay already contains all the fields stored in positions.
+/// A validated replay already contains all the fields stored in positions.
 /// Decode context with the same function as the generated SQLite columns.
 pub(crate) fn replay_fingerprint(positions: &[crate::import::ImportedPosition]) -> Option<Vec<u8>> {
     let mut record = PlayedRecord::default();

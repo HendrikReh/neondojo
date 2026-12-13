@@ -124,6 +124,27 @@ cargo test --locked -p neondojo --test library_facade
 
 The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
+#### Match and Anki import benchmarks
+
+Run the six import regressions on temporary SQLite libraries. The benchmark flag expands the match and Anki fixtures and prints the timings. The tests check buffer ownership, duplicate identity, position links, the played-record fingerprint, card faces, statement reuse, conflict choices and atomic rollback. They have no machine-specific latency thresholds.
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib phase4_ -- --nocapture --test-threads=1
+```
+
+Local measurements compare merged Phase 3 at `07d4a2c3` with Phase 4 on Apple Silicon using bundled SQLite 3.51.3 and the Rust debug profile. Each value is the median of seven run medians. Each run measured seven samples after a warm-up. The order of the two builds alternated between pairs. All four timings improved in each pair.
+
+| Operation | Before | After | Latency reduction |
+|---|---:|---:|---:|
+| Fresh SGF import | 116.78 ms | 99.09 ms | 15.1% |
+| Same SGF imported again | 38.48 ms | 24.81 ms | 35.5% |
+| Anki writer transaction | 154.57 ms | 56.90 ms | 63.2% |
+| Anki preparation and persistence | 154.71 ms | 69.79 ms | 54.9% |
+
+The match clock covers `BackendFacade::import_match_path` from file read through SQLite commit. The fixture repeats the 48 checker plays of the second game in `game-results-match.sgf` as 40 money games, for 1,920 positions. Each fresh import has different trailing whitespace. An immediate repeat uses identical bytes. A separate trace on `analysis-game1.sgf` showed the writer's extra position query for fingerprinting dropped from one to zero.
+
+The Anki fixture uses 1,000 distinct notes and cards, one deck and one two-field template in a fresh library per sample. The total starts with the decoded source and ends when the import returns. It excludes archive decoding, media, scheduling, UI and fixture setup. The writer interval uses the store's [transaction timing](architecture.md#main-app-sqlite-store). A separate trace showed 1,000 source renders on the writer before and zero after. The final card insert statement's SQLite run counter rose from 1 to 1,000, confirming reuse. Packages with conflicting local edits or merged templates can still require rendering inside the transaction.
+
 #### Scoped player statistics and live match saves
 
 Run the five regressions on temporary SQLite libraries. The benchmark flag enlarges the fixtures and prints timings and query plans. The default tests check the exact match IDs, write counts and saved records without latency thresholds.
@@ -238,6 +259,28 @@ A baseline Apple M4 Pro run with the pinned SQLite and the debug Rust profile (s
 | Whole Insights read | 35.4 ms | | |
 
 Every query materializes the scoped matches from the profile's aliases and reads the decision index and positions of one match at a time through their primary keys, so its cost grows with the decisions and rolls of the scope, not of the library. A covering index for the decision groups cut that query to 22.4 ms on the same data and was left out for its size: it would hold one entry for every indexed decision of the library.
+
+### Rollout conversion and desktop diagnostics
+
+Run the position rollout tests and the desktop diagnostics tests with their timing fixtures.
+
+```sh
+cargo test --locked -p neondojo --lib position_rollouts:: -- --test-threads=1
+cargo test --locked -p neondojo --lib phase5_rollout_benchmark -- --ignored --nocapture --test-threads=1
+NEONDOJO_DIAGNOSTICS_BENCH=1 cargo test --locked -p neondojo-desktop --lib diagnostics -- --nocapture --test-threads=1
+```
+
+The rollout benchmark decodes a job's saved JSON and applies two prepared TachiAI lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with four engines, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.
+
+The Phase 5 comparison used Apple Silicon debug binaries. The baseline at `1ec3e026` included the timing fixtures and extracted the original clone-and-decode expression into the same helper. Each run warmed up once and measured seven batches of 5,000 operations. The table shows the median of seven run medians per operation. The builds alternated first position across pairs. All three timings improved in every pair.
+
+| Operation | Before | After | Time saved |
+|---|---:|---:|---:|
+| Decode and apply checker lines | 27.500 µs | 10.590 µs | 61.5% |
+| Decode and apply cube response | 17.982 µs | 7.086 µs | 60.6% |
+| Format and redact diagnostics | 47.973 µs | 34.758 µs | 27.5% |
+
+The Mac had other workloads running. Median whole-process CPU time also fell from 1.698 s to 0.696 s for both rollout cases together and from 1.848 s to 1.294 s for the report test. The regression tests check saved data, buffer reuse, paired intervals, responder perspective, redaction and the active job count at copy time without machine-specific timing thresholds.
 
 ### NeonGammon checker rollout reference
 

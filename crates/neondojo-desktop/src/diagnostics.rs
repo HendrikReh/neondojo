@@ -1,9 +1,14 @@
 //! Privacy-safe desktop diagnostics, credential redaction, and size-bounded
 //! rotating file logging for Finder-launched macOS sessions.
 
+use crate::app_context::{BackendConnectionState, DesktopAppContext};
+use crate::local_state::LocalUiState;
 use chrono::Utc;
+use gpui_kit::App;
+use neondojo::api::VersionInfo;
 use neondojo::domain_error::DomainError;
 use neondojo_i18n::{I18n, Locale};
+use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -42,6 +47,14 @@ pub fn default_log_file_path() -> Option<PathBuf> {
 
 /// Redacts passwords in URI authority segments and query parameters before logging.
 pub fn redact_uri_passwords(input: &str) -> String {
+    redacted(input).into_owned()
+}
+
+fn redacted(input: &str) -> Cow<'_, str> {
+    // Userinfo must end in @ and a password parameter must contain =.
+    if !input.contains('@') && !input.contains('=') {
+        return Cow::Borrowed(input);
+    }
     use regex::Regex;
     use std::sync::LazyLock;
 
@@ -53,7 +66,10 @@ pub fn redact_uri_passwords(input: &str) -> String {
         Regex::new(r#"(?i)(?P<key>[?&]password=)[^&#\s"')\]>,;]*"#).expect("valid URI query regex")
     });
     let text = USERINFO.replace_all(input, "${user}:***@");
-    PASSWORD_PARAM.replace_all(&text, "${key}***").into_owned()
+    match PASSWORD_PARAM.replace_all(&text, "${key}***") {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(value) => Cow::Owned(value),
+    }
 }
 
 /// Privacy-safe summary of the most recent backend [`DomainError`].
@@ -159,7 +175,76 @@ pub struct DiagnosticsSnapshot {
     pub log_file_path: Option<PathBuf>,
 }
 
+/// The shell uses its startup probe. About can provide newer engine checks.
+pub(crate) struct DiagnosticEngines {
+    pub gnubg: EngineDiagnostics,
+    pub neongammon: EngineDiagnostics,
+    pub tachiai: EngineDiagnostics,
+    pub puretd: EngineDiagnostics,
+}
+
+impl StorageDiagnostics {
+    fn capture(context: Option<&DesktopAppContext>) -> Self {
+        let Some(ctx) = context else {
+            return Self {
+                mode: "SQLite library".into(),
+                health: "Unavailable".into(),
+                target_redacted: None,
+                error_redacted: None,
+            };
+        };
+        let (health, failure) = match &ctx.connection {
+            BackendConnectionState::Idle => ("Idle", None),
+            BackendConnectionState::Connecting => ("Connecting", None),
+            BackendConnectionState::Connected { .. } => ("Connected", None),
+            BackendConnectionState::Failed {
+                library_path,
+                message,
+                ..
+            } => ("Failed", Some((library_path, message))),
+        };
+        let (target, error_redacted) = match failure {
+            Some((path, message)) => (
+                redact_uri_passwords(path),
+                Some(redact_uri_passwords(message)),
+            ),
+            None => (ctx.bootstrap.library_display_path(), None),
+        };
+        Self {
+            mode: ctx.bootstrap.storage_mode().into(),
+            health: health.into(),
+            target_redacted: Some(target),
+            error_redacted,
+        }
+    }
+}
+
 impl DiagnosticsSnapshot {
+    pub(crate) fn capture(
+        cx: &App,
+        version: &VersionInfo,
+        active_analysis_jobs: usize,
+        engines: DiagnosticEngines,
+    ) -> Self {
+        let local = cx.try_global::<LocalUiState>();
+        Self {
+            app_release: version.release.to_string(),
+            app_commit: (!version.commit.is_empty()).then(|| version.commit.to_string()),
+            storage: StorageDiagnostics::capture(cx.try_global::<DesktopAppContext>()),
+            gnubg: engines.gnubg,
+            neongammon: engines.neongammon,
+            tachiai: engines.tachiai,
+            puretd: engines.puretd,
+            active_analysis_jobs,
+            tracked_bulk_job_ids: local
+                .map(|s| s.library.bulk_analysis_jobs.keys().copied().collect())
+                .unwrap_or_default(),
+            active_play_session_id: local.and_then(|s| s.play_session_id),
+            last_domain_error: last_domain_error(),
+            log_file_path: default_log_file_path(),
+        }
+    }
+
     /// Formats a privacy-safe, credential-redacted diagnostics report suitable
     /// for display or copying to the clipboard.
     pub fn format_report(&self, locale: Locale) -> String {
@@ -188,17 +273,17 @@ impl DiagnosticsSnapshot {
             format!(
                 "{}: {}",
                 I18n::t(locale, "version-info", "storageMode"),
-                redact_uri_passwords(&self.storage.mode)
+                redacted(&self.storage.mode)
             ),
             format!(
                 "{}: {}{}",
                 I18n::t(locale, "version-info", "storageHealth"),
-                redact_uri_passwords(&self.storage.health),
+                redacted(&self.storage.health),
                 self.storage
                     .target_redacted
                     .as_deref()
                     .filter(|t| !t.is_empty())
-                    .map(|t| format!(" ({})", redact_uri_passwords(t)))
+                    .map(|t| format!(" ({})", redacted(t)))
                     .unwrap_or_default()
             ),
         ];
@@ -209,54 +294,56 @@ impl DiagnosticsSnapshot {
             .as_deref()
             .filter(|e| !e.trim().is_empty())
         {
-            lines.push(format!("Storage error: {}", redact_uri_passwords(err)));
+            lines.push(format!("Storage error: {}", redacted(err)));
         }
 
         // An engine's version, else its status.
-        let engine_text = |engine: &EngineDiagnostics| {
-            engine
+        for (name, engine) in [
+            ("GNU Backgammon", &self.gnubg),
+            ("NeonGammon", &self.neongammon),
+            ("TachiAI", &self.tachiai),
+            ("PureTD", &self.puretd),
+        ] {
+            let text = engine
                 .version
                 .as_deref()
-                .filter(|d| !d.trim().is_empty())
-                .map(redact_uri_passwords)
+                .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(|| {
                     if !engine.status.is_empty() {
-                        engine.status.clone()
+                        &engine.status
                     } else if engine.available {
-                        available.to_string()
+                        available
                     } else {
-                        unavailable.to_string()
+                        unavailable
                     }
-                })
-        };
-        lines.push(format!("GNU Backgammon: {}", engine_text(&self.gnubg)));
-        lines.push(format!("NeonGammon: {}", engine_text(&self.neongammon)));
-        lines.push(format!("TachiAI: {}", engine_text(&self.tachiai)));
-        lines.push(format!("PureTD: {}", engine_text(&self.puretd)));
+                });
+            lines.push(format!("{name}: {}", redacted(text)));
+        }
 
         if let Some(url) = self.neongammon.fork_url.as_deref() {
             lines.push(format!(
                 "{}: {}",
                 I18n::t(locale, "app", "versions.neongammonSource"),
-                redact_uri_passwords(url)
+                redacted(url)
             ));
         }
 
-        let jobs_summary = if self.tracked_bulk_job_ids.is_empty() {
-            self.active_analysis_jobs.to_string()
-        } else {
-            let ids = self
-                .tracked_bulk_job_ids
-                .iter()
-                .map(Uuid::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("{} [{}]", self.active_analysis_jobs, ids)
-        };
-        lines.push(format!(
-            "{}: {jobs_summary}",
-            I18n::t(locale, "version-info", "activeJobs")
-        ));
+        let mut jobs = format!(
+            "{}: {}",
+            I18n::t(locale, "version-info", "activeJobs"),
+            self.active_analysis_jobs
+        );
+        if !self.tracked_bulk_job_ids.is_empty() {
+            jobs.push_str(" [");
+            for (index, id) in self.tracked_bulk_job_ids.iter().enumerate() {
+                if index > 0 {
+                    jobs.push_str(", ");
+                }
+                jobs.push_str(id.hyphenated().encode_lower(&mut Uuid::encode_buffer()));
+            }
+            jobs.push(']');
+        }
+        lines.push(jobs);
 
         lines.push(format!(
             "{}: {}",
@@ -599,6 +686,18 @@ mod tests {
     }
 
     #[test]
+    fn phase5_plain_diagnostic_fields_are_borrowed_and_credentials_are_redacted() {
+        assert!(matches!(redacted("SQLite library"), Cow::Borrowed(_)));
+        assert_eq!(
+            redacted("https://user:secret@host"),
+            "https://user:***@host"
+        );
+        assert_eq!(redacted("?PaSSword=hidden&ok=1"), "?PaSSword=***&ok=1");
+        assert_eq!(redacted("a&password=hidden"), "a&password=***");
+        assert_eq!(StorageDiagnostics::capture(None).health, "Unavailable");
+    }
+
+    #[test]
     fn diagnostics_formatter_redacts_credentials_and_excludes_user_payloads() {
         use neondojo::api::ErrorBody;
         use neondojo::domain_error::ErrorKind;
@@ -664,6 +763,17 @@ mod tests {
             )),
         };
 
+        if std::env::var_os("NEONDOJO_DIAGNOSTICS_BENCH").is_some() {
+            for sample in 0..8 {
+                let start = std::time::Instant::now();
+                for _ in 0..5000 {
+                    std::hint::black_box(snapshot.format_report(Locale::En));
+                }
+                if sample > 0 {
+                    eprintln!("phase5 report {} ns", start.elapsed().as_nanos() / 5000);
+                }
+            }
+        }
         let report = snapshot.format_report(Locale::En);
         assert!(report.contains("2.0.0"));
         assert!(report.contains("abc1234"));

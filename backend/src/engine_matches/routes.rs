@@ -244,7 +244,7 @@ async fn delete_on_library(
                     &saved.into_sgf().await?,
                 )
                 .await?;
-                Some(archive.prepare().await?.into())
+                Some(archive)
             }
             None => None,
         };
@@ -276,19 +276,11 @@ pub(crate) async fn series_library_match(
     if let Some(entry) = entry {
         return Ok(entry);
     }
-    let parse_source = source.clone();
-    let imported = tokio::task::spawn_blocking(move || crate::import::parse_sgf(&parse_source))
-        .await
-        .map_err(anyhow::Error::from)??;
-    let restored = store::import_source(
-        state,
-        &runner::archive_filename(id, index),
-        "sgf",
-        source.as_bytes(),
-        &source,
-        &imported,
-        Vec::new(),
+    let prepared = store::PreparedImport::duel(runner::archive_filename(id, index), source).await?;
+    let restored = store::matches_sqlite::insert_match_import(
+        state.library(),
         ENGINE_DUELS_DATABASE_ID,
+        prepared,
     )
     .await?;
     Ok(restored.r#match)

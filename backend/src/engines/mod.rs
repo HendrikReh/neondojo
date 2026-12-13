@@ -34,6 +34,27 @@ pub(crate) fn native_assets_available() -> bool {
     native::assets_dir().is_some()
 }
 pub use puretd::{PureTdEngine, PureTdSnapshot};
-pub(crate) use puretd::{PureTdRollout, PureTdRolloutLine, PureTdRolloutLines, puretd_home};
+pub(crate) use puretd::{PureTdRollout, puretd_home};
 pub use tachiai::{TachiEngine, TachiSnapshot};
-pub(crate) use tachiai::{TachiRollout, TachiRolloutLine, TachiRolloutLines, bgblitz_home};
+pub(crate) use tachiai::{TachiRollout, bgblitz_home};
+
+/// One rolled-out line for the side on roll, normalised to the current
+/// cube (EMG in match play).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PairedRolloutLine {
+    pub equity: f64,
+    pub standard_error: f64,
+    /// The cubeless outcomes of the line's games.
+    pub probabilities: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PairedRolloutLines {
+    pub trials: u32,
+    /// The plays in the order they were asked for, or No Double and
+    /// Double/Take (Double/Pass is +1 by definition).
+    pub lines: Vec<PairedRolloutLine>,
+    /// The standard error of the first play's equity minus the second's,
+    /// from their difference trial by trial: the plays share their dice.
+    pub gap_error: Option<f64>,
+}

@@ -84,17 +84,7 @@ pub(crate) async fn commit(
 ) -> Result<()> {
     let series = super::series_details(state, id, 0).await?.series;
     let archive = runner::prepare_archive(&series, index, source).await?;
-    let prepared = archive.prepare().await?;
-    runner::commit_in(
-        state.library(),
-        id,
-        token,
-        index,
-        prepared,
-        archive.sgf(),
-        result,
-    )
-    .await
+    runner::commit_in(state.library(), id, token, index, archive, result).await
 }
 
 /// A finished unit's result in A/B order.

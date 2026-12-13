@@ -1,7 +1,7 @@
 use super::*;
 use crate::engines::{
-    AnalysisEngine, NeonGammonRolloutRequest, PureTdEngine, PureTdRollout, PureTdRolloutLine,
-    PureTdRolloutLines, TachiEngine, TachiRollout, TachiRolloutLine, TachiRolloutLines, context,
+    AnalysisEngine, NeonGammonRolloutRequest, PairedRolloutLine, PairedRolloutLines, PureTdEngine,
+    PureTdRollout, TachiEngine, TachiRollout, context,
 };
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
@@ -64,14 +64,19 @@ fn next_rollout_progress_percent(
     Some(clamped)
 }
 
+fn decode_snapshot(snapshot: Option<&Value>) -> Result<LocalRolloutResult> {
+    Ok(LocalRolloutResult::deserialize(
+        snapshot.context("Missing rollout snapshot")?,
+    )?)
+}
+
 pub(crate) async fn execute(
     state: &AppState,
     job: &Job,
     token: Uuid,
     engine: AnalysisEngine,
 ) -> Result<Value> {
-    let mut saved: LocalRolloutResult =
-        serde_json::from_value(job.result.clone().context("Missing rollout snapshot")?)?;
+    let mut saved = decode_snapshot(job.result.as_ref())?;
     let engine = match engine {
         AnalysisEngine::NeonGammon(engine) => engine,
         AnalysisEngine::TachiAi(engine) => {
@@ -232,7 +237,7 @@ async fn execute_tachiai(
             }
         })
         .await?;
-    add_tachiai_lines(&mut saved, output)?;
+    add_paired_lines(EngineId::TachiAi, &mut saved, output)?;
     Ok(serde_json::to_value(saved)?)
 }
 
@@ -268,15 +273,21 @@ fn tachiai_request(saved: &LocalRolloutResult) -> Result<TachiRollout> {
     })
 }
 
-/// TachiAI's result as the lines of the saved rollout.
-fn add_tachiai_lines(saved: &mut LocalRolloutResult, output: TachiRolloutLines) -> Result<()> {
+/// The checker plays share dice, so only their paired error gives an interval.
+/// Cube equities arrive from the doubler's perspective for both engines.
+fn add_paired_lines(
+    engine: EngineId,
+    saved: &mut LocalRolloutResult,
+    output: PairedRolloutLines,
+) -> Result<()> {
     let trials = i32::try_from(output.trials)?;
-    saved.lines.clear();
     if saved.subject == RolloutSubject::Checker {
         ensure!(
             output.lines.len() == saved.choices.len(),
-            "TachiAI rolled out other plays"
+            "{} rolled out other plays",
+            engine.display_name()
         );
+        saved.lines.clear();
         for (choice, line) in saved.choices.iter().zip(output.lines) {
             saved.lines.push(RolloutLine {
                 label: choice.notation.clone(),
@@ -293,11 +304,12 @@ fn add_tachiai_lines(saved: &mut LocalRolloutResult, output: TachiRolloutLines) 
             [gap - width, gap + width]
         });
     } else {
-        let [no_double, double_take] = <[TachiRolloutLine; 2]>::try_from(output.lines)
+        let [mut no_double, double_take] = <[PairedRolloutLine; 2]>::try_from(output.lines)
             .ok()
-            .context("TachiAI rolled out no cube decision")?;
+            .with_context(|| format!("{} rolled out no cube decision", engine.display_name()))?;
+        saved.lines.clear();
         let sign = if saved.responder { -1. } else { 1. };
-        let mut probabilities = no_double.probabilities.clone();
+        let mut probabilities = std::mem::take(&mut no_double.probabilities);
         if saved.responder {
             probabilities.rotate_left(3);
         }
@@ -350,7 +362,7 @@ async fn execute_puretd(
             }
         })
         .await?;
-    add_puretd_lines(&mut saved, output)?;
+    add_paired_lines(EngineId::PureTd, &mut saved, output)?;
     Ok(serde_json::to_value(saved)?)
 }
 
@@ -383,64 +395,6 @@ fn puretd_request(saved: &LocalRolloutResult) -> Result<PureTdRollout> {
         cubeful: saved.cube_enabled,
         variance_reduction: saved.variance_reduction,
     })
-}
-
-/// PureTD's result as the lines of the saved rollout.
-fn add_puretd_lines(saved: &mut LocalRolloutResult, output: PureTdRolloutLines) -> Result<()> {
-    let trials = i32::try_from(output.trials)?;
-    saved.lines.clear();
-    if saved.subject == RolloutSubject::Checker {
-        ensure!(
-            output.lines.len() == saved.choices.len(),
-            "PureTD rolled out other plays"
-        );
-        for (choice, line) in saved.choices.iter().zip(output.lines) {
-            saved.lines.push(RolloutLine {
-                label: choice.notation.clone(),
-                board: Some(choice.board.clone()),
-                trials,
-                equity: line.equity,
-                standard_error: Some(line.standard_error),
-                probabilities: Some(line.probabilities),
-            });
-        }
-        saved.set_gap();
-        saved.gap_interval = saved.gap.zip(output.gap_error).map(|(gap, error)| {
-            let width = 1.96 * error;
-            [gap - width, gap + width]
-        });
-    } else {
-        let [no_double, double_take] = <[PureTdRolloutLine; 2]>::try_from(output.lines)
-            .ok()
-            .context("PureTD rolled out no cube decision")?;
-        let sign = if saved.responder { -1. } else { 1. };
-        let mut probabilities = no_double.probabilities.clone();
-        if saved.responder {
-            probabilities.rotate_left(3);
-        }
-        saved.pre_roll_probabilities = Some(probabilities);
-        for (label, line) in [("no_double", no_double), ("double_take", double_take)] {
-            saved.lines.push(RolloutLine {
-                label: label.into(),
-                board: None,
-                trials,
-                equity: sign * line.equity,
-                standard_error: Some(line.standard_error),
-                probabilities: None,
-            });
-        }
-        // A pass wins the current stake for the doubler.
-        saved.lines.push(RolloutLine {
-            label: "double_pass".into(),
-            board: None,
-            trials: 0,
-            equity: sign,
-            standard_error: None,
-            probabilities: None,
-        });
-        saved.set_gap();
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -496,12 +450,118 @@ mod tests {
         }
     }
 
-    fn line(equity: f64, standard_error: f64, win: f64) -> TachiRolloutLine {
-        TachiRolloutLine {
+    fn line(equity: f64, standard_error: f64, win: f64) -> PairedRolloutLine {
+        PairedRolloutLine {
             equity,
             standard_error,
             probabilities: vec![win, 0.2, 0.01, 1. - win, 0.1, 0.0],
         }
+    }
+
+    #[test]
+    fn phase5_snapshot_preserves_checkpoint_and_defaults() {
+        let mut checkpoint = saved(RolloutSubject::Checker);
+        checkpoint.stream_seeds = vec![11, 12];
+        checkpoint.lines.push(RolloutLine {
+            label: "24/23".into(),
+            board: Some(checkpoint.choices[0].board.clone()),
+            trials: 1296,
+            equity: 0.25,
+            standard_error: Some(0.01),
+            probabilities: Some(vec![0.6, 0.2, 0.01, 0.4, 0.1, 0.0]),
+        });
+        let value = serde_json::to_value(checkpoint).unwrap();
+        assert!(value.get("variance_reduction").is_none());
+        let decoded = decode_snapshot(Some(&value)).unwrap();
+        assert!(!decoded.variance_reduction);
+        assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+        assert_eq!(
+            decode_snapshot(None).unwrap_err().to_string(),
+            "Missing rollout snapshot"
+        );
+        assert!(decode_snapshot(Some(&Value::Null)).is_err());
+    }
+
+    #[test]
+    fn phase5_responder_rotates_the_original_probability_buffer() {
+        let mut cube = saved(RolloutSubject::Cube);
+        cube.responder = true;
+        let output = PairedRolloutLines {
+            trials: 360,
+            lines: vec![line(0.5, 0.02, 0.6), line(0.7, 0.05, 0.62)],
+            gap_error: None,
+        };
+        let buffer = output.lines[0].probabilities.as_ptr();
+        add_paired_lines(EngineId::TachiAi, &mut cube, output).unwrap();
+        let probabilities = cube.pre_roll_probabilities.unwrap();
+        assert_eq!(probabilities.as_ptr(), buffer);
+        assert_eq!(probabilities, [0.4, 0.1, 0., 0.6, 0.2, 0.01]);
+    }
+
+    #[test]
+    #[ignore = "requires a local timing run"]
+    fn phase5_rollout_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        for subject in [RolloutSubject::Checker, RolloutSubject::Cube] {
+            let mut input = saved(subject);
+            input.responder = subject == RolloutSubject::Cube;
+            let value = serde_json::to_value(input).unwrap();
+            let output = PairedRolloutLines {
+                trials: 1296,
+                lines: vec![line(0.25, 0.07, 0.6), line(0.1, 0.08, 0.55)],
+                gap_error: (subject == RolloutSubject::Checker).then_some(0.01),
+            };
+            for sample in 0..8 {
+                let outputs = vec![output.clone(); 5000];
+                let start = Instant::now();
+                for result in outputs {
+                    let mut snapshot = decode_snapshot(Some(black_box(&value))).unwrap();
+                    add_paired_lines(EngineId::TachiAi, &mut snapshot, result).unwrap();
+                    black_box(snapshot);
+                }
+                if sample > 0 {
+                    eprintln!(
+                        "phase5 {subject:?} {} ns",
+                        start.elapsed().as_nanos() / 5000
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn phase5_invalid_output_keeps_the_checkpoint_and_engine_error() {
+        for engine in [EngineId::TachiAi, EngineId::PureTd] {
+            for (subject, detail) in [
+                (RolloutSubject::Checker, "other plays"),
+                (RolloutSubject::Cube, "no cube decision"),
+            ] {
+                let mut snapshot = saved(subject);
+                let mut output = PairedRolloutLines {
+                    trials: 1296,
+                    lines: vec![line(0.25, 0.07, 0.6), line(0.1, 0.08, 0.55)],
+                    gap_error: None,
+                };
+                add_paired_lines(engine, &mut snapshot, output.clone()).unwrap();
+                assert_eq!(snapshot.gap_interval, None);
+                let before = serde_json::to_value(&snapshot).unwrap();
+                output.lines.pop();
+                let error = add_paired_lines(engine, &mut snapshot, output).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    format!("{} rolled out {detail}", engine.display_name())
+                );
+                assert_eq!(serde_json::to_value(snapshot).unwrap(), before);
+            }
+        }
+    }
+
+    #[test]
+    fn phase5_only_puretd_accepts_seeds_above_i32_max() {
+        let mut checker = saved(RolloutSubject::Checker);
+        checker.stream_seeds.fill(u32::MAX);
+        assert!(tachiai_request(&checker).is_err());
+        assert_eq!(puretd_request(&checker).unwrap().seed, u32::MAX);
     }
 
     #[test]
@@ -570,12 +630,12 @@ mod tests {
     #[test]
     fn tachiai_plays_get_the_interval_of_their_paired_difference() {
         let mut checker = saved(RolloutSubject::Checker);
-        let output = TachiRolloutLines {
+        let output = PairedRolloutLines {
             trials: 1296,
             lines: vec![line(0.25, 0.07, 0.6), line(0.1, 0.08, 0.55)],
             gap_error: Some(0.01),
         };
-        add_tachiai_lines(&mut checker, output.clone()).unwrap();
+        add_paired_lines(EngineId::TachiAi, &mut checker, output.clone()).unwrap();
         assert_eq!(
             checker
                 .lines
@@ -598,22 +658,22 @@ mod tests {
         // Far narrower than the lines' own errors would give.
         assert!((low - (gap - 0.0196)).abs() < 1e-12 && (high - (gap + 0.0196)).abs() < 1e-12);
         // A second run replaces the lines.
-        add_tachiai_lines(&mut checker, output.clone()).unwrap();
+        add_paired_lines(EngineId::TachiAi, &mut checker, output.clone()).unwrap();
         assert_eq!(checker.lines.len(), 2);
         let mut one = output;
         one.lines.pop();
-        assert!(add_tachiai_lines(&mut checker, one).is_err());
+        assert!(add_paired_lines(EngineId::TachiAi, &mut checker, one).is_err());
     }
 
     #[test]
     fn a_tachiai_cube_decision_gains_the_pass_line() {
-        let output = TachiRolloutLines {
+        let output = PairedRolloutLines {
             trials: 360,
             lines: vec![line(0.5, 0.02, 0.6), line(0.7, 0.05, 0.62)],
             gap_error: None,
         };
         let mut cube = saved(RolloutSubject::Cube);
-        add_tachiai_lines(&mut cube, output.clone()).unwrap();
+        add_paired_lines(EngineId::TachiAi, &mut cube, output.clone()).unwrap();
         let lines: Vec<_> = cube
             .lines
             .iter()
@@ -636,7 +696,7 @@ mod tests {
         // The responder sees the doubler's lines from the other side.
         let mut response = saved(RolloutSubject::Cube);
         response.responder = true;
-        add_tachiai_lines(&mut response, output).unwrap();
+        add_paired_lines(EngineId::TachiAi, &mut response, output).unwrap();
         assert_eq!(
             response.lines.iter().map(|l| l.equity).collect::<Vec<_>>(),
             [-0.5, -0.7, -1.]
@@ -686,33 +746,28 @@ mod tests {
 
     #[test]
     fn puretd_checker_and_cube_lines_map_paired_interval_and_responder_view() {
-        let p_line = |equity, standard_error, win| PureTdRolloutLine {
-            equity,
-            standard_error,
-            probabilities: vec![win, 0.2, 0.01, 1. - win, 0.1, 0.0],
-        };
         let mut checker = saved(RolloutSubject::Checker);
         checker.variance_reduction = true;
-        let output = PureTdRolloutLines {
+        let output = PairedRolloutLines {
             trials: 1296,
-            lines: vec![p_line(0.25, 0.01, 0.6), p_line(0.1, 0.01, 0.55)],
+            lines: vec![line(0.25, 0.01, 0.6), line(0.1, 0.01, 0.55)],
             gap_error: Some(0.004),
         };
-        add_puretd_lines(&mut checker, output).unwrap();
+        add_paired_lines(EngineId::PureTd, &mut checker, output).unwrap();
         let gap = checker.gap.unwrap();
         let [low, high] = checker.gap_interval.unwrap();
         assert!((gap - 0.15).abs() < 1e-12);
         assert!((low - (gap - 1.96 * 0.004)).abs() < 1e-12);
         assert!((high - (gap + 1.96 * 0.004)).abs() < 1e-12);
 
-        let cube_output = PureTdRolloutLines {
+        let cube_output = PairedRolloutLines {
             trials: 360,
-            lines: vec![p_line(0.5, 0.01, 0.6), p_line(0.7, 0.02, 0.62)],
+            lines: vec![line(0.5, 0.01, 0.6), line(0.7, 0.02, 0.62)],
             gap_error: None,
         };
         let mut response = saved(RolloutSubject::Cube);
         response.responder = true;
-        add_puretd_lines(&mut response, cube_output).unwrap();
+        add_paired_lines(EngineId::PureTd, &mut response, cube_output).unwrap();
         assert_eq!(
             response.lines.iter().map(|l| l.equity).collect::<Vec<_>>(),
             [-0.5, -0.7, -1.]

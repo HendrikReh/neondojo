@@ -13,6 +13,11 @@ pub struct SourceMetadata {
 
 /// Only explicit SGF properties are trusted. A game RE alone is not a match result.
 pub fn source_metadata(sgf: &str) -> SourceMetadata {
+    let trees = crate::import::sgf::parse_trees(sgf).unwrap_or_default();
+    metadata_from_trees(&trees)
+}
+
+pub(crate) fn metadata_from_trees(trees: &[Vec<crate::import::sgf::Node>]) -> SourceMetadata {
     let mut out = SourceMetadata {
         played_on: None,
         tournament: None,
@@ -21,9 +26,6 @@ pub fn source_metadata(sgf: &str) -> SourceMetadata {
         result_state: "unknown".into(),
         white_score: None,
         black_score: None,
-    };
-    let Ok(trees) = crate::import::sgf::parse_trees(sgf) else {
-        return out;
     };
     let Some(first) = trees.first().and_then(|t| t.first()) else {
         return out;

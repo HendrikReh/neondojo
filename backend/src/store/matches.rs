@@ -1,108 +1,100 @@
-use crate::{api::AppState, import::ImportedMatch, model::*};
-use anyhow::{Context, Result, ensure};
+use crate::{
+    api::AppState,
+    domain_error::DomainError,
+    import::{ConvertedMatch, ImportedMatch, MatchFormat, sgf},
+    model::*,
+};
+use anyhow::{Context, Result};
+use axum::body::Bytes;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub(crate) mod sqlite;
 
-// Keep large source artifacts out of every summary/list response at the SQL boundary.
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn import_source(
-    state: &AppState,
-    filename: &str,
-    format: &str,
-    bytes: &[u8],
-    sgf: &str,
-    imported: &ImportedMatch,
-    warnings: Vec<ImportWarning>,
-    database_id: Uuid,
-) -> Result<ImportResponse> {
-    let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
-        .await?
-        .with_warnings(warnings);
-    sqlite::insert_match_import(state.library(), database_id, prepared).await
-}
-
 pub(crate) async fn get_match_on(state: &AppState, id: Uuid) -> Result<Option<MatchSummary>> {
     sqlite::get_match(state.library(), id).await
 }
 
-pub(crate) struct MatchImport<'a> {
-    filename: &'a str,
-    format: &'a str,
-    bytes: &'a [u8],
-    sgf: &'a str,
-    imported: &'a ImportedMatch,
+/// One owned replay moves from the blocking task to the library writer.
+/// For an engine duel the canonical SGF is also the original artifact.
+pub(crate) struct PreparedImport {
+    filename: String,
+    format: MatchFormat,
+    original: Option<Bytes>,
+    sgf: String,
+    imported: ImportedMatch,
     hash: String,
+    fingerprint: Option<Vec<u8>>,
     metadata: crate::databases::SourceMetadata,
-    source_moves: Vec<crate::import::sgf::SourceMove>,
+    source_moves: Vec<sgf::SourceMove>,
     source_analysis: Vec<crate::imported_analysis::ImportedAnalysisData>,
     beaver_enabled: Option<bool>,
     max_cube_value: Option<i32>,
     warnings: Vec<ImportWarning>,
 }
 
-impl<'a> MatchImport<'a> {
+impl PreparedImport {
     pub(crate) async fn prepare(
-        filename: &'a str,
-        format: &'a str,
-        bytes: &'a [u8],
-        sgf: &'a str,
-        imported: &'a ImportedMatch,
-    ) -> Result<Self> {
-        ensure!(
-            !imported.positions.is_empty(),
-            "The file contains no checker moves"
-        );
-        ensure!(
-            imported.positions.len() <= 100_000,
-            "Too many positions in one file"
-        );
-        let analysis_source = sgf.to_owned();
-        let declared_cap = imported.max_cube_value.unwrap_or(32768);
-        let parsed_format = crate::import::MatchFormat::from_extension(format);
-        let original = bytes.to_vec();
-        // Hashing and parsing a large source would stall the async runtime.
-        let (hash, metadata, source_moves, source_analysis, (beaver_enabled, max_cube_value)) =
-            tokio::task::spawn_blocking(move || {
-                let hash = format!("{:x}", Sha256::digest(&original));
-                let metadata = crate::databases::source_metadata(&analysis_source);
-                let (moves, analysis) =
-                    crate::imported_analysis::extract_with_moves(&analysis_source)?;
-                let rules = match parsed_format {
-                    Some(crate::import::MatchFormat::Sgf | crate::import::MatchFormat::Bgf) => (Some(false), Some(declared_cap)),
-                    Some(fmt) => match fmt.extract_rollout_rules(&original) {
-                        Ok(rules) => rules,
-                        Err(error) => {
-                            tracing::warn!(format = fmt.id(), %error, "Could not extract rollout rules during import");
-                            (None, None)
-                        }
-                    },
-                    None => (None, None),
-                };
-                anyhow::Ok((hash, metadata, moves, analysis, rules))
+        filename: String,
+        format: MatchFormat,
+        original: Option<Bytes>,
+        ConvertedMatch { sgf, warnings }: ConvertedMatch,
+    ) -> Result<Self, DomainError> {
+        tokio::task::spawn_blocking(move || {
+            let invalid = |e| DomainError::invalid(format!("Invalid game: {e:#}"));
+            let trees = sgf::parse_trees(&sgf).map_err(invalid)?;
+            let mut source_moves = Vec::new();
+            let (imported, games) =
+                sgf::replay_importable_trees(&trees, Some(&mut source_moves)).map_err(invalid)?;
+            if imported.positions.len() > 100_000 {
+                return Err(DomainError::invalid("Expected 1–100000 checker moves"));
+            }
+            let bytes = original.as_deref().unwrap_or(sgf.as_bytes());
+            let hash = format!("{:x}", Sha256::digest(bytes));
+            let fingerprint = crate::library::derived::replay_fingerprint(&imported.positions);
+            let metadata = crate::databases::metadata_from_trees(&trees);
+            let source_analysis =
+                crate::imported_analysis::extract_replay(&trees, &games, &source_moves, &imported)?;
+            let (beaver_enabled, max_cube_value) = match format {
+                MatchFormat::Sgf | MatchFormat::Bgf => {
+                    (Some(false), Some(imported.max_cube_value.unwrap_or(32768)))
+                }
+                _ => format.extract_rollout_rules(bytes).unwrap_or_else(|error| {
+                    tracing::warn!(
+                        format = format.id(), %error,
+                        "Could not extract rollout rules during import"
+                    );
+                    (None, None)
+                }),
+            };
+            Ok(Self {
+                filename,
+                format,
+                original,
+                sgf,
+                imported,
+                hash,
+                fingerprint,
+                metadata,
+                source_moves,
+                source_analysis,
+                beaver_enabled,
+                max_cube_value,
+                warnings,
             })
-            .await??;
-        Ok(Self {
-            filename,
-            format,
-            bytes,
-            sgf,
-            imported,
-            hash,
-            metadata,
-            source_moves,
-            source_analysis,
-            beaver_enabled,
-            max_cube_value,
-            warnings: Vec::new(),
         })
+        .await
+        .map_err(anyhow::Error::from)?
     }
 
-    pub(crate) fn with_warnings(mut self, warnings: Vec<ImportWarning>) -> Self {
-        self.warnings = warnings;
-        self
+    pub(crate) async fn duel(filename: String, sgf: String) -> Result<Self> {
+        Self::prepare(filename, MatchFormat::Sgf, None, sgf.into())
+            .await
+            .context("Invalid engine duel SGF")
+    }
+
+    pub(crate) fn sgf(&self) -> &str {
+        &self.sgf
     }
 }
 
