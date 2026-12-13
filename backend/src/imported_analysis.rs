@@ -6,7 +6,7 @@ pub(crate) mod sqlite;
 use crate::import::MatchFormat;
 #[cfg(test)]
 use crate::import::sgf::parse_sgf_source_moves;
-use crate::import::sgf::{Node, SourceMove, parse_sgf_events, parse_trees};
+use crate::import::sgf::{GameContext, Node, SourceMove};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -278,15 +278,19 @@ fn bgf_analysis(m: &SourceMove, cube_available: bool, value: Value) -> Vec<Impor
 /// Extract only analysis actually present in the validated source, with its own units.
 #[cfg(test)]
 pub(crate) fn extract(sgf: &str) -> Result<Vec<ImportedAnalysisData>> {
-    extract_with_moves(sgf).map(|(_, records)| records)
+    let trees = crate::import::sgf::parse_trees(sgf)?;
+    let mut moves = Vec::new();
+    let (imported, games) = crate::import::sgf::replay_trees(&trees, false, Some(&mut moves))?;
+    extract_replay(&trees, &games, &moves, &imported)
 }
 
-/// Extract validated source moves and imported analysis records in one parse.
-pub(crate) fn extract_with_moves(
-    sgf: &str,
-) -> Result<(Vec<SourceMove>, Vec<ImportedAnalysisData>)> {
-    let (imported, games, moves) = parse_sgf_events(sgf)?;
-    let trees = parse_trees(sgf)?;
+/// The replay already validated each move and assigned its game and occurrence.
+pub(crate) fn extract_replay(
+    trees: &[Vec<Node>],
+    games: &[GameContext],
+    mut moves: &[SourceMove],
+    imported: &crate::import::ImportedMatch,
+) -> Result<Vec<ImportedAnalysisData>> {
     let mut result = Vec::new();
     for (game_index, (nodes, game)) in trees.iter().zip(games).enumerate() {
         let application = text(&nodes[0], "AP").unwrap_or_default();
@@ -297,10 +301,10 @@ pub(crate) fn extract_with_moves(
         } else {
             ("Unknown", None)
         };
-        let source_moves: Vec<_> = moves
-            .iter()
-            .filter(|m| m.game_no == game_index as i32 + 1 && m.kind != "resign")
-            .collect();
+        let count = moves.partition_point(|m| m.game_no <= game_index as i32 + 1);
+        let (game_moves, rest) = moves.split_at(count);
+        moves = rest;
+        let source_moves = game_moves.iter().filter(|m| m.kind != "resign");
         for (node, m) in nodes
             .iter()
             .filter(|n| n.contains_key("W") || n.contains_key("B"))
@@ -473,7 +477,7 @@ pub(crate) fn extract_with_moves(
             });
         }
     }
-    Ok((moves, result))
+    Ok(result)
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportedAnalysisRecord {

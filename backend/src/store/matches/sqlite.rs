@@ -4,7 +4,7 @@
 //! analyses of the source file in one write, together with the rows
 //! PostgreSQL derives in triggers ([`crate::library::derived`]).
 
-use super::MatchImport;
+use super::PreparedImport;
 use crate::api::PositionQuery;
 use crate::domain_error::DomainError;
 use crate::model::{DiceStats, PositionPage};
@@ -84,81 +84,40 @@ pub(crate) fn default_database_id(db: &Connection) -> Result<Uuid> {
         .0)
 }
 
-/// Everything an import writes, owned so the write can run on the writer thread.
-pub(crate) struct OwnedImport {
-    filename: String,
-    format: String,
-    bytes: Vec<u8>,
-    sgf: String,
-    imported: ImportedMatch,
-    hash: String,
-    metadata: crate::databases::SourceMetadata,
-    source_moves: Vec<SourceMove>,
-    source_analysis: Vec<ImportedAnalysisData>,
-    beaver_enabled: Option<bool>,
-    max_cube_value: Option<i32>,
-    warnings: Vec<ImportWarning>,
-}
-
-impl From<MatchImport<'_>> for OwnedImport {
-    fn from(prepared: MatchImport<'_>) -> Self {
-        let MatchImport {
-            filename,
-            format,
-            bytes,
-            sgf,
-            imported,
-            hash,
-            metadata,
-            source_moves,
-            source_analysis,
-            beaver_enabled,
-            max_cube_value,
-            warnings,
-        } = prepared;
-        Self {
-            filename: filename.to_owned(),
-            format: format.to_owned(),
-            bytes: bytes.to_vec(),
-            sgf: sgf.to_owned(),
-            imported: imported.clone(),
-            hash,
-            metadata,
-            source_moves,
-            source_analysis,
-            beaver_enabled,
-            max_cube_value,
-            warnings,
-        }
-    }
-}
-
 /// Import a prepared source into `database_id`, or answer with the match
 /// already imported there from the same bytes.
 pub(crate) async fn insert_match_import(
     library: &Store,
     database_id: Uuid,
-    prepared: MatchImport<'_>,
+    import: PreparedImport,
 ) -> Result<ImportResponse> {
-    let import = OwnedImport::from(prepared);
     library
-        .write_background(move |tx| write_import(tx, database_id, import))
+        .write_background(move |tx| {
+            let (summary, duplicate) = write_import(tx, database_id, &import)?;
+            // Conversion warnings describe the source, including duplicate uploads.
+            Ok(ImportResponse {
+                r#match: summary,
+                duplicate,
+                warnings: import.warnings,
+            })
+        })
         .await
 }
 
-/// [`insert_match_import`] inside the write `tx`.
+/// Borrow the archive so an engine duel can store its SGF in the same transaction.
 pub(crate) fn write_import(
     tx: &mut WriteTx<'_>,
     database_id: Uuid,
-    import: OwnedImport,
-) -> Result<ImportResponse> {
-    let OwnedImport {
+    import: &PreparedImport,
+) -> Result<(MatchSummary, bool)> {
+    let PreparedImport {
         filename,
         format,
-        bytes,
+        original,
         sgf,
         imported,
         hash,
+        fingerprint,
         metadata,
         source_moves,
         source_analysis,
@@ -166,6 +125,7 @@ pub(crate) fn write_import(
         max_cube_value,
         warnings,
     } = import;
+    let bytes = original.as_deref().unwrap_or(sgf.as_bytes());
     let available = tx
         .query_row(
             "SELECT 1 FROM databases WHERE id = ?1 AND NOT collection_only AND id <> ?2",
@@ -182,11 +142,7 @@ pub(crate) fn write_import(
         )
         .optional()?;
     if let Some(existing) = existing {
-        return Ok(ImportResponse {
-            r#match: existing,
-            duplicate: true,
-            warnings: Vec::new(),
-        });
+        return Ok((existing, true));
     }
     let id = Uuid::new_v4();
     let match_no: i64 = tx.query_row(
@@ -200,13 +156,14 @@ pub(crate) fn write_import(
         "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
              position_count, original, sgf, database_id, played_on, tournament, round, place,
              result_state, white_score, black_score, import_warnings,
-             beaver_enabled, max_cube_value, created_at, match_no, player_source_platform)
+             beaver_enabled, max_cube_value, created_at, match_no, player_source_platform,
+             played_record_fingerprint)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+             ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         params![
             Id(id),
             filename,
-            format,
+            format.id(),
             hash,
             imported.players[0],
             imported.players[1],
@@ -222,26 +179,22 @@ pub(crate) fn write_import(
             metadata.result_state,
             metadata.white_score,
             metadata.black_score,
-            Json(&warnings),
+            Json(warnings),
             beaver_enabled.map(Flag),
             max_cube_value,
             Micros(tx.now()),
             match_no,
             platform,
+            fingerprint,
         ],
     )?;
     derived::catalog_match_players(tx, id)?;
-    let positions = append_positions(tx, id, &imported, &[])?;
-    derived::store_played_record_fingerprints(tx, &[id])?;
+    let positions = append_positions(tx, id, imported, &[])?;
     insert_games(tx, id, &imported.games)?;
-    insert_moves(tx, id, &positions, &source_moves)?;
-    insert_analyses(tx, id, &positions, &source_analysis)?;
+    insert_moves(tx, id, &positions, source_moves)?;
+    insert_analyses(tx, id, &positions, source_analysis)?;
     let summary = tx.query_row(&format!("{MATCH_SUMMARY} WHERE id = ?1"), [Id(id)], summary)?;
-    Ok(ImportResponse {
-        r#match: summary,
-        duplicate: false,
-        warnings,
-    })
+    Ok((summary, false))
 }
 
 /// Keep the verified prefix's occurrence IDs, then insert only new positions.
@@ -630,4 +583,136 @@ pub(crate) async fn dice_stats(
         let counts = stmt.query_map(rusqlite::params_from_iter(sql.params), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(super::dice_distribution(&counts))
     }).await
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use crate::library::{
+        query_tests::benchmark,
+        test_support::{MISSING_GNUBG, OnLibrary},
+    };
+    use std::time::Instant;
+
+    #[tokio::test]
+    async fn phase4_import_transfers_source_buffers_to_writer() -> Result<()> {
+        let sgf = include_str!("../../../tests/fixtures/analysis-game1.sgf").to_owned();
+        let original = axum::body::Bytes::copy_from_slice(sgf.as_bytes());
+        let buffers = (original.as_ptr(), sgf.as_ptr());
+        let owned = PreparedImport::prepare(
+            "game.sgf".into(),
+            crate::import::MatchFormat::Sgf,
+            Some(original),
+            sgf.into(),
+        )
+        .await?;
+        assert_eq!(
+            (owned.original.unwrap().as_ptr(), owned.sgf.as_ptr()),
+            buffers
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phase4_import_keeps_original_and_links_on_duplicate() -> Result<()> {
+        let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("money.sgf");
+        let game = include_str!("../../../tests/fixtures/game-results-match.sgf")
+            .split("(;")
+            .nth(2)
+            .unwrap()
+            .split_once('\n')
+            .unwrap()
+            .1;
+        let count = if benchmark() { 40 } else { 2 };
+        let source =
+            format!("(;GM[6]FF[4]MI[length:0][ws:0][bs:0]EV[Fixture]\n{game}").repeat(count);
+        let mut fresh = Vec::new();
+        let mut repeated = Vec::new();
+        for run in 0..if benchmark() { 8 } else { 1 } {
+            let text = format!("{source}{}", " ".repeat(run));
+            std::fs::write(&path, &text)?;
+            let start = Instant::now();
+            let saved = app.facade.import_match_path(&path, None).await?;
+            fresh.push(start.elapsed());
+            let start = Instant::now();
+            let duplicate = app.facade.import_match_path(&path, None).await?;
+            repeated.push(start.elapsed());
+            assert!(!saved.duplicate && duplicate.duplicate);
+            let id = saved.r#match.id;
+            assert_eq!(id, duplicate.r#match.id);
+            assert_eq!(saved.r#match.position_count, (48 * count) as i32);
+            app.store()
+                .read(move |db| -> Result<()> {
+                    let (bytes, sgf, event, linked): (Vec<u8>, String, String, usize) = db
+                        .query_row(
+                            "SELECT original,sgf,tournament,(SELECT count(*) FROM match_moves e
+                     JOIN positions p ON p.id=e.position_uuid AND p.match_uuid=e.match_uuid
+                     WHERE e.match_uuid=m.id) FROM matches m WHERE id=?1",
+                            [Id(id)],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                        )?;
+                    assert_eq!(bytes, text.as_bytes());
+                    assert_eq!(sgf, text);
+                    assert_eq!(event, "Fixture");
+                    assert_eq!(linked, 48 * count);
+                    Ok(())
+                })
+                .await?;
+        }
+        if benchmark() {
+            fresh[1..].sort();
+            repeated[1..].sort();
+            println!(
+                "match {count} games: median fresh {:?}, duplicate {:?}",
+                fresh[4], repeated[4]
+            );
+        }
+        app.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phase4_import_fingerprints_without_reloading_positions() -> Result<()> {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        use std::cell::Cell;
+        thread_local! {
+            static READS: Cell<usize> = const { Cell::new(0) };
+        }
+        fn record(event: TraceEvent<'_>) {
+            if let TraceEvent::Stmt(_, sql) = event
+                && sql.starts_with("SELECT ")
+                && sql.contains("FROM positions ")
+            {
+                READS.set(READS.get() + 1);
+            }
+        }
+        let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
+        app.store()
+            .write(|tx| {
+                tx.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record));
+                anyhow::Ok(())
+            })
+            .await?;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/analysis-game1.sgf");
+        let id = app.facade.import_match_path(&path, None).await?.r#match.id;
+        let reads = app
+            .store()
+            .write(move |tx| -> Result<_> {
+                tx.trace_v2(TraceEventCodes::empty(), None);
+                let stored: Vec<u8> = tx.query_row(
+                    "SELECT played_record_fingerprint FROM matches WHERE id=?1",
+                    [Id(id)],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(Some(stored), derived::played_record_fingerprint(tx, id)?);
+                Ok(READS.take())
+            })
+            .await?;
+        app.close().await;
+        assert_eq!(reads, 0);
+        Ok(())
+    }
 }

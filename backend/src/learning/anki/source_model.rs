@@ -10,18 +10,18 @@ use rusqlite::{
 use serde_json::json;
 use std::collections::BTreeMap;
 
-struct Note {
+pub(super) struct Note {
     id: i64,
-    guid: String,
-    model: i64,
+    pub(super) guid: String,
+    pub(super) model: i64,
     modified: i64,
     usn: i64,
     checksum: i64,
     flags: i64,
     sort_value: SqlValue,
     data: String,
-    tags: String,
-    fields: String,
+    pub(super) tags: String,
+    pub(super) fields: String,
 }
 
 struct Config {
@@ -45,9 +45,9 @@ pub(super) struct SourceModel {
     tags: BTreeMap<String, Tag>,
     pub(super) deck_options: Option<super::deck_options::DeckOptions>,
     pub(super) scheduling: Option<super::scheduling::PackageScheduling>,
-    models: BTreeMap<i64, String>,
+    pub(super) models: BTreeMap<i64, String>,
     configs: Vec<Config>,
-    notes: Vec<Note>,
+    pub(super) notes: Vec<Note>,
 }
 
 impl SourceModel {

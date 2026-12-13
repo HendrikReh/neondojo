@@ -13,8 +13,8 @@ pub use replay::parse_sgf;
 pub(crate) use replay::parse_sgf_source_moves;
 pub(crate) use replay::{
     GameContext, SourceMove, parse_importable_sgf_with_context, parse_native_sgf_source_moves,
-    parse_native_sgf_with_context, parse_sgf_events, parse_sgf_with_context, play, replay_trees,
-    setup,
+    parse_native_sgf_with_context, parse_sgf_events, parse_sgf_with_context, play,
+    replay_importable_trees, replay_trees, setup,
 };
 pub(crate) use retained::{decode_retained_analysis, encode_retained_analysis};
 

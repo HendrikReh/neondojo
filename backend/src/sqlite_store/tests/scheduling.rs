@@ -9,7 +9,7 @@ use crate::{
     },
     match_jobs::sqlite::{Checkpoint, MoveRow, write_checkpoint},
     sqlite_store::codec::Id,
-    store::{MatchImport, matches_sqlite},
+    store::{PreparedImport, matches_sqlite},
 };
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use serde_json::json;
@@ -98,21 +98,16 @@ async fn measure_backlog(imports: bool) -> Result<()> {
     for _ in 0..samples {
         let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
         let store = app.store();
-        let (sources, parsed);
         let mut writes = Vec::new();
         let release;
         if imports {
             let db = store.read(matches_sqlite::default_database_id).await?;
             // Different hashes, identical games and decision counts.
             let source = include_str!("../../../tests/fixtures/analysis-game1.sgf");
-            parsed = crate::import::parse_sgf(source)?;
-            sources = (1..=depth)
-                .map(|i| format!("{source}{}", " ".repeat(i as usize)))
-                .collect::<Vec<_>>();
             release = block_writer(store).await?;
-            for sgf in &sources {
-                let prepared =
-                    MatchImport::prepare("test.sgf", "sgf", sgf.as_bytes(), sgf, &parsed).await?;
+            for i in 1..=depth {
+                let sgf = format!("{source}{}", " ".repeat(i as usize));
+                let prepared = PreparedImport::duel("test.sgf".into(), sgf).await?;
                 writes.push(queue(async move {
                     let result = matches_sqlite::insert_match_import(store, db, prepared).await?;
                     assert!(!result.duplicate);

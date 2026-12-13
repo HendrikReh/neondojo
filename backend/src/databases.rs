@@ -35,6 +35,7 @@ pub(crate) use routes::{
     delete_database_service, export_to_path_service, get_metadata_service, list_databases_service,
     update_database_service, update_metadata_service,
 };
+pub(crate) use source_metadata::metadata_from_trees;
 pub use source_metadata::{SourceMetadata, source_metadata};
 pub(crate) use sqlite::library_database_exists as library_database_exists_on_library;
 

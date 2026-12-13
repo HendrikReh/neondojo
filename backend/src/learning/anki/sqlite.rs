@@ -9,8 +9,13 @@
 #[cfg(test)]
 mod conflict_tests;
 mod conflicts;
+#[cfg(test)]
+mod import_tests;
 pub(super) mod merged_media;
 mod model_merge;
+mod preparation;
+
+use preparation::PreparedSource;
 
 use super::audio::{CardAudio, FaceAudio};
 use super::flashcards::{
@@ -249,11 +254,9 @@ fn merge_source_tags(
     incoming: &[String],
 ) -> anyhow::Result<()> {
     use std::collections::BTreeSet;
-    let previous = tx
-        .query_row(
-            "SELECT coalesce(p.tags,n.tags),c.tags FROM learning_cards c JOIN anki_card_notes l ON c.id=l.card_id
+    let previous = tx.prepare_cached("SELECT coalesce(p.tags,n.tags),c.tags FROM learning_cards c JOIN anki_card_notes l ON c.id=l.card_id
          JOIN anki_notes n USING(package,guid) LEFT JOIN anki_merged_cards p ON p.card_id=c.id
-         WHERE c.id=?1 AND l.package!=?2",
+         WHERE c.id=?1 AND l.package!=?2")?.query_row(
             params![Id(id), package],
             |row| {
                 Ok((
@@ -273,10 +276,10 @@ fn merge_source_tags(
     next.retain(|tag| !old.contains(tag) || local.contains(tag));
     next.extend(local.difference(&old).cloned());
     if next != local {
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE learning_cards SET tags=?2,tags_version=tags_version+1 WHERE id=?1",
-            params![Id(id), Json(next)],
-        )?;
+        )?
+        .execute(params![Id(id), Json(next)])?;
     }
     Ok(())
 }
@@ -297,11 +300,12 @@ fn save_card(
     now: Micros,
 ) -> anyhow::Result<(Uuid, bool)> {
     let candidate = Uuid::new_v4();
-    let Id(id) = tx.query_row(
+    let Id(id) = tx.prepare_cached(
         "INSERT INTO learning_cards (id, signature, payload, tags, due_at, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)
          ON CONFLICT (signature) DO UPDATE SET signature = excluded.signature
          RETURNING id",
+    )?.query_row(
         params![
             Id(candidate),
             card.signature,
@@ -314,8 +318,9 @@ fn save_card(
     if has_source && id != candidate {
         merge_source_tags(tx, id, package, &card.tags)?;
     }
-    let updated = tx.execute(
-        "INSERT INTO anki_card_faces (card_id, package, css, front, back, template_number)
+    let updated = tx
+        .prepare_cached(
+            "INSERT INTO anki_card_faces (card_id, package, css, front, back, template_number)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (card_id) DO UPDATE SET package = excluded.package, css = excluded.css,
              front = excluded.front, back = excluded.back,
@@ -324,52 +329,54 @@ fn save_card(
                 anki_card_faces.back, anki_card_faces.template_number)
             IS NOT (excluded.package, excluded.css, excluded.front, excluded.back,
                 excluded.template_number)",
-        params![
+        )?
+        .execute(params![
             Id(id),
             media,
             card.css,
             card.front,
             card.back,
             card.template_number
-        ],
-    )?;
+        ])?;
     if has_source {
-        tx.execute(
-        "INSERT INTO anki_card_notes(card_id,package,guid,audio) VALUES(?1,?2,?3,?4)
-         ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,guid=excluded.guid,audio=excluded.audio
-         WHERE (anki_card_notes.package,anki_card_notes.guid,anki_card_notes.audio) IS NOT (excluded.package,excluded.guid,excluded.audio)",
-        params![Id(id), package, card.guid, card.audio],
-    )?;
+        tx.prepare_cached(
+            "INSERT INTO anki_card_notes(card_id,package,guid,audio) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(card_id) DO UPDATE SET package=excluded.package,
+                 guid=excluded.guid, audio=excluded.audio
+             WHERE (anki_card_notes.package,anki_card_notes.guid,anki_card_notes.audio)
+                IS NOT (excluded.package,excluded.guid,excluded.audio)",
+        )?
+        .execute(params![Id(id), package, card.guid, card.audio])?;
     } else {
-        tx.execute(
-            "DELETE FROM anki_card_notes WHERE card_id=?1 AND package!=?2",
-            params![Id(id), package],
-        )?;
+        tx.prepare_cached("DELETE FROM anki_card_notes WHERE card_id=?1 AND package!=?2")?
+            .execute(params![Id(id), package])?;
     }
     if let Some(source) = source_card {
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO anki_card_homes (card_id,package,source_id,source_card_id,source_new_position)
              VALUES (?1,?2,?3,?4,?5) ON CONFLICT(card_id) DO UPDATE SET
                  package=excluded.package,source_id=excluded.source_id,
                  source_card_id=excluded.source_card_id,source_new_position=excluded.source_new_position",
+        )?.execute(
             params![Id(id), package, source.home_id, source.source_id, source.new_position],
         )?;
     }
     if id != candidate {
-        let changed = tx.execute(
-            "UPDATE learning_cards SET version = version + 1, updated_at = ?2, payload=?3
+        let changed = tx
+            .prepare_cached(
+                "UPDATE learning_cards SET version = version + 1, updated_at = ?2, payload=?3
              WHERE id = ?1 AND (payload != ?3 OR ?4)",
-            params![Id(id), now, Json(&card.payload), updated > 0],
-        )?;
+            )?
+            .execute(params![Id(id), now, Json(&card.payload), updated > 0])?;
         if changed != 0 {
-            tx.execute(
-                "DELETE FROM learning_card_game_plans WHERE card_id=?1",
-                [Id(id)],
-            )?;
+            tx.prepare_cached("DELETE FROM learning_card_game_plans WHERE card_id=?1")?
+                .execute([Id(id)])?;
         }
     }
     let added = if let Some(deck) = deck {
-        tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(deck), Id(id)])? == 1
+        tx.prepare_cached(INSERT_IMPORTED_MEMBERSHIP)?
+            .execute(params![Id(deck), Id(id)])?
+            == 1
     } else {
         false
     };
@@ -396,8 +403,7 @@ struct RenderCard<'a> {
     source_id: i64,
 }
 
-/// Render from the persisted source in the same transaction that publishes
-/// the card. Several cards of a model reuse its decoded template definition.
+/// Render a source face or a projection selected by conflict resolution.
 fn render_card(
     model: &super::template::Model,
     fields: &str,
@@ -410,6 +416,8 @@ fn render_card(
         source_id,
     }: RenderCard<'_>,
 ) -> anyhow::Result<PreparedCard> {
+    #[cfg(test)]
+    import_tests::RENDERS.set(import_tests::RENDERS.get() + 1);
     let super::template::RenderedFaces {
         front,
         back,
@@ -442,12 +450,16 @@ fn publish_cards(
     package: &str,
     cards: Vec<super::flashcards::PackageCard>,
     decks: &mut BTreeMap<String, (Uuid, usize, bool)>,
-    (has_source, has_options): (bool, bool),
+    mut source: Option<PreparedSource>,
     policy: crate::learning::AnkiReimportPolicy,
     now: Micros,
 ) -> anyhow::Result<()> {
     use super::flashcards::PackageCard;
     use std::collections::btree_map::Entry;
+    let has_source = source.is_some();
+    let has_options = source
+        .as_ref()
+        .is_some_and(|s| s.source.deck_options.is_some());
     let mut pending = BTreeMap::<String, usize>::new();
     for card in &cards {
         if let PackageCard::Source(card) = card {
@@ -457,7 +469,7 @@ fn publish_cards(
     let mut models = conflicts::Definitions::default();
     let mut plans = BTreeMap::<String, conflicts::Plan>::new();
     let mut remaining = super::flashcards::MAX_CARD_RECORDS_BYTES;
-    for card in cards {
+    for (index, card) in cards.into_iter().enumerate() {
         let card = match card {
             PackageCard::Prepared(card) => {
                 charge_card(&mut remaining, &card)?;
@@ -491,11 +503,17 @@ fn publish_cards(
         match plan.select(guid, card.number)? {
             conflicts::Choice::Skip => {}
             conflicts::Choice::Keep(id) => {
-                *added |= tx.execute(INSERT_IMPORTED_MEMBERSHIP, params![Id(*deck), Id(id)])? == 1;
+                *added |= tx
+                    .prepare_cached(INSERT_IMPORTED_MEMBERSHIP)?
+                    .execute(params![Id(*deck), Id(id)])?
+                    == 1;
             }
             conflicts::Choice::Render { signature, number } => {
                 let (mut rendered, media) = if number == 0 {
                     (plan.original(tx, package, &card)?, package)
+                } else if let Some(face) = source.as_mut().and_then(|s| s.take(index, plan, number))
+                {
+                    (face, plan.media.as_str())
                 } else {
                     (
                         render_card(
@@ -595,36 +613,44 @@ pub(super) async fn save_rendered_package_with_policy(
     source: Option<super::source_model::SourceModel>,
     policy: crate::learning::AnkiReimportPolicy,
 ) -> anyhow::Result<AnkiImportReport> {
+    let (rendered, source) = if let Some(source) = source {
+        tokio::task::spawn_blocking(move || {
+            let prepared = PreparedSource::new(source, &rendered.cards);
+            (rendered, Some(prepared))
+        })
+        .await?
+    } else {
+        (rendered, None)
+    };
     library
-        .write_with(crate::sqlite_store::Priority::Background, move |tx| {
-            let has_source = source.is_some();
-            let (options, with_progress) = if let Some(source) = source {
-                source.save(tx, &rendered.package)?;
-                if let Some(scheduling) = &source.scheduling {
+        .write_background(move |tx| {
+            let mut with_progress = false;
+            if let Some(prepared) = &source {
+                prepared.source.save(tx, &rendered.package)?;
+                if let Some(scheduling) = &prepared.source.scheduling {
                     scheduling.save(tx, &rendered.package)?;
+                    with_progress = true;
                 }
-                (source.deck_options, source.scheduling.is_some())
-            } else {
-                (None, false)
-            };
+            }
             let now = Micros(tx.now());
             let mut decks = BTreeMap::new();
             for (name, expected) in &rendered.decks {
                 let id = source_deck(tx, name, now)?;
                 decks.insert(name.clone(), (id, *expected, false));
             }
-            let has_options = options.is_some();
-            if let Some(options) = options {
+            if let Some(options) = source.as_ref().and_then(|s| s.source.deck_options.as_ref()) {
                 options.save(tx, &rendered.package, with_progress)?;
             }
-            for (name, content_type, bytes) in &rendered.media {
-                tx.execute(
+            if !rendered.media.is_empty() {
+                let mut insert = tx.prepare_cached(
                     "INSERT INTO anki_media (package, name, content_type, content)
                      VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                    params![rendered.package, name, content_type, bytes],
                 )?;
+                for (name, content_type, bytes) in &rendered.media {
+                    insert.execute(params![rendered.package, name, content_type, bytes])?;
+                }
             }
-            publish_cards(tx,&rendered.package,rendered.cards,&mut decks,(has_source,has_options),policy,now)?;
+            publish_cards(tx, &rendered.package, rendered.cards, &mut decks, source, policy, now)?;
             if with_progress {
                 super::scheduling::apply(tx, &rendered.package)?;
             }

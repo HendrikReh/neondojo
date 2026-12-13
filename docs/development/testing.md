@@ -124,6 +124,27 @@ cargo test --locked -p neondojo --test library_facade
 
 The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
+#### Match and Anki import benchmarks
+
+Run the six import regressions on temporary SQLite libraries. The benchmark flag expands the match and Anki fixtures and prints the timings. The tests check buffer ownership, duplicate identity, position links, the played-record fingerprint, card faces, statement reuse, conflict choices and atomic rollback. They have no machine-specific latency thresholds.
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib phase4_ -- --nocapture --test-threads=1
+```
+
+Local measurements compare merged Phase 3 at `07d4a2c3` with Phase 4 on Apple Silicon using bundled SQLite 3.51.3 and the Rust debug profile. Each value is the median of seven run medians. Each run measured seven samples after a warm-up. The order of the two builds alternated between pairs. All four timings improved in each pair.
+
+| Operation | Before | After | Latency reduction |
+|---|---:|---:|---:|
+| Fresh SGF import | 116.78 ms | 99.09 ms | 15.1% |
+| Same SGF imported again | 38.48 ms | 24.81 ms | 35.5% |
+| Anki writer transaction | 154.57 ms | 56.90 ms | 63.2% |
+| Anki preparation and persistence | 154.71 ms | 69.79 ms | 54.9% |
+
+The match clock covers `BackendFacade::import_match_path` from file read through SQLite commit. The fixture repeats the 48 checker plays of the second game in `game-results-match.sgf` as 40 money games, for 1,920 positions. Each fresh import has different trailing whitespace. An immediate repeat uses identical bytes. A separate trace on `analysis-game1.sgf` showed the writer's extra position query for fingerprinting dropped from one to zero.
+
+The Anki fixture uses 1,000 distinct notes and cards, one deck and one two-field template in a fresh library per sample. The total starts with the decoded source and ends when the import returns. It excludes archive decoding, media, scheduling, UI and fixture setup. The writer interval uses the store's [transaction timing](architecture.md#main-app-sqlite-store). A separate trace showed 1,000 source renders on the writer before and zero after. The final card insert statement's SQLite run counter rose from 1 to 1,000, confirming reuse. Packages with conflicting local edits or merged templates can still require rendering inside the transaction.
+
 #### Scoped player statistics and live match saves
 
 Run the five regressions on temporary SQLite libraries. The benchmark flag enlarges the fixtures and prints timings and query plans. The default tests check the exact match IDs, write counts and saved records without latency thresholds.
