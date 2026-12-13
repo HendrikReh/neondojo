@@ -124,6 +124,25 @@ cargo test --locked -p neondojo --test library_facade
 
 The [main-app store](architecture.md#main-app-sqlite-store) tests cover the writer, readers, locking, and schema. Library tests exercise match import, library operations, and backup and restore. The facade tests cover match reads, checker turns, import warnings, game results and saved filters.
 
+#### Decision index, job polling and bookmark query plans
+
+The `sqlite_work_` tests run on temporary libraries. They check results and reject full-scan steps during single-match decision loading, idle worker claims and single-bookmark classification. The normal suite uses small fixtures. To print `EXPLAIN QUERY PLAN` and measure the same operations on larger fixtures, run
+
+```sh
+NEONDOJO_SQLITE_BENCH=1 cargo test --locked -p neondojo --lib sqlite_work_ -- --nocapture --test-threads=1
+```
+
+Local measurements with bundled SQLite 3.51.3 and the debug Rust profile compared the queries at `038b84d6` with the scoped lookups and cached statements. Each time is the median of seven warm store calls after one traced execution. The timer includes writer dispatch, the transaction, SQL preparation or cache lookup, Rust decoding and result checks. Fixture setup, tracing, query plans, engine work and UI rendering are excluded.
+
+| Operation and synthetic fixture | Before | After | Full-scan steps before → after |
+|---|---:|---:|---:|
+| Load the candidate and 100 selected decisions for one of 500 matches, each with 100 native and 100 imported decisions | 710.61 ms | 2.14 ms | 9,481 → 0 |
+| Recover and claim with 50,000 completed jobs and none active | 34.78 ms | 0.096 ms | 99,998 → 0 |
+| Recover and claim with 5,000 completed assessments and none active | 0.924 ms | 0.046 ms | 9,998 → 0 |
+| Classify one of 50,000 saved positions | 31.07 ms | 4.95 ms | 49,999 → 0 |
+
+The decision test runs the source queries on the writer connection to collect their counters together. It stops before SGF replay and index publication. The bookmark test saves an existing bookmark with a missing plan and rolls back a savepoint inside each sample so the next run sees the same data. The assessment worker walks the partial index of active requests, which is empty in this fixture. Timings vary with machine load and statement cache state.
+
 #### Study browser and queue query plans
 
 Generate a temporary 48,000-card library with 64 decks, 1,548 shared memberships, imported home presets, 128 annotated matches and 230,400 reviews. The selected deck contains 775 cards. Seven match the text `anchor`. The test checks the returned IDs, sort order, distinct card counts, daily budgets, due time and first eligible card. It prints each production SQL query's `EXPLAIN QUERY PLAN`, median of five warm executions after one warm-up, SQLite VM instruction count and number of rows returned. Fixture creation, query preparation, JSON deserialization and UI rendering are outside the timer.

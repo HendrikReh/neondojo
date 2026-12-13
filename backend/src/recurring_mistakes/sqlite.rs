@@ -31,13 +31,19 @@ const DECISION_FORMATS: &str = "m.format IN ('xg','bgf','sgf')";
 /// The library matches a request covers: `?1` database, `?2` match, `?3` the
 /// lowercase player names as JSON; each may be NULL. Matches in a live
 /// competition session are left out until it ends: `source::ELIGIBLE`.
-fn eligible() -> String {
+fn eligible(scope: &Scope) -> String {
+    // A nullable OR here makes SQLite scan unrelated matches on every rebuild.
+    let match_filter = if scope.match_id.is_some() {
+        "AND m.id = ?2"
+    } else {
+        ""
+    };
     format!(
         "WITH eligible AS (
              SELECT m.* FROM matches m
              WHERE NOT m.collection_only
                AND (?1 IS NULL OR m.database_id = ?1)
-               AND (?2 IS NULL OR m.id = ?2)
+               {match_filter}
                AND (?3 IS NULL OR nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?3))
                     OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?3)))
                AND NOT EXISTS (SELECT 1 FROM play_sessions live
@@ -47,13 +53,14 @@ fn eligible() -> String {
 }
 
 /// `source::CHOSEN`: the job of each game of the eligible matches' selected
-/// whole-match analysis, with its catalog engine.
-fn chosen() -> String {
+/// whole-match analysis, with its catalog engine. Query the match branch
+/// directly so the correlated lookup cannot scan the catalog union.
+fn chosen(scope: &Scope) -> String {
     format!(
         "{}, chosen AS (
              SELECT * FROM (
                  SELECT j.id AS job_id, m.id AS match_id, c.game_no, j.plies,
-                     (SELECT a.engine FROM analysis_catalog_sources a
+                     (SELECT a.engine FROM analysis_catalog_match_jobs a
                       WHERE a.match_id = m.id AND a.analysis_id = s.analysis_id) AS engine
                  FROM eligible m
                  JOIN effective_analysis_selections s ON s.match_id = m.id
@@ -64,7 +71,7 @@ fn chosen() -> String {
                    AND (j.game_no IS NULL OR j.game_no = c.game_no)
              ) WHERE engine IS NOT NULL
          )",
-        eligible()
+        eligible(scope)
     )
 }
 
@@ -118,27 +125,28 @@ fn read_saved_decisions(
 
 /// `source::native_rows`.
 fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>)> {
-    let (games, bytes): (i64, i64) = db.query_row(
-        &format!(
-            "{} SELECT count(*), (SELECT coalesce(sum(octet_length(m.sgf)), 0) FROM matches m
-                 WHERE m.id IN (SELECT match_id FROM chosen)) FROM chosen",
-            chosen()
-        ),
-        scope.values().as_slice(),
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    // Rebuilding a scope runs the same view-heavy queries once per match.
+    // Reuse compiled statements on each connection, binding fresh scope values.
+    let chosen = chosen(scope);
+    let (games, bytes): (i64, i64) = db
+        .prepare_cached(&format!(
+            "{chosen} SELECT count(*), (SELECT coalesce(sum(octet_length(m.sgf)), 0) FROM matches m
+                 WHERE m.id IN (SELECT match_id FROM chosen)) FROM chosen"
+        ))?
+        .query_row(scope.values().as_slice(), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
     if games > MAX_GAMES as i64 || bytes > MAX_SOURCE_BYTES {
         return Err(ApiError::invalid(TOO_BROAD));
     }
     let games = db
-        .prepare(&format!(
-            "{} SELECT c.job_id, c.match_id, c.game_no, c.plies, c.engine,
+        .prepare_cached(&format!(
+            "{chosen} SELECT c.job_id, c.match_id, c.game_no, c.plies, c.engine,
                  CASE WHEN row_number() OVER (PARTITION BY c.match_id ORDER BY c.game_no) = 1
                      THEN m.sgf ELSE '' END,
                  m.white, m.black
              FROM chosen c JOIN matches m ON m.id = c.match_id
              ORDER BY c.match_id, c.game_no LIMIT {}",
-            chosen(),
             MAX_GAMES + 1
         ))?
         .query_map(scope.values().as_slice(), |row| {
@@ -155,12 +163,11 @@ fn native_rows(db: &Connection, scope: &Scope) -> ApiResult<(Vec<Game>, Vec<Row>
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let rows = db
-        .prepare(&format!(
-            "{} SELECT a.job_id, a.game_no, a.decision_no, a.position_uuid, a.player, a.kind,
+        .prepare_cached(&format!(
+            "{chosen} SELECT a.job_id, a.game_no, a.decision_no, a.position_uuid, a.player, a.kind,
                  a.equity_loss, a.data
              FROM chosen c JOIN move_analyses a ON a.job_id = c.job_id AND a.game_no = c.game_no
              ORDER BY c.match_id, c.game_no, a.decision_no, a.id LIMIT {}",
-            chosen(),
             MAX_DECISIONS + 1
         ))?
         .query_map(scope.values().as_slice(), |row| {
@@ -209,19 +216,17 @@ fn imported_rows(
         "FROM eligible m JOIN match_games g ON g.match_uuid = m.id
          WHERE {DECISION_FORMATS} AND {selected}"
     );
-    let count: i64 = db.query_row(
-        &format!("{} SELECT count(*) {foreign}", eligible()),
-        scope.values().as_slice(),
-        |row| row.get(0),
-    )?;
+    let eligible = eligible(scope);
+    let count: i64 = db
+        .prepare_cached(&format!("{eligible} SELECT count(*) {foreign}"))?
+        .query_row(scope.values().as_slice(), |row| row.get(0))?;
     if count + native_games as i64 > MAX_GAMES as i64 {
         return Err(ApiError::invalid(TOO_BROAD));
     }
     let games = db
-        .prepare(&format!(
-            "{} SELECT m.id, g.game_no, g.cube_enabled, m.format, m.white, m.black {foreign}
-             ORDER BY m.id, g.game_no",
-            eligible()
+        .prepare_cached(&format!(
+            "{eligible} SELECT m.id, g.game_no, g.cube_enabled, m.format, m.white, m.black {foreign}
+             ORDER BY m.id, g.game_no"
         ))?
         .query_map(scope.values().as_slice(), |row| {
             Ok((
@@ -247,13 +252,12 @@ fn imported_rows(
         })
         .collect::<ApiResult<Vec<_>>>()?;
     let events = db
-        .prepare(&format!(
-            "{} SELECT {}, p.ply FROM eligible m JOIN match_moves e ON e.match_uuid = m.id
+        .prepare_cached(&format!(
+            "{eligible} SELECT {}, p.ply FROM eligible m JOIN match_moves e ON e.match_uuid = m.id
              LEFT JOIN positions p ON p.id = e.position_uuid AND p.match_uuid = e.match_uuid
                  AND p.game_no = e.game_no
              WHERE {DECISION_FORMATS} AND {selected}
              ORDER BY m.id, e.game_no, e.move_no LIMIT {}",
-            eligible(),
             crate::move_catalog::sqlite::columns("e"),
             MAX_DECISIONS + 1
         ))?
@@ -269,13 +273,12 @@ fn imported_rows(
         return Err(ApiError::invalid(TOO_BROAD));
     }
     let rows = db
-        .prepare(&format!(
-            "{} SELECT a.id, a.match_uuid, a.position_uuid, a.game_no, a.source_move_no, a.kind,
+        .prepare_cached(&format!(
+            "{eligible} SELECT a.id, a.match_uuid, a.position_uuid, a.game_no, a.source_move_no, a.kind,
                  a.data
              FROM eligible m JOIN primary_imported_analyses a ON a.match_uuid = m.id
              WHERE {DECISION_FORMATS} AND a.kind IN ('checker', 'cube') AND {selected}
              ORDER BY m.id, a.game_no, a.source_move_no, a.source_ordinal LIMIT {}",
-            eligible(),
             MAX_DECISIONS + 1
         ))?
         .query_map(scope.values().as_slice(), |row| {
@@ -354,7 +357,7 @@ fn players(db: &Connection, database: Option<Uuid>) -> ApiResult<Vec<String>> {
                  SELECT trim(white) AS name FROM eligible
                  UNION ALL SELECT trim(black) FROM eligible)
              WHERE name <> '' ORDER BY name LIMIT 10001",
-            eligible()
+            eligible(&scope)
         ))?
         .query_map(scope.values().as_slice(), |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -374,11 +377,14 @@ fn players(db: &Connection, database: Option<Uuid>) -> ApiResult<Vec<String>> {
 // The decision index.
 
 /// `index::CANDIDATES`: each non-collection match's current fingerprint and
-/// stored entry. Callers append their filter.
-const CANDIDATES: &str = "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
+/// stored entry. SQLite can materialize the entire selection view before
+/// the LEFT JOIN, so constrain the inner query too for a single match.
+fn candidates_sql(selection_filter: &str, filter: &str) -> String {
+    format!(
+        "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
          m.source_revision, nd_lower(trim(m.white)), nd_lower(trim(m.black)),
          EXISTS (SELECT 1 FROM play_sessions live
-             WHERE live.library_match_id = m.id AND {LIVE}) AS blocked,
+             WHERE live.library_match_id = m.id AND {ACTIVE_COMPETITION_SQLITE}) AS blocked,
          coalesce((SELECT group_concat(CASE g.cube_enabled WHEN 1 THEN '1' WHEN 0 THEN '0'
                  ELSE '?' END, '' ORDER BY g.game_no)
              FROM match_games g WHERE g.match_uuid = m.id), ''),
@@ -386,16 +392,12 @@ const CANDIDATES: &str = "SELECT m.id, sel.analysis_id, sel.source, sel.job_id,
          coalesce(m.played_on, date(m.created_at / 1000000, 'unixepoch', 'localtime')),
          m.white, m.black, n.job_id, i.match_id, x.fingerprint
      FROM matches m
-     LEFT JOIN effective_analysis_selections sel ON sel.match_id = m.id
+     LEFT JOIN (SELECT * FROM effective_analysis_selections {selection_filter}) sel
+         ON sel.match_id = m.id
      LEFT JOIN native_analysis_revisions n ON n.job_id = sel.job_id
      LEFT JOIN imported_analysis_revisions i ON i.match_id = m.id AND sel.source = 'imported'
      LEFT JOIN decision_index_matches x ON x.match_id = m.id
-     WHERE NOT m.collection_only";
-
-fn candidates_sql(filter: &str) -> String {
-    format!(
-        "{} {filter}",
-        CANDIDATES.replace("{LIVE}", ACTIVE_COMPETITION_SQLITE)
+     WHERE NOT m.collection_only {filter}"
     )
 }
 
@@ -439,7 +441,8 @@ fn candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Candidate, bool)> {
 
 fn candidate_on(db: &Connection, id: Uuid) -> ApiResult<Option<Candidate>> {
     Ok(db
-        .query_row(&candidates_sql("AND m.id = ?1"), [Id(id)], candidate)
+        .prepare_cached(&candidates_sql("WHERE match_id = ?1", "AND m.id = ?1"))?
+        .query_row([Id(id)], candidate)
         .optional()?
         .map(|(candidate, _)| candidate))
 }
@@ -452,14 +455,17 @@ fn stale_in_scope(
     independent_only: bool,
 ) -> ApiResult<Vec<Uuid>> {
     Ok(db
-        .prepare(&candidates_sql(&format!(
-            "AND (?1 IS NULL OR m.database_id = ?1)
-             AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
-                  OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
-             AND (NOT ?3 OR {})
-             ORDER BY m.id",
-            index::INDEPENDENT_MATCH
-        )))?
+        .prepare(&candidates_sql(
+            "",
+            &format!(
+                "AND (?1 IS NULL OR m.database_id = ?1)
+                 AND (nd_lower(trim(m.white)) IN (SELECT value FROM json_each(?2))
+                      OR nd_lower(trim(m.black)) IN (SELECT value FROM json_each(?2)))
+                 AND (NOT ?3 OR {})
+                 ORDER BY m.id",
+                index::INDEPENDENT_MATCH
+            ),
+        ))?
         .query_map(
             params![database.map(Id), Json(names), independent_only],
             candidate,
@@ -524,14 +530,6 @@ pub(super) async fn publish(library: &Store, id: Uuid) -> ApiResult<()> {
 
 /// `index::store` inside the library's single write.
 fn store(tx: &WriteTx<'_>, candidate: &Candidate, rows: &[IndexRow]) -> ApiResult<Published> {
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND NOT collection_only)",
-        [Id(candidate.id)],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        return Ok(Published::Current);
-    }
     let Some(current) = candidate_on(tx, candidate.id)? else {
         return Ok(Published::Current);
     };
@@ -1091,6 +1089,70 @@ pub(super) async fn search(
 mod tests {
     use super::*;
     use crate::library::test_support::{MISSING_GNUBG, OnLibrary};
+
+    #[tokio::test]
+    async fn sqlite_work_single_match_reads_only_its_selected_decisions() {
+        use crate::library::query_tests::{benchmark, check_writer_work, matches};
+
+        let app = OnLibrary::open(MISSING_GNUBG, |s| s).await;
+        let store = app.store();
+        store.write(|tx| {
+            matches(tx, if benchmark() { 500 } else { 12 })?;
+            tx.execute_batch(
+                "INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,id)
+                 SELECT id,1,100,0,0,0,id FROM matches;
+                 INSERT INTO jobs(id,match_uuid,kind,plies,status,created_at,updated_at,engine_config,
+                                  engine_snapshot,source_revision,result,total_games,completed_games)
+                 SELECT id,id,'match',2,'completed',match_no,match_no,'cfg','{}',0,
+                        json_object('engine','Native'),1,1 FROM matches;
+                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+                 INSERT INTO move_analyses(job_id,game_no,decision_no,player,kind,equity_loss,data)
+                 SELECT id,1,i,i%2,'checker',0.0,'{}' FROM jobs,n;
+                 INSERT INTO match_analysis_games SELECT id,1,'{}' FROM jobs;
+                 INSERT INTO imported_analyses(id,match_uuid,source_ordinal,game_no,source_move_no,kind,data)
+                 SELECT unhex(printf('%032x',id)),job_id,decision_no,1,decision_no,'checker',
+                        json_object('engine','Imported','raw',json_object('best_equity',0.1))
+                 FROM move_analyses;
+                 INSERT INTO analysis_selections(match_id,analysis_id,updated_at)
+                 SELECT id,'imported:' || nd_uuid(id),0 FROM matches WHERE match_no=2;"
+            )?;
+            anyhow::Ok(())
+        }).await.unwrap();
+        check_writer_work(store, "one decision index source", async || {
+            store
+                .write(|tx| -> ApiResult<()> {
+                    let id = Uuid::from_u128(1);
+                    let candidate = candidate_on(tx, id)?.unwrap();
+                    assert_eq!(candidate.id, id);
+                    let saved = read_saved_decisions(tx, None, Some(id), None)?;
+                    assert_eq!(saved.games.len(), 1);
+                    assert_eq!(saved.games[0].engine, "Native");
+                    assert_eq!(saved.rows.len(), 100);
+                    assert!(saved.rows.iter().all(|row| row.job_id == id));
+                    assert!(saved.imported.rows.is_empty());
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        })
+        .await;
+        // Rebind the same cached statements to a match with an explicit imported selection.
+        store
+            .write(|db| -> ApiResult<()> {
+                let id = Uuid::from_u128(2);
+                let saved = read_saved_decisions(db, None, Some(id), None)?;
+                assert!(saved.rows.is_empty());
+                assert_eq!(saved.imported.rows.len(), 100);
+                assert!(saved.imported.rows.iter().all(|row| row.match_id == id));
+                // A player-wide scope still supports an absent match parameter.
+                let empty = read_saved_decisions(db, None, None, Some(&["carol".to_owned()]))?;
+                assert!(empty.games.is_empty() && empty.imported.games.is_empty());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        app.close().await;
+    }
 
     fn search_plans(
         db: &Connection,

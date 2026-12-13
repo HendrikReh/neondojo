@@ -31,13 +31,18 @@ pub(crate) fn pending(db: &Connection, database: Option<Uuid>) -> Result<bool> {
 /// `None`, that has no plan under the current classifier. Returns whether a
 /// row was written.
 pub(crate) fn refresh(db: &Connection, position: Option<Uuid>) -> Result<bool> {
+    let id = position.map(Id);
+    let (filter, args) = if id.is_some() {
+        (
+            " AND s.position_uuid = ?2",
+            params![game_plan::CLASSIFIER, id],
+        )
+    } else {
+        ("", params![game_plan::CLASSIFIER])
+    };
     let rows: Vec<(Id, Board, i32)> = db
-        .prepare(&format!(
-            "SELECT p.id, p.board, p.player {MISSING} AND (?2 IS NULL OR p.id = ?2)"
-        ))?
-        .query_map(params![game_plan::CLASSIFIER, position.map(Id)], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
+        .prepare_cached(&format!("SELECT p.id, p.board, p.player {MISSING}{filter}"))?
+        .query_map(args, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut insert = db.prepare_cached(
         "INSERT INTO position_game_plans (position_uuid, classifier, game_plan)
