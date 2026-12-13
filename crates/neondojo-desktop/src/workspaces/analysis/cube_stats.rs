@@ -1191,7 +1191,7 @@ fn render_player_stats_card(
                 ))
                 .when_some(luck, |row, (own_luck, net_luck)| {
                     row.child(kpi_tile(
-                        I18n::t(locale, "player-insights", "luckTitle"),
+                        I18n::t(locale, "player-insights", "luck"),
                         format_signed_decimal(locale, own_luck, 2, 2),
                         Some(I18n::format(
                             locale,
