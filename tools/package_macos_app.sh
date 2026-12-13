@@ -132,7 +132,7 @@ fi
 # PureTD checkout whose local-exports these are.
 puretd_files=(
     "cubeful_money_768_768_512_256_256.bin"
-    "cubeless_prob5_512_512_256_256.bin"
+    "cubeless_prob5_768_768_512_256_256.bin"
     "bg_bearoff_c.bin"
 )
 puretd_candidates=(

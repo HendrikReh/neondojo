@@ -11,7 +11,7 @@
 //! Money games with the cube use PureTD's cubeful money network
 //! (`cubeful_money_768_768_512_256_256.bin`) for equity and `cubeless_prob5` for
 //! the 6-element outcome probabilities. Match play and cubeless games use
-//! `cubeless_prob5_512_512_256_256.bin` with Kazaross-XG2 MET + Janowski.
+//! `cubeless_prob5_768_768_512_256_256.bin` with Kazaross-XG2 MET + Janowski.
 //! Both share one read-only `mmap` of `bg_bearoff_c.bin`.
 //!
 //! A saved [`PureTdSnapshot`] pins the asset directory and a SHA-256 over the
@@ -51,7 +51,7 @@ const CHECKOUT_ASSETS: &str = "local-data/puretd";
 const SIBLING_EXPORTS: &str = "puretd/local-exports";
 
 const CUBEFUL_MODEL_FILE: &str = "cubeful_money_768_768_512_256_256.bin";
-const PROB5_MODEL_FILE: &str = "cubeless_prob5_512_512_256_256.bin";
+const PROB5_MODEL_FILE: &str = "cubeless_prob5_768_768_512_256_256.bin";
 const BEAROFF_FILE: &str = "bg_bearoff_c.bin";
 
 /// PureTD package version pinned in the workspace lockfile and recorded in new snapshots.
@@ -211,7 +211,7 @@ fn fingerprint(home: &Path) -> Result<String> {
 struct LoadedPureTd {
     /// Cubeful money engine (`cubeful_money_768_768_512_256_256.bin` + bearoff).
     cubeful_money: Engine,
-    /// Match-play engine (`cubeless_prob5_512_512_256_256.bin` + Kazaross-XG2 MET + bearoff).
+    /// Match-play engine (`cubeless_prob5_768_768_512_256_256.bin` + Kazaross-XG2 MET + bearoff).
     prob5_match: Engine,
     /// Cubeless engine sharing `prob5_match`'s weights + bearoff with cube folding disabled.
     prob5_cubeless: Engine,
