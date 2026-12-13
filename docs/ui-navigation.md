@@ -52,29 +52,56 @@ every copy except the oldest match in each listed group (up to 100 matches) for
 the toolbar batch actions. A warning icon next to PR marks matches that carry
 saved import notes.
 
-The player database uses the Positions layout with a result table on the left
-and the selected profile on the right. Click a row or use the arrow keys to
-change the profile. The column headings sort the result table by name, matches
-or games. The table starts sorted by most matches and shows the first profile.
-The profile header card is followed by the **Profile**, **Stats** and
-**Insights** tabs, an inline text tab bar like Study's; arrow keys, **Home** and
-**End** move between them. **Profile** shows the PR, and the match list begins
-below it. Click a match row or press Enter on it to open the match; the
-opponent's name switches to that player's profile. In **Stats**, a rival with a
-profile opens that profile; in **Insights**, a group row lists its largest
-errors and a second click returns to all decisions. The database filter and page
-controls sit outside the scrollable table. Edit and merge actions open dialogs
-and return focus to their trigger when closed. The merge dialog focuses its
-search field. **Analyze unrated matches …** beside the PR opens the
-match analysis dialog for the profile's matches without a rating.
-The merge search has its own page controls.
+The player database uses a resizable sidebar on the left (220–380 px, default
+260 px, persisted in `ui-state.json`) and the selected profile on the right.
+Drag the vertical divider or focus it with Tab to resize with Left/Right (Shift
+for larger steps), Home/End, or Enter/double-click to reset; Escape cancels an
+active drag. Click a row or use the arrow keys, **Home**, and **End** to change
+the profile. The sort buttons order the list by **Player**, **Matches**, or
+**Games** (default: most matches first), and the sidebar header keeps a **New
+virtual** button ready even when no virtual profiles exist yet.
 
-**Virtual profiles** sits between the page title and the player search. Its
-buttons select a virtual profile in place of a real one, and **My player
-profile** opens first when one is chosen. A virtual profile's member names
-switch to that member's profile. **Add member …**, **Rename …**, **Delete …**
-and **New virtual profile …** open dialogs that return focus to their trigger;
-the member and name dialogs focus their field.
+The detail pane pins a two-row sticky header above scrolling content: row 1
+carries **Back** and **Forward** selection history (`⌘[` / `⌘]`), title, badges,
+counts, and actions (**Refresh**, **Edit**, **Merge …**, and **Add to virtual
+profile …** for unassigned real profiles; **Set as my profile**, **Add member
+…**, **Rename …**, and **Delete …** for virtual profiles). Row 2 holds the
+**Profile**, **Stats**, and **Insights** tabs, an inline text tab bar reachable
+with `1` / `2` / `3`, arrow keys, **Home**, **End**, or the Command Palette.
+**Profile** shows the PR per analysis profile and the match list below it. Click
+a match row or press Enter on it to open the match; the opponent's name switches
+to that player's profile. **Analyze unrated matches …** opens the bulk analysis
+dialog in place.
+
+**Stats** and **Insights** share one filter bar (**Period**, **Only matches
+played without learning aids**, **Database**, **Format**, and **All** / **Last
+25** / **Last 50**), persisting filter and chart-mode choices locally. In
+**Stats**, clicking a match point in **PR over time** or a bar in **Luck** opens
+that match in **Analysis**, clicking a rival opens their profile, and **Compare**
+(`⇄`) switches to **Insights** comparing against that rival. In **Insights**,
+the right-hand **Decision inspector** docks beside the scrollable analytics pane
+on wide windows (≥ 1,120 px) and stacks on narrower views. Clicking any radar
+spoke, category, checker theme, coach's note, or cube error focuses the
+inspector on its `#1`–`#20` largest errors; clicking it again or **Clear focus
+×** returns to **All decisions**, and **Explore in Positions** opens
+**Positions → All analyzed decisions** pre-filled with the matching filters. The
+database filter and page controls sit outside the scrollable table. Edit and
+merge actions open dialogs and return focus to their trigger when closed. The
+merge dialog focuses its search field, and the merge search has its own page
+controls.
+
+**Virtual profiles** appears as a compact strip above the sidebar and detail
+pane only once at least one virtual profile exists. Its pills select a virtual
+profile in place of a real one, and **My player profile** opens first when one
+is chosen. A virtual profile's member names switch to that member's profile.
+**Add member …**, **Rename …**, **Delete …**, and **New virtual profile …** open
+dialogs that return focus to their trigger; the member and name dialogs focus
+their field.
+
+Other workspaces link directly into **Player database**: click either player
+name in the **Analysis** header, a player in the **Black** column of **Match
+database**, either player name in the **Positions → All analyzed decisions**
+preview, or **Open player profile** in **Study → My recurring mistakes**.
 
 ## Positions
 
@@ -123,7 +150,10 @@ continues, **A** shows the answer, **1**–**4** rate a flashcard, and **E** /
 filter) in Analysis. In **Playing**, **Enter** rolls, confirms a complete turn
 or passes, also after a Coach or Tutor warning, and continues Training and
 Tutor feedback, **D** doubles, **H** requests a hint, **Z** undoes a checker step,
-and **Escape** returns from a reviewed move to the game.
+and **Escape** returns from a reviewed move to the game. In **Player database**,
+outside text fields and modals, **1**, **2**, and **3** switch to **Profile**,
+**Stats**, and **Insights**, **⌘[** and **⌘]** step Back and Forward through
+recently selected profiles, and **R** or **⌘R** refreshes the workspace.
 
 The shortcuts are declared on the button
 (`crates/neondojo-desktop/src/ui/action_button.rs`). Only visible, enabled buttons

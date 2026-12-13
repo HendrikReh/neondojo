@@ -155,14 +155,14 @@ The overview counts each card once across shared memberships and applies native 
 
 #### Player stats and insights query plans
 
-Point the test at a copy of a library: opening it migrates the file and builds the decision index of the measured profile, so never use a library in use. It measures the virtual profile marked as yours, or else the player profile with the most matches that carry an imported checker analysis, over all time and over 12 months. It prints the library and scope sizes, each production query's `EXPLAIN QUERY PLAN`, the median of five warm executions after one warm-up, VM instructions and rows returned, and the median of the whole Stats and Insights reads. Decoding rows into Rust values is inside the whole-read timings only. The test fails when a query reads `decision_index` other than through the scoped match.
+Point the test at a copy of a library: opening it migrates the file (schema v17 drops and rebuilds `decision_index` on next use with the separated `bearoff` checker theme and refined coach's notes) and builds the decision index of the measured profile, so never use a library in use. It measures the virtual profile marked as yours, or else the player profile with the most matches that carry an imported checker analysis, over all time and over 12 months. The production scope CTE binds profile/virtual ID, `since`, `database_id`, `format` (exact length or match/money filter), and `last_n_matches`, and the decision-groups query also binds the configured error and blunder thresholds to compute thresholded counts, score situations, cube stages, and earlier-vs-recent trend halves. The test prints the library and scope sizes, each production query's `EXPLAIN QUERY PLAN`, the median of five warm executions after one warm-up, VM instructions and rows returned, and the median of the whole Stats and Insights reads. Decoding rows into Rust values is inside the whole-read timings only. The test fails when a query reads `decision_index` other than through the scoped match.
 
 ```sh
 NEONDOJO_INSIGHTS_LIBRARY=/path/to/copy.sqlite3 \
   cargo test --locked -p neondojo --lib insights_query_plans -- --ignored --nocapture
 ```
 
-A local Apple M4 Pro run with the pinned SQLite and the debug Rust profile used a library of the private demo matches: 222 matches, 50,452 positions and 90 stored luck rows. The measured profile had 21 matches against an opponent, 9.5 % of the library, with 13,389 indexed decisions of both sides and 8,364 recorded rolls.
+A baseline Apple M4 Pro run with the pinned SQLite and the debug Rust profile (schema v16, prior to the v17 threshold, score-situation, cube-stage, and trend columns) used a library of the private demo matches: 222 matches, 50,452 positions and 90 stored luck rows. The measured profile had 21 matches against an opponent, 9.5 % of the library, with 13,389 indexed decisions of both sides and 8,364 recorded rolls.
 
 | Operation | Median | VM instructions | Rows returned |
 |---|---:|---:|---:|

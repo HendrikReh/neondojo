@@ -116,10 +116,12 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 **Player database** catalogues players from your imported matches and the human side of NeonDojo bot matches. The **Profile** button in the header opens your saved settings presets. [Configuration profiles](settings-and-extras.md#configuration-profiles)
 
-- **Search & sort.** Find players by display name or alias and sort by name, matches, or games. Duplicate names across platforms display their platform badges underneath.
-- **Profile view:** Shows known aliases above three tabs. **Profile** has the overall/checker/cube **PR** per analysis profile and the match history. **Stats** and **Insights** are described below.
+- **Resizable sidebar, search & sort.** Drag the vertical divider to resize the player list (NeonDojo remembers its width). Search by display name or alias, sort by **Player**, **Matches**, or **Games**, or click **New virtual** to create a virtual profile. Duplicate names across platforms display their platform badges underneath. Once you have at least one virtual profile, a **Virtual profiles** strip appears at the top for one-click access.
+- **Sticky header & shortcuts:** The selected profile's header stays pinned while you scroll. Use **Back** / **Forward** (`⌘[` / `⌘]`) to revisit players you opened, `1` / `2` / `3` to switch between **Profile**, **Stats**, and **Insights**, and **Refresh** (`R` / `⌘R`) to reload. Quick actions let you click **Set as my profile** on a virtual profile or **Add to virtual profile …** on an unassigned real profile.
+- **Profile tab:** Shows known aliases or included members, overall/checker/cube **PR** per analysis profile, and the paginated match history.
+- **Jump from anywhere:** Click a player's name in the **Analysis** header, the **Black** column of **Match database**, the preview in **Positions → All analyzed decisions**, or **Open player profile** in **Study → My recurring mistakes** to open that player directly.
 - In **Edit profile**, rename the player, choose a country by name or three-letter code, and enter a year of birth, **Profile PR**, comment, or tags (one per line). The country flag appears next to the player in the directory. Enter Profile PR manually.
-- **Analyze unrated matches …:** Finds every eligible match of the player that still lacks a PR and opens the batch analysis dialog.
+- **Analyze unrated matches …:** Finds every eligible match of the player that still lacks a PR and opens the batch analysis dialog right inside **Player database**.
 
 ### Stats and Insights
 
@@ -127,12 +129,19 @@ Details: [Match databases](../reference/library.md#match-databases) · [Bulk act
 
 ![Insights with the radar of loss rates against opponents and the strengths and weaknesses list](images/players-insights.webp)
 
-Open a player or virtual profile and choose **Stats** or **Insights** under its name. Both tabs have the same filters: a period (**All time**, **12 months**, **90 days**, **30 days**) and **Only matches played without learning aids**.
+Open a player or virtual profile and choose **Stats** (`2`) or **Insights** (`3`). Both tabs share one filter bar — **period** (**All time**, **12 months**, **90 days**, **30 days**), **Only matches played without learning aids**, **Database**, **Format** (**All formats**, **Match play**, **Money game**), and **All** / **Last 25** / **Last 50** matches — and remember your choices on this Mac. If the displayed analyses mix native and imported results, a warning badge shows the native/imported split.
 
-- **Stats** shows the record and win rate, the **PR over time** chart, results and median loss rates by match length, your most frequent opponents (**Rivals**; click one to open their profile), the **luck** of your rolls against your opponents' per match, and how your dice compare with the expected rolls in the opening, in contact and in the race. Luck is calculated in the background while the tab is open; **Stop** pauses it and the results are kept.
-- **Insights** compares how much equity you lose per decision with your opponents in the same matches. The radar covers the six game plans plus doubling and taking; a smaller shape is better. **Strengths and weaknesses** rank those groups by how much they cost or gain you. Click a group, a checker theme, a coach's note or a cube error to see your largest errors in it on mini boards, open them in Analysis or click **Practice**. **Compare with** overlays another profile, for example your own when you scout an opponent.
+- **Stats** uses a two-column desktop layout:
+  - **KPIs & PR over time:** Record, win rate, opening rolls won, and **Recent form** (last 10 rated matches vs. career PR), above a single **PR over time** chart with an analysis-profile selector. Click any point (or press **Enter**) to open that match in **Analysis**.
+  - **Results by match length & Rivals:** Length rows include an **Analyzed** count alongside record and median loss rates. **Rivals** lists up to 25 frequent opponents with hover tooltips for checker/cube rates and net luck; click a rival to open their profile or click **Compare** (`⇄`) to jump straight into **Insights** comparing against them.
+  - **Luck & Dice:** Switch **Luck** between **Per match**, **Per game**, **Per 100 rolls**, and **Cumulative**, check the **Skill vs. luck** outplayed summary, and click any bar to open that match. Luck calculates in the background while the tab is open (**Stop** pauses and keeps saved results). **Dice** lets you view **All**, **Opening rolls**, **Contact**, or **Race**, with **Doubles rate**, **Pip difference (±SE)**, and hover tooltips on all 21 rolls.
+- **Insights** pairs scrollable analytics on the left with a live **Decision inspector** docked on the right:
+  - **KPIs & Compare with:** Compare overall, checker, and cube loss rates against opponents alongside **Blunder rate** (and blunder share of loss), **Win rate**, **Net luck per match** (with inline **Calculate luck**), and **Analyzed matches**. **Compare with** searches the entire player directory to overlay any other profile across the page.
+  - **Hero Radar & Strengths and weaknesses:** The radar covers all six game plans plus **Doubling** and **Taking** (switch between **Capped scale** and **True scale**, and click any spoke to focus). **Strengths and weaknesses** lists all eight categories **By loss rate** (sorted by **PR cost**) or **By impact**, with earlier-vs-recent **Trend** deltas and dimmed `n < 30` small-sample cues.
+  - **Checker themes, Coach's notes, Score situations & Cube:** **Checker themes** (including **Bearoff**) and **Coach's notes** show `/100` rates, **PR cost**, and **Trend**. **Match score situations** breaks play down across **Money game**, **DMP**, **Gammon-Go**, **Gammon-Save**, **Trailing**, **Even**, and **Leading**. **Cube decisions** pairs the equity-loss **Cube quadrant** and error table with **Cube stages** (**Initial double**, **Redouble**, **Initial take/pass**, **Redouble take/pass**).
+  - **Sticky Decision inspector:** Click any spoke, category, theme, coach's note, or cube error to browse its `#1`–`#20` largest errors on a live board with pip counts, toggle **Showing played** / **Showing best** arrows, open a match, click **Practice**, **Add to deck …**, or **Explore in Positions**.
 
-Loss rates use the PR scale but count every analyzed decision, so they are not the same number as your PR. Insights need analyzed matches; use **Analyze unrated matches …** on the **Profile** tab first. [Definitions](../reference/library.md#stats-and-insights)
+Loss rates use the PR scale but count every analyzed decision, so they are not the same number as your PR. Insights need analyzed matches; use **Analyze unrated matches …** on the **Profile** tab or the **Analyzed matches** tile first. [Definitions](../reference/library.md#stats-and-insights)
 
 ### Aliases, merges, and virtual profiles
 
