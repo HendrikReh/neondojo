@@ -8,6 +8,7 @@
 //! the evaluator reads; a job whose files changed fails instead of
 //! evaluating with other weights.
 use super::replay::{PreparedGame, PreparedMatch};
+use super::{PairedRolloutLine, PairedRolloutLines};
 use crate::backgammon::ids::{Field, MatchId};
 use crate::engine::{Analysis, Candidate, CubeEquities};
 use crate::match_analysis::{
@@ -845,27 +846,6 @@ pub(crate) struct TachiRollout {
     pub variance_reduction: bool,
 }
 
-/// One rolled-out line for the side on roll, normalised to the current
-/// cube (EMG in match play).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TachiRolloutLine {
-    pub equity: f64,
-    pub standard_error: f64,
-    /// The cubeless outcomes of the line's games.
-    pub probabilities: Vec<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TachiRolloutLines {
-    pub trials: u32,
-    /// The plays in the order they were asked for, or No Double and
-    /// Double/Take (Double/Pass is +1 by definition).
-    pub lines: Vec<TachiRolloutLine>,
-    /// The standard error of the first play's equity minus the second's,
-    /// from their difference trial by trial: the plays share their dice.
-    pub gap_error: Option<f64>,
-}
-
 /// Stops the trials when the job that waits for them goes away.
 struct StopRollout(Arc<RolloutControl>);
 
@@ -883,7 +863,7 @@ impl TachiEngine {
         &self,
         request: TachiRollout,
         mut progress: F,
-    ) -> Result<TachiRolloutLines>
+    ) -> Result<PairedRolloutLines>
     where
         F: FnMut(u32) -> Fut,
         Fut: std::future::Future<Output = Result<()>>,
@@ -943,10 +923,10 @@ fn rolled_out(
     after: &[Board],
     settings: &RolloutSettings,
     control: &RolloutControl,
-) -> Result<TachiRolloutLines> {
+) -> Result<PairedRolloutLines> {
     let line = |stat: &RolloutStat, cubeless: &RolloutStat| {
         let (equity, standard_error) = position.shown(stat);
-        TachiRolloutLine {
+        PairedRolloutLine {
             equity,
             standard_error,
             probabilities: probabilities(&cubeless.equity),
@@ -1004,7 +984,7 @@ fn rolled_out(
         }) && gap_error.is_none_or(f64::is_finite),
         "Invalid TachiAI rollout result"
     );
-    Ok(TachiRolloutLines {
+    Ok(PairedRolloutLines {
         trials: settings.trials,
         lines,
         gap_error,
@@ -1490,7 +1470,7 @@ mod tests {
                 by_player.push((plays, cube));
             }
             // Either colour gets the same result from its own side.
-            let close = |a: &TachiRolloutLines, b: &TachiRolloutLines| {
+            let close = |a: &PairedRolloutLines, b: &PairedRolloutLines| {
                 a.lines.iter().zip(&b.lines).all(|(x, y)| {
                     (x.equity - y.equity).abs() < 1e-9
                         && (x.standard_error - y.standard_error).abs() < 1e-9

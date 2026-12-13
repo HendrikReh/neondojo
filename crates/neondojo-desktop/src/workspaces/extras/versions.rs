@@ -9,14 +9,10 @@
 //! - Copy diagnostics to clipboard (`cx.write_to_clipboard`)
 //! - GitHub source link via `cx.open_url`
 
-use crate::app_context::{BackendConnectionState, DesktopAppContext};
-use crate::diagnostics::{
-    DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
-    last_domain_error, redact_uri_passwords,
-};
+use crate::app_context::DesktopAppContext;
+use crate::diagnostics::{DiagnosticEngines, DiagnosticsSnapshot, EngineDiagnostics};
 use crate::i18n::{current_locale, format_domain_error};
-use crate::local_state::LocalUiState;
-use crate::shell::{APP_COPYRIGHT, APP_LICENSE, format_about_version};
+use crate::shell::{APP_COPYRIGHT, APP_LICENSE, AppShell, format_about_version};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -24,7 +20,7 @@ use crate::ui::icons::{ActionIconName, brand_logo};
 use crate::workspaces::extras::spawn_facade_read;
 use gpui_kit::{
     ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
+    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, WeakEntity, Window,
     base::StyledExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::api::VersionInfo as BackendVersionInfo;
@@ -115,6 +111,7 @@ enum CheckStatus<T> {
 
 /// Complete GPUI About & Version Information view rendered inside the About dialog.
 pub struct VersionInfoView {
+    shell: WeakEntity<AppShell>,
     show_engines: bool,
     app_version: BackendVersionInfo,
     engines: Option<Vec<EngineInfo>>,
@@ -127,11 +124,13 @@ pub struct VersionInfoView {
 
 impl VersionInfoView {
     pub fn new(
+        shell: WeakEntity<AppShell>,
         app_version: BackendVersionInfo,
         show_engines: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            shell,
             show_engines,
             app_version,
             engines: None,
@@ -277,83 +276,38 @@ impl VersionInfoView {
         let fork_url = fork
             .as_ref()
             .map(|(repo, rev)| format!("https://github.com/{repo}/commit/{rev}"));
-        let commit =
-            (!self.app_version.commit.is_empty()).then(|| self.app_version.commit.to_string());
-        let storage = match cx.try_global::<DesktopAppContext>() {
-            Some(ctx) => match &ctx.connection {
-                BackendConnectionState::Idle => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Idle".into(),
-                    target_redacted: Some(ctx.bootstrap.library_display_path()),
-                    error_redacted: None,
-                },
-                BackendConnectionState::Connecting => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Connecting".into(),
-                    target_redacted: Some(ctx.bootstrap.library_display_path()),
-                    error_redacted: None,
-                },
-                BackendConnectionState::Connected { .. } => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Connected".into(),
-                    target_redacted: Some(ctx.bootstrap.library_display_path()),
-                    error_redacted: None,
-                },
-                BackendConnectionState::Failed {
-                    library_path,
-                    message,
-                    ..
-                } => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Failed".into(),
-                    target_redacted: Some(redact_uri_passwords(library_path)),
-                    error_redacted: Some(redact_uri_passwords(message)),
-                },
-            },
-            None => StorageDiagnostics {
-                mode: "SQLite library".into(),
-                health: "Unavailable".into(),
-                target_redacted: None,
-                error_redacted: None,
-            },
+        let Some(shell) = self.shell.upgrade() else {
+            return;
         };
-        let local = cx.try_global::<LocalUiState>();
-        let tracked_bulk_job_ids = local
-            .map(|s| s.library.bulk_analysis_jobs.keys().copied().collect())
-            .unwrap_or_default();
-        let active_play_session_id = local.and_then(|s| s.play_session_id);
-        let snapshot = DiagnosticsSnapshot {
-            app_release: self.app_version.release.to_string(),
-            app_commit: commit,
-            storage,
-            gnubg: EngineDiagnostics {
-                available: gnubg_avail,
-                status: if gnubg_avail {
-                    "Ready".into()
-                } else {
-                    "Unavailable".into()
+        let snapshot = DiagnosticsSnapshot::capture(
+            cx,
+            &self.app_version,
+            shell.read(cx).active_analysis_jobs(),
+            DiagnosticEngines {
+                gnubg: EngineDiagnostics {
+                    available: gnubg_avail,
+                    status: if gnubg_avail {
+                        "Ready".into()
+                    } else {
+                        "Unavailable".into()
+                    },
+                    version: gnubg_details,
+                    fork_url: None,
                 },
-                version: gnubg_details,
-                fork_url: None,
-            },
-            neongammon: EngineDiagnostics {
-                available: native_avail,
-                status: if native_avail {
-                    "Ready".into()
-                } else {
-                    "Unavailable".into()
+                neongammon: EngineDiagnostics {
+                    available: native_avail,
+                    status: if native_avail {
+                        "Ready".into()
+                    } else {
+                        "Unavailable".into()
+                    },
+                    version: native_details,
+                    fork_url,
                 },
-                version: native_details,
-                fork_url,
+                tachiai: listed_engine_diagnostics(self.engines.as_deref(), "tachiai"),
+                puretd: listed_engine_diagnostics(self.engines.as_deref(), "puretd"),
             },
-            tachiai: listed_engine_diagnostics(self.engines.as_deref(), "tachiai"),
-            puretd: listed_engine_diagnostics(self.engines.as_deref(), "puretd"),
-            active_analysis_jobs: 0,
-            tracked_bulk_job_ids,
-            active_play_session_id,
-            last_domain_error: last_domain_error(),
-            log_file_path: default_log_file_path(),
-        };
+        );
         let text = snapshot.format_report(locale);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.copied_notice = true;

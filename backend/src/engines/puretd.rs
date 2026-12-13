@@ -19,6 +19,7 @@
 //! silently evaluating with different weights.
 
 use super::replay::{PreparedGame, PreparedMatch};
+use super::{PairedRolloutLine, PairedRolloutLines};
 use crate::backgammon::ids::{Field, MatchId};
 use crate::engine::{Analysis, Candidate, CubeEquities};
 use crate::match_analysis::{
@@ -1643,7 +1644,7 @@ impl PureTdEngine {
         &self,
         request: PureTdRollout,
         mut progress: F,
-    ) -> Result<PureTdRolloutLines>
+    ) -> Result<PairedRolloutLines>
     where
         F: FnMut(u32) -> Fut,
         Fut: std::future::Future<Output = Result<()>>,
@@ -1777,25 +1778,6 @@ pub(crate) struct PureTdRollout {
     pub variance_reduction: bool,
 }
 
-/// One rolled-out line for the side on roll, normalised to the current cube
-/// (EMG in match play).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PureTdRolloutLine {
-    pub equity: f64,
-    pub standard_error: f64,
-    pub probabilities: Vec<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PureTdRolloutLines {
-    pub trials: u32,
-    /// Checker lines in the caller's requested order, or `[no_double, double_take]`.
-    pub lines: Vec<PureTdRolloutLine>,
-    /// Paired standard error of `lines[0].equity - lines[1].equity` exploiting
-    /// common random dice (`None` for cube rollouts).
-    pub gap_error: Option<f64>,
-}
-
 /// Cancels an active PureTD rollout when the awaiting task drops or errors.
 struct StopPureTdRollout(CancelToken);
 
@@ -1826,8 +1808,8 @@ fn rolled_out(
     cubeful: bool,
     cancel: &CancelToken,
     completed: &AtomicU32,
-) -> Result<PureTdRolloutLines> {
-    let to_money_line = |stats: &CandidateRolloutStats| PureTdRolloutLine {
+) -> Result<PairedRolloutLines> {
+    let to_money_line = |stats: &CandidateRolloutStats| PairedRolloutLine {
         equity: stats.mean,
         standard_error: stats.std_err,
         probabilities: widen_and_clamp_prob5(stats.probs5_mean).to_vec(),
@@ -1835,7 +1817,7 @@ fn rolled_out(
     let to_match_line =
         |stats: &CandidateRolloutStats, ctx: &MatchContext, met: &MatchEquityTable| {
             let scale = match_mwc_emg_scale(ctx, met);
-            PureTdRolloutLine {
+            PairedRolloutLine {
                 equity: match_mwc_to_emg(stats.mean, ctx, met),
                 standard_error: stats.std_err * scale,
                 probabilities: widen_and_clamp_prob5(stats.probs5_mean).to_vec(),
@@ -1951,7 +1933,7 @@ fn rolled_out(
         "Invalid PureTD rollout result"
     );
 
-    Ok(PureTdRolloutLines {
+    Ok(PairedRolloutLines {
         trials: config.trials,
         lines,
         gap_error,

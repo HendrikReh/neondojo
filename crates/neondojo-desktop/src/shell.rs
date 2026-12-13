@@ -19,8 +19,7 @@ use crate::app_context::{
 };
 use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
 use crate::diagnostics::{
-    DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
-    last_domain_error, record_domain_error, redact_uri_passwords,
+    DiagnosticEngines, DiagnosticsSnapshot, EngineDiagnostics, record_domain_error,
 };
 use crate::events::{PlayersTab, WorkspaceEvent};
 use crate::exit_guard::{self, ExitIntent, RecoveredNotesChoice, UnsavedNotesChoice};
@@ -96,14 +95,20 @@ pub(crate) fn format_about_version(version: &VersionInfo) -> String {
 
 /// Opens NeonDojo's About dialog showing app version/commit, tagline, engine versions,
 /// technical details, diagnostics copy, copyright, and license.
-pub(crate) fn open_about_modal_dialog(
+fn open_about_modal_dialog(
+    shell: WeakEntity<AppShell>,
     version: &VersionInfo,
     show_engines: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
     let about_view = cx.new(|cx| {
-        crate::workspaces::extras::versions::VersionInfoView::new(version.clone(), show_engines, cx)
+        crate::workspaces::extras::versions::VersionInfoView::new(
+            shell,
+            version.clone(),
+            show_engines,
+            cx,
+        )
     });
     let config =
         ModalConfig::new(AppNoticeText::localized("app", "menu.about")).size(if show_engines {
@@ -2321,88 +2326,44 @@ impl AppShell {
         if self.awaiting_startup_profile {
             return;
         }
-        open_about_modal_dialog(&self.version, true, window, cx);
+        open_about_modal_dialog(cx.weak_entity(), &self.version, true, window, cx);
+    }
+
+    pub(crate) fn active_analysis_jobs(&self) -> usize {
+        self.active_jobs
     }
 
     /// Builds a privacy-safe diagnostics snapshot summarizing storage mode/health,
     /// engine build/versions, active job/session IDs, and the last `DomainError`
     /// kind/code while excluding match/player/note payloads and redacting URIs.
     pub fn build_diagnostics_snapshot(&self, cx: &App) -> DiagnosticsSnapshot {
-        let storage = match cx.try_global::<DesktopAppContext>() {
-            Some(ctx) => match &ctx.connection {
-                BackendConnectionState::Idle => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Idle".into(),
-                    target_redacted: Some(ctx.bootstrap.library_display_path()),
-                    error_redacted: None,
-                },
-                BackendConnectionState::Connecting => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Connecting".into(),
-                    target_redacted: Some(ctx.bootstrap.library_display_path()),
-                    error_redacted: None,
-                },
-                BackendConnectionState::Connected { .. } => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Connected".into(),
-                    target_redacted: Some(ctx.bootstrap.library_display_path()),
-                    error_redacted: None,
-                },
-                BackendConnectionState::Failed {
-                    library_path,
-                    message,
-                    ..
-                } => StorageDiagnostics {
-                    mode: ctx.bootstrap.storage_mode().into(),
-                    health: "Failed".into(),
-                    target_redacted: Some(redact_uri_passwords(library_path)),
-                    error_redacted: Some(redact_uri_passwords(message)),
-                },
-            },
-            None => StorageDiagnostics {
-                mode: "SQLite library".into(),
-                health: "Unavailable".into(),
-                target_redacted: None,
-                error_redacted: None,
-            },
-        };
-
         let health_label = |h: EngineHealth| match h {
             EngineHealth::Ready => "Ready",
             EngineHealth::Busy => "Checking",
             EngineHealth::Warning => "Warning",
             EngineHealth::Unavailable => "Unavailable",
         };
-        let local = cx.try_global::<LocalUiState>();
-        let tracked_bulk_job_ids = local
-            .map(|s| s.library.bulk_analysis_jobs.keys().copied().collect())
-            .unwrap_or_default();
-        let active_play_session_id = local.and_then(|s| s.play_session_id);
-
-        DiagnosticsSnapshot {
-            app_release: self.version.release.to_string(),
-            app_commit: (!self.version.commit.is_empty()).then(|| self.version.commit.to_string()),
-            storage,
-            gnubg: EngineDiagnostics {
-                available: self.engine_status.gnubg_health == EngineHealth::Ready,
-                status: health_label(self.engine_status.gnubg_health).into(),
-                version: self.engine_versions.0.clone(),
-                fork_url: None,
+        DiagnosticsSnapshot::capture(
+            cx,
+            &self.version,
+            self.active_analysis_jobs(),
+            DiagnosticEngines {
+                gnubg: EngineDiagnostics {
+                    available: self.engine_status.gnubg_health == EngineHealth::Ready,
+                    status: health_label(self.engine_status.gnubg_health).into(),
+                    version: self.engine_versions.0.clone(),
+                    fork_url: None,
+                },
+                neongammon: EngineDiagnostics {
+                    available: self.engine_status.neongammon_health == EngineHealth::Ready,
+                    status: health_label(self.engine_status.neongammon_health).into(),
+                    version: self.engine_versions.1.clone(),
+                    fork_url: None,
+                },
+                tachiai: self.listed_engines[0].clone(),
+                puretd: self.listed_engines[1].clone(),
             },
-            neongammon: EngineDiagnostics {
-                available: self.engine_status.neongammon_health == EngineHealth::Ready,
-                status: health_label(self.engine_status.neongammon_health).into(),
-                version: self.engine_versions.1.clone(),
-                fork_url: None,
-            },
-            tachiai: self.listed_engines[0].clone(),
-            puretd: self.listed_engines[1].clone(),
-            active_analysis_jobs: self.active_jobs,
-            tracked_bulk_job_ids,
-            active_play_session_id,
-            last_domain_error: last_domain_error(),
-            log_file_path: default_log_file_path(),
-        }
+        )
     }
 
     /// Opens the dedicated privacy-safe Diagnostics modal sheet (`Help -> Diagnostics`),
@@ -5476,6 +5437,18 @@ mod tests {
             assert!(window.find("version-check-gnubg").visible());
             assert!(window.find("version-details-toggle").visible());
             assert!(window.find("version-copy-btn").visible());
+            // The count can change while About is open.
+            shell.update(cx, |shell, _| shell.active_jobs = 3);
+            window.click("version-copy-btn", cx);
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap();
+            let label = I18n::t(Locale::En, "version-info", "activeJobs");
+            assert!(copied.contains(&format!("{label}: 3 [{bulk_job_id}]")));
+            assert!(copied.contains(&session_id.to_string()));
+            assert!(copied.contains("restore_in_progress"));
+            assert!(!copied.contains("AliceSensitive"));
             assert!(window.try_find("version-details-content").is_none());
             window.click("version-details-toggle", cx);
             window.render_frame(cx);

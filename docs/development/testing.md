@@ -260,6 +260,28 @@ A baseline Apple M4 Pro run with the pinned SQLite and the debug Rust profile (s
 
 Every query materializes the scoped matches from the profile's aliases and reads the decision index and positions of one match at a time through their primary keys, so its cost grows with the decisions and rolls of the scope, not of the library. A covering index for the decision groups cut that query to 22.4 ms on the same data and was left out for its size: it would hold one entry for every indexed decision of the library.
 
+### Rollout conversion and desktop diagnostics
+
+Run the position rollout tests and the desktop diagnostics tests with their timing fixtures.
+
+```sh
+cargo test --locked -p neondojo --lib position_rollouts:: -- --test-threads=1
+cargo test --locked -p neondojo --lib phase5_rollout_benchmark -- --ignored --nocapture --test-threads=1
+NEONDOJO_DIAGNOSTICS_BENCH=1 cargo test --locked -p neondojo-desktop --lib diagnostics -- --nocapture --test-threads=1
+```
+
+The rollout benchmark decodes a job's saved JSON and applies two prepared TachiAI lines for either a checker comparison or a cube response. PureTD uses the same conversion. The diagnostics benchmark formats an English report with four engines, a failed library connection, one tracked job, a play session, a recorded error and a source URL containing credentials. Neither benchmark includes engine simulation, SQLite I/O, UI rendering or clipboard access.
+
+The Phase 5 comparison used Apple Silicon debug binaries. The baseline at `1ec3e026` included the timing fixtures and extracted the original clone-and-decode expression into the same helper. Each run warmed up once and measured seven batches of 5,000 operations. The table shows the median of seven run medians per operation. The builds alternated first position across pairs. All three timings improved in every pair.
+
+| Operation | Before | After | Time saved |
+|---|---:|---:|---:|
+| Decode and apply checker lines | 27.500 µs | 10.590 µs | 61.5% |
+| Decode and apply cube response | 17.982 µs | 7.086 µs | 60.6% |
+| Format and redact diagnostics | 47.973 µs | 34.758 µs | 27.5% |
+
+The Mac had other workloads running. Median whole-process CPU time also fell from 1.698 s to 0.696 s for both rollout cases together and from 1.848 s to 1.294 s for the report test. The regression tests check saved data, buffer reuse, paired intervals, responder perspective, redaction and the active job count at copy time without machine-specific timing thresholds.
+
 ### NeonGammon checker rollout reference
 
 These historical measurements compare two checker plays against the published [NeonGammon #54 reference intervals](https://github.com/HendrikReh/neongammon/issues/54).
